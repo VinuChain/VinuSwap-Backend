@@ -206,7 +206,7 @@ const KNOWN_PRODUCTION_RESIDUALS = {
     glob: {
         severity: 'moderate',
         isDirect: false,
-        sources: [],
+        sources: [1251594],
         nodes: ['node_modules/hardhat/node_modules/glob'],
     },
     minimatch: {
