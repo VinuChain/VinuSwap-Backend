@@ -202,7 +202,8 @@ const KNOWN_PRODUCTION_RESIDUALS = {
     },
     // Advisories with no patched release inside the major hardhat resolves
     // (minimatch fixed only in 11.x, serialize-javascript <7.1.3 has no fix on
-    // the line mocha pins). Dev toolchain only; remove once upstream ships.
+    // the line mocha pins; glob <=14.0.5 advisory 1251594 is fixed only in the
+    // 14.x major). Dev toolchain only; remove once upstream ships.
     glob: {
         severity: 'moderate',
         isDirect: false,
