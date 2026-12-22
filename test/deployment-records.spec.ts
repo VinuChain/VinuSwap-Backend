@@ -103,10 +103,17 @@ export function recordProblems(text: string): string[] {
     }
     entryList('contracts', record.contracts, 'address', true)
     entryList('tokens', record.tokens, 'address', true)
-    const pools = isPlainObject(record.pools) ? record.pools : {}
+    // A container of such lists, where present, must be an object (Opus, Terra).
+    const container = (at: string, value: unknown): Record<string, unknown> => {
+        if (value === undefined) return {}
+        if (isPlainObject(value)) return value
+        bad.push(`${at}: ${JSON.stringify(value)} (expected an object)`)
+        return {}
+    }
+    const pools = container('pools', record.pools)
     entryList('pools.withLiquidity', pools.withLiquidity, 'address', false)
     entryList('pools.documentedZeroLiquidity', pools.documentedZeroLiquidity, 'address', false)
-    const state = isPlainObject(record.controllerState) ? record.controllerState : {}
+    const state = container('controllerState', record.controllerState)
     entryList('controllerState.payees', state.payees, 'account', false)
     if (record.legacy !== undefined) {
         if (!Array.isArray(record.legacy)) bad.push(`legacy: ${JSON.stringify(record.legacy)} (expected a list)`)
@@ -136,7 +143,8 @@ export function recordProblems(text: string): string[] {
         if (entry.explorer !== expected) bad.push(`${at}.explorer: ${JSON.stringify(entry.explorer)} (expected ${expected})`)
     }
     // Addresses embedded in longer strings (explorer URLs, notes) must be exact too, both as
-    // written and as decoded, in values and keys (a JSON escape such as `0\u0078` cannot hide one).
+    // decoded, in values and keys (a JSON escape such as `0\u0078` cannot hide one), and as written
+    // (a duplicate key's shadowed value never reaches the parsed record).
     const embedded = new Set([...(text.match(ADDRESS) || []), ...strings(record).flatMap((v) => v.match(ADDRESS) || [])])
     for (const address of embedded) {
         if (!isChecksummed(address)) bad.push(`embedded ${address}`)
@@ -144,9 +152,14 @@ export function recordProblems(text: string): string[] {
     return bad
 }
 
-/** Addresses in docs text that are not exact EIP-55 checksums (all-lowercase included). */
-export function docTextProblems(text: string): string[] {
-    return (text.match(ADDRESS) || [])
+/**
+ * Addresses in docs text that are not exact EIP-55 checksums (all-lowercase included). For a JSON
+ * file, its decoded strings (values and keys) are read as well, so a `0\u0078` escape cannot hide one.
+ */
+export function docTextProblems(text: string, json = false): string[] {
+    const found = [...(text.match(ADDRESS) || [])]
+    if (json) found.push(...strings(JSON.parse(text)).flatMap((v) => v.match(ADDRESS) || []))
+    return [...new Set(found)]
         .filter((a) => checksum(a) !== a)
         .map((a) => `${a} (expected ${checksum(a)})`)
 }
@@ -174,7 +187,9 @@ describe('deployment records', () => {
     })
 
     it('uses only exact EIP-55 checksummed addresses in docs/', () => {
-        const bad = docs.flatMap((f) => docTextProblems(fs.readFileSync(f, 'utf8')).map((p) => `${rel(f)}: ${p}`))
+        const bad = docs.flatMap((f) =>
+            docTextProblems(fs.readFileSync(f, 'utf8'), f.endsWith('.json')).map((p) => `${rel(f)}: ${p}`)
+        )
         expect(bad).to.deep.equal([])
     })
 
@@ -249,12 +264,16 @@ describe('deployment record checks (fixtures)', () => {
         const escaped = escape(withRecord({ note: `see ${lower}` }))
         expect(escaped).to.not.include(lower)
         expect(recordProblems(escaped)).to.deep.equal([`embedded ${lower}`])
-        // An address used as an object key, plain (only the raw-text scan sees it, Opus) or
-        // escaped (only the decoded-key scan sees it, Terra).
+        // An address used as an object key, plain or escaped (Terra): the decoded-key scan sees both.
         expect(recordProblems(withRecord({ index: { [lower]: 1 } }))).to.deep.equal([`embedded ${lower}`])
         const escapedKey = escape(withRecord({ index: { [lower]: 1 } }))
         expect(escapedKey).to.not.include(lower)
         expect(recordProblems(escapedKey)).to.deep.equal([`embedded ${lower}`])
+        // A duplicate key's first value never reaches the parsed record: only the raw-text scan
+        // sees an address in it (Opus).
+        const shadowed = withRecord({}).replace('{', `{"note":"see ${lower}","note":"ok",`)
+        expect(JSON.parse(shadowed).note).to.equal('ok')
+        expect(recordProblems(shadowed)).to.deep.equal([`embedded ${lower}`])
     })
 
     it("requires each explorer link to be exactly the record explorer plus the entry's address", () => {
@@ -309,6 +328,33 @@ describe('deployment record checks (fixtures)', () => {
             [{ controllerState: { payees: [{ shares: 1 }] } }, 'controllerState.payees[0]: no account'],
         ]
         for (const [extra, problem] of cases) expect(recordProblems(withRecord(extra)), problem).to.deep.equal([problem])
+        // Every list rejects null, string and array entries, and a non-list value (Opus).
+        const lists: [string, (v: unknown) => object][] = [
+            ['pools.withLiquidity', (v) => ({ pools: { withLiquidity: v } })],
+            ['pools.documentedZeroLiquidity', (v) => ({ pools: { documentedZeroLiquidity: v } })],
+            ['legacy[0].contracts', (v) => ({ legacy: [{ contracts: v }] })],
+            ['legacy[0].pools', (v) => ({ legacy: [{ contracts: [{ address: BTC }], pools: v }] })],
+            ['controllerState.payees', (v) => ({ controllerState: { payees: v } })],
+        ]
+        for (const [at, put] of lists) {
+            for (const entry of [null, BTC, [BTC]]) {
+                const problem = `${at}[0]: ${JSON.stringify(entry)} (expected an object)`
+                expect(recordProblems(withRecord(put([entry]))), problem).to.deep.equal([problem])
+            }
+            for (const value of [{}, 'x', null]) {
+                expect(recordProblems(withRecord(put(value))), `${at}: ${JSON.stringify(value)}`).to.not.deep.equal([])
+            }
+        }
+        // A container of lists, where present, must be an object (Opus, Terra).
+        for (const [key, value] of [
+            ['pools', [{ withLiquidity: [{ fee: 500 }] }]],
+            ['pools', 'x'],
+            ['controllerState', [{ payees: [{ shares: 1 }] }]],
+            ['controllerState', null],
+        ] as [string, unknown][]) {
+            const problem = `${key}: ${JSON.stringify(value)} (expected an object)`
+            expect(recordProblems(withRecord({ [key]: value })), problem).to.deep.equal([problem])
+        }
     })
 
     it('flags mis-cased and all-lowercase addresses in docs text, ignoring longer identifiers', () => {
@@ -316,6 +362,10 @@ describe('deployment record checks (fixtures)', () => {
         expect(docTextProblems(`BTC is ${BTC.toLowerCase()}.`)).to.deep.equal([`${BTC.toLowerCase()} (expected ${BTC})`])
         expect(docTextProblems(`BTC is \`${BTC}\`.`)).to.deep.equal([])
         expect(docTextProblems(`slug${BTC_OLD} and ${BTC_OLD}xyz`)).to.deep.equal([])
+        // A JSON doc's escaped key is decoded (Terra); markdown is read as written.
+        const json = JSON.stringify({ [BTC.toLowerCase()]: 1 }).replace('0x', '0\\u0078')
+        expect(docTextProblems(json)).to.deep.equal([])
+        expect(docTextProblems(json, true)).to.deep.equal([`${BTC.toLowerCase()} (expected ${BTC})`])
     })
 
     it('flags near misses, including at the end of a sentence, but not shortened displays', () => {
