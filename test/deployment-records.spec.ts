@@ -158,7 +158,8 @@ export function recordProblems(text: string): string[] {
 }
 
 // The text a scan reads: markdown as written; a JSON file as its decoded string literals (the only
-// place JSON can hold a 0x value), so an escape neither hides a problem nor invents one.
+// place valid JSON can hold a 0x value), so an escape neither hides a problem nor invents one.
+// docProblems rejects invalid JSON first, so nothing can sit outside a literal.
 const scanned = (text: string, json: boolean) => (json ? jsonStrings(text) : [text])
 
 /** Addresses in docs text that are not exact EIP-55 checksums (all-lowercase included). */
@@ -175,9 +176,19 @@ export function nearMisses(text: string, json = false): string[] {
     return [...new Set(found)].filter((v) => v.length !== 42 || !v.startsWith('0x'))
 }
 
-/** Every docs problem in one file: JSON files (by extension) are read decoded, markdown as written. */
+/**
+ * Every docs problem in one file: JSON files (by extension) must parse and are read decoded;
+ * markdown is read as written.
+ */
 export function docProblems(file: string, text: string): string[] {
     const json = path.extname(file) === '.json'
+    if (json) {
+        try {
+            JSON.parse(text)
+        } catch {
+            return ['invalid JSON']
+        }
+    }
     return [...docTextProblems(text, json), ...nearMisses(text, json).map((v) => `near miss ${v}`)]
 }
 
@@ -396,6 +407,13 @@ describe('deployment record checks (fixtures)', () => {
         // Markdown is read as written: an escape there is just text.
         expect(docProblems('docs/a.md', `see 0\\u0078${BTC_OLD.slice(2)}`)).to.deep.equal([])
         expect(docProblems('docs/a.md', `see ${D39}.`)).to.deep.equal([`near miss ${D39}`])
+        // Invalid JSON is a problem in itself: an address outside a string literal (unquoted, in a
+        // comment or in an unterminated string) would otherwise go unread (Opus).
+        for (const bad of [`{"x": ${BTC_OLD}}`, `{"x": 1} // ${BTC_OLD}`, `{"x": "${BTC_OLD}`]) {
+            expect(docProblems('docs/a.json', bad)).to.deep.equal(['invalid JSON'])
+        }
+        // The same text in markdown is read as written.
+        expect(docProblems('docs/a.md', `{"x": ${BTC_OLD}}`)).to.deep.equal([`${BTC_OLD} (expected ${BTC})`])
     })
 
     it('flags near misses, including at the end of a sentence, but not shortened displays', () => {
