@@ -53,12 +53,17 @@ function leaves(value: unknown, at = ''): [string, unknown][] {
     return [[at, value]]
 }
 
-// Every string in a JSON document, values and object keys, decoded (so `0\u0078...` is seen as `0x...`).
-function strings(value: unknown): string[] {
-    if (typeof value === 'string') return [value]
-    if (Array.isArray(value)) return value.flatMap(strings)
-    if (value && typeof value === 'object') return Object.entries(value).flatMap(([k, v]) => [k, ...strings(v)])
-    return []
+// Every string literal in a JSON text, decoded (so `0\u0078...` is seen as `0x...`): values and object
+// keys, including a duplicate key's shadowed value, which never reaches the parsed document.
+const JSON_STRING = /"(?:[^"\\\u0000-\u001f]|\\.)*"/g
+function jsonStrings(text: string): string[] {
+    return (text.match(JSON_STRING) || []).flatMap((literal) => {
+        try {
+            return [JSON.parse(literal) as string]
+        } catch (e) {
+            return []
+        }
+    })
 }
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -142,31 +147,38 @@ export function recordProblems(text: string): string[] {
         const expected = `${record.explorer}/address/${entry.address}`
         if (entry.explorer !== expected) bad.push(`${at}.explorer: ${JSON.stringify(entry.explorer)} (expected ${expected})`)
     }
-    // Addresses embedded in longer strings (explorer URLs, notes) must be exact too, both as
-    // decoded, in values and keys (a JSON escape such as `0\u0078` cannot hide one), and as written
-    // (a duplicate key's shadowed value never reaches the parsed record).
-    const embedded = new Set([...(text.match(ADDRESS) || []), ...strings(record).flatMap((v) => v.match(ADDRESS) || [])])
+    // Addresses embedded in longer strings (explorer URLs, notes) must be exact too. JSON holds a 0x
+    // value only inside a string literal, so every literal is read decoded: values and keys, a
+    // `0\u0078` escape, and a duplicate key's shadowed value that never reaches the parsed record.
+    const embedded = new Set(jsonStrings(text).flatMap((v) => v.match(ADDRESS) || []))
     for (const address of embedded) {
         if (!isChecksummed(address)) bad.push(`embedded ${address}`)
     }
     return bad
 }
 
-/**
- * Addresses in docs text that are not exact EIP-55 checksums (all-lowercase included). For a JSON
- * file, its decoded strings (values and keys) are read as well, so a `0\u0078` escape cannot hide one.
- */
+// The text a scan reads: markdown as written; a JSON file as its decoded string literals (the only
+// place JSON can hold a 0x value), so an escape neither hides a problem nor invents one.
+const scanned = (text: string, json: boolean) => (json ? jsonStrings(text) : [text])
+
+/** Addresses in docs text that are not exact EIP-55 checksums (all-lowercase included). */
 export function docTextProblems(text: string, json = false): string[] {
-    const found = [...(text.match(ADDRESS) || [])]
-    if (json) found.push(...strings(JSON.parse(text)).flatMap((v) => v.match(ADDRESS) || []))
+    const found = scanned(text, json).flatMap((t) => t.match(ADDRESS) || [])
     return [...new Set(found)]
         .filter((a) => checksum(a) !== a)
         .map((a) => `${a} (expected ${checksum(a)})`)
 }
 
 /** Address-length near misses in docs text. */
-export function nearMisses(text: string): string[] {
-    return (text.match(NEAR_MISS) || []).filter((v) => v.length !== 42 || !v.startsWith('0x'))
+export function nearMisses(text: string, json = false): string[] {
+    const found = scanned(text, json).flatMap((t) => t.match(NEAR_MISS) || [])
+    return [...new Set(found)].filter((v) => v.length !== 42 || !v.startsWith('0x'))
+}
+
+/** Every docs problem in one file: JSON files (by extension) are read decoded, markdown as written. */
+export function docProblems(file: string, text: string): string[] {
+    const json = path.extname(file) === '.json'
+    return [...docTextProblems(text, json), ...nearMisses(text, json).map((v) => `near miss ${v}`)]
 }
 
 const BTC = '0x69120197b77b51d32fFA5eAfe16b3d78115640c6'
@@ -186,15 +198,8 @@ describe('deployment records', () => {
         expect(bad).to.deep.equal([])
     })
 
-    it('uses only exact EIP-55 checksummed addresses in docs/', () => {
-        const bad = docs.flatMap((f) =>
-            docTextProblems(fs.readFileSync(f, 'utf8'), f.endsWith('.json')).map((p) => `${rel(f)}: ${p}`)
-        )
-        expect(bad).to.deep.equal([])
-    })
-
-    it('has no address-length near misses in docs/', () => {
-        const bad = docs.flatMap((f) => nearMisses(fs.readFileSync(f, 'utf8')).map((p) => `${rel(f)}: ${p}`))
+    it('uses only exact EIP-55 checksummed addresses, with no address-length near misses, in docs/', () => {
+        const bad = docs.flatMap((f) => docProblems(f, fs.readFileSync(f, 'utf8')).map((p) => `${rel(f)}: ${p}`))
         expect(bad).to.deep.equal([])
     })
 })
@@ -269,11 +274,15 @@ describe('deployment record checks (fixtures)', () => {
         const escapedKey = escape(withRecord({ index: { [lower]: 1 } }))
         expect(escapedKey).to.not.include(lower)
         expect(recordProblems(escapedKey)).to.deep.equal([`embedded ${lower}`])
-        // A duplicate key's first value never reaches the parsed record: only the raw-text scan
-        // sees an address in it (Opus).
+        // A duplicate key's first value never reaches the parsed record: the literal scan still
+        // reads it (Opus), plain or escaped (Terra, Codex).
         const shadowed = withRecord({}).replace('{', `{"note":"see ${lower}","note":"ok",`)
         expect(JSON.parse(shadowed).note).to.equal('ok')
         expect(recordProblems(shadowed)).to.deep.equal([`embedded ${lower}`])
+        // The same shadowed value escaped: neither the raw text nor the parsed record shows it.
+        const shadowedEscaped = escape(shadowed)
+        expect(shadowedEscaped).to.not.include(lower)
+        expect(recordProblems(shadowedEscaped)).to.deep.equal([`embedded ${lower}`])
     })
 
     it("requires each explorer link to be exactly the record explorer plus the entry's address", () => {
@@ -349,6 +358,8 @@ describe('deployment record checks (fixtures)', () => {
         for (const [key, value] of [
             ['pools', [{ withLiquidity: [{ fee: 500 }] }]],
             ['pools', 'x'],
+            ['pools', null],
+            ['controllerState', 'x'],
             ['controllerState', [{ payees: [{ shares: 1 }] }]],
             ['controllerState', null],
         ] as [string, unknown][]) {
@@ -366,6 +377,25 @@ describe('deployment record checks (fixtures)', () => {
         const json = JSON.stringify({ [BTC.toLowerCase()]: 1 }).replace('0x', '0\\u0078')
         expect(docTextProblems(json)).to.deep.equal([])
         expect(docTextProblems(json, true)).to.deep.equal([`${BTC.toLowerCase()} (expected ${BTC})`])
+        // A mis-cased address escaped in a shadowed duplicate-key value (Terra).
+        const shadowed = `{"x":"0\\u0078${BTC_OLD.slice(2)}","x":"ok"}`
+        expect(JSON.parse(shadowed).x).to.equal('ok')
+        expect(docTextProblems(shadowed, true)).to.deep.equal([`${BTC_OLD} (expected ${BTC})`])
+    })
+
+    it('reads a JSON doc decoded and markdown as written (Terra, Opus, Codex)', () => {
+        // An escaped 39-digit value, and one after an escaped newline (raw `\n0x` reads as an identifier).
+        const escaped = `{"note":"see 0\\u0078${D39.slice(2)}"}`
+        const newline = `{"note":"see\\n${D39}"}`
+        expect(docProblems('docs/a.json', escaped)).to.deep.equal([`near miss ${D39}`])
+        expect(docProblems('docs/a.json', newline)).to.deep.equal([`near miss ${D39}`])
+        // The correct address with its last digit escaped is not a near miss (Codex).
+        expect(docProblems('docs/a.json', `{"note":"${BTC.slice(0, -1)}\\u0036"}`)).to.deep.equal([])
+        // A mis-cased address escaped in a JSON doc is flagged.
+        expect(docProblems('docs/a.json', `{"x":"0\\u0078${BTC_OLD.slice(2)}"}`)).to.deep.equal([`${BTC_OLD} (expected ${BTC})`])
+        // Markdown is read as written: an escape there is just text.
+        expect(docProblems('docs/a.md', `see 0\\u0078${BTC_OLD.slice(2)}`)).to.deep.equal([])
+        expect(docProblems('docs/a.md', `see ${D39}.`)).to.deep.equal([`near miss ${D39}`])
     })
 
     it('flags near misses, including at the end of a sentence, but not shortened displays', () => {
