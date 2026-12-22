@@ -34,12 +34,18 @@ const checksum = (address: string) => utils.getAddress(address.toLowerCase())
 
 // Every leaf value (string, number, boolean or null) in a JSON document, with its path
 // (e.g. `tokens[4].address`). An address key's value is returned whole, so a container where
-// an address belongs is checked rather than descended into. The one exception is a described
-// address such as `owner: { address, type, owns }`, which is descended so `owner.address` is checked.
-const isDescribedAddress = (value: unknown) =>
-    !!value && typeof value === 'object' && !Array.isArray(value) && 'address' in value
+// an address belongs is checked rather than descended into. The one exception is the record's
+// described owner, `owner: { address, type, owns }` with a string `address`: it is descended so
+// `owner.address` is checked. Any other wrapper (`tokens[i].address: { address }`, or
+// `owner: { address: { address } }`) fails whole.
+const isDescribedOwner = (at: string, value: unknown) =>
+    at === 'owner' &&
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    typeof (value as { address?: unknown }).address === 'string'
 function leaves(value: unknown, at = ''): [string, unknown][] {
-    if (at && isAddressKey(at) && !isDescribedAddress(value)) return [[at, value]]
+    if (at && isAddressKey(at) && !isDescribedOwner(at, value)) return [[at, value]]
     if (Array.isArray(value)) return value.flatMap((v, i) => leaves(v, `${at}[${i}]`))
     if (value && typeof value === 'object') {
         return Object.entries(value).flatMap(([k, v]) => leaves(v, at ? `${at}.${k}` : k))
@@ -86,9 +92,13 @@ export function recordProblems(text: string): string[] {
             bad.push(`${at}: ${value}`)
         }
     }
-    // An entry's explorer link is exactly `<record explorer>/address/<its address>`.
+    // An entry's explorer link is exactly `<record explorer>/address/<its address>`. Every entry of
+    // the record's own `contracts[]` must have one; any other object with an `explorer` link (none of
+    // the archived `legacy[].contracts[]` rows has one) is held to the same form.
     for (const [at, entry] of objects(record)) {
-        if (!('explorer' in entry)) continue
+        // Every entry of the record's own `contracts[]` and `tokens[]` names its address (Opus).
+        if (/^(contracts|tokens)\[\d+\]$/.test(at) && !('address' in entry)) bad.push(`${at}: no address`)
+        if (!('explorer' in entry) && !/^contracts\[\d+\]$/.test(at)) continue
         const expected = `${record.explorer}/address/${entry.address}`
         if (entry.explorer !== expected) bad.push(`${at}.explorer: ${JSON.stringify(entry.explorer)} (expected ${expected})`)
     }
@@ -101,10 +111,10 @@ export function recordProblems(text: string): string[] {
     return bad
 }
 
-/** Mis-cased addresses in docs text: each must be a checksum or all-lowercase. */
+/** Addresses in docs text that are not exact EIP-55 checksums (all-lowercase included). */
 export function docTextProblems(text: string): string[] {
     return (text.match(ADDRESS) || [])
-        .filter((a) => a.slice(2) !== a.slice(2).toLowerCase() && checksum(a) !== a)
+        .filter((a) => checksum(a) !== a)
         .map((a) => `${a} (expected ${checksum(a)})`)
 }
 
@@ -130,7 +140,7 @@ describe('deployment records', () => {
         expect(bad).to.deep.equal([])
     })
 
-    it('uses only EIP-55 checksummed or all-lowercase addresses in docs/', () => {
+    it('uses only exact EIP-55 checksummed addresses in docs/', () => {
         const bad = docs.flatMap((f) => docTextProblems(fs.readFileSync(f, 'utf8')).map((p) => `${rel(f)}: ${p}`))
         expect(bad).to.deep.equal([])
     })
@@ -144,10 +154,11 @@ describe('deployment records', () => {
 // Fixed cases, so a change to the checks that would let these through fails the suite
 // even when the real docs happen to be clean.
 describe('deployment record checks (fixtures)', () => {
-    const record = (address: unknown, explorer = `https://vinuexplorer.org/address/${BTC}`) =>
+    const record = (address: unknown, explorer = `https://vinuexplorer.org/address/${BTC}`, owner: unknown = BTC) =>
         JSON.stringify({
             explorer: 'https://vinuexplorer.org',
             deployer: BTC,
+            owner,
             deployTx: '0x' + 'ab'.repeat(32),
             tokens: [{ symbol: 'BTC', address }],
             contracts: [{ address: BTC, explorer }],
@@ -155,7 +166,17 @@ describe('deployment record checks (fixtures)', () => {
 
     it('accepts a clean record', () => {
         expect(recordProblems(record(BTC))).to.deep.equal([])
-        expect(recordProblems(record({ address: BTC, type: 'EOA (code size 0)', owns: ['Controller'] }))).to.deep.equal([])
+        // The described owner, as in the real record.
+        const owner = { address: BTC, type: 'EOA (code size 0)', owns: ['Controller'] }
+        expect(recordProblems(record(BTC, undefined, owner))).to.deep.equal([])
+    })
+
+    it('rejects any other address wrapper, and a described owner with a bad address (Codex, Terra)', () => {
+        for (const owner of [{ address: BTC_OLD, type: 'EOA' }, { address: BTC.toLowerCase() }, { address: { address: BTC } }, { type: 'EOA' }, [BTC]]) {
+            expect(recordProblems(record(BTC, undefined, owner)), JSON.stringify(owner)).to.not.deep.equal([])
+        }
+        // The same shape is not allowed under any other address key.
+        expect(recordProblems(record({ address: BTC }))).to.deep.equal([`tokens[0].address: ${JSON.stringify({ address: BTC })}`])
     })
 
     it('rejects a malformed address field, whatever it holds', () => {
@@ -177,6 +198,7 @@ describe('deployment record checks (fixtures)', () => {
             [BTC],
             { address: BTC_OLD, type: 'EOA' }, // a described address is checked too
             { address: [BTC] },
+            { address: { address: BTC } }, // a nested container is not a described address (Terra)
         ]
         for (const value of cases) expect(recordProblems(record(value)), String(value)).to.have.length.greaterThan(0)
     })
@@ -189,6 +211,8 @@ describe('deployment record checks (fixtures)', () => {
         const escaped = JSON.stringify({ note: `see ${BTC.toLowerCase()}` }).replace('0x', '0\\u0078')
         expect(escaped).to.not.match(ADDRESS)
         expect(recordProblems(escaped)).to.deep.equal([`embedded ${BTC.toLowerCase()}`])
+        // An address used as an object key is not a string value: only the raw-text scan sees it (Opus).
+        expect(recordProblems(JSON.stringify({ index: { [BTC.toLowerCase()]: 1 } }))).to.deep.equal([`embedded ${BTC.toLowerCase()}`])
     })
 
     it("requires each explorer link to be exactly the record explorer plus the entry's address", () => {
@@ -203,11 +227,28 @@ describe('deployment record checks (fixtures)', () => {
         ]) {
             expect(recordProblems(record(BTC, explorer as string)), String(explorer)).to.not.deep.equal([])
         }
+        // A contracts[] entry without an explorer link fails too (Terra).
+        const missing = JSON.stringify({ explorer: 'https://vinuexplorer.org', contracts: [{ address: BTC }] })
+        expect(recordProblems(missing)).to.have.length(1)
+        // An archived legacy row needs none, but one it does carry must be exact.
+        const legacy = (extra: object) =>
+            JSON.stringify({ explorer: 'https://vinuexplorer.org', legacy: [{ contracts: [{ address: BTC, ...extra }] }] })
+        expect(recordProblems(legacy({}))).to.deep.equal([])
+        expect(recordProblems(legacy({ explorer: `https://vinuexplorer.org/address/${BTC.slice(2)}` }))).to.have.length(1)
     })
 
-    it('flags mis-cased addresses in docs text, allowing all-lowercase and longer identifiers', () => {
+    it('requires an address on every top-level contracts[] and tokens[] entry (Opus)', () => {
+        const base = { explorer: 'https://vinuexplorer.org' }
+        const noAddress = JSON.stringify({ ...base, contracts: [{ name: 'X', explorer: 'https://vinuexplorer.org/address/' }] })
+        expect(recordProblems(noAddress)).to.include('contracts[0]: no address')
+        expect(recordProblems(JSON.stringify({ ...base, contracts: [{ name: 'X' }] }))).to.include('contracts[0]: no address')
+        expect(recordProblems(JSON.stringify({ ...base, tokens: [{ symbol: 'BTC' }] }))).to.deep.equal(['tokens[0]: no address'])
+    })
+
+    it('flags mis-cased and all-lowercase addresses in docs text, ignoring longer identifiers', () => {
         expect(docTextProblems(`BTC is \`${BTC_OLD}\`.`)).to.have.length(1)
-        expect(docTextProblems(`BTC is \`${BTC}\` or ${BTC.toLowerCase()}.`)).to.deep.equal([])
+        expect(docTextProblems(`BTC is ${BTC.toLowerCase()}.`)).to.deep.equal([`${BTC.toLowerCase()} (expected ${BTC})`])
+        expect(docTextProblems(`BTC is \`${BTC}\`.`)).to.deep.equal([])
         expect(docTextProblems(`slug${BTC_OLD} and ${BTC_OLD}xyz`)).to.deep.equal([])
     })
 
