@@ -1,0 +1,308 @@
+// Read-only survey of VinuSwap owner state on VinuChain (chain 207).
+//
+//   npx ts-node --transpile-only scripts/owner-actions/survey.ts
+//
+// Writes docs/owner-actions/state-snapshot.json. Uses only read methods
+// (see lib.ts READ_METHODS); there is no signer and no key handling.
+import { ethers } from 'ethers'
+import { ABI, ADDR, assertChain, call, codeHash, getLogs, mapLimit, pad32, provider, writeJson } from './lib'
+
+const SWAP_WINDOW_DAYS = Number(process.env.SWAP_WINDOW_DAYS || 90)
+
+const SAFE = {
+    masterCopy: '0x4C8E030234284C3A857cFA413b0D793aB8844429',
+    proxyFactory: '0xeAa0C090eE953b9F2fb803dd1A98D72cd8cf5Bed',
+    multiSend: '0x19D5aede763160EAe01614f8fb71ed77Ea9Dbc99',
+    multiSendCallOnly: '0x9641920514969CC7F5A26c5419b0Da0809320f74',
+    fallbackHandler: '0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850',
+    signMessageLib: '0x71697fA34Aa51A8E57b6d603b0f4802bcD93cDF6',
+    createCall: '0x9B6dC2ecAD218fEEF2DBBdA081120Dce361D2645',
+    simulateTxAccessor: '0xe4E7A239c3Eff81e35cB7f5782D90405F6107b1D',
+}
+
+const CANONICAL = {
+    safeSingletonFactory: '0x914d7Fec6aaC8cd542e72Bca78B30650d45643d7',
+    arachnidDeterministicDeployer: '0x4e59b44847b379578588920cA78FbF26c0B4956C',
+    'v1.4.1 Safe': '0x41675C099F32341bf84BFc5382aF534df5C7461a',
+    'v1.4.1 SafeL2': '0x29fcB43b46531BcA003ddC8FCB67FFE91900C762',
+    'v1.4.1 SafeProxyFactory': '0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67',
+    'v1.4.1 CompatibilityFallbackHandler': '0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99',
+    'v1.4.1 MultiSend': '0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526',
+    'v1.4.1 MultiSendCallOnly': '0x9641d764fc13c8B624c04430C7356C1C7C8102e2',
+    'v1.4.1 SignMessageLib': '0xd53cd0aB83D845Ac265BE939c57F53AD838012c9',
+    'v1.4.1 CreateCall': '0x9b35Af71d77eaf8d7e40252370304687390A1A52',
+    'v1.4.1 SimulateTxAccessor': '0x3d4BA2E0884aa488718476ca2FB8Efc291A46199',
+    'v1.3.0 GnosisSafe': '0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552',
+    'v1.3.0 GnosisSafeL2': '0x3E5c63644E683549055b9Be8653de26E0B4CD36E',
+    'v1.3.0 ProxyFactory': '0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2',
+}
+
+// Safe storage slots (v1.4.1): guard and fallback handler live at fixed keccak slots.
+const GUARD_SLOT = ethers.utils.id('guard_manager.guard.address')
+const FALLBACK_SLOT = ethers.utils.id('fallback_manager.handler.address')
+const SENTINEL = '0x0000000000000000000000000000000000000001'
+
+const slotAddr = async (a: string, slot: string) =>
+    ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_getStorageAt', [a, slot, 'latest']), 12))
+
+async function readSafe(address: string) {
+    const code = await codeHash(address)
+    if (code.size === 0) return { address, code: 'none' }
+    return {
+        address,
+        runtimeCodeSize: code.size,
+        runtimeCodeKeccak: code.keccak,
+        masterCopy: await call(address, ABI.safe, 'masterCopy'),
+        version: await call(address, ABI.safe, 'VERSION'),
+        owners: await call(address, ABI.safe, 'getOwners'),
+        threshold: (await call(address, ABI.safe, 'getThreshold'))?.toString(),
+        nonce: (await call(address, ABI.safe, 'nonce'))?.toString(),
+        modules: (await call(address, ABI.safe, 'getModulesPaginated', [SENTINEL, 10]))?.[0] ?? null,
+        guard: await slotAddr(address, GUARD_SLOT),
+        fallbackHandler: await slotAddr(address, FALLBACK_SLOT),
+    }
+}
+
+async function tieredTable(address: string) {
+    const thresholds: string[] = []
+    const discounts: number[] = []
+    for (let i = 0; i < 64; i++) {
+        const t = await call(address, ABI.tiered, 'thresholds', [i])
+        if (t === null) break
+        thresholds.push(t.toString())
+        discounts.push(Number(await call(address, ABI.tiered, 'discounts', [i])))
+    }
+    const c = await codeHash(address)
+    return {
+        address,
+        owner: await call(address, ABI.tiered, 'owner'),
+        token: await call(address, ABI.tiered, 'token'),
+        DENOMINATOR: (await call(address, ABI.tiered, 'DENOMINATOR'))?.toString(),
+        tiers: thresholds.map((t, i) => ({ index: i, thresholdWei: t, thresholdTokens: ethers.utils.formatUnits(t, 18), discountBps: discounts[i] })),
+        runtimeCodeSize: c.size,
+        runtimeCodeKeccak: c.keccak,
+    }
+}
+
+const decimalsCache = new Map<string, number>()
+const symbolCache = new Map<string, string>()
+async function tokenMeta(t: string) {
+    if (!decimalsCache.has(t)) {
+        decimalsCache.set(t, Number(await call(t, ABI.erc20, 'decimals')))
+        symbolCache.set(t, (await call(t, ABI.erc20, 'symbol')) ?? '?')
+    }
+    return { decimals: decimalsCache.get(t)!, symbol: symbolCache.get(t)! }
+}
+
+async function readPool(pool: string) {
+    const [token0, token1, fee, tickSpacing, feeManager, factory, liquidity, slot0] = await Promise.all([
+        call(pool, ABI.pool, 'token0'), call(pool, ABI.pool, 'token1'), call(pool, ABI.pool, 'fee'),
+        call(pool, ABI.pool, 'tickSpacing'), call(pool, ABI.pool, 'feeManager'), call(pool, ABI.pool, 'factory'),
+        call(pool, ABI.pool, 'liquidity'), call(pool, ABI.pool, 'slot0'),
+    ])
+    const m0 = await tokenMeta(token0)
+    const m1 = await tokenMeta(token1)
+    const bal0 = await call(token0, ABI.erc20, 'balanceOf', [pool])
+    const bal1 = await call(token1, ABI.erc20, 'balanceOf', [pool])
+    return {
+        address: pool, token0, token1, symbol0: m0.symbol, symbol1: m1.symbol, decimals0: m0.decimals, decimals1: m1.decimals,
+        pair: `${m0.symbol}/${m1.symbol}`, fee: Number(fee), tickSpacing: Number(tickSpacing), feeManager, factory,
+        liquidity: liquidity?.toString(), sqrtPriceX96: slot0?.sqrtPriceX96?.toString(), tick: slot0 ? Number(slot0.tick) : null,
+        feeProtocol: slot0 ? Number(slot0.feeProtocol) : null,
+        balance0: bal0?.toString(), balance1: bal1?.toString(),
+        feeManagerOverride: await call(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool]),
+    }
+}
+
+/** price of token1 in token0 units (human), from sqrtPriceX96 */
+function price1in0(p: any) {
+    const sp = Number(p.sqrtPriceX96) / 2 ** 96
+    const raw = sp * sp // token1 per token0 (raw units)
+    return raw * 10 ** (p.decimals0 - p.decimals1) // human token1 per 1 token0
+}
+
+async function main() {
+    await assertChain()
+    const head = parseInt(await provider.send('eth_blockNumber', []), 16)
+    const headBlock = await provider.send('eth_getBlockByNumber', [ethers.utils.hexValue(head), false])
+    const refBlock = await provider.send('eth_getBlockByNumber', [ethers.utils.hexValue(head - 100_000), false])
+    const blockTime = (parseInt(headBlock.timestamp, 16) - parseInt(refBlock.timestamp, 16)) / 100_000
+    console.log('head', head, new Date(parseInt(headBlock.timestamp, 16) * 1000).toISOString(), 'block time', blockTime.toFixed(2))
+
+    // ---------- Safe infrastructure ----------
+    const canonical: any = {}
+    for (const [k, a] of Object.entries(CANONICAL)) canonical[k] = { address: a, codeSize: (await codeHash(a)).size }
+    const vinuSafe: any = {}
+    for (const [k, a] of Object.entries(SAFE)) {
+        const c = await codeHash(a)
+        vinuSafe[k] = { address: a, runtimeCodeSize: c.size, runtimeCodeKeccak: c.keccak }
+    }
+    vinuSafe.masterCopy.VERSION = await call(SAFE.masterCopy, ABI.safe, 'VERSION')
+    // ProxyCreation(SafeProxy indexed proxy, address singleton) in v1.4.1
+    const proxyCreationTopic = ethers.utils.id('ProxyCreation(address,address)')
+    const proxyLogs = await getLogs({ address: SAFE.proxyFactory, topics: [proxyCreationTopic] }, 0, head)
+    const safes = []
+    for (const l of proxyLogs) {
+        const proxy = ethers.utils.getAddress(ethers.utils.hexDataSlice(l.topics[1], 12))
+        safes.push({ ...(await readSafe(proxy)), createdBlock: parseInt(l.blockNumber as any, 16), createdTx: l.transactionHash })
+    }
+    for (const s of safes as any[]) {
+        if (s.owners) s.ownerCodeSizes = await Promise.all(s.owners.map(async (o: string) => (await codeHash(o)).size))
+    }
+
+    // ---------- Ownership ----------
+    const owned: Record<string, string> = {
+        Controller: ADDR.controller, OverridableFeeManager: ADDR.ofm,
+        'TieredDiscount (legacy-pool fee manager)': ADDR.tieredLegacy, 'TieredDiscount (unreferenced)': ADDR.tieredUnreferenced,
+        'Legacy Controller': ADDR.legacyController, VinuSwapFactory: ADDR.factory,
+        'Legacy VinuSwapFactory 1': ADDR.legacyFactory1, 'Legacy VinuSwapFactory 2': ADDR.legacyFactory2,
+    }
+    const owners: any = {}
+    for (const [k, a] of Object.entries(owned)) {
+        const c = await codeHash(a)
+        owners[k] = { address: a, owner: await call(a, ABI.ownable, 'owner'), runtimeCodeKeccak: c.keccak, runtimeCodeSize: c.size }
+    }
+    const payees = async (ctrl: string) => {
+        const out = []
+        for (let i = 0; i < 16; i++) {
+            const a = await call(ctrl, ABI.controller, 'accounts', [i])
+            if (a === null) break
+            out.push({ account: a, shares: (await call(ctrl, ABI.controller, 'shares', [a]))?.toString() })
+        }
+        return { payees: out, totalShares: (await call(ctrl, ABI.controller, 'totalShares'))?.toString() }
+    }
+    const controllerPayees = { current: await payees(ADDR.controller), legacy: await payees(ADDR.legacyController) }
+
+    // Every contract the deployer EOA created (CREATE address per nonce), with owner() if any.
+    const deployerNonce = parseInt(await provider.send('eth_getTransactionCount', [ADDR.deployer, 'latest']), 16)
+    const created = (await mapLimit([...Array(deployerNonce).keys()], 8, async n => {
+        const a = ethers.utils.getContractAddress({ from: ADDR.deployer, nonce: n })
+        const c = await codeHash(a)
+        if (c.size === 0) return null
+        return { nonce: n, address: a, runtimeCodeSize: c.size, owner: await call(a, ABI.ownable, 'owner') }
+    })).filter(Boolean)
+
+    // OwnershipTransferred / OwnerChanged logs naming the EOA on either side, chain-wide.
+    const eoaTopic = pad32(ADDR.deployer)
+    const ownershipLogs = [
+        ...(await getLogs({ topics: [ABI.ownershipTransferred, null, eoaTopic] }, 0, head)),
+        ...(await getLogs({ topics: [ABI.ownershipTransferred, eoaTopic] }, 0, head)),
+        ...(await getLogs({ topics: [ABI.ownerChanged, null, eoaTopic] }, 0, head)),
+        ...(await getLogs({ topics: [ABI.ownerChanged, eoaTopic] }, 0, head)),
+    ].map(l => ({
+        contract: ethers.utils.getAddress(l.address),
+        event: l.topics[0] === ABI.ownershipTransferred ? 'OwnershipTransferred' : 'OwnerChanged',
+        from: ethers.utils.getAddress(ethers.utils.hexDataSlice(l.topics[1], 12)),
+        to: ethers.utils.getAddress(ethers.utils.hexDataSlice(l.topics[2], 12)),
+        block: parseInt(l.blockNumber as any, 16), tx: l.transactionHash,
+    }))
+    const ownedNow: any[] = []
+    for (const c of [...new Set(ownershipLogs.map(l => l.contract))]) {
+        ownedNow.push({ contract: c, owner: await call(c, ABI.ownable, 'owner') })
+    }
+
+    // ---------- Fee managers ----------
+    const ofm = {
+        address: ADDR.ofm,
+        owner: await call(ADDR.ofm, ABI.ofm, 'owner'),
+        defaultFeeManager: await call(ADDR.ofm, ABI.ofm, 'defaultFeeManager'),
+        storageSlot2: await provider.send('eth_getStorageAt', [ADDR.ofm, '0x2', 'latest']),
+        runtimeCodeKeccak: (await codeHash(ADDR.ofm)).keccak,
+        controllerDefaultFeeManager: await call(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
+    }
+    const noDiscount = { address: ADDR.noDiscount, runtimeCodeKeccak: (await codeHash(ADDR.noDiscount)).keccak }
+    const tiered = { legacy: await tieredTable(ADDR.tieredLegacy), unreferenced: await tieredTable(ADDR.tieredUnreferenced) }
+
+    // ---------- Pools ----------
+    const poolCreatedTopic = ABI.controller.getEventTopic('PoolCreated')
+    const pcLogs = await getLogs({ address: ADDR.controller, topics: [poolCreatedTopic] }, 3198207, head)
+    const poolAddrs = pcLogs.map(l => ethers.utils.getAddress(ABI.controller.parseLog(l).args.pool))
+    const pools = await mapLimit(poolAddrs, 6, readPool)
+    const legacyPoolAddrs = [
+        '0xa97FA6E9A764306107F2103a2024Cfe660c5dA33', '0xfD763943f628e125CEE3D8d85DC0fc7098355d16',
+        '0x8d713bC2d35327B536A8B2CCec9392e57C0D04B4', '0xd50ee26F62B1825d14e22e23747939D96746434c',
+        '0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA', '0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5',
+    ]
+    const legacyPools = await mapLimit(legacyPoolAddrs, 6, readPool)
+
+    // Prices in VC from WVC pairs with the most WVC on the current factory.
+    const priceVC: Record<string, number> = { [ADDR.WVC]: 1 }
+    for (const p of [...pools, ...legacyPools]) {
+        if (!p.sqrtPriceX96 || p.sqrtPriceX96 === '0') continue
+        const other = p.token0 === ADDR.WVC ? p.token1 : p.token1 === ADDR.WVC ? p.token0 : null
+        if (!other) continue
+        const wvcBal = BigInt(p.token0 === ADDR.WVC ? p.balance0 : p.balance1)
+        const prev = (priceVC as any)['__bal_' + other] ?? -1n
+        if (wvcBal <= prev) continue
+        ;(priceVC as any)['__bal_' + other] = wvcBal
+        const px = price1in0(p) // token1 per token0
+        priceVC[other] = p.token0 === ADDR.WVC ? 1 / px : px
+    }
+    for (const k of Object.keys(priceVC)) if (k.startsWith('__bal_')) delete (priceVC as any)[k]
+    const vcUsd = 1 / priceVC[ADDR.USDT]
+    const tvl = (p: any) => {
+        const v0 = (priceVC[p.token0] ?? 0) * Number(ethers.utils.formatUnits(p.balance0 || '0', p.decimals0))
+        const v1 = (priceVC[p.token1] ?? 0) * Number(ethers.utils.formatUnits(p.balance1 || '0', p.decimals1))
+        return { tvlVC: v0 + v1, tvlUSD: (v0 + v1) * vcUsd, priced: priceVC[p.token0] !== undefined && priceVC[p.token1] !== undefined }
+    }
+    for (const p of [...pools, ...legacyPools] as any[]) Object.assign(p, tvl(p))
+
+    // ---------- Swaps (recent window) ----------
+    const windowBlocks = Math.round((SWAP_WINDOW_DAYS * 86400) / blockTime)
+    const fromBlock = head - windowBlocks
+    const swapTopic = ABI.pool.getEventTopic('Swap')
+    const allPoolAddrs = [...pools, ...legacyPools].map(p => p.address)
+    const swapLogs = await getLogs({ address: allPoolAddrs, topics: [swapTopic] }, fromBlock, head)
+    console.log('swaps in window', swapLogs.length)
+    const txs = [...new Set(swapLogs.map(l => l.transactionHash))]
+    const txInfo = new Map<string, { from: string; to: string }>()
+    await mapLimit(txs, 8, async h => {
+        const t = await provider.send('eth_getTransactionByHash', [h])
+        txInfo.set(h, { from: ethers.utils.getAddress(t.from), to: t.to ? ethers.utils.getAddress(t.to) : null })
+    })
+    const origins = [...new Set([...txInfo.values()].map(t => t.from))]
+    const originInfo = new Map<string, { vinu: string; codeSize: number }>()
+    await mapLimit(origins, 8, async o => {
+        originInfo.set(o, {
+            vinu: ((await call(ADDR.VINU, ABI.erc20, 'balanceOf', [o])) ?? 0).toString(),
+            codeSize: (await codeHash(o)).size,
+        })
+    })
+    const poolByAddr = new Map([...pools, ...legacyPools].map(p => [p.address, p]))
+    const swaps = swapLogs.map(l => {
+        const p: any = poolByAddr.get(ethers.utils.getAddress(l.address))
+        const ev = ABI.pool.parseLog(l).args
+        const a0 = BigInt(ev.amount0.toString())
+        const a1 = BigInt(ev.amount1.toString())
+        const zeroForOne = a0 > 0n
+        const amountIn = zeroForOne ? a0 : a1
+        const tokenIn = zeroForOne ? p.token0 : p.token1
+        const decIn = zeroForOne ? p.decimals0 : p.decimals1
+        const t = txInfo.get(l.transactionHash)!
+        const inHuman = Number(ethers.utils.formatUnits(amountIn.toString(), decIn))
+        return {
+            pool: p.address, block: parseInt(l.blockNumber as any, 16), tx: l.transactionHash,
+            origin: t.from, txTo: t.to, sender: ethers.utils.getAddress(ev.sender),
+            tokenIn, amountIn: amountIn.toString(),
+            amountInVC: (priceVC[tokenIn] ?? 0) * inHuman,
+            // gross input includes the fee; fee share of gross input = fee/1e6 (exact for nominal fee)
+            nominalFeeVC: (priceVC[tokenIn] ?? 0) * inHuman * p.fee / 1e6,
+        }
+    })
+
+    writeJson('docs/owner-actions/state-snapshot.json', {
+        generatedBy: 'scripts/owner-actions/survey.ts',
+        rpc: 'https://rpc.vinuchain.org', chainId: 207,
+        head: { block: head, timestamp: parseInt(headBlock.timestamp, 16), date: new Date(parseInt(headBlock.timestamp, 16) * 1000).toISOString(), avgBlockTimeSec: blockTime },
+        safeInfrastructure: { canonicalAddressesCodeSize: canonical, vinuSafe, safesFromProxyFactory: safes },
+        ownership: { contracts: owners, controllerPayees, deployerNonce, contractsCreatedByDeployer: created, ownershipEventsNamingDeployer: ownershipLogs, currentOwnerOfThoseContracts: ownedNow },
+        feeManagers: { overridableFeeManager: ofm, noDiscount, tieredDiscount: tiered },
+        prices: { priceInVC: priceVC, vcUsd },
+        pools: { current: pools, legacy: legacyPools },
+        swapWindow: { days: SWAP_WINDOW_DAYS, fromBlock, toBlock: head, swapCount: swaps.length, txCount: txs.length, originCount: origins.length },
+        origins: Object.fromEntries(originInfo),
+        swaps,
+    })
+}
+
+main().catch(e => { console.error(e); process.exit(1) })

@@ -1,0 +1,178 @@
+// Read-only JSON-RPC helpers for the owner-actions survey. No signer is ever
+// constructed: the provider refuses every method outside READ_METHODS, so these
+// scripts cannot send a transaction even by mistake.
+import { ethers } from 'ethers'
+import * as fs from 'fs'
+import * as path from 'path'
+
+export const RPC_URL = process.env.VINUSWAP_RPC_URL || 'https://rpc.vinuchain.org'
+export const CHAIN_ID = 207
+export const LOG_RANGE = 100_000 // rpc.vinuchain.org: "too wide blocks range, the limit is 100000"
+
+const READ_METHODS = new Set([
+    'eth_chainId', 'net_version', 'eth_blockNumber', 'eth_getBlockByNumber',
+    'eth_call', 'eth_getCode', 'eth_getLogs', 'eth_getStorageAt', 'eth_getBalance',
+    'eth_getTransactionCount', 'eth_getTransactionByHash', 'eth_getTransactionReceipt',
+    'eth_gasPrice', 'eth_estimateGas',
+])
+
+class ReadOnlyProvider extends ethers.providers.StaticJsonRpcProvider {
+    async send(method: string, params: Array<any>): Promise<any> {
+        if (!READ_METHODS.has(method)) throw new Error(`read-only provider refuses ${method}`)
+        for (let attempt = 0; ; attempt++) {
+            try {
+                return await super.send(method, params)
+            } catch (e: any) {
+                const msg = String(e?.body || e?.message || e)
+                if (attempt < 4 && /timeout|ECONNRESET|429|503|502|ETIMEDOUT|socket/i.test(msg)) {
+                    await new Promise(r => setTimeout(r, 1000 * (attempt + 1)))
+                    continue
+                }
+                throw e
+            }
+        }
+    }
+}
+
+export const provider = new ReadOnlyProvider(RPC_URL, { chainId: CHAIN_ID, name: 'vinuchain' })
+
+export async function assertChain() {
+    const id = parseInt(await provider.send('eth_chainId', []), 16)
+    if (id !== CHAIN_ID) throw new Error(`expected chain ${CHAIN_ID}, RPC reports ${id}`)
+}
+
+export const iface = (abi: string[]) => new ethers.utils.Interface(abi)
+
+/** eth_call returning decoded result, or null when the call reverts. */
+export async function call(to: string, i: ethers.utils.Interface, fn: string, args: any[] = [], overrides: any = {}, block: string | number = 'latest') {
+    const data = i.encodeFunctionData(fn, args)
+    const tag = typeof block === 'number' ? ethers.utils.hexValue(block) : block
+    try {
+        const raw = await provider.send('eth_call', [{ to, data, ...overrides }, tag])
+        const r = i.decodeFunctionResult(fn, raw)
+        return r.length === 1 ? r[0] : r
+    } catch {
+        return null
+    }
+}
+
+export async function getLogs(filter: { address?: string | string[]; topics?: any[] }, fromBlock: number, toBlock: number) {
+    const out: ethers.providers.Log[] = []
+    for (let start = fromBlock; start <= toBlock; start += LOG_RANGE) {
+        const end = Math.min(toBlock, start + LOG_RANGE - 1)
+        const logs = await provider.send('eth_getLogs', [{
+            ...filter,
+            fromBlock: ethers.utils.hexValue(start),
+            toBlock: ethers.utils.hexValue(end),
+        }])
+        out.push(...logs)
+    }
+    return out
+}
+
+export async function codeHash(address: string) {
+    const code = await provider.send('eth_getCode', [address, 'latest'])
+    return { size: (code.length - 2) / 2, keccak: code === '0x' ? null : ethers.utils.keccak256(code), code }
+}
+
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T, i: number) => Promise<R>): Promise<R[]> {
+    const out: R[] = new Array(items.length)
+    let next = 0
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (next < items.length) {
+            const i = next++
+            out[i] = await fn(items[i], i)
+        }
+    }))
+    return out
+}
+
+export function writeJson(rel: string, data: any) {
+    const p = path.resolve(__dirname, '..', '..', rel)
+    fs.mkdirSync(path.dirname(p), { recursive: true })
+    fs.writeFileSync(p, JSON.stringify(data, (_, v) => (typeof v === 'bigint' ? v.toString() : ethers.BigNumber.isBigNumber(v) ? v.toString() : v), 2) + '\n')
+    console.log('wrote', rel)
+}
+
+export const pad32 = (a: string) => ethers.utils.hexZeroPad(a, 32).toLowerCase()
+
+export const ADDR = {
+    deployer: '0x12BD0b15D5010De455DCe7944265Fe1D35a84023',
+    controller: '0x47fF80713b1d66DdA47237AB374F3080E2075528',
+    factory: '0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe',
+    ofm: '0xA15770c5692646667c195446996e1fE9D210374c',
+    noDiscount: '0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be',
+    tieredLegacy: '0x58818859dD0179498c530f549270F40fEB48579E',
+    tieredUnreferenced: '0xE86FA507cb7E4E16DA7377baf70845D0016F65E3',
+    quoter: '0xEed635Fa2343355d9bA726C379F2B5dEa70fE65C',
+    router: '0x48f450475a8b501A7480C1Fd02935a7327F713Ad',
+    nfpm: '0xF699ec0764741f66F81068665eFFAeefA3c6037a',
+    legacyController: '0x4bC45A5db58d4535FaF668F392035407d2a14E76',
+    legacyFactory1: '0x822F75e07E54C7168C7b962fC5155c77A91b5939',
+    legacyFactory2: '0x9070A6cf592C2602A5d1DA35fc656577f42454C5',
+    payee: '0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a',
+    WVC: '0xEd8c5530a0A086a12f57275728128a60DFf04230',
+    VINU: '0x00c1E515EA9579856304198EFb15f525A0bb50f6',
+    USDT: '0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41',
+}
+
+export const ABI = {
+    ownable: iface(['function owner() view returns (address)']),
+    erc20: iface(['function balanceOf(address) view returns (uint256)', 'function symbol() view returns (string)', 'function decimals() view returns (uint8)']),
+    ofm: iface([
+        'function owner() view returns (address)',
+        'function defaultFeeManager() view returns (address)',
+        'function feeManagerOverride(address) view returns (address)',
+        'function setFeeManagerOverride(address pool, address newFeeManager)',
+        'function setDefaultFeeManager(address newDefaultFeeManager)',
+        'function computeFee(uint24 fee) returns (uint24)',
+        'function transferOwnership(address newOwner)',
+    ]),
+    tiered: iface([
+        'function owner() view returns (address)',
+        'function token() view returns (address)',
+        'function DENOMINATOR() view returns (uint256)',
+        'function thresholds(uint256) view returns (uint256)',
+        'function discounts(uint256) view returns (uint16)',
+        'function computeFee(uint24 fee) view returns (uint24)',
+        'function computeFeeFor(uint24 fee, address recipient) view returns (uint24)',
+        'function updateInfo(address _token, uint256[] _thresholds, uint16[] _discounts)',
+        'function transferOwnership(address newOwner)',
+    ]),
+    controller: iface([
+        'function owner() view returns (address)',
+        'function totalShares() view returns (uint256)',
+        'function shares(address) view returns (uint256)',
+        'function accounts(uint256) view returns (address)',
+        'function defaultFeeManager(address) view returns (address)',
+        'function balanceOf(address account, address token) view returns (uint256)',
+        'function transferFactoryOwnership(address factory, address newOwner)',
+        'function transferOwnership(address newOwner)',
+        'event PoolCreated(address indexed token0, address indexed token1, uint24 indexed fee, address factory, int24 tickSpacing, address feeManager, uint160 sqrtPriceX96, address pool)',
+    ]),
+    factory: iface(['function owner() view returns (address)', 'function setOwner(address _owner)', 'event OwnerChanged(address indexed oldOwner, address indexed newOwner)']),
+    pool: iface([
+        'function token0() view returns (address)',
+        'function token1() view returns (address)',
+        'function fee() view returns (uint24)',
+        'function tickSpacing() view returns (int24)',
+        'function feeManager() view returns (address)',
+        'function factory() view returns (address)',
+        'function liquidity() view returns (uint128)',
+        'function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)',
+        'event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)',
+    ]),
+    quoter: iface([
+        'function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)',
+    ]),
+    safe: iface([
+        'function VERSION() view returns (string)',
+        'function getOwners() view returns (address[])',
+        'function getThreshold() view returns (uint256)',
+        'function nonce() view returns (uint256)',
+        'function masterCopy() view returns (address)',
+        'function getModulesPaginated(address start, uint256 pageSize) view returns (address[] array, address next)',
+    ]),
+    ownershipTransferred: ethers.utils.id('OwnershipTransferred(address,address)'),
+    ownerChanged: ethers.utils.id('OwnerChanged(address,address)'),
+}

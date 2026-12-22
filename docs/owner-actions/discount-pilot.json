@@ -1,0 +1,1125 @@
+{
+  "generatedBy": "scripts/owner-actions/pilot.ts",
+  "chainId": 207,
+  "liveState": {
+    "block": 15701268,
+    "overridableFeeManager": {
+      "address": "0xA15770c5692646667c195446996e1fE9D210374c",
+      "owner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
+      "defaultFeeManager": "0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be",
+      "controllerDefaultFeeManagerForFactory": "0xA15770c5692646667c195446996e1fE9D210374c"
+    },
+    "currentFactoryPools": [
+      {
+        "pool": "0x2f50d5E141A5B9F148187008DE4795A4Be407112",
+        "pair": "USDT/WVC",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+        "pair": "VINU/WVC",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x8CaDD87154b69DE759D9Ac8C5294206a82E4E393",
+        "pair": "TEST/WVC",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x2a37AD012f5B6638f58445CA596d778cE4d1bc6F",
+        "pair": "VIR/undefined",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xe4311250c2f8d334D32cd091B6e83AbEa11816c4",
+        "pair": "TT/WVC",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xD83BcAC4bbD0Ae141f4ADC8b68a9DA3FAd295D70",
+        "pair": "VIN/WVC",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xB03226E7a1a9b2CAe365d1800cfa95D47d36AF57",
+        "pair": "VIN/WVC",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x357f4eCf011E02B96ce50e3d32cf3aAE9219AaA9",
+        "pair": "VIN/WVC",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xa72B608719b9E0602a9106877561a22d4BdF3A50",
+        "pair": "VINU/VIN",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xf7aB6EafCd75b5269574465EEC8900e466440C49",
+        "pair": "VIN/USDT",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x67B4F7b9D7774f8508e397151d3bB9108a0EBbeA",
+        "pair": "VIR/USDT",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",
+        "pair": "VIR/USDT",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x3bDF1f0480D2ADEfDa0a0f42c6CfE035F3DAA2d9",
+        "pair": "VIR/WVC",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xaE7c34668A45df81Bc96F846d8FfEE113E4D1FA3",
+        "pair": "VIR/USDT",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xEB80a648EfEF45aBF1D0850B4026DC222C129d27",
+        "pair": "VIR/WVC",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+        "pair": "VIR/WVC",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x49ae3dD90e4F00362B18873C339f03063afa133D",
+        "pair": "VIN/VIR",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x09aE5cFa78B66b45199fC2716857E87572CD79D3",
+        "pair": "VIN/VIR",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xDD5fe2604EF465dC3F3E1ef78bBFD45aB9517762",
+        "pair": "VIN/VIR",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x609D86214966B48280c3940881d65bA7a3C49902",
+        "pair": "VINU/VIR",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
+        "pair": "VINU/VIR",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x8bc093cCD8038bB926a793e1F231FbEdaf1c2682",
+        "pair": "VINU/VIR",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xfAaA738fa6D6783f64d6179e1342eF02c545435D",
+        "pair": "VIR/ETH",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x07A84207590261A6162D67dFA385a7DC3A8ce4F0",
+        "pair": "VIR/ETH",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x5452858EBf3bd70Ed639897C54Cdc36EAD6588AA",
+        "pair": "VIR/ETH",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x9044a31C311B89901a9c33DF7ed180E8c9E7a90A",
+        "pair": "BTC/VIR",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x3181F20A873754D45A6E713939C0410069EbaC6c",
+        "pair": "BTC/VIR",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x5F4AD25ba13235e678d644519E2D4B90AAec1604",
+        "pair": "BTC/VIR",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x4B9570E80cC1b08089D50E4EF946E6fE7c7f070d",
+        "pair": "VINU/USDT",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x37505732b9d5Caf6462f2Dd514d69d89E505297D",
+        "pair": "WVC/USDT",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x5b557400486209765ef1Ac09e85e05149CB341B2",
+        "pair": "VINU/WVC",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x6F69De499d58b283598761c522E9a6Ab372B5B7a",
+        "pair": "WVC/USDT",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xb7Fe447b8e6a27F1CE529D62E071B72caB7155be",
+        "pair": "VINU/undefined",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xa4C37205203e77744D206D0950895e56A1C72901",
+        "pair": "VINU/WVC",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x41435d7218B8e0eDF86571aEf4502B043e6aF581",
+        "pair": "WVC/USDT",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xD0Ee99E67120635D7108869E31A0AB0c82367498",
+        "pair": "USDT/ETH",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x482051A706Bb7D8988fE2a6d9fC48B4eD099748a",
+        "pair": "BTC/USDT",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x46178e48752c5498dF3B3491085e22012cabB82F",
+        "pair": "VINU/ORE",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x7C251a641c143582422Dc2Cb2fdc3f17A4bdcdC4",
+        "pair": "USDT/undefined",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x6AE777d7eD755aB61513a5cc864D82d7038C1C04",
+        "pair": "VINU/VINHUB",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x5B9cB27897f5005d61642808237a5254CC17645C",
+        "pair": "USDT/VINHUB",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xAf5ca0724A12994F52237cDd4671dE30E9914B46",
+        "pair": "VINU/VINHUB",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xbB262Cf19283A5797a4816A21b811fac48C18aA7",
+        "pair": "USDT/VINHUB",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x13e5e5c51DF359B56DdacB9d26Be5140eA1b4C43",
+        "pair": "WVC/VINHUB",
+        "fee": 500,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x86911eAE318c46912BE032D8561feE8e38905709",
+        "pair": "WVC/VINHUB",
+        "fee": 3000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xFA7D6e5a8Ca2EadAECf24940b23435E7e6DE0ff5",
+        "pair": "WVC/VINHUB",
+        "fee": 10000,
+        "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "feeManagerOverride": "0x0000000000000000000000000000000000000000"
+      }
+    ],
+    "allOverridesZero": true,
+    "allPoolsRouteThroughOfm": true
+  },
+  "tieredDiscount": {
+    "legacy": {
+      "address": "0x58818859dD0179498c530f549270F40fEB48579E",
+      "owner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
+      "token": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "DENOMINATOR": "10000",
+      "tiers": [
+        {
+          "index": 0,
+          "thresholdWei": "100000000000000000000000000000",
+          "thresholdTokens": "100000000000.0",
+          "discountBps": 500
+        },
+        {
+          "index": 1,
+          "thresholdWei": "500000000000000000000000000000",
+          "thresholdTokens": "500000000000.0",
+          "discountBps": 1000
+        },
+        {
+          "index": 2,
+          "thresholdWei": "1000000000000000000000000000000",
+          "thresholdTokens": "1000000000000.0",
+          "discountBps": 2500
+        },
+        {
+          "index": 3,
+          "thresholdWei": "5000000000000000000000000000000",
+          "thresholdTokens": "5000000000000.0",
+          "discountBps": 5000
+        },
+        {
+          "index": 4,
+          "thresholdWei": "10000000000000000000000000000000",
+          "thresholdTokens": "10000000000000.0",
+          "discountBps": 7500
+        }
+      ],
+      "runtimeCodeSize": 2945,
+      "runtimeCodeKeccak": "0x154613ccacb7a9c333b1c24975b563c6e6ab99e76b74441504113e9374864c72",
+      "referencedBy": [
+        {
+          "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
+          "how": "immutable pool.feeManager"
+        },
+        {
+          "pool": "0xfD763943f628e125CEE3D8d85DC0fc7098355d16",
+          "how": "immutable pool.feeManager"
+        },
+        {
+          "pool": "0x8d713bC2d35327B536A8B2CCec9392e57C0D04B4",
+          "how": "immutable pool.feeManager"
+        },
+        {
+          "pool": "0xd50ee26F62B1825d14e22e23747939D96746434c",
+          "how": "immutable pool.feeManager"
+        },
+        {
+          "pool": "0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA",
+          "how": "immutable pool.feeManager"
+        },
+        {
+          "pool": "0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5",
+          "how": "immutable pool.feeManager"
+        }
+      ]
+    },
+    "unreferenced": {
+      "address": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+      "owner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
+      "token": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "DENOMINATOR": "10000",
+      "tiers": [
+        {
+          "index": 0,
+          "thresholdWei": "100000000000000000000000000000",
+          "thresholdTokens": "100000000000.0",
+          "discountBps": 500
+        },
+        {
+          "index": 1,
+          "thresholdWei": "500000000000000000000000000000",
+          "thresholdTokens": "500000000000.0",
+          "discountBps": 1000
+        },
+        {
+          "index": 2,
+          "thresholdWei": "1000000000000000000000000000000",
+          "thresholdTokens": "1000000000000.0",
+          "discountBps": 2500
+        },
+        {
+          "index": 3,
+          "thresholdWei": "5000000000000000000000000000000",
+          "thresholdTokens": "5000000000000.0",
+          "discountBps": 5000
+        },
+        {
+          "index": 4,
+          "thresholdWei": "10000000000000000000000000000000",
+          "thresholdTokens": "10000000000000.0",
+          "discountBps": 7500
+        }
+      ],
+      "runtimeCodeSize": 2945,
+      "runtimeCodeKeccak": "0xb700cbecf960df9aa01a6784fe3c922f145e0cb8e4109afcf51f5a0628b6ad29",
+      "referencedBy": []
+    },
+    "runtimeByteDiff": {
+      "ranges": [
+        [
+          2902,
+          2933
+        ]
+      ],
+      "note": "Byte ranges where 0x5881...579E and 0xE86F...65E3 runtime code differ (offsets into runtime code).",
+      "codeSize": 2945
+    }
+  },
+  "recommendation": {
+    "pilotInstance": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+    "why": "Unreferenced: no pool and no override points at it, so updateInfo on it changes nothing until setFeeManagerOverride routes a pilot pool to it. Tuning 0x5881...579E would immediately change fees on the six legacy pools that hardwire it.",
+    "pilotPools": [
+      "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
+      "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43"
+    ],
+    "tiers": {
+      "A_current": [
+        {
+          "threshold": "100000000000000000000000000000",
+          "discountBps": 500
+        },
+        {
+          "threshold": "500000000000000000000000000000",
+          "discountBps": 1000
+        },
+        {
+          "threshold": "1000000000000000000000000000000",
+          "discountBps": 2500
+        },
+        {
+          "threshold": "5000000000000000000000000000000",
+          "discountBps": 5000
+        },
+        {
+          "threshold": "10000000000000000000000000000000",
+          "discountBps": 7500
+        }
+      ],
+      "B_scaledDown100x": [
+        {
+          "threshold": "1000000000000000000000000000",
+          "discountBps": 500
+        },
+        {
+          "threshold": "5000000000000000000000000000",
+          "discountBps": 1000
+        },
+        {
+          "threshold": "10000000000000000000000000000",
+          "discountBps": 2500
+        },
+        {
+          "threshold": "50000000000000000000000000000",
+          "discountBps": 5000
+        },
+        {
+          "threshold": "100000000000000000000000000000",
+          "discountBps": 7500
+        }
+      ]
+    }
+  },
+  "calldata": {
+    "target": "0xA15770c5692646667c195446996e1fE9D210374c",
+    "on": [
+      {
+        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
+        "fn": "setFeeManagerOverride(0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A, 0xE86FA507cb7E4E16DA7377baf70845D0016F65E3)",
+        "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3"
+      },
+      {
+        "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+        "fn": "setFeeManagerOverride(0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43, 0xE86FA507cb7E4E16DA7377baf70845D0016F65E3)",
+        "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b43000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3"
+      }
+    ],
+    "off": [
+      {
+        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
+        "fn": "setFeeManagerOverride(0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A, 0x0000000000000000000000000000000000000000)",
+        "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+        "fn": "setFeeManagerOverride(0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43, 0x0000000000000000000000000000000000000000)",
+        "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b430000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ],
+    "updateInfo": {
+      "target": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+      "B": {
+        "fn": "updateInfo(VINU, thresholds/100, same discounts)",
+        "data": "0x29a8067600000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000033b2e3c9fd0803ce800000000000000000000000000000000000000000000001027e72f1f128130880000000000000000000000000000000000000000000000204fce5e3e250261100000000000000000000000000000000000000000000000a18f07d736b90be5500000000000000000000000000000000000000000000001431e0fae6d7217caa0000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c"
+      },
+      "A_restore": {
+        "fn": "updateInfo(VINU, current thresholds, same discounts) — byte-for-byte the live table",
+        "data": "0x29a8067600000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000001431e0fae6d7217caa000000000000000000000000000000000000000000000064f964e68233a76f520000000000000000000000000000000000000000000000c9f2c9cd04674edea40000000000000000000000000000000000000000000003f1bdf10116048a59340000000000000000000000000000000000000000000007e37be2022c0914b2680000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c"
+      }
+    }
+  },
+  "simulations": {
+    "method": "eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent",
+    "quotes": [
+      {
+        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
+        "pair": "VINU/VIR",
+        "fee": 3000,
+        "tokenIn": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+        "amountIn": "101718049000000000000",
+        "holder": "0xDAAA428bFA92cB15326986cd490243801659447f",
+        "holderVinu": "24414024871795415046004990212",
+        "nonHolder": "0x1111111111111111111111111111111111111111",
+        "scenarios": {
+          "baseline": {
+            "holder": {
+              "amountOut": "69811284922433288080750922",
+              "gasEstimate": "101004"
+            },
+            "nonHolder": {
+              "amountOut": "69811284922433288080750922",
+              "gasEstimate": "101004"
+            },
+            "ofmFeeManagerOverride": "0x0000000000000000000000000000000000000000",
+            "tieredComputeFeeFromHolder": 3000,
+            "ofmComputeFeeFromPool": 3000,
+            "ofmComputeFeeFromHolder": 3000
+          },
+          "pilotOn_tiersA": {
+            "holder": {
+              "amountOut": "69811284922433288080750922",
+              "gasEstimate": "108816"
+            },
+            "nonHolder": {
+              "amountOut": "69811284922433288080750922",
+              "gasEstimate": "108816"
+            },
+            "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+            "tieredComputeFeeFromHolder": 3000,
+            "ofmComputeFeeFromPool": 3000,
+            "ofmComputeFeeFromHolder": 3000
+          },
+          "pilotOn_tiersB": {
+            "holder": {
+              "amountOut": "69861542719860317478237951",
+              "gasEstimate": "121383"
+            },
+            "nonHolder": {
+              "amountOut": "69811284922433288080750922",
+              "gasEstimate": "108816"
+            },
+            "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+            "tieredComputeFeeFromHolder": 2250,
+            "ofmComputeFeeFromPool": 2850,
+            "ofmComputeFeeFromHolder": 3000
+          }
+        }
+      },
+      {
+        "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+        "pair": "VIR/WVC",
+        "fee": 3000,
+        "tokenIn": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+        "amountIn": "101718049000000000000",
+        "holder": "0xDAAA428bFA92cB15326986cd490243801659447f",
+        "holderVinu": "24414024871795415046004990212",
+        "nonHolder": "0x1111111111111111111111111111111111111111",
+        "scenarios": {
+          "baseline": {
+            "holder": {
+              "amountOut": "99660636082141058166",
+              "gasEstimate": "101961"
+            },
+            "nonHolder": {
+              "amountOut": "99660636082141058166",
+              "gasEstimate": "101961"
+            },
+            "ofmFeeManagerOverride": "0x0000000000000000000000000000000000000000",
+            "tieredComputeFeeFromHolder": 3000,
+            "ofmComputeFeeFromPool": 3000,
+            "ofmComputeFeeFromHolder": 3000
+          },
+          "pilotOn_tiersA": {
+            "holder": {
+              "amountOut": "99660636082141058166",
+              "gasEstimate": "112273"
+            },
+            "nonHolder": {
+              "amountOut": "99660636082141058166",
+              "gasEstimate": "112273"
+            },
+            "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+            "tieredComputeFeeFromHolder": 3000,
+            "ofmComputeFeeFromPool": 3000,
+            "ofmComputeFeeFromHolder": 3000
+          },
+          "pilotOn_tiersB": {
+            "holder": {
+              "amountOut": "99735576848239863183",
+              "gasEstimate": "124824"
+            },
+            "nonHolder": {
+              "amountOut": "99660636082141058166",
+              "gasEstimate": "112273"
+            },
+            "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+            "tieredComputeFeeFromHolder": 2250,
+            "ofmComputeFeeFromPool": 3000,
+            "ofmComputeFeeFromHolder": 3000
+          }
+        }
+      }
+    ],
+    "toggleFromTargetSafe": {
+      "ok": true,
+      "result": "0x"
+    },
+    "toggleFromEoaToday": {
+      "ok": true,
+      "result": "0x"
+    },
+    "toggleFromStranger": {
+      "ok": false,
+      "error": "{\"jsonrpc\":\"2.0\",\"id\":179,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000204f776e61626c653a2063616c6c6572206973206e6f742"
+    }
+  },
+  "impact": {
+    "window": {
+      "days": 90,
+      "fromBlock": 14858079,
+      "toBlock": 15701171,
+      "swapCount": 1835,
+      "txCount": 1166,
+      "originCount": 22
+    },
+    "vcUsd": 0.0002763490251738817,
+    "method": "nominal LP fee = gross amountIn x fee / 1e6 per Swap event; foregone = nominal x discount(tx.origin VINU balance now) / 1e4",
+    "pools": [
+      {
+        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
+        "pair": "VINU/VIR",
+        "fee": 3000,
+        "pilot": true,
+        "swaps90d": 87,
+        "distinctOrigins": 4,
+        "volumeVC90d": 5673.33,
+        "lpFeesVC90d": 17.02,
+        "tvlVC": 4494.984403453093,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0.0047,
+        "worstCaseForegoneVC90d": 12.765
+      },
+      {
+        "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+        "pair": "VIR/WVC",
+        "fee": 3000,
+        "pilot": true,
+        "swaps90d": 217,
+        "distinctOrigins": 6,
+        "volumeVC90d": 309297.42,
+        "lpFeesVC90d": 927.8923,
+        "tvlVC": 505379.7691780052,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 1,
+          "lpFeesForegoneVC90d": 0.0142,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0.2564,
+        "worstCaseForegoneVC90d": 695.9192
+      },
+      {
+        "pool": "0x2f50d5E141A5B9F148187008DE4795A4Be407112",
+        "pair": "USDT/WVC",
+        "fee": 3000,
+        "pilot": false,
+        "swaps90d": 25,
+        "distinctOrigins": 4,
+        "volumeVC90d": 434.66,
+        "lpFeesVC90d": 1.304,
+        "tvlVC": 876.3753837981221,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 1,
+          "lpFeesForegoneVC90d": 0.0008,
+          "pctOfLpFees": 0.06
+        },
+        "lpFeesUSD90d": 0.0004,
+        "worstCaseForegoneVC90d": 0.978
+      },
+      {
+        "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+        "pair": "VINU/WVC",
+        "fee": 10000,
+        "pilot": false,
+        "swaps90d": 65,
+        "distinctOrigins": 5,
+        "volumeVC90d": 2122.34,
+        "lpFeesVC90d": 21.2234,
+        "tvlVC": 1604.1045354577543,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 1,
+          "lpFeesForegoneVC90d": 0.2218,
+          "pctOfLpFees": 1.05
+        },
+        "lpFeesUSD90d": 0.0059,
+        "worstCaseForegoneVC90d": 15.9176
+      },
+      {
+        "pool": "0xD83BcAC4bbD0Ae141f4ADC8b68a9DA3FAd295D70",
+        "pair": "VIN/WVC",
+        "fee": 10000,
+        "pilot": false,
+        "swaps90d": 7,
+        "distinctOrigins": 3,
+        "volumeVC90d": 1339.85,
+        "lpFeesVC90d": 13.3985,
+        "tvlVC": 165806.01143675728,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0.0037,
+        "worstCaseForegoneVC90d": 10.0489
+      },
+      {
+        "pool": "0xB03226E7a1a9b2CAe365d1800cfa95D47d36AF57",
+        "pair": "VIN/WVC",
+        "fee": 3000,
+        "pilot": false,
+        "swaps90d": 42,
+        "distinctOrigins": 10,
+        "volumeVC90d": 103784.96,
+        "lpFeesVC90d": 311.3549,
+        "tvlVC": 3585730.6666875817,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 1,
+          "lpFeesForegoneVC90d": 0.0005,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0.086,
+        "worstCaseForegoneVC90d": 233.5162
+      },
+      {
+        "pool": "0xa72B608719b9E0602a9106877561a22d4BdF3A50",
+        "pair": "VINU/VIN",
+        "fee": 10000,
+        "pilot": false,
+        "swaps90d": 2,
+        "distinctOrigins": 1,
+        "volumeVC90d": 0.48,
+        "lpFeesVC90d": 0.0048,
+        "tvlVC": 10.268637341728434,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0,
+        "worstCaseForegoneVC90d": 0.0036
+      },
+      {
+        "pool": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",
+        "pair": "VIR/USDT",
+        "fee": 3000,
+        "pilot": false,
+        "swaps90d": 183,
+        "distinctOrigins": 5,
+        "volumeVC90d": 401350.68,
+        "lpFeesVC90d": 1204.052,
+        "tvlVC": 210465.76758127363,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0.3327,
+        "worstCaseForegoneVC90d": 903.039
+      },
+      {
+        "pool": "0xDD5fe2604EF465dC3F3E1ef78bBFD45aB9517762",
+        "pair": "VIN/VIR",
+        "fee": 10000,
+        "pilot": false,
+        "swaps90d": 15,
+        "distinctOrigins": 5,
+        "volumeVC90d": 782.43,
+        "lpFeesVC90d": 7.8243,
+        "tvlVC": 4.920267550303783e-16,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 1,
+          "lpFeesForegoneVC90d": 0.0005,
+          "pctOfLpFees": 0.01
+        },
+        "lpFeesUSD90d": 0.0022,
+        "worstCaseForegoneVC90d": 5.8682
+      },
+      {
+        "pool": "0xD0Ee99E67120635D7108869E31A0AB0c82367498",
+        "pair": "USDT/ETH",
+        "fee": 3000,
+        "pilot": false,
+        "swaps90d": 4,
+        "distinctOrigins": 2,
+        "volumeVC90d": 4683.76,
+        "lpFeesVC90d": 14.0513,
+        "tvlVC": 0.028948898940862812,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0.0039,
+        "worstCaseForegoneVC90d": 10.5385
+      },
+      {
+        "pool": "0x482051A706Bb7D8988fE2a6d9fC48B4eD099748a",
+        "pair": "BTC/USDT",
+        "fee": 3000,
+        "pilot": false,
+        "swaps90d": 1,
+        "distinctOrigins": 1,
+        "volumeVC90d": 180.93,
+        "lpFeesVC90d": 0.5428,
+        "tvlVC": 0.007237224733257441,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0.0002,
+        "worstCaseForegoneVC90d": 0.4071
+      },
+      {
+        "pool": "0x46178e48752c5498dF3B3491085e22012cabB82F",
+        "pair": "VINU/ORE",
+        "fee": 500,
+        "pilot": false,
+        "swaps90d": 1,
+        "distinctOrigins": 1,
+        "volumeVC90d": 13.93,
+        "lpFeesVC90d": 0.007,
+        "tvlVC": 4.177634484395873e-24,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0,
+        "worstCaseForegoneVC90d": 0.0053
+      }
+    ],
+    "originBalances": [
+      {
+        "origin": "0xDAAA428bFA92cB15326986cd490243801659447f",
+        "vinu": "24414024871.795415046004990212",
+        "tierA_bps": 0,
+        "tierB_bps": 2500,
+        "isContract": false
+      },
+      {
+        "origin": "0x6542EB425E55859df7874F727Fe50b04da8d4b6c",
+        "vinu": "3160453967.69910814298724235",
+        "tierA_bps": 0,
+        "tierB_bps": 500,
+        "isContract": false
+      },
+      {
+        "origin": "0x94Ac095DBb1d293848AEEb659Bd79a02CbF9cb1a",
+        "vinu": "2409134703.891387834025260762",
+        "tierA_bps": 0,
+        "tierB_bps": 500,
+        "isContract": false
+      },
+      {
+        "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
+        "vinu": "66684772.312215455215967776",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x9b936b0CED152388ed1050f05f89b864284CF2B5",
+        "vinu": "1630032.234179358697380291",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x8e691792E33082e53f80B96D45B1F013eB097201",
+        "vinu": "1000.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0xC0D2DF37e29884BC7F7508f9957e236320b16eaB",
+        "vinu": "0.646",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x1452785E579af679388d7a06B0EbD6f441dc9Edc",
+        "vinu": "0.000000000000000589",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x7e093BA1474b79481f9B87D66c99a819F25e82E2",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0xaEb74C2692601068FF87e8FC22194853a9fA2303",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x583c746620cd8f32e1095AB80053249f67142749",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0xc6990F0AFDF616B150914eE9C68857B1ABC32943",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x92a5e5e1d49Ee352F6f22854C29976599de7b21a",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0xdc7eeD1C3E1420a26d53334F42Af07b878004638",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0xE6a31422813eb2BB5B54beD1032fc4194f5A8E60",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x333bFd50bF4d5810Bb94a6BF87fc3095e162Eae2",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x34a167a810c6884Fa5EEb1FC4D08DbB39d9723C5",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0xE26A8faFac7428305775D6e7ed67aE7e75990194",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x953c1Ba7029c92741a1739dCD18A8a462109b618",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      }
+    ],
+    "pilotPoolTxTo": {
+      "0x020c038BF101d49F5778dad0292af10205E9465e": 60,
+      "0x48f450475a8b501A7480C1Fd02935a7327F713Ad": 244
+    }
+  }
+}
