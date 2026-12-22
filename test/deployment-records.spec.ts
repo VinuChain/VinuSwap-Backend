@@ -408,8 +408,15 @@ describe('deployment record checks (fixtures)', () => {
         expect(docProblems('docs/a.md', `see 0\\u0078${BTC_OLD.slice(2)}`)).to.deep.equal([])
         expect(docProblems('docs/a.md', `see ${D39}.`)).to.deep.equal([`near miss ${D39}`])
         // Invalid JSON is a problem in itself: an address outside a string literal (unquoted, in a
-        // comment or in an unterminated string) would otherwise go unread (Opus).
-        for (const bad of [`{"x": ${BTC_OLD}}`, `{"x": 1} // ${BTC_OLD}`, `{"x": "${BTC_OLD}`]) {
+        // comment, in an unterminated string or in a literal with an invalid escape) would otherwise go
+        // unread (Opus, Codex).
+        for (const bad of [
+            `{"x": ${BTC_OLD}}`,
+            `{"x": 1} // ${BTC_OLD}`,
+            `{"x": "${BTC_OLD}`,
+            // An invalid escape drops the whole literal from the decoded scan (Codex).
+            `{"note":"see \\q ${BTC_OLD}"}`,
+        ]) {
             expect(docProblems('docs/a.json', bad)).to.deep.equal(['invalid JSON'])
         }
         // The same text in markdown is read as written.
