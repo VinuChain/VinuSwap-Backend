@@ -379,9 +379,11 @@ describe('deployment record checks (fixtures)', () => {
         }
     })
 
-    it('flags mis-cased and all-lowercase addresses in docs text, ignoring longer identifiers', () => {
+    it('flags mis-cased addresses, and lowercase ones whose checksum has uppercase letters, in docs text, ignoring longer identifiers', () => {
         expect(docTextProblems(`BTC is \`${BTC_OLD}\`.`)).to.have.length(1)
         expect(docTextProblems(`BTC is ${BTC.toLowerCase()}.`)).to.deep.equal([`${BTC.toLowerCase()} (expected ${BTC})`])
+        // An address whose EIP-55 checksum is all lowercase is exact as written (Codex, Terra).
+        expect(docTextProblems('see 0xde709f2102306220921060314715629080e2fb77.')).to.deep.equal([])
         expect(docTextProblems(`BTC is \`${BTC}\`.`)).to.deep.equal([])
         expect(docTextProblems(`slug${BTC_OLD} and ${BTC_OLD}xyz`)).to.deep.equal([])
         // A JSON doc's escaped key is decoded (Terra); markdown is read as written.
