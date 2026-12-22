@@ -162,7 +162,7 @@ export function recordProblems(text: string): string[] {
 // docProblems rejects invalid JSON first, so nothing can sit outside a literal.
 const scanned = (text: string, json: boolean) => (json ? jsonStrings(text) : [text])
 
-/** Addresses in docs text that are not exact EIP-55 checksums (all-lowercase included). */
+/** Addresses in docs text that are not exact EIP-55 checksums (a lowercase form fails unless it is the checksum). */
 export function docTextProblems(text: string, json = false): string[] {
     const found = scanned(text, json).flatMap((t) => t.match(ADDRESS) || [])
     return [...new Set(found)]
@@ -280,7 +280,7 @@ describe('deployment record checks (fixtures)', () => {
         const escaped = escape(withRecord({ note: `see ${lower}` }))
         expect(escaped).to.not.include(lower)
         expect(recordProblems(escaped)).to.deep.equal([`embedded ${lower}`])
-        // An address used as an object key, plain or escaped (Terra): the decoded-key scan sees both.
+        // An address used as an object key, plain or escaped (Terra): the literal scan sees both.
         expect(recordProblems(withRecord({ index: { [lower]: 1 } }))).to.deep.equal([`embedded ${lower}`])
         const escapedKey = escape(withRecord({ index: { [lower]: 1 } }))
         expect(escapedKey).to.not.include(lower)
