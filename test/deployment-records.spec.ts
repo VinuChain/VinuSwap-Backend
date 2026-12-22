@@ -10,8 +10,9 @@ const ROOT = path.resolve(__dirname, '..')
 // A 20-byte hex value standing alone: not part of a longer identifier or hex string.
 const ADDRESS = /(?<![0-9A-Za-z_])0x[0-9a-fA-F]{40}(?![0-9A-Za-z_])/g
 // A hex value one or two digits off an address (a dropped or doubled digit), unless it is
-// an intentionally shortened display such as `0xd74dEe1C...`.
-const NEAR_MISS = /(?<![0-9A-Za-z_])0[xX][0-9a-fA-F]{38,42}(?![0-9A-Za-z_.…])/g
+// an intentionally shortened display such as `0xd74dEe1C...` or `0xd74dEe1C…`. A single
+// period (the end of a sentence) does not exempt it.
+const NEAR_MISS = /(?<![0-9A-Za-z_])0[xX][0-9a-fA-F]{38,42}(?![0-9A-Za-z_]|\.\.|…)/g
 const HASH = /^0x[0-9a-fA-F]{64}$/
 
 function files(dir: string, ext: string[]): string[] {
