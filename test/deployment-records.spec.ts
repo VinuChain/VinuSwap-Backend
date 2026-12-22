@@ -53,12 +53,16 @@ function leaves(value: unknown, at = ''): [string, unknown][] {
     return [[at, value]]
 }
 
-// Every string value in a JSON document, decoded (so `0\u0078...` is seen as `0x...`).
+// Every string in a JSON document, values and object keys, decoded (so `0\u0078...` is seen as `0x...`).
 function strings(value: unknown): string[] {
     if (typeof value === 'string') return [value]
-    if (value && typeof value === 'object') return Object.values(value).flatMap(strings)
+    if (Array.isArray(value)) return value.flatMap(strings)
+    if (value && typeof value === 'object') return Object.entries(value).flatMap(([k, v]) => [k, ...strings(v)])
     return []
 }
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === 'object' && !Array.isArray(value)
 
 // Every object below the root, with its path.
 function objects(value: unknown, at = ''): [string, Record<string, unknown>][] {
@@ -82,6 +86,20 @@ function isChecksummed(value: unknown): boolean {
 export function recordProblems(text: string): string[] {
     const bad: string[] = []
     const record = JSON.parse(text)
+    if (!isPlainObject(record)) return ['the record is not a JSON object']
+    // The record's own `contracts[]` and `tokens[]` are non-empty lists of objects, each naming its
+    // address (Opus, Terra); a contract entry also carries its explorer link (checked below).
+    for (const list of ['contracts', 'tokens']) {
+        const entries = record[list]
+        if (!Array.isArray(entries) || entries.length === 0) {
+            bad.push(`${list}: ${JSON.stringify(entries)} (expected a non-empty list)`)
+            continue
+        }
+        entries.forEach((entry, i) => {
+            if (!isPlainObject(entry)) bad.push(`${list}[${i}]: ${JSON.stringify(entry)} (expected an object)`)
+            else if (!('address' in entry)) bad.push(`${list}[${i}]: no address`)
+        })
+    }
     for (const [at, value] of leaves(record)) {
         if (isAddressKey(at)) {
             // An address field holds a checksummed address, whatever else it contains
@@ -96,14 +114,12 @@ export function recordProblems(text: string): string[] {
     // the record's own `contracts[]` must have one; any other object with an `explorer` link (none of
     // the archived `legacy[].contracts[]` rows has one) is held to the same form.
     for (const [at, entry] of objects(record)) {
-        // Every entry of the record's own `contracts[]` and `tokens[]` names its address (Opus).
-        if (/^(contracts|tokens)\[\d+\]$/.test(at) && !('address' in entry)) bad.push(`${at}: no address`)
         if (!('explorer' in entry) && !/^contracts\[\d+\]$/.test(at)) continue
         const expected = `${record.explorer}/address/${entry.address}`
         if (entry.explorer !== expected) bad.push(`${at}.explorer: ${JSON.stringify(entry.explorer)} (expected ${expected})`)
     }
     // Addresses embedded in longer strings (explorer URLs, notes) must be exact too, both as
-    // written and as decoded (a JSON escape such as `0\u0078` cannot hide one).
+    // written and as decoded, in values and keys (a JSON escape such as `0\u0078` cannot hide one).
     const embedded = new Set([...(text.match(ADDRESS) || []), ...strings(record).flatMap((v) => v.match(ADDRESS) || [])])
     for (const address of embedded) {
         if (!isChecksummed(address)) bad.push(`embedded ${address}`)
@@ -163,6 +179,9 @@ describe('deployment record checks (fixtures)', () => {
             tokens: [{ symbol: 'BTC', address }],
             contracts: [{ address: BTC, explorer }],
         })
+    // A clean record with `extra` fields added or replaced, for checks of one part.
+    const CLEAN = JSON.parse(record(BTC))
+    const withRecord = (extra: object) => JSON.stringify({ ...CLEAN, ...extra })
 
     it('accepts a clean record', () => {
         expect(recordProblems(record(BTC))).to.deep.equal([])
@@ -208,11 +227,17 @@ describe('deployment record checks (fixtures)', () => {
         expect(recordProblems(record(BTC, `https://vinuexplorer.org/address/${BTC_OLD}`))).to.not.deep.equal([])
         // The same lowercase address hidden behind a JSON escape (Codex): only the decoded
         // value shows it, so the embedded check must read decoded strings.
-        const escaped = JSON.stringify({ note: `see ${BTC.toLowerCase()}` }).replace('0x', '0\\u0078')
-        expect(escaped).to.not.match(ADDRESS)
-        expect(recordProblems(escaped)).to.deep.equal([`embedded ${BTC.toLowerCase()}`])
-        // An address used as an object key is not a string value: only the raw-text scan sees it (Opus).
-        expect(recordProblems(JSON.stringify({ index: { [BTC.toLowerCase()]: 1 } }))).to.deep.equal([`embedded ${BTC.toLowerCase()}`])
+        const lower = BTC.toLowerCase()
+        const escape = (json: string) => json.split(lower).join('0\\u0078' + lower.slice(2))
+        const escaped = escape(withRecord({ note: `see ${lower}` }))
+        expect(escaped).to.not.include(lower)
+        expect(recordProblems(escaped)).to.deep.equal([`embedded ${lower}`])
+        // An address used as an object key, plain (only the raw-text scan sees it, Opus) or
+        // escaped (only the decoded-key scan sees it, Terra).
+        expect(recordProblems(withRecord({ index: { [lower]: 1 } }))).to.deep.equal([`embedded ${lower}`])
+        const escapedKey = escape(withRecord({ index: { [lower]: 1 } }))
+        expect(escapedKey).to.not.include(lower)
+        expect(recordProblems(escapedKey)).to.deep.equal([`embedded ${lower}`])
     })
 
     it("requires each explorer link to be exactly the record explorer plus the entry's address", () => {
@@ -228,21 +253,26 @@ describe('deployment record checks (fixtures)', () => {
             expect(recordProblems(record(BTC, explorer as string)), String(explorer)).to.not.deep.equal([])
         }
         // A contracts[] entry without an explorer link fails too (Terra).
-        const missing = JSON.stringify({ explorer: 'https://vinuexplorer.org', contracts: [{ address: BTC }] })
-        expect(recordProblems(missing)).to.have.length(1)
+        expect(recordProblems(withRecord({ contracts: [{ address: BTC }] }))).to.have.length(1)
         // An archived legacy row needs none, but one it does carry must be exact.
-        const legacy = (extra: object) =>
-            JSON.stringify({ explorer: 'https://vinuexplorer.org', legacy: [{ contracts: [{ address: BTC, ...extra }] }] })
+        const legacy = (extra: object) => withRecord({ legacy: [{ contracts: [{ address: BTC, ...extra }] }] })
         expect(recordProblems(legacy({}))).to.deep.equal([])
         expect(recordProblems(legacy({ explorer: `https://vinuexplorer.org/address/${BTC.slice(2)}` }))).to.have.length(1)
     })
 
-    it('requires an address on every top-level contracts[] and tokens[] entry (Opus)', () => {
-        const base = { explorer: 'https://vinuexplorer.org' }
-        const noAddress = JSON.stringify({ ...base, contracts: [{ name: 'X', explorer: 'https://vinuexplorer.org/address/' }] })
+    it('requires non-empty contracts[] and tokens[] lists of objects, each with an address (Opus, Terra)', () => {
+        const noAddress = withRecord({ contracts: [{ name: 'X', explorer: 'https://vinuexplorer.org/address/' }] })
         expect(recordProblems(noAddress)).to.include('contracts[0]: no address')
-        expect(recordProblems(JSON.stringify({ ...base, contracts: [{ name: 'X' }] }))).to.include('contracts[0]: no address')
-        expect(recordProblems(JSON.stringify({ ...base, tokens: [{ symbol: 'BTC' }] }))).to.deep.equal(['tokens[0]: no address'])
+        expect(recordProblems(withRecord({ contracts: [{ name: 'X' }] }))).to.include('contracts[0]: no address')
+        expect(recordProblems(withRecord({ tokens: [{ symbol: 'BTC' }] }))).to.deep.equal(['tokens[0]: no address'])
+        for (const list of ['contracts', 'tokens']) {
+            for (const bad of [[null], [BTC], [[BTC]], [], null, {}, undefined]) {
+                expect(recordProblems(withRecord({ [list]: bad })), `${list}: ${JSON.stringify(bad)}`).to.not.deep.equal([])
+            }
+        }
+        // A good entry does not excuse a bad one beside it.
+        expect(recordProblems(withRecord({ tokens: [{ symbol: 'BTC', address: BTC }, null] }))).to.deep.equal(['tokens[1]: null (expected an object)'])
+        expect(recordProblems('[]')).to.not.deep.equal([])
     })
 
     it('flags mis-cased and all-lowercase addresses in docs text, ignoring longer identifiers', () => {
