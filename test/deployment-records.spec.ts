@@ -14,6 +14,12 @@ const ADDRESS = /(?<![0-9A-Za-z_])0x[0-9a-fA-F]{40}(?![0-9A-Za-z_])/g
 // period (the end of a sentence) does not exempt it.
 const NEAR_MISS = /(?<![0-9A-Za-z_])0[xX][0-9a-fA-F]{38,42}(?![0-9A-Za-z_]|\.\.|…)/g
 const HASH = /^0x[0-9a-fA-F]{64}$/
+// Keys whose value is always an address, so a value that lost its `0x` is still checked.
+const ADDRESS_KEYS = new Set(['deployer', 'owner', 'controller', 'feemanager', 'defaultfeemanager', 'token', 'account', 'factoryowner'])
+const isAddressKey = (at: string) => {
+    const key = (at.split('.').pop() || '').replace(/\[\d+\]$/, '').toLowerCase()
+    return key.endsWith('address') || ADDRESS_KEYS.has(key)
+}
 
 function files(dir: string, ext: string[]): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -48,7 +54,8 @@ describe('deployment records', () => {
         const bad: string[] = []
         for (const file of records) {
             for (const [at, value] of strings(JSON.parse(fs.readFileSync(file, 'utf8')))) {
-                if (!/^0x/i.test(value) || HASH.test(value)) continue
+                if (!/^0x/i.test(value) && !isAddressKey(at)) continue
+                if (HASH.test(value)) continue
                 let expected: string | undefined
                 try {
                     expected = utils.getAddress(value)
