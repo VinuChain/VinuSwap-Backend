@@ -43,17 +43,49 @@ export async function assertChain() {
 
 export const iface = (abi: string[]) => new ethers.utils.Interface(abi)
 
-/** eth_call returning decoded result, or null when the call reverts. */
+/** True when a JSON-RPC error is the contract reverting, not the transport failing. */
+export const isRevert = (e: any) => /execution reverted|revert/i.test(String(e?.body || e?.error?.message || e?.message || e))
+
+/**
+ * eth_call returning the decoded result. Returns null only when the contract
+ * reverts or returns nothing decodable (no such function, or no code); any
+ * transport or RPC failure throws, so missing evidence is never read as "none".
+ */
 export async function call(to: string, i: ethers.utils.Interface, fn: string, args: any[] = [], overrides: any = {}, block: string | number = 'latest') {
     const data = i.encodeFunctionData(fn, args)
     const tag = typeof block === 'number' ? ethers.utils.hexValue(block) : block
+    let raw: string
     try {
-        const raw = await provider.send('eth_call', [{ to, data, ...overrides }, tag])
+        raw = await provider.send('eth_call', [{ to, data, ...overrides }, tag])
+    } catch (e) {
+        if (isRevert(e)) return null
+        throw e
+    }
+    try {
         const r = i.decodeFunctionResult(fn, raw)
         return r.length === 1 ? r[0] : r
     } catch {
         return null
     }
+}
+
+/** call() for evidence a script cannot do without: a revert or empty result aborts the run. */
+export async function must(to: string, i: ethers.utils.Interface, fn: string, args: any[] = [], overrides: any = {}, block: string | number = 'latest') {
+    const r = await call(to, i, fn, args, overrides, block)
+    if (r === null || r === undefined) throw new Error(`required read ${fn}(${args.join(', ')}) on ${to} returned nothing`)
+    return r
+}
+
+/** First block whose timestamp is >= ts (binary search on live block headers). */
+export async function blockAtTimestamp(ts: number, head: number) {
+    const time = async (n: number) => parseInt((await provider.send('eth_getBlockByNumber', [ethers.utils.hexValue(n), false])).timestamp, 16)
+    let lo = 0, hi = head
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        if ((await time(mid)) < ts) lo = mid + 1
+        else hi = mid
+    }
+    return lo
 }
 
 export async function getLogs(filter: { address?: string | string[]; topics?: any[] }, fromBlock: number, toBlock: number) {

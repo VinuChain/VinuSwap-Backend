@@ -1,7 +1,7 @@
 {
-  "format": "VinuSafe UI (MULTISIG-P) transaction files, schemaVersion 1. Each entry of safeTransactions is byte-for-byte the object in docs/owner-actions/vinusafe/<file>.json; load one file at a time via \"Load a transaction file\".",
+  "format": "Index of the VinuSafe UI (MULTISIG-P, schemaVersion 1) transaction files in docs/owner-actions/vinusafe/. fileKeccak = keccak256 of the file's compact JSON. Load one file at a time via \"Load a transaction file\" and check that the UI shows the listed nonce and safeTxHash.",
   "chainId": 207,
-  "generatedAtBlock": 15701271,
+  "generatedAtBlock": 15701783,
   "targetSafe": {
     "address": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
     "threshold": 2,
@@ -13,7 +13,7 @@
     "nonceAtGeneration": 22
   },
   "eoaTransactions": {
-    "note": "Sent by the deployer EOA, not by the Safe. Unsigned; to/data only. Execute in order; verify owner() == targetSafe after each.",
+    "note": "Sent by the deployer EOA, not by the Safe. Unsigned; to/data only. Execute pending steps in order; verify owner() == targetSafe after each.",
     "steps": [
       {
         "step": 1,
@@ -23,6 +23,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "TieredDiscount #2 (unreferenced; pilot instance)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28690,
         "verifyAfter": {
           "call": "owner()",
@@ -38,6 +40,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "OverridableFeeManager (routes all current-factory pools)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28690,
         "verifyAfter": {
           "call": "owner()",
@@ -53,6 +57,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "TieredDiscount #1 (immutable feeManager of the 6 legacy pools)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28690,
         "verifyAfter": {
           "call": "owner()",
@@ -68,6 +74,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "Controller (owns current factory 0xd74d...3EEe)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28668,
         "verifyAfter": {
           "call": "owner()",
@@ -83,6 +91,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "Legacy Controller (owns legacy factories 0x822F...5939 and 0x9070...54C5)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28646,
         "verifyAfter": {
           "call": "owner()",
@@ -98,6 +108,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "Controller, abandoned generation (nonce 0)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28646,
         "verifyAfter": {
           "call": "owner()",
@@ -113,6 +125,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "Controller, abandoned generation (nonce 4)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28646,
         "verifyAfter": {
           "call": "owner()",
@@ -128,6 +142,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "TieredDiscount, abandoned generation (nonce 11)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28690,
         "verifyAfter": {
           "call": "owner()",
@@ -143,6 +159,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "Controller, abandoned generation (nonce 32)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28646,
         "verifyAfter": {
           "call": "owner()",
@@ -158,6 +176,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "TieredDiscount, abandoned generation (nonce 39)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28690,
         "verifyAfter": {
           "call": "owner()",
@@ -173,6 +193,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "Controller, abandoned generation (nonce 65)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28646,
         "verifyAfter": {
           "call": "owner()",
@@ -188,6 +210,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "TieredDiscount, abandoned generation (nonce 72)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28690,
         "verifyAfter": {
           "call": "owner()",
@@ -203,6 +227,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "Controller, abandoned Dec-2024 rehearsal (nonce 231)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28668,
         "verifyAfter": {
           "call": "owner()",
@@ -218,6 +244,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "TieredDiscount, abandoned Dec-2024 rehearsal (nonce 238)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28690,
         "verifyAfter": {
           "call": "owner()",
@@ -233,6 +261,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "Controller, abandoned Dec-2024 rehearsal (nonce 240)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28668,
         "verifyAfter": {
           "call": "owner()",
@@ -248,6 +278,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "TieredDiscount, abandoned Dec-2024 rehearsal (nonce 247)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28690,
         "verifyAfter": {
           "call": "owner()",
@@ -263,6 +295,8 @@
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
         "contract": "OverridableFeeManager, abandoned Dec-2024 rehearsal (nonce 249)",
+        "ownerAtGeneration": "EOA",
+        "pending": true,
         "gasEstimate": 28690,
         "verifyAfter": {
           "call": "owner()",
@@ -275,187 +309,216 @@
   "safeTransactions": [
     {
       "file": "vinusafe/01-canary-td2-updateInfo-tiersB.json",
+      "fileKeccak": "0x26640fa584541a5e08ded92d15a09225634e1ec5f8d328a046443baddcfd9eb0",
+      "nonce": 22,
+      "safeTxHash": "0x9e4fae0b53b653082c5b60dbd9d256cb958406d95c50d72f9d35e452009e4cd9",
+      "to": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+      "functionName": "updateInfo(address,uint256[],uint16[])",
+      "data": "0x29a8067600000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000033b2e3c9fd0803ce800000000000000000000000000000000000000000000001027e72f1f128130880000000000000000000000000000000000000000000000204fce5e3e250261100000000000000000000000000000000000000000000000a18f07d736b90be5500000000000000000000000000000000000000000000001431e0fae6d7217caa0000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c",
       "simulated": {
-        "ok": true
-      },
-      "tx": {
-        "to": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
-        "value": "0",
-        "inputInfo": [
-          {
-            "name": "_token",
-            "type": "address",
-            "value": "0x00c1E515EA9579856304198EFb15f525A0bb50f6"
+        "innerCallFromSafe": {
+          "ok": true
+        },
+        "innerCallFromUnrelatedAddressReverts": true,
+        "approveAndExecute": {
+          "safeTxHash": "0x9e4fae0b53b653082c5b60dbd9d256cb958406d95c50d72f9d35e452009e4cd9",
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true,
+              "result": "0x"
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true
           },
-          {
-            "name": "_thresholds",
-            "type": "uint256[]",
-            "value": "[\"1000000000000000000000000000\",\"5000000000000000000000000000\",\"10000000000000000000000000000\",\"50000000000000000000000000000\",\"100000000000000000000000000000\"]"
-          },
-          {
-            "name": "_discounts",
-            "type": "uint16[]",
-            "value": "[500,1000,2500,5000,7500]"
-          }
-        ],
-        "functionName": "updateInfo(address,uint256[],uint16[])",
-        "data": "0x29a8067600000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000033b2e3c9fd0803ce800000000000000000000000000000000000000000000001027e72f1f128130880000000000000000000000000000000000000000000000204fce5e3e250261100000000000000000000000000000000000000000000000a18f07d736b90be5500000000000000000000000000000000000000000000001431e0fae6d7217caa0000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c",
-        "name": "01_canary_TD2_updateInfo_tiersB",
-        "type": "contract",
-        "safeAddress": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
-        "version": 1,
-        "nonce": 22
+          "withoutApprovalReverts": true,
+          "ok": true
+        }
       }
     },
     {
       "file": "vinusafe/01alt-canary-td2-updateInfo-tiersA-noop.json",
+      "fileKeccak": "0xd27b92531a1984a355877e4003b0b5dc7a9938f45a60b8c4319b89aa7cba0120",
+      "nonce": 22,
+      "safeTxHash": "0x2ac450fbb6c67ccc7b279f4c94260c81470b426f823ce6969c87eace8b1fae2d",
+      "to": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+      "functionName": "updateInfo(address,uint256[],uint16[])",
+      "data": "0x29a8067600000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000001431e0fae6d7217caa000000000000000000000000000000000000000000000064f964e68233a76f520000000000000000000000000000000000000000000000c9f2c9cd04674edea40000000000000000000000000000000000000000000003f1bdf10116048a59340000000000000000000000000000000000000000000007e37be2022c0914b2680000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c",
       "simulated": {
-        "ok": true
-      },
-      "tx": {
-        "to": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
-        "value": "0",
-        "inputInfo": [
-          {
-            "name": "_token",
-            "type": "address",
-            "value": "0x00c1E515EA9579856304198EFb15f525A0bb50f6"
+        "innerCallFromSafe": {
+          "ok": true
+        },
+        "innerCallFromUnrelatedAddressReverts": true,
+        "approveAndExecute": {
+          "safeTxHash": "0x2ac450fbb6c67ccc7b279f4c94260c81470b426f823ce6969c87eace8b1fae2d",
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true,
+              "result": "0x"
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true
           },
-          {
-            "name": "_thresholds",
-            "type": "uint256[]",
-            "value": "[\"100000000000000000000000000000\",\"500000000000000000000000000000\",\"1000000000000000000000000000000\",\"5000000000000000000000000000000\",\"10000000000000000000000000000000\"]"
-          },
-          {
-            "name": "_discounts",
-            "type": "uint16[]",
-            "value": "[500,1000,2500,5000,7500]"
-          }
-        ],
-        "functionName": "updateInfo(address,uint256[],uint16[])",
-        "data": "0x29a8067600000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000001431e0fae6d7217caa000000000000000000000000000000000000000000000064f964e68233a76f520000000000000000000000000000000000000000000000c9f2c9cd04674edea40000000000000000000000000000000000000000000003f1bdf10116048a59340000000000000000000000000000000000000000000007e37be2022c0914b2680000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c",
-        "name": "01alt_canary_TD2_updateInfo_tiersA_noop",
-        "type": "contract",
-        "safeAddress": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
-        "version": 1,
-        "nonce": 22
+          "withoutApprovalReverts": true,
+          "ok": true
+        }
       }
     },
     {
       "file": "vinusafe/02-pilot-on-d93fda.json",
+      "fileKeccak": "0xa827f86b44abc3745f63fd105feaee7858f7b7b614bd35082d1e2fcc61abd994",
+      "nonce": 23,
+      "safeTxHash": "0x9bf9ed43d143b87bde3b9873b270c5ec084ffafba6a517f4466c23f08e757cca",
+      "to": "0xA15770c5692646667c195446996e1fE9D210374c",
+      "functionName": "setFeeManagerOverride(address,address)",
+      "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3",
       "simulated": {
-        "ok": true
-      },
-      "tx": {
-        "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-        "value": "0",
-        "inputInfo": [
-          {
-            "name": "pool",
-            "type": "address",
-            "value": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A"
+        "innerCallFromSafe": {
+          "ok": true
+        },
+        "innerCallFromUnrelatedAddressReverts": true,
+        "approveAndExecute": {
+          "safeTxHash": "0x9bf9ed43d143b87bde3b9873b270c5ec084ffafba6a517f4466c23f08e757cca",
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true,
+              "result": "0x"
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true
           },
-          {
-            "name": "newFeeManager",
-            "type": "address",
-            "value": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3"
-          }
-        ],
-        "functionName": "setFeeManagerOverride(address,address)",
-        "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3",
-        "name": "02_pilot_ON_0xd93fdA",
-        "type": "contract",
-        "safeAddress": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
-        "version": 1,
-        "nonce": 23
+          "withoutApprovalReverts": true,
+          "ok": true
+        }
       }
     },
     {
       "file": "vinusafe/03-pilot-on-b5a8f3.json",
+      "fileKeccak": "0xaeb5cc1e691c42d3a423064e34a7c38585aaaaf6be7db9f1319a5c48202f8feb",
+      "nonce": 24,
+      "safeTxHash": "0x92569eb92fe159951de7cd7032fa8a604af399c7d34995bac6232a87f5f39afa",
+      "to": "0xA15770c5692646667c195446996e1fE9D210374c",
+      "functionName": "setFeeManagerOverride(address,address)",
+      "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b43000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3",
       "simulated": {
-        "ok": true
-      },
-      "tx": {
-        "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-        "value": "0",
-        "inputInfo": [
-          {
-            "name": "pool",
-            "type": "address",
-            "value": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43"
+        "innerCallFromSafe": {
+          "ok": true
+        },
+        "innerCallFromUnrelatedAddressReverts": true,
+        "approveAndExecute": {
+          "safeTxHash": "0x92569eb92fe159951de7cd7032fa8a604af399c7d34995bac6232a87f5f39afa",
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true,
+              "result": "0x"
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true
           },
-          {
-            "name": "newFeeManager",
-            "type": "address",
-            "value": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3"
-          }
-        ],
-        "functionName": "setFeeManagerOverride(address,address)",
-        "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b43000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3",
-        "name": "03_pilot_ON_0xb5A8F3",
-        "type": "contract",
-        "safeAddress": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
-        "version": 1,
-        "nonce": 24
+          "withoutApprovalReverts": true,
+          "ok": true
+        }
       }
     },
     {
       "file": "vinusafe/90-pilot-off-d93fda.json",
+      "fileKeccak": "0x8dee8b574caaa4c5561dce8f779d36b2eb771e6c3eb67c1b0038ce03c843821a",
+      "nonce": 25,
+      "safeTxHash": "0xdff74488bd04abe7ce6e265d09faea037a56181eec27ffd0b02d90b34c656946",
+      "to": "0xA15770c5692646667c195446996e1fE9D210374c",
+      "functionName": "setFeeManagerOverride(address,address)",
+      "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a0000000000000000000000000000000000000000000000000000000000000000",
       "simulated": {
-        "ok": true
-      },
-      "tx": {
-        "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-        "value": "0",
-        "inputInfo": [
-          {
-            "name": "pool",
-            "type": "address",
-            "value": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A"
+        "innerCallFromSafe": {
+          "ok": true
+        },
+        "innerCallFromUnrelatedAddressReverts": true,
+        "approveAndExecute": {
+          "safeTxHash": "0xdff74488bd04abe7ce6e265d09faea037a56181eec27ffd0b02d90b34c656946",
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true,
+              "result": "0x"
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true
           },
-          {
-            "name": "newFeeManager",
-            "type": "address",
-            "value": "0x0000000000000000000000000000000000000000"
-          }
-        ],
-        "functionName": "setFeeManagerOverride(address,address)",
-        "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a0000000000000000000000000000000000000000000000000000000000000000",
-        "name": "90_pilot_OFF_0xd93fdA",
-        "type": "contract",
-        "safeAddress": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
-        "version": 1
+          "withoutApprovalReverts": true,
+          "ok": true
+        }
       }
     },
     {
       "file": "vinusafe/91-pilot-off-b5a8f3.json",
+      "fileKeccak": "0xb44d40011eaf426acca728bca94188403ee1a15eaf153feff9a524cf18546467",
+      "nonce": 26,
+      "safeTxHash": "0xf3255e815844bf88d3e40a7e8291e44c08882e33dd400ae72a889df630c52ddc",
+      "to": "0xA15770c5692646667c195446996e1fE9D210374c",
+      "functionName": "setFeeManagerOverride(address,address)",
+      "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b430000000000000000000000000000000000000000000000000000000000000000",
       "simulated": {
-        "ok": true
-      },
-      "tx": {
-        "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-        "value": "0",
-        "inputInfo": [
-          {
-            "name": "pool",
-            "type": "address",
-            "value": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43"
+        "innerCallFromSafe": {
+          "ok": true
+        },
+        "innerCallFromUnrelatedAddressReverts": true,
+        "approveAndExecute": {
+          "safeTxHash": "0xf3255e815844bf88d3e40a7e8291e44c08882e33dd400ae72a889df630c52ddc",
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true,
+              "result": "0x"
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true
           },
-          {
-            "name": "newFeeManager",
-            "type": "address",
-            "value": "0x0000000000000000000000000000000000000000"
-          }
-        ],
-        "functionName": "setFeeManagerOverride(address,address)",
-        "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b430000000000000000000000000000000000000000000000000000000000000000",
-        "name": "91_pilot_OFF_0xb5A8F3",
-        "type": "contract",
-        "safeAddress": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
-        "version": 1
+          "withoutApprovalReverts": true,
+          "ok": true
+        }
       }
     }
   ],
+  "alreadyDone": [],
   "neverSend": [
     "renounceOwnership() on any contract",
     "Controller.transferFactoryOwnership(...) — the factories stay owned by their Controllers; the Safe controls them by owning the Controllers",

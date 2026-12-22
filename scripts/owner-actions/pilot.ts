@@ -5,8 +5,9 @@
 //
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, call, codeHash, provider, writeJson } from './lib'
-import { PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, ZERO } from './pilot-constants'
+import { ABI, ADDR, assertChain, call, codeHash, must, provider, writeJson } from './lib'
+import { discountFor, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
+import { targetSafe } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
 
@@ -45,15 +46,6 @@ async function quote(from: string, pool: any, tokenIn: string, amountIn: string,
     return { amountOut: d.amountOut.toString(), gasEstimate: d.gasEstimate.toString() }
 }
 
-function discountFor(balance: bigint, tiers: any[]) {
-    let d = 0
-    for (const t of tiers) {
-        if (balance >= BigInt(t.threshold)) d = t.discountBps
-        else break
-    }
-    return d
-}
-
 function byteDiff(a: string, b: string) {
     const x = Buffer.from(a.slice(2), 'hex')
     const y = Buffer.from(b.slice(2), 'hex')
@@ -75,14 +67,14 @@ async function main() {
     // ---- live state (re-read, not taken from the snapshot) ----
     const pools = snapshot.pools.current
     const overridesLive = []
-    for (const p of pools) overridesLive.push({ pool: p.address, pair: p.pair, fee: p.fee, feeManager: await call(p.address, ABI.pool, 'feeManager'), feeManagerOverride: await call(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [p.address]) })
+    for (const p of pools) overridesLive.push({ pool: p.address, pair: p.pair, fee: p.fee, feeManager: await must(p.address, ABI.pool, 'feeManager'), feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [p.address]) })
     const live = {
         block: head,
         overridableFeeManager: {
             address: ADDR.ofm,
-            owner: await call(ADDR.ofm, ABI.ofm, 'owner'),
-            defaultFeeManager: await call(ADDR.ofm, ABI.ofm, 'defaultFeeManager'),
-            controllerDefaultFeeManagerForFactory: await call(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
+            owner: await must(ADDR.ofm, ABI.ofm, 'owner'),
+            defaultFeeManager: await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager'),
+            controllerDefaultFeeManagerForFactory: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
         },
         currentFactoryPools: overridesLive,
         allOverridesZero: overridesLive.every(o => o.feeManagerOverride === ZERO),
@@ -92,6 +84,11 @@ async function main() {
     // ---- both TieredDiscount instances ----
     const tdLegacy = snapshot.feeManagers.tieredDiscount.legacy
     const tdUnref = snapshot.feeManagers.tieredDiscount.unreferenced
+    // Both live tables must be one of the pinned tables; anything else is drift to investigate first.
+    const tableOf = (td: any) => whichTable(td.tiers.map((t: any) => t.thresholdWei), td.tiers.map((t: any) => t.discountBps))
+    if (tableOf(tdLegacy) !== 'A') throw new Error('TieredDiscount #1 no longer holds table A: re-survey and investigate before using this pack')
+    if (!tableOf(tdUnref)) throw new Error('TieredDiscount #2 holds neither table A nor B: re-survey and investigate before using this pack')
+    if (tdUnref.token !== ADDR.VINU || tdLegacy.token !== ADDR.VINU) throw new Error('a TieredDiscount token is no longer VINU')
     const codeL = (await codeHash(ADDR.tieredLegacy)).code
     const codeU = (await codeHash(ADDR.tieredUnreferenced)).code
     const diff = byteDiff(codeL, codeU)
@@ -115,8 +112,8 @@ async function main() {
         const scenarios: any = {}
         for (const [name, ov] of Object.entries({
             baseline: {},
-            pilotOn_tiersA: overrides(addr, null),
             pilotOn_tiersB: overrides(addr, TIERS_B),
+            pilotOn_tiersA: overrides(addr, TIERS_A),
         })) {
             scenarios[name] = {
                 holder: await quote(HOLDER, p, tokenIn, amountIn, ov),
@@ -131,29 +128,39 @@ async function main() {
     }
 
     // Safe-originated toggle, simulated with the OFM owner overridden to the target Safe
-    const targetSafe = ADDR.payee
-    const asSafe = { [ADDR.ofm]: { stateDiff: { ['0x' + '0'.repeat(64)]: word(targetSafe) } } }
-    const safeToggleSim = await rawCall(targetSafe, ADDR.ofm, encOn(PILOT_POOLS[0]), asSafe)
-    const eoaToggleSim = await rawCall(ADDR.deployer, ADDR.ofm, encOn(PILOT_POOLS[0]), {})
-    const strangerToggleSim = await rawCall(NON_HOLDER, ADDR.ofm, encOn(PILOT_POOLS[0]), {})
+    const safe = targetSafe().address
+    const asSafe = { [ADDR.ofm]: { stateDiff: { ['0x' + '0'.repeat(64)]: word(safe) } } }
+    const toggleSims = []
+    for (const pool of PILOT_POOLS) for (const [dir, data] of [['on', encOn(pool)], ['off', encOff(pool)]]) {
+        const estimateFromEoa = await provider.send('eth_estimateGas', [{ from: ADDR.deployer, to: ADDR.ofm, data }]).then((g: string) => parseInt(g, 16), (e: any) => String(e?.body || e))
+        toggleSims.push({
+            to: ADDR.ofm, pool, dir, data,
+            fromEoaToday: await rawCall(ADDR.deployer, ADDR.ofm, data, {}),
+            estimateFromEoaToday: estimateFromEoa,
+            fromTargetSafeAfterMigration: await rawCall(safe, ADDR.ofm, data, asSafe),
+            fromStranger: await rawCall(NON_HOLDER, ADDR.ofm, data, {}),
+        })
+    }
+    if (toggleSims.some(t => !t.fromEoaToday.ok || !t.fromTargetSafeAfterMigration.ok || t.fromStranger.ok)) throw new Error('a toggle simulation failed: ' + JSON.stringify(toggleSims))
 
     // ---- impact estimate from the 90-day swap sample ----
     const impact: any[] = []
     const vcUsd = snapshot.prices.vcUsd
     for (const addr of [...PILOT_POOLS, ...pools.filter((p: any) => !PILOT_POOLS.includes(p.address)).map((p: any) => p.address)]) {
-        const sw = snapshot.swaps.filter((s: any) => s.pool === addr)
+        const sw = snapshot.swapsByPoolOrigin.filter((s: any) => s.pool === addr) // one row per tx.origin
         if (sw.length === 0) continue
         const p = pools.find((x: any) => x.address === addr)
-        const row: any = { pool: addr, pair: p.pair, fee: p.fee, pilot: PILOT_POOLS.includes(addr), swaps90d: sw.length, distinctOrigins: new Set(sw.map((s: any) => s.origin)).size, volumeVC90d: 0, lpFeesVC90d: 0, tvlVC: p.tvlVC }
+        const row: any = { pool: addr, pair: p.pair, fee: p.fee, pilot: PILOT_POOLS.includes(addr), swaps90d: sw.reduce((a: number, s: any) => a + s.swaps, 0), distinctOrigins: sw.length, volumeVC90d: 0, lpFeesVC90d: 0, tvlVC: p.tvlVC }
         for (const [k, tiers] of Object.entries({ A: TIERS_A, B: TIERS_B })) {
             let lost = 0
-            const qualifying = new Set<string>()
+            let qualifying = 0
+            let qualifyingSwaps = 0
             for (const s of sw) {
-                const d = discountFor(BigInt(snapshot.origins[s.origin].vinu), tiers as any[])
+                const d = discountFor(BigInt(snapshot.origins[s.origin].vinu), tiers)
                 lost += (s.nominalFeeVC * d) / 1e4
-                if (d > 0) qualifying.add(s.origin)
+                if (d > 0) { qualifying++; qualifyingSwaps += s.swaps }
             }
-            row[`tiers${k}`] = { qualifyingOrigins: qualifying.size, lpFeesForegoneVC90d: +lost.toFixed(4) }
+            row[`tiers${k}`] = { qualifyingOrigins: qualifying, qualifyingSwaps, lpFeesForegoneVC90d: +lost.toFixed(4) }
         }
         row.volumeVC90d = +sw.reduce((a: number, s: any) => a + s.amountInVC, 0).toFixed(2)
         row.lpFeesVC90d = +sw.reduce((a: number, s: any) => a + s.nominalFeeVC, 0).toFixed(4)
@@ -165,7 +172,7 @@ async function main() {
     const originBalances = Object.entries(snapshot.origins).map(([a, o]: any) => ({ origin: a, vinu: ethers.utils.formatUnits(o.vinu, 18), tierA_bps: discountFor(BigInt(o.vinu), TIERS_A), tierB_bps: discountFor(BigInt(o.vinu), TIERS_B), isContract: o.codeSize > 0 }))
         .sort((a, b) => Number(b.vinu) - Number(a.vinu))
     const txToCounts: Record<string, number> = {}
-    for (const s of snapshot.swaps.filter((s: any) => PILOT_POOLS.includes(s.pool))) txToCounts[s.txTo] = (txToCounts[s.txTo] || 0) + 1
+    for (const s of snapshot.swapsByPoolOrigin.filter((s: any) => PILOT_POOLS.includes(s.pool))) for (const [to, c] of Object.entries(s.txTo)) txToCounts[to] = (txToCounts[to] || 0) + (c as number)
 
     writeJson('docs/owner-actions/discount-pilot.json', {
         generatedBy: 'scripts/owner-actions/pilot.ts',
@@ -192,7 +199,7 @@ async function main() {
                 A_restore: { fn: 'updateInfo(VINU, current thresholds, same discounts) — byte-for-byte the live table', data: encUpdate(TIERS_A) },
             },
         },
-        simulations: { method: 'eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent', quotes: sims, toggleFromTargetSafe: safeToggleSim, toggleFromEoaToday: eoaToggleSim, toggleFromStranger: strangerToggleSim },
+        simulations: { method: 'eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent', quotes: sims, toggles: toggleSims, toggleGasNote: 'estimateFromEoaToday is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on.' },
         impact: { window: snapshot.swapWindow, vcUsd, method: 'nominal LP fee = gross amountIn x fee / 1e6 per Swap event; foregone = nominal x discount(tx.origin VINU balance now) / 1e4', pools: impact, originBalances, pilotPoolTxTo: txToCounts },
     })
 }

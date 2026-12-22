@@ -18,5 +18,6 @@
   "name": "91_pilot_OFF_0xb5A8F3",
   "type": "contract",
   "safeAddress": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
-  "version": 1
+  "version": 1,
+  "nonce": 26
 }

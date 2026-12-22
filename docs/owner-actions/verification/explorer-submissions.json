@@ -1,0 +1,79 @@
+[
+  {
+    "name": "NoDiscount",
+    "address": "0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be",
+    "contract_name": "contracts/periphery/NoDiscount.sol:NoDiscount",
+    "license": "mit",
+    "constructorArgsBytes": 0,
+    "standardInput": "verification/0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be-NoDiscount.standard-input.json",
+    "submittedAt": "2026-12-22T15:50:04.966Z",
+    "httpStatus": 200,
+    "response": "{\"message\":\"Smart-contract verification started\"}"
+  },
+  {
+    "name": "OverridableFeeManager",
+    "address": "0xA15770c5692646667c195446996e1fE9D210374c",
+    "contract_name": "contracts/periphery/OverridableFeeManager.sol:OverridableFeeManager",
+    "license": "mit",
+    "constructorArgsBytes": 32,
+    "standardInput": "verification/0xA15770c5692646667c195446996e1fE9D210374c-OverridableFeeManager.standard-input.json",
+    "submittedAt": "2026-12-22T15:50:45.654Z",
+    "httpStatus": 200,
+    "response": "{\"message\":\"Smart-contract verification started\"}"
+  },
+  {
+    "name": "TieredDiscount #2 (unreferenced)",
+    "address": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+    "contract_name": "contracts/periphery/TieredDiscount.sol:TieredDiscount",
+    "license": "mit",
+    "constructorArgsBytes": 480,
+    "standardInput": "verification/0xE86FA507cb7E4E16DA7377baf70845D0016F65E3-TieredDiscount.standard-input.json",
+    "submittedAt": "2026-12-22T15:50:45.881Z",
+    "httpStatus": 200,
+    "response": "{\"message\":\"Smart-contract verification started\"}"
+  },
+  {
+    "name": "NFTDescriptor (library)",
+    "address": "0x5F8B62BB7C255196bF58CabD62B7b37B0C1c20d1",
+    "contract_name": "contracts/periphery/libraries/NFTDescriptor.sol:NFTDescriptor",
+    "license": "gnu_gpl_v2",
+    "constructorArgsBytes": 0,
+    "standardInput": "verification/0x5F8B62BB7C255196bF58CabD62B7b37B0C1c20d1-NFTDescriptor.standard-input.json",
+    "submittedAt": "2026-12-22T15:50:46.132Z",
+    "httpStatus": 200,
+    "response": "{\"message\":\"Smart-contract verification started\"}"
+  },
+  {
+    "name": "Controller",
+    "address": "0x47fF80713b1d66DdA47237AB374F3080E2075528",
+    "contract_name": "contracts/periphery/Controller.sol:Controller",
+    "license": "mit",
+    "constructorArgsBytes": 192,
+    "standardInput": "verification/0x47fF80713b1d66DdA47237AB374F3080E2075528-Controller.standard-input.json",
+    "submittedAt": "2026-12-22T15:50:46.363Z",
+    "httpStatus": 200,
+    "response": "{\"message\":\"Smart-contract verification started\"}"
+  },
+  {
+    "name": "SwapRouter",
+    "address": "0x48f450475a8b501A7480C1Fd02935a7327F713Ad",
+    "contract_name": "contracts/periphery/SwapRouter.sol:SwapRouter",
+    "license": "gnu_gpl_v2",
+    "constructorArgsBytes": 64,
+    "standardInput": "verification/0x48f450475a8b501A7480C1Fd02935a7327F713Ad-SwapRouter.standard-input.json",
+    "submittedAt": "2026-12-22T15:50:46.627Z",
+    "httpStatus": 200,
+    "response": "{\"message\":\"Smart-contract verification started\"}"
+  },
+  {
+    "name": "NonfungiblePositionManager",
+    "address": "0xF699ec0764741f66F81068665eFFAeefA3c6037a",
+    "contract_name": "contracts/periphery/NonfungiblePositionManager.sol:NonfungiblePositionManager",
+    "license": "gnu_gpl_v2",
+    "constructorArgsBytes": 96,
+    "standardInput": "verification/0xF699ec0764741f66F81068665eFFAeefA3c6037a-NonfungiblePositionManager.standard-input.json",
+    "submittedAt": "2026-12-22T15:50:46.975Z",
+    "httpStatus": 200,
+    "response": "{\"message\":\"Smart-contract verification started\"}"
+  }
+]

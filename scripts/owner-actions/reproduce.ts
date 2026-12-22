@@ -16,8 +16,14 @@ import { ethers } from 'ethers'
 import { assertChain, provider, writeJson } from './lib'
 
 const ROOT = path.resolve(__dirname, '..', '..')
-const SOLC = process.env.SOLC || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.cache'), 'hardhat-nodejs', 'Cache', 'compilers-v2', 'windows-amd64', 'solc-windows-amd64-v0.7.6+commit.7338295f.exe')
-const LIVE_INIT_HASH = '0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e'
+// Hardhat's compiler cache, per platform (override with SOLC=<path to a solc 0.7.6 binary>)
+const HARDHAT_CACHE = process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || os.homedir(), 'hardhat-nodejs', 'Cache')
+    : process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Caches', 'hardhat-nodejs')
+    : path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'hardhat-nodejs')
+const SOLC_BUILD = process.platform === 'win32' ? ['windows-amd64', 'solc-windows-amd64-v0.7.6+commit.7338295f.exe']
+    : process.platform === 'darwin' ? ['macosx-amd64', 'solc-macosx-amd64-v0.7.6+commit.7338295f']
+    : ['linux-amd64', 'solc-linux-amd64-v0.7.6+commit.7338295f']
+const SOLC = process.env.SOLC || path.join(HARDHAT_CACHE, 'compilers-v2', ...SOLC_BUILD)
 const RUNS1 = new Set(['contracts/periphery/NonfungiblePositionManager.sol', 'contracts/core/VinuSwapFactory.sol', 'contracts/extra/PoolInitHelper.sol'])
 
 type Patch = { file: string; from: RegExp; to: string; why: string }
@@ -29,11 +35,14 @@ type Target = {
 }
 // A build-environment variant: where npm packages are read from, and an optional
 // whole-file transform (e.g. line endings). Tried in order; the first exact match wins.
-type Variant = { name: string; deps?: Record<string, string>; transform?: (p: string, c: string) => string }
+type Variant = { name: string; deps?: Record<string, string>; transform?: (p: string, c: string) => string; evmVersion?: string }
 const PKGS = process.env.ALT_PKGS_DIR // directory holding npm-pack'ed alternates, see verification.md
 const VARIANTS: Variant[] = [
     { name: 'lockfile node_modules, sources as committed (CRLF)' },
     { name: 'sources with LF line endings', transform: (p, c) => (p.startsWith('contracts/') ? c.replace(/\r\n/g, '\n') : c) },
+    // solc 0.7.6 defaults to istanbul, which the variants above use
+    { name: 'evmVersion petersburg', evmVersion: 'petersburg' },
+    { name: 'evmVersion berlin', evmVersion: 'berlin' },
     ...(PKGS ? [
         { name: '@openzeppelin/contracts 3.4.2-solc-0.7', deps: { '@openzeppelin/contracts': path.join(PKGS, 'openzeppelin-contracts-3.4.2-solc-0.7', 'package') } },
         { name: '@openzeppelin/contracts 3.4.1-solc-0.7-2', deps: { '@openzeppelin/contracts': path.join(PKGS, 'openzeppelin-contracts-3.4.1-solc-0.7-2', 'package') } },
@@ -112,7 +121,7 @@ function loadSources(commit: string, entry: string, patches: Patch[] = [], varia
     return { sources, applied }
 }
 
-function standardInput(sources: Record<string, { content: string }>, entry: string, libraries?: Target['libraries']) {
+function standardInput(sources: Record<string, { content: string }>, entry: string, libraries?: Target['libraries'], evmVersion?: string) {
     return {
         language: 'Solidity',
         sources,
@@ -120,6 +129,7 @@ function standardInput(sources: Record<string, { content: string }>, entry: stri
             optimizer: { enabled: true, runs: RUNS1.has(entry) ? 1 : 200, details: { yul: false } },
             outputSelection: { '*': { '*': ['abi', 'evm.bytecode.object', 'evm.deployedBytecode.object', 'evm.deployedBytecode.immutableReferences', 'evm.deployedBytecode.linkReferences', 'metadata'] } },
             ...(libraries ? { libraries } : {}),
+            ...(evmVersion ? { evmVersion } : {}),
         },
     }
 }
@@ -190,7 +200,7 @@ async function main() {
                 const committed = (git(['show', `${commit}:contracts/periphery/libraries/PoolAddress.sol`]).match(/POOL_INIT_CODE_HASH = (0x[0-9a-fA-F]{64})/) || [])[1]
                 let probe = ''
                 try {
-                    probe = compile(standardInput(loadSources(commit, t.source, [], v).sources, t.source, t.libraries)).contracts[t.source][t.contract].evm.deployedBytecode.object
+                    probe = compile(standardInput(loadSources(commit, t.source, [], v).sources, t.source, t.libraries, v.evmVersion)).contracts[t.source][t.contract].evm.deployedBytecode.object
                 } catch (e: any) {
                     attempts.push({ commit, variant: v.name, error: String(e.message).slice(0, 400) })
                     continue
@@ -199,7 +209,7 @@ async function main() {
                 if (at >= 0) patches = [...patches, initHashPatch('0x' + live.slice(2 + at, 2 + at + 64))]
             }
             const { sources, applied } = loadSources(commit, t.source, patches, v)
-            const input = standardInput(sources, t.source, t.libraries)
+            const input = standardInput(sources, t.source, t.libraries, v.evmVersion)
             let out
             try {
                 out = compile(input)
@@ -215,7 +225,11 @@ async function main() {
                 for (const [, libs] of Object.entries(t.libraries)) for (const [, addr] of Object.entries(libs)) creation = creation.replace(/__\$[0-9a-f]{34}\$__/g, addr.slice(2).toLowerCase())
             }
             const txInput = (tx.input as string).slice(2)
-            const creationMatchesPrefix = txInput.startsWith(creation.slice(0, creation.length - 106)) // ignore trailing metadata in the comparison
+            // Compare the creation code with every CBOR metadata block masked (contracts that embed other
+            // contracts' creation code carry one block per embedded contract, not only at the end).
+            const maskMeta = (hex: string, ranges: [number, number][]) => ranges.reduce((h, [a, b]) => h.slice(0, a) + '0'.repeat(b - a) + h.slice(b), hex)
+            const metaRanges: [number, number][] = [...creation.matchAll(/a264697066735822[0-9a-f]{68}64736f6c6343[0-9a-f]{6}0033/g)].map(m => [m.index!, m.index! + m[0].length])
+            const creationMatchesPrefix = maskMeta(txInput.slice(0, creation.length), metaRanges) === maskMeta(creation, metaRanges)
             const constructorArgs = txInput.length >= creation.length ? '0x' + txInput.slice(creation.length) : null
             const attempt = { commit, commitSha: fullSha(commit), variant: v.name, patchesApplied: applied, ...cmp, creationCodePrefixMatches: creationMatchesPrefix, constructorArgs }
             attempts.push({ commit, variant: v.name, executableMatch: cmp.executableMatch, metadataMatch: cmp.metadataMatch, differingBytes: cmp.differingBytes })
@@ -225,9 +239,13 @@ async function main() {
         }
         const verdict = !best ? 'no-compile' : best.executableMatch && best.metadataMatch ? 'exact' : best.executableMatch ? 'partial (executable identical, metadata hash differs)' : 'mismatch'
         const file = `docs/owner-actions/verification/${t.address}-${t.contract}.standard-input.json`
-        if (best) writeJson(file, best.input)
+        // Inputs are written only where the executable reproduces (exact or partial); a mismatch input
+        // would fail any verifier. results.json still records the best attempt for every contract.
+        const usable = !!best && best.executableMatch
+        if (usable) writeJson(file, best.input)
+        else if (fs.existsSync(path.join(ROOT, file))) fs.unlinkSync(path.join(ROOT, file))
         const { input, ...rest } = best || {}
-        results.push({ name: t.name, address: t.address, source: t.source, contract: t.contract, verdict, standardInput: best ? path.posix.relative('docs/owner-actions', file) : null, compiler: 'v0.7.6+commit.7338295f', ...rest, attempts })
+        results.push({ name: t.name, address: t.address, source: t.source, contract: t.contract, verdict, standardInput: usable ? path.posix.relative('docs/owner-actions', file) : null, compiler: 'v0.7.6+commit.7338295f', ...rest, attempts })
         console.log(t.name.padEnd(38), verdict, best ? `${best.commit} [${best.variant}] diff=${best.differingBytes}` : '')
     }
     writeJson('docs/owner-actions/verification/results.json', { generatedBy: 'scripts/owner-actions/reproduce.ts', solc: 'v0.7.6+commit.7338295f', results })

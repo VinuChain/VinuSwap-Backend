@@ -5,7 +5,7 @@
 // Writes docs/owner-actions/state-snapshot.json. Uses only read methods
 // (see lib.ts READ_METHODS); there is no signer and no key handling.
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, call, codeHash, getLogs, mapLimit, pad32, provider, writeJson } from './lib'
+import { ABI, ADDR, assertChain, blockAtTimestamp, call, codeHash, getLogs, mapLimit, must, pad32, provider, writeJson } from './lib'
 
 const SWAP_WINDOW_DAYS = Number(process.env.SWAP_WINDOW_DAYS || 90)
 
@@ -52,12 +52,12 @@ async function readSafe(address: string) {
         address,
         runtimeCodeSize: code.size,
         runtimeCodeKeccak: code.keccak,
-        masterCopy: await call(address, ABI.safe, 'masterCopy'),
-        version: await call(address, ABI.safe, 'VERSION'),
-        owners: await call(address, ABI.safe, 'getOwners'),
-        threshold: (await call(address, ABI.safe, 'getThreshold'))?.toString(),
-        nonce: (await call(address, ABI.safe, 'nonce'))?.toString(),
-        modules: (await call(address, ABI.safe, 'getModulesPaginated', [SENTINEL, 10]))?.[0] ?? null,
+        masterCopy: await must(address, ABI.safe, 'masterCopy'),
+        version: await must(address, ABI.safe, 'VERSION'),
+        owners: await must(address, ABI.safe, 'getOwners'),
+        threshold: (await must(address, ABI.safe, 'getThreshold')).toString(),
+        nonce: (await must(address, ABI.safe, 'nonce')).toString(),
+        modules: (await must(address, ABI.safe, 'getModulesPaginated', [SENTINEL, 10]))[0],
         guard: await slotAddr(address, GUARD_SLOT),
         fallbackHandler: await slotAddr(address, FALLBACK_SLOT),
     }
@@ -67,54 +67,68 @@ async function tieredTable(address: string) {
     const thresholds: string[] = []
     const discounts: number[] = []
     for (let i = 0; i < 64; i++) {
-        const t = await call(address, ABI.tiered, 'thresholds', [i])
+        const t = await call(address, ABI.tiered, 'thresholds', [i]) // reverts past the end of the array
         if (t === null) break
         thresholds.push(t.toString())
-        discounts.push(Number(await call(address, ABI.tiered, 'discounts', [i])))
+        discounts.push(Number(await must(address, ABI.tiered, 'discounts', [i])))
     }
     const c = await codeHash(address)
     return {
         address,
-        owner: await call(address, ABI.tiered, 'owner'),
-        token: await call(address, ABI.tiered, 'token'),
-        DENOMINATOR: (await call(address, ABI.tiered, 'DENOMINATOR'))?.toString(),
+        owner: await must(address, ABI.tiered, 'owner'),
+        token: await must(address, ABI.tiered, 'token'),
+        DENOMINATOR: (await must(address, ABI.tiered, 'DENOMINATOR')).toString(),
         tiers: thresholds.map((t, i) => ({ index: i, thresholdWei: t, thresholdTokens: ethers.utils.formatUnits(t, 18), discountBps: discounts[i] })),
         runtimeCodeSize: c.size,
         runtimeCodeKeccak: c.keccak,
     }
 }
 
-const decimalsCache = new Map<string, number>()
-const symbolCache = new Map<string, string>()
-async function tokenMeta(t: string) {
-    if (!decimalsCache.has(t)) {
-        decimalsCache.set(t, Number(await call(t, ABI.erc20, 'decimals')))
-        symbolCache.set(t, (await call(t, ABI.erc20, 'symbol')) ?? '?')
-    }
-    return { decimals: decimalsCache.get(t)!, symbol: symbolCache.get(t)! }
+// One in-flight promise per token, so concurrent readPool calls never see a half-filled entry.
+const metaCache = new Map<string, Promise<{ decimals: number; symbol: string }>>()
+function tokenMeta(t: string) {
+    if (!metaCache.has(t)) metaCache.set(t, (async () => ({ decimals: Number(await must(t, ABI.erc20, 'decimals')), symbol: String((await call(t, ABI.erc20, 'symbol')) ?? '?') }))())
+    return metaCache.get(t)!
 }
 
 async function readPool(pool: string) {
     const [token0, token1, fee, tickSpacing, feeManager, factory, liquidity, slot0] = await Promise.all([
-        call(pool, ABI.pool, 'token0'), call(pool, ABI.pool, 'token1'), call(pool, ABI.pool, 'fee'),
-        call(pool, ABI.pool, 'tickSpacing'), call(pool, ABI.pool, 'feeManager'), call(pool, ABI.pool, 'factory'),
-        call(pool, ABI.pool, 'liquidity'), call(pool, ABI.pool, 'slot0'),
+        must(pool, ABI.pool, 'token0'), must(pool, ABI.pool, 'token1'), must(pool, ABI.pool, 'fee'),
+        must(pool, ABI.pool, 'tickSpacing'), must(pool, ABI.pool, 'feeManager'), must(pool, ABI.pool, 'factory'),
+        must(pool, ABI.pool, 'liquidity'), must(pool, ABI.pool, 'slot0'),
     ])
     const m0 = await tokenMeta(token0)
     const m1 = await tokenMeta(token1)
-    const bal0 = await call(token0, ABI.erc20, 'balanceOf', [pool])
-    const bal1 = await call(token1, ABI.erc20, 'balanceOf', [pool])
+    const bal0 = await must(token0, ABI.erc20, 'balanceOf', [pool])
+    const bal1 = await must(token1, ABI.erc20, 'balanceOf', [pool])
     return {
         address: pool, token0, token1, symbol0: m0.symbol, symbol1: m1.symbol, decimals0: m0.decimals, decimals1: m1.decimals,
         pair: `${m0.symbol}/${m1.symbol}`, fee: Number(fee), tickSpacing: Number(tickSpacing), feeManager, factory,
-        liquidity: liquidity?.toString(), sqrtPriceX96: slot0?.sqrtPriceX96?.toString(), tick: slot0 ? Number(slot0.tick) : null,
-        feeProtocol: slot0 ? Number(slot0.feeProtocol) : null,
-        balance0: bal0?.toString(), balance1: bal1?.toString(),
-        feeManagerOverride: await call(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool]),
+        liquidity: liquidity.toString(), sqrtPriceX96: slot0.sqrtPriceX96.toString(), tick: Number(slot0.tick),
+        feeProtocol: Number(slot0.feeProtocol),
+        balance0: bal0.toString(), balance1: bal1.toString(),
+        feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool]),
     }
 }
 
 /** price of token1 in token0 units (human), from sqrtPriceX96 */
+function aggregate(swaps: { pool: string; origin: string; txTo: string | null; amountInVC: number; nominalFeeVC: number; block: number }[]) {
+    const m = new Map<string, any>()
+    for (const s of swaps) {
+        const k = `${s.pool}:${s.origin}`
+        const r = m.get(k) || { pool: s.pool, origin: s.origin, swaps: 0, amountInVC: 0, nominalFeeVC: 0, firstBlock: s.block, lastBlock: s.block, txTo: {} as Record<string, number>, sizeBucketsVC: { '<1': 0, '1-10': 0, '10-100': 0, '100-1k': 0, '>=1k': 0 } as Record<string, number> }
+        r.swaps++
+        r.sizeBucketsVC[s.amountInVC < 1 ? '<1' : s.amountInVC < 10 ? '1-10' : s.amountInVC < 100 ? '10-100' : s.amountInVC < 1000 ? '100-1k' : '>=1k']++
+        r.amountInVC += s.amountInVC
+        r.nominalFeeVC += s.nominalFeeVC
+        r.firstBlock = Math.min(r.firstBlock, s.block)
+        r.lastBlock = Math.max(r.lastBlock, s.block)
+        r.txTo[s.txTo ?? 'create'] = (r.txTo[s.txTo ?? 'create'] || 0) + 1
+        m.set(k, r)
+    }
+    return [...m.values()].sort((a, b) => a.pool.localeCompare(b.pool) || b.swaps - a.swaps)
+}
+
 function price1in0(p: any) {
     const sp = Number(p.sqrtPriceX96) / 2 ** 96
     const raw = sp * sp // token1 per token0 (raw units)
@@ -125,8 +139,12 @@ async function main() {
     await assertChain()
     const head = parseInt(await provider.send('eth_blockNumber', []), 16)
     const headBlock = await provider.send('eth_getBlockByNumber', [ethers.utils.hexValue(head), false])
-    const refBlock = await provider.send('eth_getBlockByNumber', [ethers.utils.hexValue(head - 100_000), false])
-    const blockTime = (parseInt(headBlock.timestamp, 16) - parseInt(refBlock.timestamp, 16)) / 100_000
+    const headTs = parseInt(headBlock.timestamp, 16)
+    // The swap window starts at the first block at or after head time - N days (binary search on
+    // live timestamps; block time varies, so a block count derived from an average would drift).
+    const fromBlock = await blockAtTimestamp(headTs - SWAP_WINDOW_DAYS * 86400, head)
+    const fromTs = parseInt((await provider.send('eth_getBlockByNumber', [ethers.utils.hexValue(fromBlock), false])).timestamp, 16)
+    const blockTime = (headTs - fromTs) / (head - fromBlock)
     console.log('head', head, new Date(parseInt(headBlock.timestamp, 16) * 1000).toISOString(), 'block time', blockTime.toFixed(2))
 
     // ---------- Safe infrastructure ----------
@@ -137,7 +155,7 @@ async function main() {
         const c = await codeHash(a)
         vinuSafe[k] = { address: a, runtimeCodeSize: c.size, runtimeCodeKeccak: c.keccak }
     }
-    vinuSafe.masterCopy.VERSION = await call(SAFE.masterCopy, ABI.safe, 'VERSION')
+    vinuSafe.masterCopy.VERSION = await must(SAFE.masterCopy, ABI.safe, 'VERSION')
     // ProxyCreation(SafeProxy indexed proxy, address singleton) in v1.4.1
     const proxyCreationTopic = ethers.utils.id('ProxyCreation(address,address)')
     const proxyLogs = await getLogs({ address: SAFE.proxyFactory, topics: [proxyCreationTopic] }, 0, head)
@@ -160,16 +178,16 @@ async function main() {
     const owners: any = {}
     for (const [k, a] of Object.entries(owned)) {
         const c = await codeHash(a)
-        owners[k] = { address: a, owner: await call(a, ABI.ownable, 'owner'), runtimeCodeKeccak: c.keccak, runtimeCodeSize: c.size }
+        owners[k] = { address: a, owner: await must(a, ABI.ownable, 'owner'), runtimeCodeKeccak: c.keccak, runtimeCodeSize: c.size }
     }
     const payees = async (ctrl: string) => {
         const out = []
         for (let i = 0; i < 16; i++) {
-            const a = await call(ctrl, ABI.controller, 'accounts', [i])
+            const a = await call(ctrl, ABI.controller, 'accounts', [i]) // reverts past the end of the array
             if (a === null) break
-            out.push({ account: a, shares: (await call(ctrl, ABI.controller, 'shares', [a]))?.toString() })
+            out.push({ account: a, shares: (await must(ctrl, ABI.controller, 'shares', [a])).toString() })
         }
-        return { payees: out, totalShares: (await call(ctrl, ABI.controller, 'totalShares'))?.toString() }
+        return { payees: out, totalShares: (await must(ctrl, ABI.controller, 'totalShares')).toString() }
     }
     const controllerPayees = { current: await payees(ADDR.controller), legacy: await payees(ADDR.legacyController) }
 
@@ -204,11 +222,11 @@ async function main() {
     // ---------- Fee managers ----------
     const ofm = {
         address: ADDR.ofm,
-        owner: await call(ADDR.ofm, ABI.ofm, 'owner'),
-        defaultFeeManager: await call(ADDR.ofm, ABI.ofm, 'defaultFeeManager'),
+        owner: await must(ADDR.ofm, ABI.ofm, 'owner'),
+        defaultFeeManager: await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager'),
         storageSlot2: await provider.send('eth_getStorageAt', [ADDR.ofm, '0x2', 'latest']),
         runtimeCodeKeccak: (await codeHash(ADDR.ofm)).keccak,
-        controllerDefaultFeeManager: await call(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
+        controllerDefaultFeeManager: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
     }
     const noDiscount = { address: ADDR.noDiscount, runtimeCodeKeccak: (await codeHash(ADDR.noDiscount)).keccak }
     const tiered = { legacy: await tieredTable(ADDR.tieredLegacy), unreferenced: await tieredTable(ADDR.tieredUnreferenced) }
@@ -225,7 +243,8 @@ async function main() {
     ]
     const legacyPools = await mapLimit(legacyPoolAddrs, 6, readPool)
 
-    // Prices in VC from WVC pairs with the most WVC on the current factory.
+    // Prices in VC: for each token, the WVC pair (current or legacy factory) holding the most WVC.
+    // These are spot prices at the head block, applied to every swap in the window.
     const priceVC: Record<string, number> = { [ADDR.WVC]: 1 }
     for (const p of [...pools, ...legacyPools]) {
         if (!p.sqrtPriceX96 || p.sqrtPriceX96 === '0') continue
@@ -248,8 +267,6 @@ async function main() {
     for (const p of [...pools, ...legacyPools] as any[]) Object.assign(p, tvl(p))
 
     // ---------- Swaps (recent window) ----------
-    const windowBlocks = Math.round((SWAP_WINDOW_DAYS * 86400) / blockTime)
-    const fromBlock = head - windowBlocks
     const swapTopic = ABI.pool.getEventTopic('Swap')
     const allPoolAddrs = [...pools, ...legacyPools].map(p => p.address)
     const swapLogs = await getLogs({ address: allPoolAddrs, topics: [swapTopic] }, fromBlock, head)
@@ -264,7 +281,7 @@ async function main() {
     const originInfo = new Map<string, { vinu: string; codeSize: number }>()
     await mapLimit(origins, 8, async o => {
         originInfo.set(o, {
-            vinu: ((await call(ADDR.VINU, ABI.erc20, 'balanceOf', [o])) ?? 0).toString(),
+            vinu: (await must(ADDR.VINU, ABI.erc20, 'balanceOf', [o])).toString(),
             codeSize: (await codeHash(o)).size,
         })
     })
@@ -299,9 +316,11 @@ async function main() {
         feeManagers: { overridableFeeManager: ofm, noDiscount, tieredDiscount: tiered },
         prices: { priceInVC: priceVC, vcUsd },
         pools: { current: pools, legacy: legacyPools },
-        swapWindow: { days: SWAP_WINDOW_DAYS, fromBlock, toBlock: head, swapCount: swaps.length, txCount: txs.length, originCount: origins.length },
+        swapWindow: { days: SWAP_WINDOW_DAYS, fromBlock, fromTimestamp: fromTs, toBlock: head, swapCount: swaps.length, txCount: txs.length, originCount: origins.length },
         origins: Object.fromEntries(originInfo),
-        swaps,
+        // Swaps aggregated per (pool, tx.origin): the discount depends only on the origin's balance,
+        // so these totals are all the impact estimate needs. Re-run to get the raw Swap logs.
+        swapsByPoolOrigin: aggregate(swaps),
     })
 }
 

@@ -41,7 +41,7 @@
       "source": "contracts/core/VinuSwapFactory.sol",
       "contract": "VinuSwapFactory",
       "verdict": "mismatch",
-      "standardInput": "verification/0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe-VinuSwapFactory.standard-input.json",
+      "standardInput": null,
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
@@ -67,7 +67,7 @@
           "value": "0x000000000000000000000000d74dee1c78d5c58fbdde619b707fcfbae50c3eee"
         }
       ],
-      "creationCodePrefixMatches": false,
+      "creationCodePrefixMatches": true,
       "constructorArgs": "0x",
       "attempts": [
         {
@@ -122,6 +122,62 @@
         {
           "commit": "4f0d554",
           "variant": "sources with LF line endings",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "cfba163",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "e03ca9b",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "468eca2",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "4f0d554",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "cfba163",
+          "variant": "evmVersion berlin",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "e03ca9b",
+          "variant": "evmVersion berlin",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "468eca2",
+          "variant": "evmVersion berlin",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "4f0d554",
+          "variant": "evmVersion berlin",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
@@ -455,6 +511,54 @@
         {
           "commit": "4f0d554",
           "variant": "sources with LF line endings",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "cfba163",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "e03ca9b",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "468eca2",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "4f0d554",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "cfba163",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "e03ca9b",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "468eca2",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "4f0d554",
+          "variant": "evmVersion berlin",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
@@ -865,6 +969,62 @@
         },
         {
           "commit": "cfba163",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "e03ca9b",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "468eca2",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "4f0d554",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "cfba163",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "e03ca9b",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "468eca2",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "4f0d554",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "cfba163",
           "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
           "executableMatch": true,
           "metadataMatch": false,
@@ -1080,6 +1240,48 @@
         },
         {
           "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 8964
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 8964
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 8964
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
           "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
           "executableMatch": true,
           "metadataMatch": false,
@@ -1205,6 +1407,48 @@
         {
           "commit": "a3fcb0a",
           "variant": "sources with LF line endings",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
@@ -1374,6 +1618,42 @@
         {
           "commit": "a3fcb0a",
           "variant": "sources with LF line endings",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
@@ -1594,6 +1874,42 @@
         },
         {
           "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
           "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
           "executableMatch": true,
           "metadataMatch": false,
@@ -1742,6 +2058,48 @@
         },
         {
           "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
           "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
           "executableMatch": true,
           "metadataMatch": false,
@@ -1811,7 +2169,7 @@
       "source": "contracts/core/VinuSwapFactory.sol",
       "contract": "VinuSwapFactory",
       "verdict": "mismatch",
-      "standardInput": "verification/0x9070A6cf592C2602A5d1DA35fc656577f42454C5-VinuSwapFactory.standard-input.json",
+      "standardInput": null,
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
@@ -1837,7 +2195,7 @@
           "value": "0x0000000000000000000000009070a6cf592c2602a5d1da35fc656577f42454c5"
         }
       ],
-      "creationCodePrefixMatches": false,
+      "creationCodePrefixMatches": true,
       "constructorArgs": "0x",
       "attempts": [
         {
@@ -1878,6 +2236,48 @@
         {
           "commit": "a3fcb0a",
           "variant": "sources with LF line endings",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
@@ -2072,6 +2472,48 @@
         {
           "commit": "a3fcb0a",
           "variant": "sources with LF line endings",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 8964
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 8964
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 8964
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
@@ -2292,6 +2734,42 @@
         },
         {
           "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
           "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
           "executableMatch": true,
           "metadataMatch": false,
@@ -2440,6 +2918,48 @@
         },
         {
           "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
           "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
           "executableMatch": true,
           "metadataMatch": false,
@@ -2524,7 +3044,7 @@
       "liveMetadata": "0xa26469706673582212209aef6b7ceea487b6acbf4d4e137325e8a0b85d8e3eb958076cba00598a50de5464736f6c63430007060033",
       "builtMetadata": "0xa2646970667358221220a9e79b492eccae931955c02ce4dbef60002c19e7398a3aef9609cde1e126cf2864736f6c63430007060033",
       "immutableValues": [],
-      "creationCodePrefixMatches": false,
+      "creationCodePrefixMatches": true,
       "constructorArgs": "0x00000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000001431e0fae6d7217caa000000000000000000000000000000000000000000000064f964e68233a76f520000000000000000000000000000000000000000000000c9f2c9cd04674edea40000000000000000000000000000000000000000000003f1bdf10116048a59340000000000000000000000000000000000000000000007e37be2022c0914b2680000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c",
       "attempts": [
         {
@@ -2565,6 +3085,48 @@
         {
           "commit": "a3fcb0a",
           "variant": "sources with LF line endings",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 2813
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 2813
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 2813
@@ -2655,7 +3217,7 @@
       "liveMetadata": "0xa26469706673582212207828852f5463e8b85e6a2e9e4e27b519869c81bc211aa170d5726ba05105bc1d64736f6c63430007060033",
       "builtMetadata": "0xa2646970667358221220e0ccedf1a54cfafa06f3f5169b2f9dd6fdc74e8dce4a52031052845c03c8cf0b64736f6c63430007060033",
       "immutableValues": [],
-      "creationCodePrefixMatches": false,
+      "creationCodePrefixMatches": true,
       "constructorArgs": "0x000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000001000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000003e8",
       "attempts": [
         {
@@ -2696,6 +3258,48 @@
         {
           "commit": "a3fcb0a",
           "variant": "sources with LF line endings",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 663
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 663
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 663
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": true,
+          "metadataMatch": false,
+          "differingBytes": 0
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
@@ -2771,7 +3375,7 @@
       "source": "contracts/core/VinuSwapFactory.sol",
       "contract": "VinuSwapFactory",
       "verdict": "mismatch",
-      "standardInput": "verification/0x822F75e07E54C7168C7b962fC5155c77A91b5939-VinuSwapFactory.standard-input.json",
+      "standardInput": null,
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
@@ -2797,7 +3401,7 @@
           "value": "0x000000000000000000000000822f75e07e54c7168c7b962fc5155c77a91b5939"
         }
       ],
-      "creationCodePrefixMatches": false,
+      "creationCodePrefixMatches": true,
       "constructorArgs": "0x",
       "attempts": [
         {
@@ -2838,6 +3442,48 @@
         {
           "commit": "a3fcb0a",
           "variant": "sources with LF line endings",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion petersburg",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 21858
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "evmVersion berlin",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "evmVersion berlin",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "evmVersion berlin",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32

@@ -1,0 +1,227 @@
+{
+  "generatedBy": "scripts/owner-actions/explorer.ts",
+  "api": "https://mainnet.vinuexplorer.org/api/v2",
+  "readAt": "2026-12-22T15:52:19.217Z",
+  "contracts": [
+    {
+      "name": "Controller",
+      "address": "0x47fF80713b1d66DdA47237AB374F3080E2075528",
+      "reproduction": "exact",
+      "explorer": "full",
+      "explorerName": "Controller",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 200,
+      "verifiedAt": "2026-04-13T07:30:22.427246Z"
+    },
+    {
+      "name": "VinuSwapFactory",
+      "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
+      "reproduction": "mismatch",
+      "explorer": "partial",
+      "explorerName": "VinuSwapFactory",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 1,
+      "verifiedAt": "2026-04-13T07:30:20.159474Z"
+    },
+    {
+      "name": "SwapRouter",
+      "address": "0x48f450475a8b501A7480C1Fd02935a7327F713Ad",
+      "reproduction": "exact",
+      "explorer": "full",
+      "explorerName": "SwapRouter",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 200,
+      "verifiedAt": "2026-06-18T09:14:55.021502Z"
+    },
+    {
+      "name": "NFTDescriptor (library)",
+      "address": "0x5F8B62BB7C255196bF58CabD62B7b37B0C1c20d1",
+      "reproduction": "exact",
+      "explorer": "full",
+      "explorerName": "NFTDescriptor",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 200,
+      "verifiedAt": "2026-12-22T15:50:47.929939Z"
+    },
+    {
+      "name": "NonfungibleTokenPositionDescriptor",
+      "address": "0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5",
+      "reproduction": "partial",
+      "explorer": "partial",
+      "explorerName": "NonfungibleTokenPositionDescriptor",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 200,
+      "verifiedAt": "2026-06-18T09:14:56.095887Z"
+    },
+    {
+      "name": "NonfungiblePositionManager",
+      "address": "0xF699ec0764741f66F81068665eFFAeefA3c6037a",
+      "reproduction": "exact",
+      "explorer": "full",
+      "explorerName": "NonfungiblePositionManager",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 1,
+      "verifiedAt": "2026-06-18T09:14:39.468734Z"
+    },
+    {
+      "name": "TieredDiscount #2 (unreferenced)",
+      "address": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+      "reproduction": "exact",
+      "explorer": "full",
+      "explorerName": "TieredDiscount",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 200,
+      "verifiedAt": "2026-12-22T15:50:46.330463Z"
+    },
+    {
+      "name": "NoDiscount",
+      "address": "0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be",
+      "reproduction": "exact",
+      "explorer": "full",
+      "explorerName": "NoDiscount",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 200,
+      "verifiedAt": "2026-12-22T15:50:05.223595Z"
+    },
+    {
+      "name": "OverridableFeeManager",
+      "address": "0xA15770c5692646667c195446996e1fE9D210374c",
+      "reproduction": "exact",
+      "explorer": "full",
+      "explorerName": "OverridableFeeManager",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 200,
+      "verifiedAt": "2026-12-22T15:50:45.914633Z"
+    },
+    {
+      "name": "VinuSwapQuoter",
+      "address": "0xEed635Fa2343355d9bA726C379F2B5dEa70fE65C",
+      "reproduction": "partial",
+      "explorer": "partial",
+      "explorerName": "VinuSwapQuoter",
+      "compiler": "v0.7.6+commit.7338295f",
+      "optimizationRuns": 200,
+      "verifiedAt": "2026-06-18T09:14:57.285123Z"
+    },
+    {
+      "name": "Legacy-1 SwapRouter",
+      "address": "0xdd9fE9159221f02FE24d0D325D865220714E19f9",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy-1 NFTDescriptor (library)",
+      "address": "0x017866C5d015a3dA4E997940E6B20c32B66F9eD7",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy-1 NonfungibleTokenPositionDescriptor",
+      "address": "0x749a4ae26eA2B656321fE299c87f94Fa25703741",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy-1 NonfungiblePositionManager",
+      "address": "0xdF6894C78D729A8cFa09574A41f5F0835629B33c",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy-1 VinuSwapQuoter",
+      "address": "0x6767A6c094C66Aab096e4f2E0d6ab9592458eC79",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy-2 VinuSwapFactory",
+      "address": "0x9070A6cf592C2602A5d1DA35fc656577f42454C5",
+      "reproduction": "mismatch",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy-2 SwapRouter",
+      "address": "0xadcc675ed0D1848B0809Ffd30dEb69A7cA758260",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy-2 NonfungiblePositionManager",
+      "address": "0xa2Bb7D3ccc2E0C8827cf5f5225FB5474d99ADa2A",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy-2 VinuSwapQuoter",
+      "address": "0x6998580Bf1979Cb4eD881a93678B97717d54cA51",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "TieredDiscount #1 (legacy pools)",
+      "address": "0x58818859dD0179498c530f549270F40fEB48579E",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy Controller",
+      "address": "0x4bC45A5db58d4535FaF668F392035407d2a14E76",
+      "reproduction": "partial",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    },
+    {
+      "name": "Legacy VinuSwapFactory 1",
+      "address": "0x822F75e07E54C7168C7b962fC5155c77A91b5939",
+      "reproduction": "mismatch",
+      "explorer": "unverified",
+      "explorerName": null,
+      "compiler": null,
+      "optimizationRuns": null,
+      "verifiedAt": null
+    }
+  ]
+}

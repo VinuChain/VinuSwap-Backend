@@ -1,14 +1,40 @@
 # Source verification
 
-No VinuSwap contract is source-verified on vinuexplorer.org, a Blockscout instance
-(`VinuExplorer-Backend`). This doc explains why, gives the git commit whose
-compile reproduces each deployed runtime, and supplies the solc standard-JSON
-inputs needed for verification. **Nothing has been submitted.**
+VinuSwap contracts on the VinuChain explorer (Blockscout, `https://mainnet.vinuexplorer.org`,
+API `/api/v2`). This doc gives the git commit whose compile reproduces each
+deployed runtime, the solc standard-JSON inputs, and what is verified on the
+explorer.
+
+**Explorer status (read 2026-12-22, `verification/explorer-status.json`):**
+
+- **7 contracts are fully verified**: every contract that reproduces exactly
+  (metadata hash included). With the owner's approval they were submitted on
+  2026-12-22 at 15:50 UTC through the explorer's standard-JSON endpoint, with
+  the inputs in `verification/`
+  (`verification/explorer-submissions.json` records each request and response):
+  NoDiscount, OverridableFeeManager, TieredDiscount #2 and the NFTDescriptor
+  library were unverified before; Controller, SwapRouter and
+  NonfungiblePositionManager had been *partially* verified by someone else
+  (2026-04-13 and 2026-06-18) and were upgraded to full matches.
+- **3 contracts are partially verified**, by those earlier submissions:
+  VinuSwapFactory `0xd74d…3EEe`, NonfungibleTokenPositionDescriptor `0xCA04…E4B5` and
+  VinuSwapQuoter `0xEed6…E65C`. No source in git reproduces their metadata
+  hash (below), so a full match isn't possible from this repo.
+- **12 legacy-generation contracts are unverified.** None reproduces exactly; see
+  the legacy table. They were not submitted, because the approval covers exact
+  reproductions only.
+
+Re-check at any time with `npx ts-node --transpile-only scripts/owner-actions/explorer.ts`
+(HTTP GET only; exits 1 if an exact reproduction isn't fully verified).
 
 Results: [`verification/results.json`](verification/results.json). It holds the
 commit SHA, verdict, byte-diff ranges, live and built CBOR metadata, immutable
-values and constructor arguments for each contract. Inputs live in
-`verification/<address>-<Contract>.standard-input.json`.
+values and constructor arguments for each contract: 7 exact, 12 partial and 3
+mismatch, 22 in all. Inputs live in
+`verification/<address>-<Contract>.standard-input.json`, one per exact or partial
+contract (19). None is written for the three mismatching factories, because it
+would fail any verifier; `reproduce.ts` regenerates the closest attempt on
+demand and `results.json` records it.
 
 Reproduce with:
 
@@ -16,17 +42,18 @@ Reproduce with:
 npx ts-node --transpile-only scripts/owner-actions/reproduce.ts
 ```
 
-It uses solc `v0.7.6+commit.7338295f` (the hardhat cache binary, or `SOLC=`), and
+It uses solc `v0.7.6+commit.7338295f` (the hardhat compiler cache for the
+current platform, or `SOLC=<path>`), and
 node_modules as locked at every candidate commit: `@openzeppelin/contracts` 3.4.2,
 `@uniswap/v3-core` 1.0.1, `@uniswap/lib` 4.0.1-alpha and `base64-sol` 1.1.0.
 `ALT_PKGS_DIR` optionally points at `npm pack`ed alternatives. The script reads the
 chain with `eth_getCode` and `eth_getTransactionByHash` only.
 
-## Why nothing is verified yet
+## Why the rest can't be fully verified from git
 
-1. **No verifier is wired up.** `hardhat.config.ts` defines the `vinu` network but
+1. **No verifier was wired up.** `hardhat.config.ts` defines the `vinu` network but
    no `etherscan.customChains` or Blockscout endpoint for chain 207, so
-   `hardhat verify` can't target vinuexplorer.org.
+   `hardhat verify` can't target the explorer.
 2. **HEAD doesn't reproduce the deployments.**
    - `Controller.sol` (daf4c76, 2026-06-07) and `TieredDiscount.sol` (b05e56c,
      2026-06-05) changed after deployment.
@@ -39,7 +66,7 @@ chain with `eth_getCode` and `eth_getTransactionByHash` only.
      as-is, fails for Router, NFPM, Quoter and Descriptor.
 3. **Some sources at deploy time weren't the committed files.** The deployed
    factories embed pool creation code whose metadata hash no commit reproduces
-   (below). The six partial matches also show the deploy-time sources differed
+   (below). The twelve partial matches also show the deploy-time sources differed
    from git in non-code ways.
 
 ## Results
@@ -97,8 +124,11 @@ and `cfba163`. The December 2024 builds match exactly, yet the June 2024 builds
 of the same sources carry different metadata hashes.
 
 These variants were tried and don't explain the difference: LF line endings
-(git stores every source CRLF), `@openzeppelin/contracts` 3.4.0, 3.4.1 and
-3.4.2 `-solc-0.7` builds, and `evmVersion` petersburg, istanbul and berlin.
+(git stores every source CRLF), `evmVersion` petersburg and berlin besides
+solc 0.7.6's default istanbul, and the `@openzeppelin/contracts` 3.4.0, 3.4.1 and
+3.4.2 `-solc-0.7` builds (with `ALT_PKGS_DIR`). Each is a `VARIANTS` entry in
+`reproduce.ts`, and every attempt is listed per contract under `attempts` in
+`results.json`.
 Some deploy-time difference in sources or settings was never recorded.
 Executable code is identical in every case.
 
@@ -109,7 +139,10 @@ The executable differs from the build in exactly **32 bytes, runtime offsets
 `VinuSwapPool` creation code the factory embeds for `CREATE2`, which starts at
 runtime offset 1,383 and is 23,032 bytes long. Within it, the differing bytes are
 pool-relative 22,989–23,020: the pool's own CBOR `ipfs` metadata hash. Every other
-byte of the pool, and of the factory, is identical.
+byte of the embedded pool and of the factory's executable code is identical. The
+factory's own trailing CBOR metadata differs as well (`metadataMatch: false` for
+all three in `results.json`), which follows: the factory's metadata hashes its
+source tree, and that tree includes the pool sources.
 
 | Factory | Live embedded pool metadata hash | Built (`cfba163` / `d6e3f1e`) | keccak(pool init code), live | keccak(pool init code), built |
 |---|---|---|---|---|
@@ -139,21 +172,19 @@ a hash. An exact factory verification would need those files or the original
 `build-info`, if the deployer still has `artifacts/build-info/*.json` from
 2024-12-05.
 
-## How to verify (when the owner decides to)
+## How the exact ones were verified
 
-These steps aren't done here. Per contract on vinuexplorer.org:
+Per contract, `POST /api/v2/smart-contracts/<address>/verification/via/standard-input`
+with compiler `v0.7.6+commit.7338295f`, contract name `<source path>:<Name>` (for
+example `contracts/periphery/Controller.sol:Controller`), `constructorArgs` from
+`results.json`, the license from the source's SPDX header, and the matching
+`verification/*.standard-input.json`. The descriptors' inputs already carry
+`settings.libraries` (`NFTDescriptor` at the address in the tables above). The
+same fields work in the explorer UI (Verify & Publish → "Solidity (Standard JSON
+input)").
 
-1. Choose Verify & Publish → "Solidity (Standard JSON input)".
-2. Set compiler `v0.7.6+commit.7338295f`.
-3. Upload the matching `verification/*.standard-input.json`.
-4. Set the contract name to `<source path>:<Name>`, for example
-   `contracts/periphery/Controller.sol:Controller`.
-5. Set constructor args to `constructorArgs` from `results.json`, without `0x`.
-6. For the descriptors, set the library `NFTDescriptor` to the address in the
-   table above.
-
-The `exact` rows should verify as full matches. The `partial` rows should get
-Blockscout's partial ("metadata differs") status. The factories will fail on
-any verifier that treats only the trailing CBOR as metadata. Sourcify's matcher
-recognises every CBOR auxdata section the compiler reports, including nested
-creation code, and may accept them as partial matches. That hasn't been tested.
+The factories' 32-byte difference sits in the embedded pool's metadata, and the
+explorer already accepted the current factory as a partial match, so its
+verifier treats nested CBOR as metadata. An exact match for the partial and
+mismatching contracts needs the deploy-time sources or `build-info`; that is
+tracked as an issue (see the PR's gap list).
