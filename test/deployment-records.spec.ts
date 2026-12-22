@@ -7,7 +7,12 @@ import { expect } from 'chai'
 import { utils } from 'ethers'
 
 const ROOT = path.resolve(__dirname, '..')
-const ADDRESS = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g
+// A 20-byte hex value standing alone: not part of a longer identifier or hex string.
+const ADDRESS = /(?<![0-9A-Za-z_])0x[0-9a-fA-F]{40}(?![0-9A-Za-z_])/g
+// A hex value one or two digits off an address (a dropped or doubled digit), unless it is
+// an intentionally shortened display such as `0xd74dEe1C...`.
+const NEAR_MISS = /(?<![0-9A-Za-z_])0[xX][0-9a-fA-F]{38,42}(?![0-9A-Za-z_.…])/g
+const HASH = /^0x[0-9a-fA-F]{64}$/
 
 function files(dir: string, ext: string[]): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -17,34 +22,65 @@ function files(dir: string, ext: string[]): string[] {
     })
 }
 
+const rel = (file: string) => path.relative(ROOT, file).replace(/\\/g, '/')
+const checksum = (address: string) => utils.getAddress(address.toLowerCase())
+
+// Every string in a JSON document, with its path (e.g. `tokens[4].address`).
+function strings(value: unknown, at = ''): [string, string][] {
+    if (typeof value === 'string') return [[at, value]]
+    if (Array.isArray(value)) return value.flatMap((v, i) => strings(v, `${at}[${i}]`))
+    if (value && typeof value === 'object') {
+        return Object.entries(value).flatMap(([k, v]) => strings(v, at ? `${at}.${k}` : k))
+    }
+    return []
+}
+
 describe('deployment records', () => {
-    const records = files(path.join(ROOT, 'docs'), ['.json', '.md'])
+    const docs = files(path.join(ROOT, 'docs'), ['.json', '.md'])
+    const records = files(path.join(ROOT, 'docs', 'deployments'), ['.json'])
 
     it('lists the deployment records', () => {
-        expect(records.map((f) => path.relative(ROOT, f).replace(/\\/g, '/'))).to.include(
-            'docs/deployments/vinuchain-207.json'
-        )
+        expect(records.map(rel)).to.include('docs/deployments/vinuchain-207.json')
     })
 
-    it('uses only EIP-55 checksummed or all-lowercase addresses', () => {
+    it('makes every 0x value in docs/deployments an exact checksummed address or a 32-byte hash', () => {
         const bad: string[] = []
         for (const file of records) {
-            const text = fs.readFileSync(file, 'utf8')
-            for (const address of text.match(ADDRESS) || []) {
-                const lower = address.slice(2) === address.slice(2).toLowerCase()
-                if (!lower && utils.getAddress(address.toLowerCase()) !== address) {
-                    bad.push(`${path.relative(ROOT, file)}: ${address} (expected ${utils.getAddress(address.toLowerCase())})`)
+            for (const [at, value] of strings(JSON.parse(fs.readFileSync(file, 'utf8')))) {
+                if (!/^0x/i.test(value) || HASH.test(value)) continue
+                let expected: string | undefined
+                try {
+                    expected = utils.getAddress(value)
+                } catch (e) {
+                    expected = undefined
+                }
+                // getAddress accepts all-lowercase; the records must be checksummed exactly.
+                if (expected === undefined || expected !== value || !value.startsWith('0x')) {
+                    bad.push(`${rel(file)} ${at}: ${value}`)
                 }
             }
         }
         expect(bad).to.deep.equal([])
     })
 
-    it('checksums every address in docs/deployments exactly', () => {
+    it('uses only EIP-55 checksummed or all-lowercase addresses in docs/', () => {
         const bad: string[] = []
-        for (const file of files(path.join(ROOT, 'docs', 'deployments'), ['.json'])) {
+        for (const file of docs) {
             for (const address of fs.readFileSync(file, 'utf8').match(ADDRESS) || []) {
-                if (utils.getAddress(address.toLowerCase()) !== address) bad.push(`${path.relative(ROOT, file)}: ${address}`)
+                const lower = address.slice(2) === address.slice(2).toLowerCase()
+                if (!lower && checksum(address) !== address) {
+                    bad.push(`${rel(file)}: ${address} (expected ${checksum(address)})`)
+                }
+            }
+        }
+        expect(bad).to.deep.equal([])
+    })
+
+    it('has no address-length near misses in docs/', () => {
+        const bad: string[] = []
+        for (const file of docs) {
+            for (const value of fs.readFileSync(file, 'utf8').match(NEAR_MISS) || []) {
+                if (value.length !== 42 || !value.startsWith('0x')) bad.push(`${rel(file)}: ${value}`)
             }
         }
         expect(bad).to.deep.equal([])
