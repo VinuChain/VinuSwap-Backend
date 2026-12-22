@@ -33,13 +33,33 @@ const rel = (file: string) => path.relative(ROOT, file).replace(/\\/g, '/')
 const checksum = (address: string) => utils.getAddress(address.toLowerCase())
 
 // Every leaf value (string, number, boolean or null) in a JSON document, with its path
-// (e.g. `tokens[4].address`).
+// (e.g. `tokens[4].address`). An address key's value is returned whole, so a container where
+// an address belongs is checked rather than descended into. The one exception is a described
+// address such as `owner: { address, type, owns }`, which is descended so `owner.address` is checked.
+const isDescribedAddress = (value: unknown) =>
+    !!value && typeof value === 'object' && !Array.isArray(value) && 'address' in value
 function leaves(value: unknown, at = ''): [string, unknown][] {
+    if (at && isAddressKey(at) && !isDescribedAddress(value)) return [[at, value]]
     if (Array.isArray(value)) return value.flatMap((v, i) => leaves(v, `${at}[${i}]`))
     if (value && typeof value === 'object') {
         return Object.entries(value).flatMap(([k, v]) => leaves(v, at ? `${at}.${k}` : k))
     }
     return [[at, value]]
+}
+
+// Every string value in a JSON document, decoded (so `0\u0078...` is seen as `0x...`).
+function strings(value: unknown): string[] {
+    if (typeof value === 'string') return [value]
+    if (value && typeof value === 'object') return Object.values(value).flatMap(strings)
+    return []
+}
+
+// Every object below the root, with its path.
+function objects(value: unknown, at = ''): [string, Record<string, unknown>][] {
+    if (Array.isArray(value)) return value.flatMap((v, i) => objects(v, `${at}[${i}]`))
+    if (!value || typeof value !== 'object') return []
+    const own: [string, Record<string, unknown>][] = at ? [[at, value as Record<string, unknown>]] : []
+    return own.concat(Object.entries(value).flatMap(([k, v]) => objects(v, at ? `${at}.${k}` : k)))
 }
 
 // An exact EIP-55 checksummed address with a lowercase `0x` prefix.
@@ -55,7 +75,8 @@ function isChecksummed(value: unknown): boolean {
 /** Problems in a deployment record (JSON text): every address must be exact. */
 export function recordProblems(text: string): string[] {
     const bad: string[] = []
-    for (const [at, value] of leaves(JSON.parse(text))) {
+    const record = JSON.parse(text)
+    for (const [at, value] of leaves(record)) {
         if (isAddressKey(at)) {
             // An address field holds a checksummed address, whatever else it contains
             // (a hash, another prefix, an empty string or null all fail).
@@ -65,8 +86,16 @@ export function recordProblems(text: string): string[] {
             bad.push(`${at}: ${value}`)
         }
     }
-    // Addresses embedded in longer strings (explorer URLs, notes) must be exact too.
-    for (const address of text.match(ADDRESS) || []) {
+    // An entry's explorer link is exactly `<record explorer>/address/<its address>`.
+    for (const [at, entry] of objects(record)) {
+        if (!('explorer' in entry)) continue
+        const expected = `${record.explorer}/address/${entry.address}`
+        if (entry.explorer !== expected) bad.push(`${at}.explorer: ${JSON.stringify(entry.explorer)} (expected ${expected})`)
+    }
+    // Addresses embedded in longer strings (explorer URLs, notes) must be exact too, both as
+    // written and as decoded (a JSON escape such as `0\u0078` cannot hide one).
+    const embedded = new Set([...(text.match(ADDRESS) || []), ...strings(record).flatMap((v) => v.match(ADDRESS) || [])])
+    for (const address of embedded) {
         if (!isChecksummed(address)) bad.push(`embedded ${address}`)
     }
     return bad
@@ -117,14 +146,16 @@ describe('deployment records', () => {
 describe('deployment record checks (fixtures)', () => {
     const record = (address: unknown, explorer = `https://vinuexplorer.org/address/${BTC}`) =>
         JSON.stringify({
+            explorer: 'https://vinuexplorer.org',
             deployer: BTC,
             deployTx: '0x' + 'ab'.repeat(32),
             tokens: [{ symbol: 'BTC', address }],
-            contracts: [{ explorer }],
+            contracts: [{ address: BTC, explorer }],
         })
 
     it('accepts a clean record', () => {
         expect(recordProblems(record(BTC))).to.deep.equal([])
+        expect(recordProblems(record({ address: BTC, type: 'EOA (code size 0)', owns: ['Controller'] }))).to.deep.equal([])
     })
 
     it('rejects a malformed address field, whatever it holds', () => {
@@ -140,13 +171,38 @@ describe('deployment record checks (fixtures)', () => {
             '0x' + 'ab'.repeat(32), // a hash in an address field
             '',
             null,
+            {}, // containers where an address belongs (Terra)
+            [],
+            { nested: BTC },
+            [BTC],
+            { address: BTC_OLD, type: 'EOA' }, // a described address is checked too
+            { address: [BTC] },
         ]
         for (const value of cases) expect(recordProblems(record(value)), String(value)).to.have.length.greaterThan(0)
     })
 
     it('rejects a lowercase or mis-cased address embedded in a longer string', () => {
-        expect(recordProblems(record(BTC, `https://vinuexplorer.org/address/${BTC.toLowerCase()}`))).to.have.length(1)
-        expect(recordProblems(record(BTC, `https://vinuexplorer.org/address/${BTC_OLD}`))).to.have.length(1)
+        expect(recordProblems(record(BTC, `https://vinuexplorer.org/address/${BTC.toLowerCase()}`))).to.not.deep.equal([])
+        expect(recordProblems(record(BTC, `https://vinuexplorer.org/address/${BTC_OLD}`))).to.not.deep.equal([])
+        // The same lowercase address hidden behind a JSON escape (Codex): only the decoded
+        // value shows it, so the embedded check must read decoded strings.
+        const escaped = JSON.stringify({ note: `see ${BTC.toLowerCase()}` }).replace('0x', '0\\u0078')
+        expect(escaped).to.not.match(ADDRESS)
+        expect(recordProblems(escaped)).to.deep.equal([`embedded ${BTC.toLowerCase()}`])
+    })
+
+    it("requires each explorer link to be exactly the record explorer plus the entry's address", () => {
+        const OTHER = '0x47fF80713b1d66DdA47237AB374F3080E2075528'
+        for (const explorer of [
+            `https://vinuexplorer.org/address/${BTC.slice(2)}`, // no 0x
+            `https://vinuexplorer.org/address/${BTC.slice(0, -1)}g`, // non-hex character
+            `https://vinuexplorer.org/address/${OTHER}`, // another contract's (valid) address
+            `https://vinuexplorer.org/tx/${BTC}`, // wrong path
+            `https://example.org/address/${BTC}`, // wrong explorer
+            null,
+        ]) {
+            expect(recordProblems(record(BTC, explorer as string)), String(explorer)).to.not.deep.equal([])
+        }
     })
 
     it('flags mis-cased addresses in docs text, allowing all-lowercase and longer identifiers', () => {
