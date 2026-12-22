@@ -87,18 +87,35 @@ export function recordProblems(text: string): string[] {
     const bad: string[] = []
     const record = JSON.parse(text)
     if (!isPlainObject(record)) return ['the record is not a JSON object']
-    // The record's own `contracts[]` and `tokens[]` are non-empty lists of objects, each naming its
-    // address (Opus, Terra); a contract entry also carries its explorer link (checked below).
-    for (const list of ['contracts', 'tokens']) {
-        const entries = record[list]
-        if (!Array.isArray(entries) || entries.length === 0) {
-            bad.push(`${list}: ${JSON.stringify(entries)} (expected a non-empty list)`)
-            continue
+    // Every list of deployed things is a list of objects, each naming its address (`account` for a
+    // payee) (Opus, Terra, Codex). The record's own `contracts[]` and `tokens[]` must be non-empty;
+    // the others are checked where present. A contract entry's explorer link is checked below.
+    const entryList = (at: string, entries: unknown, key: string, required: boolean) => {
+        if (entries === undefined && !required) return
+        if (!Array.isArray(entries) || (required && entries.length === 0)) {
+            bad.push(`${at}: ${JSON.stringify(entries)} (expected a ${required ? 'non-empty ' : ''}list)`)
+            return
         }
         entries.forEach((entry, i) => {
-            if (!isPlainObject(entry)) bad.push(`${list}[${i}]: ${JSON.stringify(entry)} (expected an object)`)
-            else if (!('address' in entry)) bad.push(`${list}[${i}]: no address`)
+            if (!isPlainObject(entry)) bad.push(`${at}[${i}]: ${JSON.stringify(entry)} (expected an object)`)
+            else if (!(key in entry)) bad.push(`${at}[${i}]: no ${key}`)
         })
+    }
+    entryList('contracts', record.contracts, 'address', true)
+    entryList('tokens', record.tokens, 'address', true)
+    const pools = isPlainObject(record.pools) ? record.pools : {}
+    entryList('pools.withLiquidity', pools.withLiquidity, 'address', false)
+    entryList('pools.documentedZeroLiquidity', pools.documentedZeroLiquidity, 'address', false)
+    const state = isPlainObject(record.controllerState) ? record.controllerState : {}
+    entryList('controllerState.payees', state.payees, 'account', false)
+    if (record.legacy !== undefined) {
+        if (!Array.isArray(record.legacy)) bad.push(`legacy: ${JSON.stringify(record.legacy)} (expected a list)`)
+        else
+            record.legacy.forEach((generation, g) => {
+                if (!isPlainObject(generation)) return bad.push(`legacy[${g}]: ${JSON.stringify(generation)} (expected an object)`)
+                entryList(`legacy[${g}].contracts`, generation.contracts, 'address', true)
+                entryList(`legacy[${g}].pools`, generation.pools, 'address', false)
+            })
     }
     for (const [at, value] of leaves(record)) {
         if (isAddressKey(at)) {
@@ -273,6 +290,25 @@ describe('deployment record checks (fixtures)', () => {
         // A good entry does not excuse a bad one beside it.
         expect(recordProblems(withRecord({ tokens: [{ symbol: 'BTC', address: BTC }, null] }))).to.deep.equal(['tokens[1]: null (expected an object)'])
         expect(recordProblems('[]')).to.not.deep.equal([])
+    })
+
+    it('requires an address on every pool, legacy contract and legacy pool, and an account on every payee (Opus)', () => {
+        const pool = { address: BTC, fee: 500 }
+        expect(recordProblems(withRecord({ pools: { withLiquidity: [pool], documentedZeroLiquidity: [pool] } }))).to.deep.equal([])
+        expect(recordProblems(withRecord({ legacy: [{ contracts: [{ address: BTC }], pools: [pool] }] }))).to.deep.equal([])
+        expect(recordProblems(withRecord({ controllerState: { payees: [{ account: BTC, shares: 1 }] } }))).to.deep.equal([])
+        const cases: [object, string][] = [
+            [{ pools: { withLiquidity: [{ fee: 500 }] } }, 'pools.withLiquidity[0]: no address'],
+            [{ pools: { documentedZeroLiquidity: [null] } }, 'pools.documentedZeroLiquidity[0]: null (expected an object)'],
+            [{ pools: { withLiquidity: {} } }, 'pools.withLiquidity: {} (expected a list)'],
+            [{ legacy: [{ contracts: [{ name: 'X' }] }] }, 'legacy[0].contracts[0]: no address'],
+            [{ legacy: [{ contracts: [] }] }, 'legacy[0].contracts: [] (expected a non-empty list)'],
+            [{ legacy: [{ contracts: [{ address: BTC }], pools: [{ fee: 500 }] }] }, 'legacy[0].pools[0]: no address'],
+            [{ legacy: [null] }, 'legacy[0]: null (expected an object)'],
+            [{ legacy: {} }, 'legacy: {} (expected a list)'],
+            [{ controllerState: { payees: [{ shares: 1 }] } }, 'controllerState.payees[0]: no account'],
+        ]
+        for (const [extra, problem] of cases) expect(recordProblems(withRecord(extra)), problem).to.deep.equal([problem])
     })
 
     it('flags mis-cased and all-lowercase addresses in docs text, ignoring longer identifiers', () => {
