@@ -3,12 +3,16 @@
 Owner decision: move all contract ownership off the single deployer EOA
 `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` onto a Safe multisig, at minimum cost.
 
-All reads were live on `https://rpc.vinuchain.org` (chain 207) at blocks
-15,701,588–15,701,677 (2026-12-22). Data: [`migration-inventory.json`](migration-inventory.json).
+All reads were live on `https://rpc.vinuchain.org` (chain 207) at block
+15,710,547 (2026-12-23; survey at 15,706,796). Data: [`migration-inventory.json`](migration-inventory.json).
 Transactions: [`safe-tx-batch.json`](safe-tx-batch.json) and [`vinusafe/`](vinusafe/).
-Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`.
-It refuses to write anything unless the target Safe matches the pinned, approved
-identity in `scripts/owner-actions/safe-constants.ts` and every simulation passes.
+Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`
+(`PILOT_INTENT=stop` to emit only the pilot's OFF transactions). It refuses to
+write anything unless the target Safe matches the pinned, approved identity in
+`scripts/owner-actions/safe-constants.ts` and every read and simulation passes,
+and it then replaces only the `vinusafe/` files it owns. `PACKET.md`
+(`packet.ts`) renders the result as one packet with the checks for the current
+state.
 Re-verify at any time with `check.ts ownership pre|progress|post`, and audit every
 payload, address and link with `audit.ts`. Nothing here signs or sends anything.
 
@@ -26,7 +30,7 @@ files; the inline examples below are then wrong and must not be sent.
 | Alternative | A fresh 3-of-5 VinuSafe from the existing proxy factory: about 357.5k gas, **≈ 0.0146 VC** |
 | Contracts to move | 17 VinuSwap `Ownable` contracts: 5 live, 12 from abandoned generations. Two more EOA-owned contracts belong to other products (VinuNFT Marketplace, VinuEarnFactory) and are flagged below. |
 | How | One `transferOwnership(safe)` from the EOA per contract, canary first, with `owner()` verified after each step |
-| Cost | 17 × ~28.7k gas = 487,444 gas **≈ 0.020 VC** at 40.98 gwei, from the EOA (balance 30.8 VC). Plus ≈ 0.0047 VC per Safe transaction afterwards (section 5). |
+| Cost | 17 × ~28.7k gas = 487,444 gas **≈ 0.020 VC** at 40.98 gwei, from the EOA (balance 30.8 VC). Plus about 0.005–0.0065 VC per Safe transaction afterwards, depending on the action (section 5). |
 | Never | `renounceOwnership()`, `Controller.transferFactoryOwnership(...)`, `factory.setOwner(...)` |
 
 ## 1. Safe infrastructure on chain 207
@@ -104,7 +108,11 @@ an owner decision.** The brief's suggested 3-of-5 works either way:
   `TARGET_SAFE=<new safe> EXPECT_OWNERS=<o1,o2,o3,o4,o5> EXPECT_THRESHOLD=3 npx ts-node --transpile-only scripts/owner-actions/migration.ts`
   to re-target every file; the owner list and threshold must be the ones the
   owner chose, and the run fails if the live Safe differs, has a module, a guard
-  or another fallback handler, or is the 1-of-3 lookalike `0x4bF2…aC76`.
+  or another fallback handler, or is the 1-of-3 lookalike `0x4bF2…aC76`. Run
+  `pilot.ts`, `check.ts`, `audit.ts` and `packet.ts` with the same three
+  variables. At threshold 3 every Safe file is simulated with two owners'
+  `approveHash` and a third owner's `execTransaction`, and `PACKET.md` lists the
+  two approvers and the executor and tells two owners to "Sign On-Chain".
   **The two roles then split.** The new Safe becomes the *admin* (owner of every
   contract). The Controllers' *payee*, which receives and withdraws protocol
   fees, stays `0xA529`, because the payee list is fixed at construction:
@@ -241,13 +249,19 @@ is refused.
      listed `safeTxHash`, and no `ExecutionFailure`;
    - `nonce()` went up by one;
    - `check.ts pilot off B` passes (or `pilot off A` after the no-op file). It
-     reads the whole tier table and the VINU token, not just `thresholds(0)`.
-   After the A no-op file the table can't show that anything happened, so the
-   receipt and the nonce are the proof. Regenerate with `CANARY=done`.
+     reads the whole tier table and the VINU token, not just `thresholds(0)`;
+   - `check.ts canary` passes. It recomputes the canary's `safeTxHash` (B and the
+     A no-op) for every earlier nonce and finds the Safe's `ExecutionSuccess`
+     log for it, so it proves the Safe executed it, even after the A no-op,
+     where the table can't show that anything happened. `migration.ts` uses the
+     same evidence: it drops the canary from regenerated files only then, and it
+     refuses to generate if TieredDiscount #2 holds table B without that
+     execution (someone else changed it).
 5. **Stop here if the Safe can't execute.** Only TieredDiscount #2 is affected,
    and it routes no pool.
 
-**Steps 2–5: live contracts, in this order.**
+**Steps 2–5: live contracts, in this order.** Do not start step 2 until
+`check.ts canary` passes.
 
 For each step, the EOA sends the same `transferOwnership(0xA529…B93a)` data to
 the contract, then verifies `owner()`:
@@ -264,10 +278,12 @@ in the table above. They're independent of each other and of steps 1–5.
 
 **Afterwards.**
 
-1. `check.ts ownership post` must pass: every step `SAFE`, the Safe still the
-   approved identity, and all three factories still owned by their Controllers.
-   Between steps, `check.ts ownership progress` checks that the steps ran in
-   order (all `SAFE`, then all `EOA`).
+1. `check.ts ownership post` must pass: the steps are exactly the 17 contracts
+   of `plan-constants.ts` in plan order, each sent from the EOA with value 0,
+   every one `SAFE`, the Safe still the approved identity, and all nine
+   factories (three surveyed, six abandoned generations) still owned by their
+   Controllers. Between steps, `check.ts ownership progress` checks the same and
+   that the steps ran in order (all `SAFE`, then all `EOA`).
 2. The EOA now owns nothing in VinuSwap.
 3. Retire `VINUSWAP_OWNER_PRIVATE_KEY` from all automation:
    `scripts/main_scripts/*` assert that the signer is `owner()` and will refuse.
@@ -283,18 +299,26 @@ tool the key holder normally uses.
 | Action | Contract.function | File |
 |---|---|---|
 | Pilot tiers | `TieredDiscount#2.updateInfo` | `vinusafe/01-…json`, `01alt-…json` |
-| Pilot ON | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)` | `vinusafe/02-pilot-on-d93fda.json`, `03-pilot-on-b5a8f3.json` |
-| Pilot OFF | `OFM.setFeeManagerOverride(pool, 0x0)` | `vinusafe/90-pilot-off-d93fda.json`, `91-pilot-off-b5a8f3.json` |
+| Pilot ON | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)` | `vinusafe/02-pilot-on-b5a8f3.json`, `03-pilot-on-517470.json` |
+| Pilot OFF | `OFM.setFeeManagerOverride(pool, 0x0)` | `vinusafe/90-pilot-off-b5a8f3.json`, `91-pilot-off-517470.json`; to stop, regenerate with `PILOT_INTENT=stop` |
 | Emergency fee-manager swap | `OFM.setDefaultFeeManager` for pools without an override; per-pool `setFeeManagerOverride` for pools with one (an override always wins over the default) | build in the UI (OWNERSHIP.md runbook) |
 | Legacy tier tuning (changes legacy-pool fees immediately) | `TieredDiscount#1.updateInfo` | build in the UI |
 | New pools with custom params, `initialize`, `setFeeProtocol`, `setDefault*` | Controller | build in the UI. Permissionless `createStandardPool` keeps working with no signatures. |
 | Protocol-fee collection | `Controller.collectProtocolFees` / legacy Controller, then `withdraw` | build in the UI. The Safe is owner and payee. |
 
-Each Safe transaction costs one `approveHash` plus one `execTransaction`. Measured
-from the receipts of this Safe's own history (`migration-inventory.json` →
-`safeTransactionGasFromHistory`): `approveHash` 52.8k gas (31 transactions),
-`execTransaction` median 60.6k and at most 85.6k (22 executions). That is about
-113k gas, ≈ 0.0047 VC at 40.98 gwei, and at most ≈ 0.0057 VC.
+Each Safe transaction costs one `approveHash` plus one `execTransaction`.
+`approveHash` used 52.8k gas on each of this Safe's 31 past approvals
+(`migration-inventory.json` → `safeTransactionGasFromHistory`). The
+`execTransaction` cost depends on the action: `migration.ts` finds, per file,
+the smallest gas limit at which the simulated execution still succeeds
+(`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction.minGasLimit`,
+shown in `PACKET.md`): 105.6k for the table-B canary, 91.1k for the A no-op,
+77.5k for each pilot ON and 57.7k for each OFF (measured while the pilot is
+off; regenerate before stopping). With `safeTxGas` 0 a lower limit makes the
+inner call fail and the Safe revert with `GS013`, so let the wallet estimate it.
+This Safe's 22 past executions used 60.6k (median) to 85.6k, an observation
+only, not a bound. At 40.98 gwei a pilot ON costs about 0.0054 VC and the canary
+about 0.0065 VC.
 
 ## 6. Batch format: VinuSafe UI, not Safe Transaction Builder
 
@@ -318,9 +342,13 @@ owner executes.
 So:
 
 - **`vinusafe/*.json`**: one loadable file per Safe transaction.
-- **`safe-tx-batch.json`**: the ordered index. It holds the EOA steps, every Safe
-  file byte-for-byte with its nonce and `safeTxHash`, the simulation results of
-  each Safe transaction, the actions already done, and the "never send" list.
+- **`safe-tx-batch.json`**: the ordered index. It holds the EOA steps; for each
+  Safe file, a reference (path and `fileKeccak`, the keccak of the file's compact
+  JSON) with its `to`, `data`, `functionName`, nonce, `safeTxHash`, the state the
+  pilot is in after it, and its simulation results; the state at generation
+  (ownership, canary evidence, tier table, which pools are on); the actions
+  already done; and the "never send" list. The `vinusafe/` files themselves are
+  the source; `audit.ts` checks each against its entry.
   This file isn't loadable itself: the UI has no multi-transaction import, so
   MultiSend batching isn't used.
 - **What the UI shows.** `ExecuteTransaction.js` displays `Nonce:`, `Hash:` (the
@@ -329,9 +357,12 @@ So:
   `inputInfo` and `functionName` match its decoded `data` exactly.
 - **Nonces.** Every file carries an explicit nonce. `migration.ts` reads the
   Safe's nonce live and numbers only the actions still pending, in order: the
-  canary (`01` and `01alt` share one nonce; execute only one of them), then each
-  pilot ON whose override isn't set yet, then the OFF files. Actions already in
-  effect are left out and listed under `alreadyDone`. So a regenerated set never
+  canary (`01` and `01alt` share one nonce; execute only one of them; left out
+  once the Safe's `ExecutionSuccess` for it is on chain), then each pilot ON
+  whose override isn't set yet, then the OFF files. With `PILOT_INTENT=stop` it
+  emits only the OFF files for the pools that are on, starting at the live
+  nonce, so a regeneration mid-shutdown never schedules switching a pool back
+  on. Actions already in effect are left out and listed under `alreadyDone`. So a regenerated set never
   has a gap, and `PILOT_POOLS=<one pool>` produces a gap-free set for that pool
   alone. A file whose nonce is above the Safe's current one can't execute until
   the earlier ones have; if the Safe executes anything else in between, the UI

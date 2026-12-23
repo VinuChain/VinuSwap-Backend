@@ -5,13 +5,12 @@
 //
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, call, codeHash, must, provider, writeJson } from './lib'
-import { discountFor, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
+import { ABI, ADDR, assertChain, codeHash, must, provider, simulate, writeJson } from './lib'
+import { discountFor, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
 import { targetSafe } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
 
-const HOLDER = '0xDAAA428bFA92cB15326986cd490243801659447f' // largest VINU balance among the 22 tx.origins of the last 90 days
 const NON_HOLDER = '0x1111111111111111111111111111111111111111'
 
 const ofmOverrideSlot = (pool: string) => ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [pool, 3]))
@@ -29,21 +28,23 @@ function overrides(pool: string | null, tiers: any[] | null) {
     return o
 }
 
-async function rawCall(from: string, to: string, data: string, ov: any) {
-    try {
-        return { ok: true, result: await provider.send('eth_call', [{ from, to, data }, 'latest', ov]) }
-    } catch (e: any) {
-        return { ok: false, error: String(e?.body || e?.message || e).slice(0, 300) }
-    }
-}
+// a revert is recorded; a transport failure throws (lib.simulate)
+const rawCall = (from: string, to: string, data: string, ov: any) => simulate(from, to, data, ov).then(r => (r.ok ? { ok: true, result: r.result! } : { ok: false, error: r.error }))
+const uintOf = (r: { ok: boolean; result?: string; error?: string }) => (r.ok ? Number(BigInt(r.result!)) : r)
 
+/** A quote that must succeed: a pool that cannot quote cannot carry the pilot, so the run stops. */
 async function quote(from: string, pool: any, tokenIn: string, amountIn: string, ov: any) {
     const tokenOut = tokenIn === pool.token0 ? pool.token1 : pool.token0
     const data = ABI.quoter.encodeFunctionData('quoteExactInputSingle', [{ tokenIn, tokenOut, amountIn, fee: pool.fee, sqrtPriceLimitX96: 0 }])
     const r = await rawCall(from, ADDR.quoter, data, ov)
-    if (!r.ok) return { error: r.error }
-    const d = ABI.quoter.decodeFunctionResult('quoteExactInputSingle', r.result)
+    if (!r.ok) throw new Error(`quote on pilot pool ${pool.address} (${pool.pair}) reverted: ${r.error}`)
+    const d = ABI.quoter.decodeFunctionResult('quoteExactInputSingle', r.result!)
     return { amountOut: d.amountOut.toString(), gasEstimate: d.gasEstimate.toString() }
+}
+
+/** A table under which `holder` (balance `vinu`) reaches exactly tier k (0 = no tier): thresholds 1..k wei, the rest unreachable. */
+function tableReaching(k: number, vinu: bigint): Tier[] {
+    return TIERS_A.map((t, i) => ({ threshold: (i < k ? BigInt(i + 1) : vinu + 1n + BigInt(i)).toString(), discountBps: t.discountBps }))
 }
 
 function byteDiff(a: string, b: string) {
@@ -100,10 +101,20 @@ async function main() {
     const encOff = (pool: string) => ABI.ofm.encodeFunctionData('setFeeManagerOverride', [pool, ZERO])
     const encUpdate = (tiers: any[]) => ABI.tiered.encodeFunctionData('updateInfo', [ADDR.VINU, tiers.map(t => t.threshold), tiers.map(t => t.discountBps)])
 
+    // ---- the evidence holder: live balance, must qualify under table B ----
+    const holder = await pickHolder(Object.keys(snapshot.origins))
+    const HOLDER = holder.address
+    if (discountFor(holder.vinu, TIERS_B) === 0) throw new Error(`holder ${HOLDER} (${ethers.utils.formatUnits(holder.vinu, 18)} VINU) reaches no tier of table B; set PILOT_HOLDER to a qualifying address`)
+    const gasPrice = BigInt(await provider.send('eth_gasPrice', []))
+
     // ---- simulations ----
     const sims: any[] = []
+    const gasOverheadByTier: any[] = []
     for (const addr of PILOT_POOLS) {
         const p = pools.find((x: any) => x.address === addr)
+        if (!p) throw new Error(`pilot pool ${addr} is not a current-factory pool in the snapshot`)
+        const liquidity = (await must(addr, ABI.pool, 'liquidity')).toString()
+        if (liquidity === '0') throw new Error(`pilot pool ${addr} (${p.pair}) has no liquidity at block ${head}: pick another pool`)
         // input: the non-VINU side, ~100 VC worth
         const tokenIn = p.token0 === ADDR.VINU ? p.token1 : p.token0
         const decIn = tokenIn === p.token0 ? p.decimals0 : p.decimals1
@@ -119,29 +130,45 @@ async function main() {
                 holder: await quote(HOLDER, p, tokenIn, amountIn, ov),
                 nonHolder: await quote(NON_HOLDER, p, tokenIn, amountIn, ov),
                 ofmFeeManagerOverride: await rawCall(NON_HOLDER, ADDR.ofm, ABI.ofm.encodeFunctionData('feeManagerOverride', [addr]), ov).then(r => (r.ok ? ethers.utils.getAddress(ethers.utils.hexDataSlice(r.result, 12)) : r)),
-                tieredComputeFeeFromHolder: await rawCall(HOLDER, PILOT_DISCOUNT, ABI.tiered.encodeFunctionData('computeFee', [p.fee]), ov).then(r => (r.ok ? Number(BigInt(r.result)) : r)),
-                ofmComputeFeeFromPool: await rawCall(addr, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [p.fee]), ov).then(r => (r.ok ? Number(BigInt(r.result)) : r)),
-                ofmComputeFeeFromHolder: await rawCall(HOLDER, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [p.fee]), ov).then(r => (r.ok ? Number(BigInt(r.result)) : r)),
+                tieredComputeFeeFromHolder: uintOf(await rawCall(HOLDER, PILOT_DISCOUNT, ABI.tiered.encodeFunctionData('computeFee', [p.fee]), ov)),
+                ofmComputeFeeFromPool: uintOf(await rawCall(addr, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [p.fee]), ov)),
             }
         }
-        sims.push({ pool: addr, pair: p.pair, fee: p.fee, tokenIn, amountIn, holder: HOLDER, holderVinu: snapshot.origins[HOLDER].vinu, nonHolder: NON_HOLDER, scenarios })
+        sims.push({ pool: addr, pair: p.pair, fee: p.fee, liquidity, tokenIn, amountIn, holder: HOLDER, holderVinu: holder.vinu.toString(), nonHolder: NON_HOLDER, scenarios })
+        // gas the discount path adds to a swap, per tier the holder reaches (0 = pilot on, no tier reached)
+        const baseGas = Number((await quote(HOLDER, p, tokenIn, amountIn, {})).gasEstimate)
+        for (let k = 0; k <= TIERS_A.length; k++) {
+            const g = Number((await quote(HOLDER, p, tokenIn, amountIn, overrides(addr, tableReaching(k, holder.vinu)))).gasEstimate)
+            const d = k ? TIERS_A[k - 1].discountBps : 0
+            const extraVC = Number(BigInt(g - baseGas) * gasPrice) / 1e18
+            // swap size (in VC of input) at which the fee saved equals the extra gas: size x fee/1e6 x d/1e4 = extraVC
+            const breakEvenVC = d ? +(extraVC / ((p.fee / 1e6) * (d / 1e4))).toFixed(2) : null
+            gasOverheadByTier.push({ pool: addr, pair: p.pair, fee: p.fee, tier: k, discountBps: d, baselineGas: baseGas, gas: g, extraGas: g - baseGas, extraPct: +((100 * (g - baseGas)) / baseGas).toFixed(1), extraCostVC: +extraVC.toFixed(6), breakEvenSwapVC: breakEvenVC })
+        }
     }
 
-    // Safe-originated toggle, simulated with the OFM owner overridden to the target Safe
+    // Toggles, simulated from the OFM's live owner (the EOA before migration step 2, the Safe after);
+    // the other one and a stranger must be refused. Before step 2 the Safe is also simulated with
+    // the owner slot overridden, to show it will pass onlyOwner once it owns the OFM.
     const safe = targetSafe().address
+    const ofmOwner = live.overridableFeeManager.owner
+    if (ofmOwner !== ADDR.deployer && ofmOwner !== safe) throw new Error(`OFM owner ${ofmOwner} is neither the EOA nor the target Safe`)
+    const former = ofmOwner === safe ? ADDR.deployer : null
     const asSafe = { [ADDR.ofm]: { stateDiff: { ['0x' + '0'.repeat(64)]: word(safe) } } }
     const toggleSims = []
     for (const pool of PILOT_POOLS) for (const [dir, data] of [['on', encOn(pool)], ['off', encOff(pool)]]) {
-        const estimateFromEoa = await provider.send('eth_estimateGas', [{ from: ADDR.deployer, to: ADDR.ofm, data }]).then((g: string) => parseInt(g, 16), (e: any) => String(e?.body || e))
+        const fromCurrentOwner = await rawCall(ofmOwner, ADDR.ofm, data, {})
+        const estimateFromCurrentOwner = fromCurrentOwner.ok ? parseInt(await provider.send('eth_estimateGas', [{ from: ofmOwner, to: ADDR.ofm, data }]), 16) : null
         toggleSims.push({
-            to: ADDR.ofm, pool, dir, data,
-            fromEoaToday: await rawCall(ADDR.deployer, ADDR.ofm, data, {}),
-            estimateFromEoaToday: estimateFromEoa,
-            fromTargetSafeAfterMigration: await rawCall(safe, ADDR.ofm, data, asSafe),
+            to: ADDR.ofm, pool, dir, data, currentOwner: ofmOwner,
+            fromCurrentOwner, estimateFromCurrentOwner,
+            fromTargetSafeAfterMigration: ofmOwner === safe ? null : await rawCall(safe, ADDR.ofm, data, asSafe),
+            fromFormerOwner: former ? await rawCall(former, ADDR.ofm, data, {}) : null,
             fromStranger: await rawCall(NON_HOLDER, ADDR.ofm, data, {}),
         })
     }
-    if (toggleSims.some(t => !t.fromEoaToday.ok || !t.fromTargetSafeAfterMigration.ok || t.fromStranger.ok)) throw new Error('a toggle simulation failed: ' + JSON.stringify(toggleSims))
+    const toggleBad = toggleSims.filter(t => !t.fromCurrentOwner.ok || (t.fromTargetSafeAfterMigration && !t.fromTargetSafeAfterMigration.ok) || (t.fromFormerOwner && t.fromFormerOwner.ok) || t.fromStranger.ok)
+    if (toggleBad.length) throw new Error('a toggle simulation failed: ' + JSON.stringify(toggleBad))
 
     // ---- impact estimate from the 90-day swap sample ----
     const impact: any[] = []
@@ -199,7 +226,7 @@ async function main() {
                 A_restore: { fn: 'updateInfo(VINU, current thresholds, same discounts) — byte-for-byte the live table', data: encUpdate(TIERS_A) },
             },
         },
-        simulations: { method: 'eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent', quotes: sims, toggles: toggleSims, toggleGasNote: 'estimateFromEoaToday is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on.' },
+        simulations: { method: 'eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent', holder: { address: HOLDER, vinu: holder.vinu.toString(), source: process.env.PILOT_HOLDER || process.env.HOLDER ? 'PILOT_HOLDER' : 'largest live VINU balance among the survey origins' }, quotes: sims, gasOverheadByTier: { method: 'quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas', gasPriceWei: gasPrice.toString(), rows: gasOverheadByTier }, toggles: toggleSims, toggleGasNote: 'estimateFromCurrentOwner is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on.' },
         impact: { window: snapshot.swapWindow, vcUsd, method: 'nominal LP fee = gross amountIn x fee / 1e6 per Swap event; foregone = nominal x discount(tx.origin VINU balance now) / 1e4', pools: impact, originBalances, pilotPoolTxTo: txToCounts },
     })
 }

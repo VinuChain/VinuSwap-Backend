@@ -3,10 +3,10 @@
   "rpc": "https://rpc.vinuchain.org",
   "chainId": 207,
   "head": {
-    "block": 15701588,
-    "timestamp": 1797953249,
-    "date": "2026-12-22T15:27:29.000Z",
-    "avgBlockTimeSec": 9.995554955684527
+    "block": 15706796,
+    "timestamp": 1797998945,
+    "date": "2026-12-23T04:09:05.000Z",
+    "avgBlockTimeSec": 9.98541225781266
   },
   "safeInfrastructure": {
     "canonicalAddressesCodeSize": {
@@ -1291,17 +1291,17 @@
   "prices": {
     "priceInVC": {
       "0xEd8c5530a0A086a12f57275728128a60DFf04230": 1,
-      "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41": 3618.612366628721,
-      "0x00c1E515EA9579856304198EFb15f525A0bb50f6": 0.0000013925448281319578,
+      "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41": 3696.105916872004,
+      "0x00c1E515EA9579856304198EFb15f525A0bb50f6": 0.0000014744989934000908,
       "0xD4C3339711fCf44233CB909f76a8bcf5cCE723f1": 0.46707514328849103,
       "0x6BC30Ebb0A095A590D6d351C4065A922e0214d00": 15.619828006270849,
       "0x9EAFE96b3E28f1b67113D4455D3e26cEc27085BE": 0.00003879367051442395,
       "0x6109835364EdA2c43CaA8981681e75782C13566C": 0.026382237608438296,
-      "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB": 0.9831096909473815,
+      "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB": 1.8812677941957663,
       "0xFa34bA7bD6761841966a1521d731CB17411473F3": 1.2049553789961214,
       "0xDd4b9b3Ce03faAbA4a3839c8B5023b7792be6e2C": 1305507.6189429115
     },
-    "vcUsd": 0.0002763490251738817
+    "vcUsd": 0.0002705550172237204
   },
   "pools": {
     "current": [
@@ -1325,8 +1325,8 @@
         "balance0": "155978",
         "balance1": "311951464076107472614",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 876.3753837981221,
-        "tvlUSD": 0.2421854829989975,
+        "tvlVC": 888.4626727779689,
+        "tvlUSD": 0.24037803373607605,
         "priced": true
       },
       {
@@ -1349,8 +1349,8 @@
         "balance0": "552058109712880002844737553",
         "balance1": "835338869948778334957",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 1604.1045354577543,
-        "tvlUSD": 0.44329272465075276,
+        "tvlVC": 1649.3479970187768,
+        "tvlUSD": 0.4462393757413239,
         "priced": true
       },
       {
@@ -1374,7 +1374,7 @@
         "balance1": "12950239203954725090",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
         "tvlVC": 25.890478407909455,
-        "tvlUSD": 0.007154808469311211,
+        "tvlUSD": 0.0070047988315823035,
         "priced": true
       },
       {
@@ -1398,7 +1398,7 @@
         "balance1": "2",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
         "tvlVC": 4.8859484018812545e-17,
-        "tvlUSD": 1.3502270779097698e-20,
+        "tvlUSD": 1.321917854025192e-20,
         "priced": true
       },
       {
@@ -1422,7 +1422,7 @@
         "balance1": "2",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
         "tvlVC": 2.000077587341029e-18,
-        "tvlUSD": 5.527194915338226e-22,
+        "tvlUSD": 5.411310260918293e-22,
         "priced": true
       },
       {
@@ -1446,7 +1446,7 @@
         "balance1": "84312816997317303921676",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
         "tvlVC": 165806.01143675728,
-        "tvlUSD": 45.82032962851736,
+        "tvlUSD": 44.85964828006825,
         "priced": true
       },
       {
@@ -1470,7 +1470,7 @@
         "balance1": "1794854313297826765136514",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
         "tvlVC": 3585730.6666875817,
-        "tvlUSD": 990.9131742752062,
+        "tvlUSD": 970.1374222852811,
         "priced": true
       },
       {
@@ -1517,8 +1517,8 @@
         "balance0": "6349274728590366915566197",
         "balance1": "54088954743723447164",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 10.268637341728434,
-        "tvlUSD": 0.0028377279192507727,
+        "tvlVC": 10.78898685216811,
+        "tvlUSD": 0.002919014523614836,
         "priced": true
       },
       {
@@ -1582,15 +1582,15 @@
         "tickSpacing": 60,
         "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
         "factory": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
-        "liquidity": "1758571524233074",
-        "sqrtPriceX96": "1317798708747855359969",
-        "tick": -358256,
+        "liquidity": "1763135381527593",
+        "sqrtPriceX96": "1943846220513851466935",
+        "tick": -350481,
         "feeProtocol": 0,
-        "balance0": "106067883931738229085330",
-        "balance1": "29345338",
+        "balance0": "71862668491024386240638",
+        "balance1": "43300280",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 210465.76758127363,
-        "tvlUSD": 58.16200970355772,
+        "tvlVC": 295235.34494734555,
+        "tvlUSD": 79.87740383728011,
         "priced": true
       },
       {
@@ -1678,15 +1678,15 @@
         "tickSpacing": 60,
         "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
         "factory": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
-        "liquidity": "254579030641194052814449",
-        "sqrtPriceX96": "78556219022565439022647132385",
-        "tick": -171,
+        "liquidity": "84279279437175916998685",
+        "sqrtPriceX96": "108668805715685115124832049462",
+        "tick": 6319,
         "feeProtocol": 0,
-        "balance0": "256993889207914012577178",
-        "balance1": "252726586183447288414201",
+        "balance0": "61548686512348876222868",
+        "balance1": "115597033133159735976089",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 505379.7691780052,
-        "tvlUSD": 139.66120655494308,
+        "tvlVC": 231386.59484389302,
+        "tvlUSD": 62.60280415332749,
         "priced": true
       },
       {
@@ -1709,8 +1709,8 @@
         "balance0": "1",
         "balance1": "1",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 1.00949192855582e-18,
-        "tvlUSD": 2.789721103773027e-22,
+        "tvlVC": 1.9076500318042047e-18,
+        "tvlUSD": 5.161242872116174e-22,
         "priced": true
       },
       {
@@ -1733,8 +1733,8 @@
         "balance0": "245",
         "balance1": "249",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 2.5125796125996537e-16,
-        "tvlUSD": 6.943489266136837e-20,
+        "tvlVC": 4.748993289688132e-16,
+        "tvlUSD": 1.284863961286905e-19,
         "priced": true
       },
       {
@@ -1757,8 +1757,8 @@
         "balance0": "316",
         "balance1": "492",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 4.920267550303783e-16,
-        "tvlUSD": 1.3597111411211333e-19,
+        "tvlVC": 9.339205418285836e-16,
+        "tvlUSD": 2.526768882800187e-19,
         "priced": true
       },
       {
@@ -1798,15 +1798,15 @@
         "tickSpacing": 60,
         "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
         "factory": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
-        "liquidity": "1915629011948305173352903",
+        "liquidity": "0",
         "sqrtPriceX96": "93417068430386962193916534",
         "tick": -134868,
         "feeProtocol": 0,
-        "balance0": "1629242287231068322559774320",
-        "balance1": "2264438549527774404390",
+        "balance0": "2511",
+        "balance1": "716",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 4494.984403453093,
-        "tvlUSD": 1.2421845580660644,
+        "tvlVC": 1.3469914431111412e-15,
+        "tvlUSD": 3.644352930911388e-19,
         "priced": true
       },
       {
@@ -2165,8 +2165,8 @@
         "balance0": "8",
         "balance1": "6",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 0.028948898940862812,
-        "tvlUSD": 0.000008000000002164655,
+        "tvlVC": 0.02956884734280908,
+        "tvlUSD": 0.00000800000000211927,
         "priced": true
       },
       {
@@ -2189,7 +2189,7 @@
         "balance0": "1",
         "balance1": "2",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 0.007237224733257441,
+        "tvlVC": 0.007392211833744008,
         "tvlUSD": 0.000002,
         "priced": false
       },
@@ -2213,8 +2213,8 @@
         "balance0": "3",
         "balance1": "2",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 4.177634484395873e-24,
-        "tvlUSD": 1.1544852172955914e-27,
+        "tvlVC": 4.423496980200272e-24,
+        "tvlUSD": 1.1967993016671598e-27,
         "priced": false
       },
       {
@@ -2333,8 +2333,8 @@
         "balance0": "5900",
         "balance1": "18426898437456154194",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 43.55340335353747,
-        "tvlUSD": 0.01203594055975495,
+        "tvlVC": 44.01061529997284,
+        "tvlUSD": 0.011907292780510685,
         "priced": true
       },
       {
@@ -2358,7 +2358,7 @@
         "balance1": "829906249999999999992",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
         "tvlVC": 2000,
-        "tvlUSD": 0.5526980503477634,
+        "tvlUSD": 0.5411100344474408,
         "priced": true
       },
       {
@@ -2406,7 +2406,7 @@
         "balance1": "804787878787878787869",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
         "tvlVC": 1969.733483496333,
-        "tvlUSD": 0.5443339280165659,
+        "tvlUSD": 0.5329212765534892,
         "priced": true
       }
     ],
@@ -2425,14 +2425,14 @@
         "feeManager": "0x58818859dD0179498c530f549270F40fEB48579E",
         "factory": "0x822F75e07E54C7168C7b962fC5155c77A91b5939",
         "liquidity": "84388292523043770",
-        "sqrtPriceX96": "4765962438611622845190043828580428803",
-        "tick": 358266,
+        "sqrtPriceX96": "4816724287829877099576162236040916488",
+        "tick": 358478,
         "feeProtocol": 85,
-        "balance0": "1348855128",
-        "balance1": "5153866670321643265685871",
+        "balance0": "1334106808",
+        "balance1": "5208203300345453550371481",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 10034850.51729301,
-        "tvlUSD": 2773.121158219546,
+        "tvlVC": 10139203.367133476,
+        "tvlUSD": 2743.2123416296013,
         "priced": true
       },
       {
@@ -2455,8 +2455,8 @@
         "balance0": "176172074385420502385334133",
         "balance1": "7482138492235",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 255.09549985429467,
-        "tvlUSD": 0.07049539271097842,
+        "tvlVC": 269.5335351541073,
+        "tvlUSD": 0.07292365024598975,
         "priced": true
       },
       {
@@ -2480,7 +2480,7 @@
         "balance1": "3748747096372176134",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
         "tvlVC": 3.786200915357513,
-        "tvlUSD": 0.0010463129320715072,
+        "tvlUSD": 0.001024375653867018,
         "priced": true
       },
       {
@@ -2497,14 +2497,14 @@
         "feeManager": "0x58818859dD0179498c530f549270F40fEB48579E",
         "factory": "0x822F75e07E54C7168C7b962fC5155c77A91b5939",
         "liquidity": "83461667486281190385658967",
-        "sqrtPriceX96": "93494093702601662216836394",
-        "tick": -134851,
+        "sqrtPriceX96": "96205925962477083017745852",
+        "tick": -134279,
         "feeProtocol": 85,
-        "balance0": "75811751358235969080094784731",
-        "balance1": "108243646254849824437032",
+        "balance0": "74009508542905298419912558290",
+        "balance1": "111518764467573844063683",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 213814.90852038725,
-        "tvlUSD": 59.08754153725171,
+        "tvlVC": 220645.71031612315,
+        "tvlUSD": 59.69680395491872,
         "priced": true
       },
       {
@@ -2527,8 +2527,8 @@
         "balance0": "1040794509086792692370",
         "balance1": "8436",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 30.52806327789067,
-        "tvlUSD": 0.008436400527291662,
+        "tvlVC": 31.18188416518821,
+        "tvlUSD": 0.008436415207380551,
         "priced": true
       },
       {
@@ -2545,29 +2545,37 @@
         "feeManager": "0x58818859dD0179498c530f549270F40fEB48579E",
         "factory": "0x9070A6cf592C2602A5d1DA35fc656577f42454C5",
         "liquidity": "10089048412705072268",
-        "sqrtPriceX96": "1556045373275460442",
-        "tick": -493094,
+        "sqrtPriceX96": "1561555606305194329",
+        "tick": -493023,
         "feeProtocol": 85,
-        "balance0": "518355376880579720565008872245",
-        "balance1": "247571336",
+        "balance0": "516729769596560887380940369313",
+        "balance1": "248345736",
         "feeManagerOverride": "0x0000000000000000000000000000000000000000",
-        "tvlVC": 1617697.7972818373,
-        "tvlUSD": 447.04920930477147,
+        "tvlVC": 1679829.6693895226,
+        "tvlUSD": 454.4863451345988,
         "priced": true
       }
     ]
   },
   "swapWindow": {
     "days": 90,
-    "fromBlock": 14923643,
-    "fromTimestamp": 1790177257,
-    "toBlock": 15701588,
-    "swapCount": 1760,
-    "txCount": 1119,
+    "fromBlock": 14928060,
+    "fromTimestamp": 1790222945,
+    "toBlock": 15706796,
+    "swapCount": 1784,
+    "txCount": 1135,
     "originCount": 22
   },
   "origins": {
-    "0x7611429347e2A1ed8003626B0B5262547F611767": {
+    "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294": {
+      "vinu": "0",
+      "codeSize": 0
+    },
+    "0xb096A9a14c7aE865138f8b557B75802ff1656f5F": {
+      "vinu": "0",
+      "codeSize": 0
+    },
+    "0x7e093BA1474b79481f9B87D66c99a819F25e82E2": {
       "vinu": "0",
       "codeSize": 0
     },
@@ -2579,19 +2587,11 @@
       "vinu": "0",
       "codeSize": 0
     },
-    "0xb096A9a14c7aE865138f8b557B75802ff1656f5F": {
-      "vinu": "66684772312215455215967776",
-      "codeSize": 0
-    },
-    "0x7e093BA1474b79481f9B87D66c99a819F25e82E2": {
-      "vinu": "0",
-      "codeSize": 0
-    },
     "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be": {
       "vinu": "0",
       "codeSize": 0
     },
-    "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294": {
+    "0x7611429347e2A1ed8003626B0B5262547F611767": {
       "vinu": "0",
       "codeSize": 0
     },
@@ -2599,19 +2599,11 @@
       "vinu": "0",
       "codeSize": 0
     },
-    "0xE6a31422813eb2BB5B54beD1032fc4194f5A8E60": {
-      "vinu": "0",
-      "codeSize": 0
-    },
-    "0x583c746620cd8f32e1095AB80053249f67142749": {
-      "vinu": "0",
-      "codeSize": 0
-    },
     "0xC0D2DF37e29884BC7F7508f9957e236320b16eaB": {
       "vinu": "646000000000000000",
       "codeSize": 0
     },
-    "0x92a5e5e1d49Ee352F6f22854C29976599de7b21a": {
+    "0x583c746620cd8f32e1095AB80053249f67142749": {
       "vinu": "0",
       "codeSize": 0
     },
@@ -2619,16 +2611,28 @@
       "vinu": "0",
       "codeSize": 0
     },
+    "0x92a5e5e1d49Ee352F6f22854C29976599de7b21a": {
+      "vinu": "0",
+      "codeSize": 0
+    },
+    "0xE6a31422813eb2BB5B54beD1032fc4194f5A8E60": {
+      "vinu": "0",
+      "codeSize": 0
+    },
     "0xDAAA428bFA92cB15326986cd490243801659447f": {
       "vinu": "24414024871795415046004990212",
+      "codeSize": 0
+    },
+    "0x9b936b0CED152388ed1050f05f89b864284CF2B5": {
+      "vinu": "1630872319465247681257152100",
       "codeSize": 0
     },
     "0xdc7eeD1C3E1420a26d53334F42Af07b878004638": {
       "vinu": "0",
       "codeSize": 0
     },
-    "0x9b936b0CED152388ed1050f05f89b864284CF2B5": {
-      "vinu": "1630032234179358697380291",
+    "0x94Ac095DBb1d293848AEEb659Bd79a02CbF9cb1a": {
+      "vinu": "2409134703891387834025260762",
       "codeSize": 0
     },
     "0xE26A8faFac7428305775D6e7ed67aE7e75990194": {
@@ -2643,16 +2647,12 @@
       "vinu": "1000000000000000000000",
       "codeSize": 0
     },
-    "0x94Ac095DBb1d293848AEEb659Bd79a02CbF9cb1a": {
-      "vinu": "2409134703891387834025260762",
+    "0x953c1Ba7029c92741a1739dCD18A8a462109b618": {
+      "vinu": "0",
       "codeSize": 0
     },
     "0x1452785E579af679388d7a06B0EbD6f441dc9Edc": {
       "vinu": "589",
-      "codeSize": 0
-    },
-    "0x953c1Ba7029c92741a1739dCD18A8a462109b618": {
-      "vinu": "0",
       "codeSize": 0
     }
   },
@@ -2661,8 +2661,8 @@
       "pool": "0x2f50d5E141A5B9F148187008DE4795A4Be407112",
       "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
       "swaps": 19,
-      "amountInVC": 365.63600106661295,
-      "nominalFeeVC": 1.096908003199839,
+      "amountInVC": 370.4140983875133,
+      "nominalFeeVC": 1.1112422951625403,
       "firstBlock": 15104283,
       "lastBlock": 15588885,
       "txTo": {
@@ -2680,8 +2680,8 @@
       "pool": "0x2f50d5E141A5B9F148187008DE4795A4Be407112",
       "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
       "swaps": 3,
-      "amountInVC": 28.02136319643023,
-      "nominalFeeVC": 0.0840640895892907,
+      "amountInVC": 28.618218520403996,
+      "nominalFeeVC": 0.08585465556121198,
       "firstBlock": 15407172,
       "lastBlock": 15521185,
       "txTo": {
@@ -2736,28 +2736,28 @@
     {
       "pool": "0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5",
       "origin": "0x7e093BA1474b79481f9B87D66c99a819F25e82E2",
-      "swaps": 168,
-      "amountInVC": 882208.1430480328,
-      "nominalFeeVC": 2205.520357620082,
-      "firstBlock": 14927012,
-      "lastBlock": 15661216,
+      "swaps": 172,
+      "amountInVC": 1124146.4122249826,
+      "nominalFeeVC": 2810.366030562455,
+      "firstBlock": 14942414,
+      "lastBlock": 15705628,
       "txTo": {
-        "0x020c038BF101d49F5778dad0292af10205E9465e": 168
+        "0x020c038BF101d49F5778dad0292af10205E9465e": 172
       },
       "sizeBucketsVC": {
         "<1": 0,
         "1-10": 0,
         "10-100": 0,
         "100-1k": 1,
-        ">=1k": 167
+        ">=1k": 171
       }
     },
     {
       "pool": "0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5",
       "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
       "swaps": 51,
-      "amountInVC": 32543.151964753808,
-      "nominalFeeVC": 81.35787991188451,
+      "amountInVC": 34199.407563364744,
+      "nominalFeeVC": 85.49851890841188,
       "firstBlock": 14955173,
       "lastBlock": 15681950,
       "txTo": {
@@ -2767,16 +2767,16 @@
         "<1": 0,
         "1-10": 1,
         "10-100": 12,
-        "100-1k": 34,
-        ">=1k": 4
+        "100-1k": 33,
+        ">=1k": 5
       }
     },
     {
       "pool": "0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5",
       "origin": "0x6542EB425E55859df7874F727Fe50b04da8d4b6c",
       "swaps": 12,
-      "amountInVC": 237548.10581416835,
-      "nominalFeeVC": 593.8702645354208,
+      "amountInVC": 250173.61361437314,
+      "nominalFeeVC": 625.4340340359329,
       "firstBlock": 14955973,
       "lastBlock": 15625281,
       "txTo": {
@@ -2794,8 +2794,8 @@
       "pool": "0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5",
       "origin": "0xC0D2DF37e29884BC7F7508f9957e236320b16eaB",
       "swaps": 2,
-      "amountInVC": 60878.93702059942,
-      "nominalFeeVC": 152.19734255149854,
+      "amountInVC": 64461.78933898933,
+      "nominalFeeVC": 161.15447334747333,
       "firstBlock": 15178812,
       "lastBlock": 15379285,
       "txTo": {
@@ -2813,8 +2813,8 @@
       "pool": "0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5",
       "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
       "swaps": 1,
-      "amountInVC": 33.78698366721237,
-      "nominalFeeVC": 0.08446745916803092,
+      "amountInVC": 34.5105409458339,
+      "nominalFeeVC": 0.08627635236458477,
       "firstBlock": 15413322,
       "lastBlock": 15413322,
       "txTo": {
@@ -2832,8 +2832,8 @@
       "pool": "0x46178e48752c5498dF3B3491085e22012cabB82F",
       "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
       "swaps": 1,
-      "amountInVC": 13.925448281319579,
-      "nominalFeeVC": 0.006962724140659789,
+      "amountInVC": 14.744989934000907,
+      "nominalFeeVC": 0.007372494967000453,
       "firstBlock": 15609712,
       "lastBlock": 15609712,
       "txTo": {
@@ -2851,8 +2851,8 @@
       "pool": "0x482051A706Bb7D8988fE2a6d9fC48B4eD099748a",
       "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
       "swaps": 1,
-      "amountInVC": 180.93061833143605,
-      "nominalFeeVC": 0.5427918549943082,
+      "amountInVC": 184.80529584360022,
+      "nominalFeeVC": 0.5544158875308006,
       "firstBlock": 15521127,
       "lastBlock": 15521127,
       "txTo": {
@@ -2870,8 +2870,8 @@
       "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
       "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
       "swaps": 32,
-      "amountInVC": 1680.8082649411951,
-      "nominalFeeVC": 16.80808264941195,
+      "amountInVC": 1727.8421061598265,
+      "nominalFeeVC": 17.278421061598262,
       "firstBlock": 14955092,
       "lastBlock": 15589311,
       "txTo": {
@@ -2879,8 +2879,8 @@
       },
       "sizeBucketsVC": {
         "<1": 0,
-        "1-10": 3,
-        "10-100": 19,
+        "1-10": 1,
+        "10-100": 21,
         "100-1k": 10,
         ">=1k": 0
       }
@@ -2908,8 +2908,8 @@
       "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
       "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
       "swaps": 13,
-      "amountInVC": 302.4331136126498,
-      "nominalFeeVC": 3.0243311361264986,
+      "amountInVC": 315.3654808919612,
+      "nominalFeeVC": 3.1536548089196117,
       "firstBlock": 15407478,
       "lastBlock": 15664840,
       "txTo": {
@@ -2927,8 +2927,8 @@
       "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
       "origin": "0x8e691792E33082e53f80B96D45B1F013eB097201",
       "swaps": 1,
-      "amountInVC": 1.3925448281319577,
-      "nominalFeeVC": 0.013925448281319577,
+      "amountInVC": 1.4744989934000907,
+      "nominalFeeVC": 0.014744989934000906,
       "firstBlock": 15407381,
       "lastBlock": 15407381,
       "txTo": {
@@ -2965,8 +2965,8 @@
       "pool": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",
       "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
       "swaps": 111,
-      "amountInVC": 40745.07895063806,
-      "nominalFeeVC": 122.23523685191411,
+      "amountInVC": 65420.230875519985,
+      "nominalFeeVC": 196.26069262656006,
       "firstBlock": 14955103,
       "lastBlock": 15681915,
       "txTo": {
@@ -2974,20 +2974,20 @@
       },
       "sizeBucketsVC": {
         "<1": 0,
-        "1-10": 4,
+        "1-10": 3,
         "10-100": 24,
-        "100-1k": 72,
-        ">=1k": 11
+        "100-1k": 69,
+        ">=1k": 15
       }
     },
     {
       "pool": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",
       "origin": "0x7e093BA1474b79481f9B87D66c99a819F25e82E2",
       "swaps": 57,
-      "amountInVC": 310997.11616398935,
-      "nominalFeeVC": 932.991348491968,
-      "firstBlock": 14927194,
-      "lastBlock": 15589327,
+      "amountInVC": 499463.562226305,
+      "nominalFeeVC": 1498.390686678915,
+      "firstBlock": 15077159,
+      "lastBlock": 15704608,
       "txTo": {
         "0x020c038BF101d49F5778dad0292af10205E9465e": 57
       },
@@ -3003,8 +3003,8 @@
       "pool": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",
       "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
       "swaps": 4,
-      "amountInVC": 46.22723260166547,
-      "nominalFeeVC": 0.1386816978049964,
+      "amountInVC": 88.23070071479637,
+      "nominalFeeVC": 0.26469210214438915,
       "firstBlock": 15407172,
       "lastBlock": 15521185,
       "txTo": {
@@ -3022,8 +3022,8 @@
       "pool": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",
       "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
       "swaps": 2,
-      "amountInVC": 676.7693247231878,
-      "nominalFeeVC": 2.0303079741695633,
+      "amountInVC": 810.7936867424958,
+      "nominalFeeVC": 2.4323810602274873,
       "firstBlock": 15207827,
       "lastBlock": 15485367,
       "txTo": {
@@ -3041,8 +3041,8 @@
       "pool": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",
       "origin": "0xE26A8faFac7428305775D6e7ed67aE7e75990194",
       "swaps": 1,
-      "amountInVC": 36186.12366628721,
-      "nominalFeeVC": 108.55837099886162,
+      "amountInVC": 36961.059168720036,
+      "nominalFeeVC": 110.88317750616011,
       "firstBlock": 15582593,
       "lastBlock": 15582593,
       "txTo": {
@@ -3060,8 +3060,8 @@
       "pool": "0xa72B608719b9E0602a9106877561a22d4BdF3A50",
       "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
       "swaps": 1,
-      "amountInVC": 0.13925448281319577,
-      "nominalFeeVC": 0.0013925448281319577,
+      "amountInVC": 0.14744989934000907,
+      "nominalFeeVC": 0.0014744989934000908,
       "firstBlock": 15521519,
       "lastBlock": 15521519,
       "txTo": {
@@ -3079,8 +3079,8 @@
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0x92a5e5e1d49Ee352F6f22854C29976599de7b21a",
       "swaps": 126,
-      "amountInVC": 8604332.303708762,
-      "nominalFeeVC": 21510.830759271914,
+      "amountInVC": 8708289.126424624,
+      "nominalFeeVC": 21770.722816061567,
       "firstBlock": 15198723,
       "lastBlock": 15615737,
       "txTo": {
@@ -3098,8 +3098,8 @@
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
       "swaps": 125,
-      "amountInVC": 483259.68412491103,
-      "nominalFeeVC": 1208.1492103122773,
+      "amountInVC": 488588.33421852766,
+      "nominalFeeVC": 1221.4708355463185,
       "firstBlock": 14955084,
       "lastBlock": 15681961,
       "txTo": {
@@ -3116,47 +3116,47 @@
     {
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0x6542EB425E55859df7874F727Fe50b04da8d4b6c",
-      "swaps": 122,
-      "amountInVC": 7168277.489990288,
-      "nominalFeeVC": 17920.69372497571,
-      "firstBlock": 14926750,
+      "swaps": 121,
+      "amountInVC": 7228460.58626634,
+      "nominalFeeVC": 18071.151465665826,
+      "firstBlock": 14942211,
       "lastBlock": 15566981,
       "txTo": {
-        "0xdd9fE9159221f02FE24d0D325D865220714E19f9": 122
+        "0xdd9fE9159221f02FE24d0D325D865220714E19f9": 121
       },
       "sizeBucketsVC": {
         "<1": 0,
         "1-10": 0,
         "10-100": 0,
         "100-1k": 0,
-        ">=1k": 122
+        ">=1k": 121
       }
     },
     {
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0x7e093BA1474b79481f9B87D66c99a819F25e82E2",
-      "swaps": 111,
-      "amountInVC": 626682.5320363767,
-      "nominalFeeVC": 1566.7063300909415,
-      "firstBlock": 14927012,
-      "lastBlock": 15661216,
+      "swaps": 115,
+      "amountInVC": 788225.7692228232,
+      "nominalFeeVC": 1970.564423057059,
+      "firstBlock": 14942414,
+      "lastBlock": 15705628,
       "txTo": {
-        "0x020c038BF101d49F5778dad0292af10205E9465e": 111
+        "0x020c038BF101d49F5778dad0292af10205E9465e": 115
       },
       "sizeBucketsVC": {
         "<1": 0,
         "1-10": 0,
         "10-100": 0,
         "100-1k": 1,
-        ">=1k": 110
+        ">=1k": 114
       }
     },
     {
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294",
       "swaps": 97,
-      "amountInVC": 669957.1488754365,
-      "nominalFeeVC": 1674.892872188591,
+      "amountInVC": 684304.4601420462,
+      "nominalFeeVC": 1710.761150355115,
       "firstBlock": 15056831,
       "lastBlock": 15209621,
       "txTo": {
@@ -3174,8 +3174,8 @@
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
       "swaps": 14,
-      "amountInVC": 189986.3664789982,
-      "nominalFeeVC": 474.96591619749563,
+      "amountInVC": 192032.19620542089,
+      "nominalFeeVC": 480.08049051355226,
       "firstBlock": 14975012,
       "lastBlock": 15544432,
       "txTo": {
@@ -3193,8 +3193,8 @@
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0xC0D2DF37e29884BC7F7508f9957e236320b16eaB",
       "swaps": 13,
-      "amountInVC": 546411.6875722349,
-      "nominalFeeVC": 1366.0292189305871,
+      "amountInVC": 551413.0023523368,
+      "nominalFeeVC": 1378.5325058808417,
       "firstBlock": 15114090,
       "lastBlock": 15379290,
       "txTo": {
@@ -3212,8 +3212,8 @@
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0x333bFd50bF4d5810Bb94a6BF87fc3095e162Eae2",
       "swaps": 4,
-      "amountInVC": 767088.5583709988,
-      "nominalFeeVC": 1917.7213959274973,
+      "amountInVC": 767090.8831775062,
+      "nominalFeeVC": 1917.7272079437655,
       "firstBlock": 15213064,
       "lastBlock": 15570605,
       "txTo": {
@@ -3231,8 +3231,8 @@
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0xc6990F0AFDF616B150914eE9C68857B1ABC32943",
       "swaps": 2,
-      "amountInVC": 362129.5962218419,
-      "nominalFeeVC": 905.3239905546046,
+      "amountInVC": 369882.5567110888,
+      "nominalFeeVC": 924.706391777722,
       "firstBlock": 15068879,
       "lastBlock": 15148800,
       "txTo": {
@@ -3250,8 +3250,8 @@
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0xE26A8faFac7428305775D6e7ed67aE7e75990194",
       "swaps": 2,
-      "amountInVC": 72372.24733257442,
-      "nominalFeeVC": 180.93061833143608,
+      "amountInVC": 73922.11833744007,
+      "nominalFeeVC": 184.8052958436002,
       "firstBlock": 15582655,
       "lastBlock": 15582757,
       "txTo": {
@@ -3288,8 +3288,8 @@
       "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
       "origin": "0xE6a31422813eb2BB5B54beD1032fc4194f5A8E60",
       "swaps": 1,
-      "amountInVC": 35462.401192961464,
-      "nominalFeeVC": 88.65600298240366,
+      "amountInVC": 36221.83798534564,
+      "nominalFeeVC": 90.55459496336411,
       "firstBlock": 15163149,
       "lastBlock": 15163149,
       "txTo": {
@@ -3535,8 +3535,8 @@
       "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
       "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
       "swaps": 116,
-      "amountInVC": 35349.77540055778,
-      "nominalFeeVC": 106.04932620167331,
+      "amountInVC": 46712.48232622714,
+      "nominalFeeVC": 140.1374469786814,
       "firstBlock": 14955103,
       "lastBlock": 15681926,
       "txTo": {
@@ -3544,20 +3544,20 @@
       },
       "sizeBucketsVC": {
         "<1": 0,
-        "1-10": 6,
-        "10-100": 11,
-        "100-1k": 88,
-        ">=1k": 11
+        "1-10": 4,
+        "10-100": 13,
+        "100-1k": 80,
+        ">=1k": 19
       }
     },
     {
       "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
       "origin": "0x7e093BA1474b79481f9B87D66c99a819F25e82E2",
       "swaps": 57,
-      "amountInVC": 260311.76788786185,
-      "nominalFeeVC": 780.9353036635853,
-      "firstBlock": 14927194,
-      "lastBlock": 15589327,
+      "amountInVC": 441290.59074843285,
+      "nominalFeeVC": 1323.8717722452986,
+      "firstBlock": 15077159,
+      "lastBlock": 15704608,
       "txTo": {
         "0x020c038BF101d49F5778dad0292af10205E9465e": 57
       },
@@ -3573,8 +3573,8 @@
       "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
       "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
       "swaps": 16,
-      "amountInVC": 3121.9726935547164,
-      "nominalFeeVC": 9.365918080664153,
+      "amountInVC": 5686.744117446089,
+      "nominalFeeVC": 17.06023235233827,
       "firstBlock": 14967080,
       "lastBlock": 15664840,
       "txTo": {
@@ -3582,18 +3582,18 @@
       },
       "sizeBucketsVC": {
         "<1": 0,
-        "1-10": 3,
-        "10-100": 10,
-        "100-1k": 2,
-        ">=1k": 1
+        "1-10": 2,
+        "10-100": 8,
+        "100-1k": 4,
+        ">=1k": 2
       }
     },
     {
       "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
       "origin": "0xDAAA428bFA92cB15326986cd490243801659447f",
       "swaps": 15,
-      "amountInVC": 18.949329072842144,
-      "nominalFeeVC": 0.056847987218526436,
+      "amountInVC": 21.6438033825873,
+      "nominalFeeVC": 0.0649314101477619,
       "firstBlock": 15198887,
       "lastBlock": 15328001,
       "txTo": {
@@ -3603,6 +3603,25 @@
         "<1": 0,
         "1-10": 15,
         "10-100": 0,
+        "100-1k": 0,
+        ">=1k": 0
+      }
+    },
+    {
+      "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+      "origin": "0x94Ac095DBb1d293848AEEb659Bd79a02CbF9cb1a",
+      "swaps": 10,
+      "amountInVC": 100,
+      "nominalFeeVC": 0.30000000000000004,
+      "firstBlock": 15704370,
+      "lastBlock": 15704531,
+      "txTo": {
+        "0x48f450475a8b501A7480C1Fd02935a7327F713Ad": 10
+      },
+      "sizeBucketsVC": {
+        "<1": 0,
+        "1-10": 0,
+        "10-100": 10,
         "100-1k": 0,
         ">=1k": 0
       }
@@ -3630,8 +3649,8 @@
       "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
       "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
       "swaps": 2,
-      "amountInVC": 386.5829842709945,
-      "nominalFeeVC": 1.1597489528129834,
+      "amountInVC": 648.402018246802,
+      "nominalFeeVC": 1.945206054740406,
       "firstBlock": 15485367,
       "lastBlock": 15544400,
       "txTo": {
@@ -3642,6 +3661,25 @@
         "1-10": 0,
         "10-100": 0,
         "100-1k": 2,
+        ">=1k": 0
+      }
+    },
+    {
+      "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+      "origin": "0x9b936b0CED152388ed1050f05f89b864284CF2B5",
+      "swaps": 1,
+      "amountInVC": 10,
+      "nominalFeeVC": 0.03,
+      "firstBlock": 15704551,
+      "lastBlock": 15704551,
+      "txTo": {
+        "0x48f450475a8b501A7480C1Fd02935a7327F713Ad": 1
+      },
+      "sizeBucketsVC": {
+        "<1": 0,
+        "1-10": 0,
+        "10-100": 1,
+        "100-1k": 0,
         ">=1k": 0
       }
     },
@@ -3668,8 +3706,8 @@
       "pool": "0xD0Ee99E67120635D7108869E31A0AB0c82367498",
       "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
       "swaps": 1,
-      "amountInVC": 217.11674199772324,
-      "nominalFeeVC": 0.6513502259931697,
+      "amountInVC": 221.76635501232022,
+      "nominalFeeVC": 0.6652990650369607,
       "firstBlock": 15204645,
       "lastBlock": 15204645,
       "txTo": {
@@ -3686,28 +3724,28 @@
     {
       "pool": "0xd50ee26F62B1825d14e22e23747939D96746434c",
       "origin": "0x7e093BA1474b79481f9B87D66c99a819F25e82E2",
-      "swaps": 169,
-      "amountInVC": 689151.5349994674,
-      "nominalFeeVC": 1722.8788374986668,
-      "firstBlock": 14927012,
-      "lastBlock": 15661216,
+      "swaps": 173,
+      "amountInVC": 977175.9376767997,
+      "nominalFeeVC": 2442.9398441920002,
+      "firstBlock": 14942414,
+      "lastBlock": 15705628,
       "txTo": {
-        "0x020c038BF101d49F5778dad0292af10205E9465e": 169
+        "0x020c038BF101d49F5778dad0292af10205E9465e": 173
       },
       "sizeBucketsVC": {
         "<1": 0,
         "1-10": 0,
         "10-100": 0,
-        "100-1k": 3,
-        ">=1k": 166
+        "100-1k": 2,
+        ">=1k": 171
       }
     },
     {
       "pool": "0xd50ee26F62B1825d14e22e23747939D96746434c",
       "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
       "swaps": 82,
-      "amountInVC": 21274.125490215825,
-      "nominalFeeVC": 53.18531372553957,
+      "amountInVC": 21970.80682260358,
+      "nominalFeeVC": 54.92701705650896,
       "firstBlock": 14955098,
       "lastBlock": 15681932,
       "txTo": {
@@ -3724,28 +3762,28 @@
     {
       "pool": "0xd50ee26F62B1825d14e22e23747939D96746434c",
       "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
-      "swaps": 10,
-      "amountInVC": 19.13,
-      "nominalFeeVC": 0.047825,
+      "swaps": 12,
+      "amountInVC": 5543.356525354273,
+      "nominalFeeVC": 13.85839131338568,
       "firstBlock": 15334599,
-      "lastBlock": 15593836,
+      "lastBlock": 15705645,
       "txTo": {
-        "0xdd9fE9159221f02FE24d0D325D865220714E19f9": 10
+        "0xdd9fE9159221f02FE24d0D325D865220714E19f9": 12
       },
       "sizeBucketsVC": {
         "<1": 3,
         "1-10": 7,
         "10-100": 0,
-        "100-1k": 0,
-        ">=1k": 0
+        "100-1k": 1,
+        ">=1k": 1
       }
     },
     {
       "pool": "0xd50ee26F62B1825d14e22e23747939D96746434c",
       "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
       "swaps": 7,
-      "amountInVC": 2701.5851971462166,
-      "nominalFeeVC": 6.753962992865542,
+      "amountInVC": 2783.7771465511687,
+      "nominalFeeVC": 6.9594428663779215,
       "firstBlock": 15185076,
       "lastBlock": 15544395,
       "txTo": {
@@ -3763,8 +3801,8 @@
       "pool": "0xd50ee26F62B1825d14e22e23747939D96746434c",
       "origin": "0xE26A8faFac7428305775D6e7ed67aE7e75990194",
       "swaps": 6,
-      "amountInVC": 57785.08965626391,
-      "nominalFeeVC": 144.46272414065982,
+      "amountInVC": 57948.99798680018,
+      "nominalFeeVC": 144.87249496700045,
       "firstBlock": 15586552,
       "lastBlock": 15586830,
       "txTo": {
@@ -3782,8 +3820,8 @@
       "pool": "0xd50ee26F62B1825d14e22e23747939D96746434c",
       "origin": "0x6542EB425E55859df7874F727Fe50b04da8d4b6c",
       "swaps": 2,
-      "amountInVC": 18520.84621415504,
-      "nominalFeeVC": 46.3021155353876,
+      "amountInVC": 19610.83661222121,
+      "nominalFeeVC": 49.02709153055302,
       "firstBlock": 15077086,
       "lastBlock": 15344119,
       "txTo": {
@@ -3801,8 +3839,8 @@
       "pool": "0xd50ee26F62B1825d14e22e23747939D96746434c",
       "origin": "0x583c746620cd8f32e1095AB80053249f67142749",
       "swaps": 2,
-      "amountInVC": 18959.82251914273,
-      "nominalFeeVC": 47.39955629785682,
+      "amountInVC": 20075.647587605843,
+      "nominalFeeVC": 50.18911896901461,
       "firstBlock": 15104136,
       "lastBlock": 15104164,
       "txTo": {
@@ -3820,8 +3858,8 @@
       "pool": "0xd50ee26F62B1825d14e22e23747939D96746434c",
       "origin": "0x34a167a810c6884Fa5EEb1FC4D08DbB39d9723C5",
       "swaps": 1,
-      "amountInVC": 1674.6357967118158,
-      "nominalFeeVC": 4.186589491779539,
+      "amountInVC": 1773.191603372459,
+      "nominalFeeVC": 4.432979008431148,
       "firstBlock": 15656283,
       "lastBlock": 15656283,
       "txTo": {
@@ -3896,8 +3934,8 @@
       "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
       "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
       "swaps": 45,
-      "amountInVC": 3847.849803318889,
-      "nominalFeeVC": 11.543549409956668,
+      "amountInVC": 5851.282155750186,
+      "nominalFeeVC": 17.55384646725056,
       "firstBlock": 14956794,
       "lastBlock": 15681926,
       "txTo": {
@@ -3905,9 +3943,9 @@
       },
       "sizeBucketsVC": {
         "<1": 0,
-        "1-10": 5,
-        "10-100": 18,
-        "100-1k": 22,
+        "1-10": 2,
+        "10-100": 19,
+        "100-1k": 24,
         ">=1k": 0
       }
     },
@@ -3915,8 +3953,8 @@
       "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
       "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
       "swaps": 37,
-      "amountInVC": 1293.224982093106,
-      "nominalFeeVC": 3.8796749462793185,
+      "amountInVC": 1609.7596562072663,
+      "nominalFeeVC": 4.829278968621798,
       "firstBlock": 15407146,
       "lastBlock": 15664835,
       "txTo": {
@@ -3924,8 +3962,8 @@
       },
       "sizeBucketsVC": {
         "<1": 1,
-        "1-10": 13,
-        "10-100": 19,
+        "1-10": 12,
+        "10-100": 20,
         "100-1k": 4,
         ">=1k": 0
       }
@@ -3934,8 +3972,8 @@
       "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
       "origin": "0x8e691792E33082e53f80B96D45B1F013eB097201",
       "swaps": 1,
-      "amountInVC": 1.3925448281319577,
-      "nominalFeeVC": 0.004177634484395874,
+      "amountInVC": 1.4744989934000907,
+      "nominalFeeVC": 0.004423496980200272,
       "firstBlock": 15414133,
       "lastBlock": 15414133,
       "txTo": {
@@ -3953,8 +3991,8 @@
       "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
       "origin": "0x7e093BA1474b79481f9B87D66c99a819F25e82E2",
       "swaps": 1,
-      "amountInVC": 344.6084113987054,
-      "nominalFeeVC": 1.0338252341961163,
+      "amountInVC": 659.4388316410649,
+      "nominalFeeVC": 1.9783164949231946,
       "firstBlock": 15586707,
       "lastBlock": 15586707,
       "txTo": {
@@ -3972,8 +4010,8 @@
       "pool": "0xDD5fe2604EF465dC3F3E1ef78bBFD45aB9517762",
       "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
       "swaps": 8,
-      "amountInVC": 312.7204592431892,
-      "nominalFeeVC": 3.127204592431892,
+      "amountInVC": 589.6111605221678,
+      "nominalFeeVC": 5.896111605221677,
       "firstBlock": 15119691,
       "lastBlock": 15588896,
       "txTo": {
@@ -4067,8 +4105,8 @@
       "pool": "0xfD763943f628e125CEE3D8d85DC0fc7098355d16",
       "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
       "swaps": 5,
-      "amountInVC": 5.981452769929191,
-      "nominalFeeVC": 0.014953631924822979,
+      "amountInVC": 6.3334737310841,
+      "nominalFeeVC": 0.01583368432771025,
       "firstBlock": 15185076,
       "lastBlock": 15185087,
       "txTo": {

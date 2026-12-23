@@ -9,8 +9,14 @@
 //      - from the target contract's current owner() (the deployer EOA today);
 //      - from the target Safe, with the Ownable owner slot (slot 0) overridden to
 //        the Safe, for every action the Safe sends after the migration;
-//      - from an unrelated address, which must revert (proves the call is
-//        owner-gated, so the two passing simulations are not vacuous).
+//      - for each transfer still pending: with the owner slot set to the Safe,
+//        owner() reads the Safe, the Safe passes onlyOwner and the EOA is refused;
+//      - from an unrelated address, which must revert with a contract revert (proves
+//        the call is owner-gated; an RPC failure aborts the audit instead).
+//    Each payload must also be the exact action the plan allows on that target:
+//    transferOwnership(Safe) only on the inventory's contracts; setFeeManagerOverride
+//    only on the OverridableFeeManager, for an approved pilot pool (ON needs liquidity);
+//    updateInfo only on TieredDiscount #2, with exactly pinned table A or B.
 // 2. Addresses: every full address in the Markdown docs is checksum-checked and
 //    classified live (contract / EOA / unused); every shortened 0xabcd…1234 form
 //    must match exactly one full address the docs name.
@@ -20,9 +26,10 @@
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
-import { ABI, ADDR, assertChain, call, mapLimit, must, pad32, provider, writeJson } from './lib'
-import { APPROVED_PILOT_POOLS, PILOT_DISCOUNT, ZERO } from './pilot-constants'
-import { safeTxHash, simulateSafeExec, targetSafe } from './safe-constants'
+import { ABI, ADDR, assertChain, call, mapLimit, must, pad32, provider, simulate, writeJson } from './lib'
+import { APPROVED_PILOT_POOLS, PILOT_DISCOUNT, whichTable, ZERO } from './pilot-constants'
+import { MIGRATED, ROLE } from './plan-constants'
+import { safeTxHash, safeTxHashLocal, simulateSafeExec, targetSafe } from './safe-constants'
 
 const DOCS = path.join(__dirname, '../../docs/owner-actions')
 const SAFE = targetSafe().address
@@ -50,20 +57,22 @@ function decode(data: string) {
 }
 const norm = (v: any): any => Array.isArray(v) ? v.map(norm) : ethers.BigNumber.isBigNumber(v) ? v.toString() : typeof v === 'string' && ethers.utils.isAddress(v) ? ethers.utils.getAddress(v) : v
 
-// The semantic rule each kind of payload must satisfy, beyond decoding.
-function intent(sig: string, args: any[]): string | null {
+// The exact action the plan allows on each target; anything else fails.
+function intent(to: string, sig: string, args: any[]): string | null {
     const a = (k: number) => args[k].value
+    const target = ethers.utils.getAddress(to)
     switch (sig) {
         case 'transferOwnership(address)':
+            if (!ROLE[target]) return `transferOwnership on ${target}, which is not in the ownership inventory`
             return a(0) === ethers.utils.getAddress(SAFE) ? null : `newOwner ${a(0)} is not the target Safe ${SAFE}`
         case 'setFeeManagerOverride(address,address)':
-            if (!APPROVED_PILOT_POOLS.includes(a(0))) return `pool ${a(0)} is not a pilot pool`
+            if (target !== ADDR.ofm) return `setFeeManagerOverride sent to ${target}, not the OverridableFeeManager`
+            if (!APPROVED_PILOT_POOLS.includes(a(0))) return `pool ${a(0)} is not an approved pilot pool`
             return [ethers.utils.getAddress(PILOT_DISCOUNT), ZERO].includes(a(1)) ? null : `newFeeManager ${a(1)} is neither TieredDiscount #2 nor 0x0`
         case 'updateInfo(address,uint256[],uint16[])':
+            if (target !== ethers.utils.getAddress(PILOT_DISCOUNT)) return `updateInfo sent to ${target}, not TieredDiscount #2 (TieredDiscount #1 would change the six legacy pools at once)`
             if (a(0) !== ethers.utils.getAddress(ADDR.VINU)) return `token ${a(0)} is not VINU`
-            if (a(1).length !== a(2).length) return 'thresholds/discounts length mismatch'
-            for (let k = 1; k < a(1).length; k++) if (!ethers.BigNumber.from(a(1)[k]).gt(a(1)[k - 1])) return 'thresholds not strictly increasing'
-            return a(2).every((d: number) => d <= 10000) ? null : 'discount above DENOMINATOR'
+            return whichTable(a(1).map(String), a(2).map(Number)) ? null : 'the table is neither pinned table A nor B'
         default:
             return `unexpected function ${sig}`
     }
@@ -90,17 +99,12 @@ function collect(): Payload[] {
     return [...byKey.values()]
 }
 
+const ownerSlot = (to: string, who: string) => ({ [to]: { stateDiff: { [pad32('0x0')]: pad32(who) } } })
 async function sim(from: string, to: string, data: string, override?: string) {
-    const state = override ? { [to]: { stateDiff: { [pad32('0x0')]: pad32(override) } } } : undefined
-    const params: any[] = [{ from, to, data }, 'latest']
-    if (state) params.push(state)
-    try {
-        await provider.send('eth_call', params)
-        const gas = override ? null : parseInt(await provider.send('eth_estimateGas', [{ from, to, data }]), 16)
-        return { ok: true, gas }
-    } catch (e: any) {
-        return { ok: false, error: String(e?.error?.message || e?.body || e?.message || e).slice(0, 200) }
-    }
+    const r = await simulate(from, to, data, override ? ownerSlot(to, override) : {}) // transport failures throw
+    if (!r.ok) return { ok: false, error: r.error }
+    const gas = override ? null : parseInt(await provider.send('eth_estimateGas', [{ from, to, data }]), 16)
+    return { ok: true, gas }
 }
 
 async function auditCalldata() {
@@ -111,7 +115,7 @@ async function auditCalldata() {
         const d = decode(p.data)
         if (!d) { fail(`${label}: calldata does not decode against any known ABI`); out.push({ ...p, decoded: null }); continue }
         if (!d.canonical) fail(`${label}: calldata is not the canonical ABI encoding of ${d.signature}`)
-        const why = intent(d.signature, d.args)
+        const why = intent(p.to, d.signature, d.args)
         if (why) fail(`${label}: ${why}`)
         if (p.inputInfo) {
             if (p.functionName !== d.signature) fail(`${label}: functionName ${p.functionName} != decoded ${d.signature}`)
@@ -126,18 +130,27 @@ async function auditCalldata() {
         const fromOwner = await sim(owner, p.to, p.data)
         if (!fromOwner.ok) fail(`${label}: reverts from current owner ${owner}: ${fromOwner.error}`)
         let fromSafe: any = null
+        let afterTransfer: any = null
+        const ownerReadsSafeWithOverride = async () => {
+            const r = await simulate(STRANGER, p.to, ABI.ownable.encodeFunctionData('owner'), ownerSlot(p.to, SAFE))
+            return r.ok && ethers.utils.getAddress(ethers.utils.hexDataSlice(r.result!, 12)) === ethers.utils.getAddress(SAFE)
+        }
+        const inventoryOnly = d.signature === 'transferOwnership(address)' && !MIGRATED(ROLE[p.to]?.status)
         if (d.signature !== 'transferOwnership(address)') {
-            const seen = await call(p.to, ABI.ownable, 'owner', [], {}, 'latest')
-            const overridden = await provider.send('eth_call', [{ to: p.to, data: ABI.ownable.encodeFunctionData('owner') }, 'latest', { [p.to]: { stateDiff: { [pad32('0x0')]: pad32(SAFE) } } }])
-            if (ethers.utils.getAddress(ethers.utils.hexDataSlice(overridden, 12)) !== ethers.utils.getAddress(SAFE)) fail(`${label}: owner slot override did not take (owner() still ${seen})`)
+            if (!(await ownerReadsSafeWithOverride())) fail(`${label}: owner slot override did not take (owner() is ${owner})`)
             fromSafe = await sim(SAFE, p.to, p.data, SAFE)
             if (!fromSafe.ok) fail(`${label}: reverts from the Safe after migration: ${fromSafe.error}`)
+            if (d.signature === 'setFeeManagerOverride(address,address)' && d.args[1].value !== ZERO && BigInt((await must(d.args[0].value, ABI.pool, 'liquidity')).toString()) === 0n) fail(`${label}: pilot ON for pool ${d.args[0].value}, which has no liquidity`)
+        } else if (!inventoryOnly && owner === ADDR.deployer) {
+            // Part 1 columns (b)-(d): after the transfer the Safe owns it, passes onlyOwner, and the EOA is refused
+            afterTransfer = { ownerReadsSafe: await ownerReadsSafeWithOverride(), safePassesOnlyOwner: await sim(SAFE, p.to, p.data, SAFE), eoaRefused: await sim(ADDR.deployer, p.to, p.data, SAFE) }
+            if (!afterTransfer.ownerReadsSafe || !afterTransfer.safePassesOnlyOwner.ok || afterTransfer.eoaRefused.ok) fail(`${label}: post-transfer simulations failed: ${JSON.stringify(afterTransfer)}`)
         }
         const fromStranger = await sim(STRANGER, p.to, p.data)
         if (fromStranger.ok) fail(`${label}: succeeds from an unrelated address, so it is not owner-gated`)
         const okAll = fromOwner.ok && (fromSafe === null || fromSafe.ok) && !fromStranger.ok && !why && d.canonical
-        if (okAll) ok(`${d.signature} on ${p.to}: decodes, canonical, intent ok; owner ${owner === ADDR.deployer ? 'EOA' : owner} ok${fromSafe ? ', Safe ok' : ''}, stranger reverts (${p.sources.length} source${p.sources.length > 1 ? 's' : ''})`)
-        out.push({ to: p.to, data: p.data, sources: p.sources, decoded: d, currentOwner: owner, simulations: { fromCurrentOwner: fromOwner, fromSafeAfterMigration: fromSafe, fromUnrelatedAddress: fromStranger } })
+        if (okAll) ok(`${d.signature} on ${p.to}${inventoryOnly ? ' (inventory only: another product, not in this packet)' : ''}: decodes, canonical, intent ok; owner ${owner === ADDR.deployer ? 'EOA' : owner} ok${fromSafe ? ', Safe ok' : ''}${afterTransfer ? ', after transfer: owner()=Safe, Safe passes, EOA refused' : ''}, stranger reverts (${p.sources.length} source${p.sources.length > 1 ? 's' : ''})`)
+        out.push({ to: p.to, data: p.data, sources: p.sources, decoded: d, inventoryOnly, currentOwner: owner, simulations: { fromCurrentOwner: fromOwner, fromSafeAfterMigration: fromSafe, afterTransfer, fromUnrelatedAddress: fromStranger } })
     }
     return out
 }
@@ -198,12 +211,14 @@ async function auditSafeFiles() {
         if (file.safeAddress !== SAFE || file.type !== 'contract' || file.version !== 1 || file.value !== '0' || file.nonce !== t.nonce) fail(`${t.file}: safeAddress/type/version/value/nonce not as expected`)
         const hash = await safeTxHash(SAFE, file.to, file.data, file.nonce)
         if (hash !== t.safeTxHash) fail(`${t.file}: safeTxHash ${t.safeTxHash} != live getTransactionHash ${hash}`)
+        // independent corroboration: the EIP-712 SafeTx hash computed off chain
+        if (safeTxHashLocal(SAFE, file.to, file.data, file.nonce).toLowerCase() !== hash.toLowerCase()) fail(`${t.file}: off-chain EIP-712 hash differs from the Safe's getTransactionHash`)
         // full signing path from the Safe's owners: approveHash, then execTransaction (target owner slot = Safe)
         const exec = await simulateSafeExec(targetSafe(), file.to, file.data, file.nonce, true)
         if (!exec.ok) fail(`${t.file}: approveHash + execTransaction simulation failed: ${JSON.stringify(exec)}`)
         out.push({ file: t.file, nonce: file.nonce, safeTxHash: hash, approveAndExecute: exec })
     }
-    ok(`${files.length} VinuSafe files match safe-tx-batch.json; nonces ${nonces.join(',')} from live nonce ${nonce}; safeTxHash recomputed by the Safe and approveHash + execTransaction simulated from its owners for each`)
+    ok(`${files.length} VinuSafe files match safe-tx-batch.json; nonces ${nonces.join(',')} from live nonce ${nonce}; safeTxHash read from the Safe and recomputed off chain (EIP-712), and approveHash + execTransaction simulated from its owners for each`)
     return out
 }
 

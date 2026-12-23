@@ -69,6 +69,24 @@ export async function call(to: string, i: ethers.utils.Interface, fn: string, ar
     }
 }
 
+export type Sim = { ok: boolean; result?: string; reverted?: boolean; error?: string }
+
+/**
+ * A simulation (eth_call, optionally with state overrides and a gas limit). Succeeds or reports a
+ * contract revert; a transport or RPC failure throws, so a negative test ("must revert") can never
+ * pass because the RPC was down.
+ */
+export async function simulate(from: string, to: string, data: string, stateOverride: any = {}, gas?: number): Promise<Sim> {
+    const tx: any = { from, to, data }
+    if (gas) tx.gas = ethers.utils.hexValue(gas)
+    try {
+        return { ok: true, result: await provider.send('eth_call', [tx, 'latest', stateOverride]) }
+    } catch (e: any) {
+        if (!isRevert(e)) throw e
+        return { ok: false, reverted: true, error: String(e?.body || e?.error?.message || e?.message || e).slice(0, 240) }
+    }
+}
+
 /** call() for evidence a script cannot do without: a revert or empty result aborts the run. */
 export async function must(to: string, i: ethers.utils.Interface, fn: string, args: any[] = [], overrides: any = {}, block: string | number = 'latest') {
     const r = await call(to, i, fn, args, overrides, block)

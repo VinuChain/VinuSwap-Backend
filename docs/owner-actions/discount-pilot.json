@@ -2,7 +2,7 @@
   "generatedBy": "scripts/owner-actions/pilot.ts",
   "chainId": 207,
   "liveState": {
-    "block": 15701677,
+    "block": 15706834,
     "overridableFeeManager": {
       "address": "0xA15770c5692646667c195446996e1fE9D210374c",
       "owner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
@@ -459,8 +459,8 @@
     "pilotInstance": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
     "why": "Unreferenced: no pool and no override points at it, so updateInfo on it changes nothing until setFeeManagerOverride routes a pilot pool to it. Tuning 0x5881...579E would immediately change fees on the six legacy pools that hardwire it.",
     "pilotPools": [
-      "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
-      "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43"
+      "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+      "0x5174703D6Ae67c044459bC41E55019A03b52B9cC"
     ],
     "tiers": {
       "A_current": [
@@ -513,26 +513,26 @@
     "target": "0xA15770c5692646667c195446996e1fE9D210374c",
     "on": [
       {
-        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
-        "fn": "setFeeManagerOverride(0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A, 0xE86FA507cb7E4E16DA7377baf70845D0016F65E3)",
-        "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3"
-      },
-      {
         "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
         "fn": "setFeeManagerOverride(0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43, 0xE86FA507cb7E4E16DA7377baf70845D0016F65E3)",
         "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b43000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3"
+      },
+      {
+        "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+        "fn": "setFeeManagerOverride(0x5174703D6Ae67c044459bC41E55019A03b52B9cC, 0xE86FA507cb7E4E16DA7377baf70845D0016F65E3)",
+        "data": "0x115b03450000000000000000000000005174703d6ae67c044459bc41e55019a03b52b9cc000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3"
       }
     ],
     "off": [
       {
-        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
-        "fn": "setFeeManagerOverride(0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A, 0x0000000000000000000000000000000000000000)",
-        "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a0000000000000000000000000000000000000000000000000000000000000000"
-      },
-      {
         "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
         "fn": "setFeeManagerOverride(0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43, 0x0000000000000000000000000000000000000000)",
         "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b430000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+        "fn": "setFeeManagerOverride(0x5174703D6Ae67c044459bC41E55019A03b52B9cC, 0x0000000000000000000000000000000000000000)",
+        "data": "0x115b03450000000000000000000000005174703d6ae67c044459bc41e55019a03b52b9cc0000000000000000000000000000000000000000000000000000000000000000"
       }
     ],
     "updateInfo": {
@@ -549,172 +549,299 @@
   },
   "simulations": {
     "method": "eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent",
+    "holder": {
+      "address": "0xDAAA428bFA92cB15326986cd490243801659447f",
+      "vinu": "24414024871795415046004990212",
+      "source": "largest live VINU balance among the survey origins"
+    },
     "quotes": [
-      {
-        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
-        "pair": "VINU/VIR",
-        "fee": 3000,
-        "tokenIn": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
-        "amountIn": "101718049000000000000",
-        "holder": "0xDAAA428bFA92cB15326986cd490243801659447f",
-        "holderVinu": "24414024871795415046004990212",
-        "nonHolder": "0x1111111111111111111111111111111111111111",
-        "scenarios": {
-          "baseline": {
-            "holder": {
-              "amountOut": "69811284922433288080750922",
-              "gasEstimate": "101004"
-            },
-            "nonHolder": {
-              "amountOut": "69811284922433288080750922",
-              "gasEstimate": "101004"
-            },
-            "ofmFeeManagerOverride": "0x0000000000000000000000000000000000000000",
-            "tieredComputeFeeFromHolder": 3000,
-            "ofmComputeFeeFromPool": 3000,
-            "ofmComputeFeeFromHolder": 3000
-          },
-          "pilotOn_tiersB": {
-            "holder": {
-              "amountOut": "69861542719860317478237951",
-              "gasEstimate": "121383"
-            },
-            "nonHolder": {
-              "amountOut": "69811284922433288080750922",
-              "gasEstimate": "108816"
-            },
-            "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
-            "tieredComputeFeeFromHolder": 2250,
-            "ofmComputeFeeFromPool": 2850,
-            "ofmComputeFeeFromHolder": 3000
-          },
-          "pilotOn_tiersA": {
-            "holder": {
-              "amountOut": "69811284922433288080750922",
-              "gasEstimate": "108816"
-            },
-            "nonHolder": {
-              "amountOut": "69811284922433288080750922",
-              "gasEstimate": "108816"
-            },
-            "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
-            "tieredComputeFeeFromHolder": 3000,
-            "ofmComputeFeeFromPool": 3000,
-            "ofmComputeFeeFromHolder": 3000
-          }
-        }
-      },
       {
         "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
         "pair": "VIR/WVC",
         "fee": 3000,
+        "liquidity": "84279279437175916998685",
         "tokenIn": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
-        "amountIn": "101718049000000000000",
+        "amountIn": "53155643000000000000",
         "holder": "0xDAAA428bFA92cB15326986cd490243801659447f",
         "holderVinu": "24414024871795415046004990212",
         "nonHolder": "0x1111111111111111111111111111111111111111",
         "scenarios": {
           "baseline": {
             "holder": {
-              "amountOut": "99660636082141058166",
-              "gasEstimate": "101961"
+              "amountOut": "99614084103080117739",
+              "gasEstimate": "101906"
             },
             "nonHolder": {
-              "amountOut": "99660636082141058166",
-              "gasEstimate": "101961"
+              "amountOut": "99614084103080117739",
+              "gasEstimate": "101906"
             },
             "ofmFeeManagerOverride": "0x0000000000000000000000000000000000000000",
             "tieredComputeFeeFromHolder": 3000,
-            "ofmComputeFeeFromPool": 3000,
-            "ofmComputeFeeFromHolder": 3000
+            "ofmComputeFeeFromPool": 3000
           },
           "pilotOn_tiersB": {
             "holder": {
-              "amountOut": "99735576848239863183",
-              "gasEstimate": "124824"
+              "amountOut": "99688954849167604696",
+              "gasEstimate": "124769"
             },
             "nonHolder": {
-              "amountOut": "99660636082141058166",
-              "gasEstimate": "112273"
+              "amountOut": "99614084103080117739",
+              "gasEstimate": "112218"
             },
             "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
             "tieredComputeFeeFromHolder": 2250,
-            "ofmComputeFeeFromPool": 3000,
-            "ofmComputeFeeFromHolder": 3000
+            "ofmComputeFeeFromPool": 3000
           },
           "pilotOn_tiersA": {
             "holder": {
-              "amountOut": "99660636082141058166",
-              "gasEstimate": "112273"
+              "amountOut": "99614084103080117739",
+              "gasEstimate": "112218"
             },
             "nonHolder": {
-              "amountOut": "99660636082141058166",
-              "gasEstimate": "112273"
+              "amountOut": "99614084103080117739",
+              "gasEstimate": "112218"
             },
             "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
             "tieredComputeFeeFromHolder": 3000,
-            "ofmComputeFeeFromPool": 3000,
-            "ofmComputeFeeFromHolder": 3000
+            "ofmComputeFeeFromPool": 3000
+          }
+        }
+      },
+      {
+        "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+        "pair": "VINU/WVC",
+        "fee": 10000,
+        "liquidity": "662974461769484745502713",
+        "tokenIn": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+        "amountIn": "100000000000000000000",
+        "holder": "0xDAAA428bFA92cB15326986cd490243801659447f",
+        "holderVinu": "24414024871795415046004990212",
+        "nonHolder": "0x1111111111111111111111111111111111111111",
+        "scenarios": {
+          "baseline": {
+            "holder": {
+              "amountOut": "58323159145439918383729036",
+              "gasEstimate": "100877"
+            },
+            "nonHolder": {
+              "amountOut": "58323159145439918383729036",
+              "gasEstimate": "100877"
+            },
+            "ofmFeeManagerOverride": "0x0000000000000000000000000000000000000000",
+            "tieredComputeFeeFromHolder": 10000,
+            "ofmComputeFeeFromPool": 10000
+          },
+          "pilotOn_tiersB": {
+            "holder": {
+              "amountOut": "58454463076515154628193930",
+              "gasEstimate": "121250"
+            },
+            "nonHolder": {
+              "amountOut": "58323159145439918383729036",
+              "gasEstimate": "108689"
+            },
+            "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+            "tieredComputeFeeFromHolder": 7500,
+            "ofmComputeFeeFromPool": 10000
+          },
+          "pilotOn_tiersA": {
+            "holder": {
+              "amountOut": "58323159145439918383729036",
+              "gasEstimate": "108689"
+            },
+            "nonHolder": {
+              "amountOut": "58323159145439918383729036",
+              "gasEstimate": "108689"
+            },
+            "ofmFeeManagerOverride": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+            "tieredComputeFeeFromHolder": 10000,
+            "ofmComputeFeeFromPool": 10000
           }
         }
       }
     ],
+    "gasOverheadByTier": {
+      "method": "quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas",
+      "gasPriceWei": "40975000000",
+      "rows": [
+        {
+          "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+          "pair": "VIR/WVC",
+          "fee": 3000,
+          "tier": 0,
+          "discountBps": 0,
+          "baselineGas": 101906,
+          "gas": 112218,
+          "extraGas": 10312,
+          "extraPct": 10.1,
+          "extraCostVC": 0.000423,
+          "breakEvenSwapVC": null
+        },
+        {
+          "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+          "pair": "VIR/WVC",
+          "fee": 3000,
+          "tier": 1,
+          "discountBps": 500,
+          "baselineGas": 101906,
+          "gas": 119035,
+          "extraGas": 17129,
+          "extraPct": 16.8,
+          "extraCostVC": 0.000702,
+          "breakEvenSwapVC": 4.68
+        },
+        {
+          "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+          "pair": "VIR/WVC",
+          "fee": 3000,
+          "tier": 2,
+          "discountBps": 1000,
+          "baselineGas": 101906,
+          "gas": 121902,
+          "extraGas": 19996,
+          "extraPct": 19.6,
+          "extraCostVC": 0.000819,
+          "breakEvenSwapVC": 2.73
+        },
+        {
+          "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+          "pair": "VIR/WVC",
+          "fee": 3000,
+          "tier": 3,
+          "discountBps": 2500,
+          "baselineGas": 101906,
+          "gas": 124769,
+          "extraGas": 22863,
+          "extraPct": 22.4,
+          "extraCostVC": 0.000937,
+          "breakEvenSwapVC": 1.25
+        },
+        {
+          "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+          "pair": "VIR/WVC",
+          "fee": 3000,
+          "tier": 4,
+          "discountBps": 5000,
+          "baselineGas": 101906,
+          "gas": 127636,
+          "extraGas": 25730,
+          "extraPct": 25.2,
+          "extraCostVC": 0.001054,
+          "breakEvenSwapVC": 0.7
+        },
+        {
+          "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+          "pair": "VIR/WVC",
+          "fee": 3000,
+          "tier": 5,
+          "discountBps": 7500,
+          "baselineGas": 101906,
+          "gas": 128189,
+          "extraGas": 26283,
+          "extraPct": 25.8,
+          "extraCostVC": 0.001077,
+          "breakEvenSwapVC": 0.48
+        },
+        {
+          "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+          "pair": "VINU/WVC",
+          "fee": 10000,
+          "tier": 0,
+          "discountBps": 0,
+          "baselineGas": 100877,
+          "gas": 108689,
+          "extraGas": 7812,
+          "extraPct": 7.7,
+          "extraCostVC": 0.00032,
+          "breakEvenSwapVC": null
+        },
+        {
+          "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+          "pair": "VINU/WVC",
+          "fee": 10000,
+          "tier": 1,
+          "discountBps": 500,
+          "baselineGas": 100877,
+          "gas": 115522,
+          "extraGas": 14645,
+          "extraPct": 14.5,
+          "extraCostVC": 0.0006,
+          "breakEvenSwapVC": 1.2
+        },
+        {
+          "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+          "pair": "VINU/WVC",
+          "fee": 10000,
+          "tier": 2,
+          "discountBps": 1000,
+          "baselineGas": 100877,
+          "gas": 118373,
+          "extraGas": 17496,
+          "extraPct": 17.3,
+          "extraCostVC": 0.000717,
+          "breakEvenSwapVC": 0.72
+        },
+        {
+          "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+          "pair": "VINU/WVC",
+          "fee": 10000,
+          "tier": 3,
+          "discountBps": 2500,
+          "baselineGas": 100877,
+          "gas": 121250,
+          "extraGas": 20373,
+          "extraPct": 20.2,
+          "extraCostVC": 0.000835,
+          "breakEvenSwapVC": 0.33
+        },
+        {
+          "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+          "pair": "VINU/WVC",
+          "fee": 10000,
+          "tier": 4,
+          "discountBps": 5000,
+          "baselineGas": 100877,
+          "gas": 124119,
+          "extraGas": 23242,
+          "extraPct": 23,
+          "extraCostVC": 0.000952,
+          "breakEvenSwapVC": 0.19
+        },
+        {
+          "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+          "pair": "VINU/WVC",
+          "fee": 10000,
+          "tier": 5,
+          "discountBps": 7500,
+          "baselineGas": 100877,
+          "gas": 124714,
+          "extraGas": 23837,
+          "extraPct": 23.6,
+          "extraCostVC": 0.000977,
+          "breakEvenSwapVC": 0.13
+        }
+      ]
+    },
     "toggles": [
-      {
-        "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
-        "dir": "on",
-        "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3",
-        "fromEoaToday": {
-          "ok": true,
-          "result": "0x"
-        },
-        "estimateFromEoaToday": 46491,
-        "fromTargetSafeAfterMigration": {
-          "ok": true,
-          "result": "0x"
-        },
-        "fromStranger": {
-          "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":180,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000204f776e61626c653a2063616c6c6572206973206e6f742"
-        }
-      },
-      {
-        "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
-        "dir": "off",
-        "data": "0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a0000000000000000000000000000000000000000000000000000000000000000",
-        "fromEoaToday": {
-          "ok": true,
-          "result": "0x"
-        },
-        "estimateFromEoaToday": 28543,
-        "fromTargetSafeAfterMigration": {
-          "ok": true,
-          "result": "0x"
-        },
-        "fromStranger": {
-          "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":184,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000204f776e61626c653a2063616c6c6572206973206e6f742"
-        }
-      },
       {
         "to": "0xA15770c5692646667c195446996e1fE9D210374c",
         "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
         "dir": "on",
         "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b43000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3",
-        "fromEoaToday": {
+        "currentOwner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
+        "fromCurrentOwner": {
           "ok": true,
           "result": "0x"
         },
-        "estimateFromEoaToday": 46491,
+        "estimateFromCurrentOwner": 46491,
         "fromTargetSafeAfterMigration": {
           "ok": true,
           "result": "0x"
         },
+        "fromFormerOwner": null,
         "fromStranger": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":188,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000204f776e61626c653a2063616c6c6572206973206e6f742"
+          "error": "{\"jsonrpc\":\"2.0\",\"id\":213,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
         }
       },
       {
@@ -722,46 +849,90 @@
         "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
         "dir": "off",
         "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b430000000000000000000000000000000000000000000000000000000000000000",
-        "fromEoaToday": {
+        "currentOwner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
+        "fromCurrentOwner": {
           "ok": true,
           "result": "0x"
         },
-        "estimateFromEoaToday": 28543,
+        "estimateFromCurrentOwner": 28543,
         "fromTargetSafeAfterMigration": {
           "ok": true,
           "result": "0x"
         },
+        "fromFormerOwner": null,
         "fromStranger": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":192,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000204f776e61626c653a2063616c6c6572206973206e6f742"
+          "error": "{\"jsonrpc\":\"2.0\",\"id\":217,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+        }
+      },
+      {
+        "to": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+        "dir": "on",
+        "data": "0x115b03450000000000000000000000005174703d6ae67c044459bc41e55019a03b52b9cc000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3",
+        "currentOwner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
+        "fromCurrentOwner": {
+          "ok": true,
+          "result": "0x"
+        },
+        "estimateFromCurrentOwner": 46491,
+        "fromTargetSafeAfterMigration": {
+          "ok": true,
+          "result": "0x"
+        },
+        "fromFormerOwner": null,
+        "fromStranger": {
+          "ok": false,
+          "error": "{\"jsonrpc\":\"2.0\",\"id\":221,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+        }
+      },
+      {
+        "to": "0xA15770c5692646667c195446996e1fE9D210374c",
+        "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+        "dir": "off",
+        "data": "0x115b03450000000000000000000000005174703d6ae67c044459bc41e55019a03b52b9cc0000000000000000000000000000000000000000000000000000000000000000",
+        "currentOwner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
+        "fromCurrentOwner": {
+          "ok": true,
+          "result": "0x"
+        },
+        "estimateFromCurrentOwner": 28543,
+        "fromTargetSafeAfterMigration": {
+          "ok": true,
+          "result": "0x"
+        },
+        "fromFormerOwner": null,
+        "fromStranger": {
+          "ok": false,
+          "error": "{\"jsonrpc\":\"2.0\",\"id\":225,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
         }
       }
     ],
-    "toggleGasNote": "estimateFromEoaToday is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on."
+    "toggleGasNote": "estimateFromCurrentOwner is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on."
   },
   "impact": {
     "window": {
       "days": 90,
-      "fromBlock": 14923643,
-      "fromTimestamp": 1790177257,
-      "toBlock": 15701588,
-      "swapCount": 1760,
-      "txCount": 1119,
+      "fromBlock": 14928060,
+      "fromTimestamp": 1790222945,
+      "toBlock": 15706796,
+      "swapCount": 1784,
+      "txCount": 1135,
       "originCount": 22
     },
-    "vcUsd": 0.0002763490251738817,
+    "vcUsd": 0.0002705550172237204,
     "method": "nominal LP fee = gross amountIn x fee / 1e6 per Swap event; foregone = nominal x discount(tx.origin VINU balance now) / 1e4",
     "pools": [
       {
-        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
-        "pair": "VINU/VIR",
+        "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+        "pair": "VIR/WVC",
         "fee": 3000,
         "pilot": true,
-        "swaps90d": 84,
-        "distinctOrigins": 4,
-        "volumeVC90d": 5487.08,
-        "lpFeesVC90d": 16.4612,
-        "tvlVC": 4494.984403453093,
+        "swaps90d": 220,
+        "distinctOrigins": 8,
+        "volumeVC90d": 494472.86,
+        "lpFeesVC90d": 1483.4186,
+        "tvlVC": 231386.59484389302,
         "tiersA": {
           "qualifyingOrigins": 0,
           "qualifyingSwaps": 0,
@@ -769,24 +940,24 @@
           "pctOfLpFees": 0
         },
         "tiersB": {
-          "qualifyingOrigins": 0,
-          "qualifyingSwaps": 0,
-          "lpFeesForegoneVC90d": 0,
+          "qualifyingOrigins": 3,
+          "qualifyingSwaps": 26,
+          "lpFeesForegoneVC90d": 0.0327,
           "pctOfLpFees": 0
         },
-        "lpFeesUSD90d": 0.0045,
-        "worstCaseForegoneVC90d": 12.3459
+        "lpFeesUSD90d": 0.4013,
+        "worstCaseForegoneVC90d": 1112.5639
       },
       {
-        "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
-        "pair": "VIR/WVC",
-        "fee": 3000,
+        "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+        "pair": "VINU/WVC",
+        "fee": 10000,
         "pilot": true,
-        "swaps90d": 209,
-        "distinctOrigins": 6,
-        "volumeVC90d": 299192.05,
-        "lpFeesVC90d": 897.5761,
-        "tvlVC": 505379.7691780052,
+        "swaps90d": 61,
+        "distinctOrigins": 5,
+        "volumeVC90d": 2146.38,
+        "lpFeesVC90d": 21.4638,
+        "tvlVC": 1649.3479970187768,
         "tiersA": {
           "qualifyingOrigins": 0,
           "qualifyingSwaps": 0,
@@ -795,12 +966,12 @@
         },
         "tiersB": {
           "qualifyingOrigins": 1,
-          "qualifyingSwaps": 15,
-          "lpFeesForegoneVC90d": 0.0142,
-          "pctOfLpFees": 0
+          "qualifyingSwaps": 14,
+          "lpFeesForegoneVC90d": 0.2218,
+          "pctOfLpFees": 1.03
         },
-        "lpFeesUSD90d": 0.248,
-        "worstCaseForegoneVC90d": 673.1821
+        "lpFeesUSD90d": 0.0058,
+        "worstCaseForegoneVC90d": 16.0979
       },
       {
         "pool": "0x2f50d5E141A5B9F148187008DE4795A4Be407112",
@@ -809,9 +980,9 @@
         "pilot": false,
         "swaps90d": 24,
         "distinctOrigins": 4,
-        "volumeVC90d": 404.66,
-        "lpFeesVC90d": 1.214,
-        "tvlVC": 876.3753837981221,
+        "volumeVC90d": 410.03,
+        "lpFeesVC90d": 1.2301,
+        "tvlVC": 888.4626727779689,
         "tiersA": {
           "qualifyingOrigins": 0,
           "qualifyingSwaps": 0,
@@ -825,32 +996,7 @@
           "pctOfLpFees": 0.07
         },
         "lpFeesUSD90d": 0.0003,
-        "worstCaseForegoneVC90d": 0.9105
-      },
-      {
-        "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
-        "pair": "VINU/WVC",
-        "fee": 10000,
-        "pilot": false,
-        "swaps90d": 61,
-        "distinctOrigins": 5,
-        "volumeVC90d": 2086.33,
-        "lpFeesVC90d": 20.8633,
-        "tvlVC": 1604.1045354577543,
-        "tiersA": {
-          "qualifyingOrigins": 0,
-          "qualifyingSwaps": 0,
-          "lpFeesForegoneVC90d": 0,
-          "pctOfLpFees": 0
-        },
-        "tiersB": {
-          "qualifyingOrigins": 1,
-          "qualifyingSwaps": 14,
-          "lpFeesForegoneVC90d": 0.2218,
-          "pctOfLpFees": 1.06
-        },
-        "lpFeesUSD90d": 0.0058,
-        "worstCaseForegoneVC90d": 15.6475
+        "worstCaseForegoneVC90d": 0.9226
       },
       {
         "pool": "0xD83BcAC4bbD0Ae141f4ADC8b68a9DA3FAd295D70",
@@ -869,12 +1015,12 @@
           "pctOfLpFees": 0
         },
         "tiersB": {
-          "qualifyingOrigins": 0,
-          "qualifyingSwaps": 0,
-          "lpFeesForegoneVC90d": 0,
-          "pctOfLpFees": 0
+          "qualifyingOrigins": 1,
+          "qualifyingSwaps": 1,
+          "lpFeesForegoneVC90d": 0.3256,
+          "pctOfLpFees": 2.43
         },
-        "lpFeesUSD90d": 0.0037,
+        "lpFeesUSD90d": 0.0036,
         "worstCaseForegoneVC90d": 10.0489
       },
       {
@@ -899,7 +1045,7 @@
           "lpFeesForegoneVC90d": 0.0005,
           "pctOfLpFees": 0
         },
-        "lpFeesUSD90d": 0.0795,
+        "lpFeesUSD90d": 0.0778,
         "worstCaseForegoneVC90d": 215.696
       },
       {
@@ -909,9 +1055,9 @@
         "pilot": false,
         "swaps90d": 1,
         "distinctOrigins": 1,
-        "volumeVC90d": 0.14,
-        "lpFeesVC90d": 0.0014,
-        "tvlVC": 10.268637341728434,
+        "volumeVC90d": 0.15,
+        "lpFeesVC90d": 0.0015,
+        "tvlVC": 10.78898685216811,
         "tiersA": {
           "qualifyingOrigins": 0,
           "qualifyingSwaps": 0,
@@ -925,7 +1071,7 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0,
-        "worstCaseForegoneVC90d": 0.001
+        "worstCaseForegoneVC90d": 0.0011
       },
       {
         "pool": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",
@@ -934,9 +1080,9 @@
         "pilot": false,
         "swaps90d": 175,
         "distinctOrigins": 5,
-        "volumeVC90d": 388651.32,
-        "lpFeesVC90d": 1165.9539,
-        "tvlVC": 210465.76758127363,
+        "volumeVC90d": 602743.88,
+        "lpFeesVC90d": 1808.2316,
+        "tvlVC": 295235.34494734555,
         "tiersA": {
           "qualifyingOrigins": 0,
           "qualifyingSwaps": 0,
@@ -949,8 +1095,8 @@
           "lpFeesForegoneVC90d": 0,
           "pctOfLpFees": 0
         },
-        "lpFeesUSD90d": 0.3222,
-        "worstCaseForegoneVC90d": 874.4654
+        "lpFeesUSD90d": 0.4892,
+        "worstCaseForegoneVC90d": 1356.1737
       },
       {
         "pool": "0xDD5fe2604EF465dC3F3E1ef78bBFD45aB9517762",
@@ -959,9 +1105,9 @@
         "pilot": false,
         "swaps90d": 13,
         "distinctOrigins": 5,
-        "volumeVC90d": 774.71,
-        "lpFeesVC90d": 7.7471,
-        "tvlVC": 4.920267550303783e-16,
+        "volumeVC90d": 1051.6,
+        "lpFeesVC90d": 10.516,
+        "tvlVC": 9.339205418285836e-16,
         "tiersA": {
           "qualifyingOrigins": 0,
           "qualifyingSwaps": 0,
@@ -972,10 +1118,35 @@
           "qualifyingOrigins": 1,
           "qualifyingSwaps": 1,
           "lpFeesForegoneVC90d": 0.0005,
-          "pctOfLpFees": 0.01
+          "pctOfLpFees": 0
         },
-        "lpFeesUSD90d": 0.0021,
-        "worstCaseForegoneVC90d": 5.8103
+        "lpFeesUSD90d": 0.0028,
+        "worstCaseForegoneVC90d": 7.887
+      },
+      {
+        "pool": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
+        "pair": "VINU/VIR",
+        "fee": 3000,
+        "pilot": false,
+        "swaps90d": 84,
+        "distinctOrigins": 4,
+        "volumeVC90d": 8121.96,
+        "lpFeesVC90d": 24.3659,
+        "tvlVC": 1.3469914431111412e-15,
+        "tiersA": {
+          "qualifyingOrigins": 0,
+          "qualifyingSwaps": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "tiersB": {
+          "qualifyingOrigins": 0,
+          "qualifyingSwaps": 0,
+          "lpFeesForegoneVC90d": 0,
+          "pctOfLpFees": 0
+        },
+        "lpFeesUSD90d": 0.0066,
+        "worstCaseForegoneVC90d": 18.2744
       },
       {
         "pool": "0xD0Ee99E67120635D7108869E31A0AB0c82367498",
@@ -984,9 +1155,9 @@
         "pilot": false,
         "swaps90d": 4,
         "distinctOrigins": 2,
-        "volumeVC90d": 4683.76,
-        "lpFeesVC90d": 14.0513,
-        "tvlVC": 0.028948898940862812,
+        "volumeVC90d": 4688.41,
+        "lpFeesVC90d": 14.0652,
+        "tvlVC": 0.02956884734280908,
         "tiersA": {
           "qualifyingOrigins": 0,
           "qualifyingSwaps": 0,
@@ -999,8 +1170,8 @@
           "lpFeesForegoneVC90d": 0,
           "pctOfLpFees": 0
         },
-        "lpFeesUSD90d": 0.0039,
-        "worstCaseForegoneVC90d": 10.5385
+        "lpFeesUSD90d": 0.0038,
+        "worstCaseForegoneVC90d": 10.5489
       },
       {
         "pool": "0x482051A706Bb7D8988fE2a6d9fC48B4eD099748a",
@@ -1009,9 +1180,9 @@
         "pilot": false,
         "swaps90d": 1,
         "distinctOrigins": 1,
-        "volumeVC90d": 180.93,
-        "lpFeesVC90d": 0.5428,
-        "tvlVC": 0.007237224733257441,
+        "volumeVC90d": 184.81,
+        "lpFeesVC90d": 0.5544,
+        "tvlVC": 0.007392211833744008,
         "tiersA": {
           "qualifyingOrigins": 0,
           "qualifyingSwaps": 0,
@@ -1024,8 +1195,8 @@
           "lpFeesForegoneVC90d": 0,
           "pctOfLpFees": 0
         },
-        "lpFeesUSD90d": 0.0002,
-        "worstCaseForegoneVC90d": 0.4071
+        "lpFeesUSD90d": 0.0001,
+        "worstCaseForegoneVC90d": 0.4158
       },
       {
         "pool": "0x46178e48752c5498dF3B3491085e22012cabB82F",
@@ -1034,9 +1205,9 @@
         "pilot": false,
         "swaps90d": 1,
         "distinctOrigins": 1,
-        "volumeVC90d": 13.93,
-        "lpFeesVC90d": 0.007,
-        "tvlVC": 4.177634484395873e-24,
+        "volumeVC90d": 14.74,
+        "lpFeesVC90d": 0.0074,
+        "tvlVC": 4.423496980200272e-24,
         "tiersA": {
           "qualifyingOrigins": 0,
           "qualifyingSwaps": 0,
@@ -1050,7 +1221,7 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0,
-        "worstCaseForegoneVC90d": 0.0053
+        "worstCaseForegoneVC90d": 0.0056
       }
     ],
     "originBalances": [
@@ -1076,17 +1247,10 @@
         "isContract": false
       },
       {
-        "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
-        "vinu": "66684772.312215455215967776",
-        "tierA_bps": 0,
-        "tierB_bps": 0,
-        "isContract": false
-      },
-      {
         "origin": "0x9b936b0CED152388ed1050f05f89b864284CF2B5",
-        "vinu": "1630032.234179358697380291",
+        "vinu": "1630872319.4652476812571521",
         "tierA_bps": 0,
-        "tierB_bps": 0,
+        "tierB_bps": 500,
         "isContract": false
       },
       {
@@ -1111,14 +1275,14 @@
         "isContract": false
       },
       {
-        "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
+        "origin": "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
         "isContract": false
       },
       {
-        "origin": "0xaEb74C2692601068FF87e8FC22194853a9fA2303",
+        "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
@@ -1132,6 +1296,13 @@
         "isContract": false
       },
       {
+        "origin": "0xaEb74C2692601068FF87e8FC22194853a9fA2303",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
         "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
         "vinu": "0.0",
         "tierA_bps": 0,
@@ -1139,7 +1310,7 @@
         "isContract": false
       },
       {
-        "origin": "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294",
+        "origin": "0x7611429347e2A1ed8003626B0B5262547F611767",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
@@ -1153,14 +1324,14 @@
         "isContract": false
       },
       {
-        "origin": "0xE6a31422813eb2BB5B54beD1032fc4194f5A8E60",
+        "origin": "0x583c746620cd8f32e1095AB80053249f67142749",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
         "isContract": false
       },
       {
-        "origin": "0x583c746620cd8f32e1095AB80053249f67142749",
+        "origin": "0x333bFd50bF4d5810Bb94a6BF87fc3095e162Eae2",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
@@ -1174,7 +1345,7 @@
         "isContract": false
       },
       {
-        "origin": "0x333bFd50bF4d5810Bb94a6BF87fc3095e162Eae2",
+        "origin": "0xE6a31422813eb2BB5B54beD1032fc4194f5A8E60",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
@@ -1210,8 +1381,8 @@
       }
     ],
     "pilotPoolTxTo": {
-      "0x48f450475a8b501A7480C1Fd02935a7327F713Ad": 235,
-      "0x020c038BF101d49F5778dad0292af10205E9465e": 58
+      "0x48f450475a8b501A7480C1Fd02935a7327F713Ad": 224,
+      "0x020c038BF101d49F5778dad0292af10205E9465e": 57
     }
   }
 }

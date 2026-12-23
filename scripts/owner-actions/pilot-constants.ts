@@ -2,11 +2,14 @@
 // The tier tables are pinned literals, not derived from live state: regenerating
 // after a table change must never turn the new table into the new baseline.
 import { ethers } from 'ethers'
-import { ADDR } from './lib'
+import { ABI, ADDR, must } from './lib'
 
+// Chosen from the 90-day survey (discount-pilot.md, "Pilot pools"). VINU/VIR 0.3%
+// (0xd93f…7a2A) was the first choice until its only position was withdrawn at block
+// 15,704,226; generators refuse any pool with no liquidity or a failing quote.
 export const APPROVED_PILOT_POOLS = [
-    '0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A', // VINU/VIR 0.3%  (most active VINU pool on the current factory)
-    '0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43', // VIR/WVC 0.3%   (most swaps, 2nd volume, 2.4x the TVL of VIR/USDT)
+    '0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43', // VIR/WVC 0.3%  (most swaps on the current factory)
+    '0x5174703D6Ae67c044459bC41E55019A03b52B9cC', // VINU/WVC 1%   (the only current-factory VINU pool still trading)
 ]
 // PILOT_POOLS=<addr>[,<addr>] narrows the pilot to a subset of the approved pools.
 export const PILOT_POOLS = process.env.PILOT_POOLS
@@ -44,6 +47,22 @@ export function discountFor(balance: bigint, tiers: Tier[]) {
         else break
     }
     return d
+}
+
+/**
+ * The VINU holder whose eth_calls show the discount: PILOT_HOLDER if set, otherwise the largest
+ * live VINU balance among `candidates` (the survey's tx.origins). Balances are read live, never
+ * taken from the snapshot, so a trader leaving the 90-day sample does not break regeneration.
+ */
+export async function pickHolder(candidates: string[]) {
+    const env = process.env.PILOT_HOLDER || process.env.HOLDER
+    const list = env ? [ethers.utils.getAddress(env)] : [...new Set(candidates.map(a => ethers.utils.getAddress(a)))]
+    let best = { address: list[0], vinu: -1n }
+    for (const a of list) {
+        const v = BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [a])).toString())
+        if (v > best.vinu) best = { address: a, vinu: v }
+    }
+    return best
 }
 
 /** The fee TieredDiscount returns: fee * (DENOMINATOR - discount) / DENOMINATOR, rounded down. */

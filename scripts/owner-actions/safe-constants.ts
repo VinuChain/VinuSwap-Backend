@@ -2,7 +2,7 @@
 // check against it. Generators and checkers compare the chain to these values;
 // they never adopt what they read as the new expectation.
 import { ethers } from 'ethers'
-import { ABI, ADDR, codeHash, must, provider } from './lib'
+import { ABI, ADDR, codeHash, getLogs, must, provider, Sim, simulate } from './lib'
 
 // VinuSafe v1.4.1 deployment on chain 207 (MULTISIG-P/src/config.json safeConfig."207").
 export const VINUSAFE = {
@@ -92,21 +92,42 @@ const SAFE_IFACE = new ethers.utils.Interface([
 const approvedSlot = (owner: string, hash: string) => ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['bytes32', 'bytes32'], [hash, ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [owner, 8]))]))
 const ZERO_ADDR = ethers.constants.AddressZero
 
-/** safeTxHash exactly as protocol-kit 1.3.0 builds it for a VinuSafe 1.4.1 CALL with gasPrice 0. */
+/** safeTxHash exactly as protocol-kit 1.3.0 builds it for a VinuSafe 1.4.1 CALL with gasPrice 0, read from the Safe itself. */
 export async function safeTxHash(safe: string, to: string, data: string, nonce: number): Promise<string> {
     const raw = await provider.send('eth_call', [{ to: safe, data: SAFE_IFACE.encodeFunctionData('getTransactionHash', [to, 0, data, 0, 0, 0, 0, ZERO_ADDR, ZERO_ADDR, nonce]) }, 'latest'])
     return SAFE_IFACE.decodeFunctionResult('getTransactionHash', raw)[0]
 }
 
+/** The same hash computed off chain from the EIP-712 SafeTx type (Safe 1.3.0+ domain: chainId and verifyingContract). */
+export function safeTxHashLocal(safe: string, to: string, data: string, nonce: number, chainId = 207): string {
+    return ethers.utils._TypedDataEncoder.hash({ chainId, verifyingContract: safe }, {
+        SafeTx: [
+            { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' },
+            { name: 'safeTxGas', type: 'uint256' }, { name: 'baseGas', type: 'uint256' }, { name: 'gasPrice', type: 'uint256' }, { name: 'gasToken', type: 'address' },
+            { name: 'refundReceiver', type: 'address' }, { name: 'nonce', type: 'uint256' },
+        ],
+    }, { to, value: 0, data, operation: 0, safeTxGas: 0, baseGas: 0, gasPrice: 0, gasToken: ZERO_ADDR, refundReceiver: ZERO_ADDR, nonce })
+}
+
+/** Every safeTxHash the Safe has executed (ExecutionSuccess, txHash indexed in topic 1), with its tx hash and block. */
+export async function executedSafeTxHashes(safe: string, fromBlock: number, toBlock: number) {
+    const logs = await getLogs({ address: safe, topics: [ethers.utils.id('ExecutionSuccess(bytes32,uint256)')] }, fromBlock, toBlock)
+    return logs.map(l => ({ safeTxHash: l.topics[1].toLowerCase(), txHash: l.transactionHash, block: parseInt(String(l.blockNumber), 16) }))
+}
+
 /**
  * Simulates the full signing path for a Safe transaction that is due now (its nonce is the
- * Safe's current nonce): owner 1 approveHash, then owner 2 execTransaction with on-chain
- * approvals (v = 1). `targetOwnerSlot0` sets the target contract's Ownable slot 0 to the Safe,
- * for actions that run after the migration. Also checks that execution without the approval
- * reverts. Only the first threshold owners (sorted by address) are used.
+ * Safe's current nonce): the first threshold - 1 owners (sorted by address) each send
+ * approveHash, then the next owner sends execTransaction with on-chain approvals (v = 1).
+ * `targetOwnerSlot0` sets the target contract's Ownable slot 0 to the Safe, for actions that run
+ * after the migration. Also: execution with every approval slot explicitly zeroed must revert
+ * (so a live approval can't make the negative control pass or fail), existing on-chain approvals
+ * are reported, and the smallest gas limit at which execTransaction still returns true is found
+ * (safeTxGas is 0, so the outer gas limit is what the inner call gets).
  */
 export async function simulateSafeExec(safe: SafeSpec, to: string, data: string, nonce: number, targetOwnerSlot0: boolean) {
     const hash = await safeTxHash(safe.address, to, data, nonce)
+    const hashLocal = safeTxHashLocal(safe.address, to, data, nonce)
     const signers = [...safe.owners].sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1)).slice(0, safe.threshold)
     const executor = signers[signers.length - 1]
     const approvers = signers.slice(0, -1)
@@ -116,26 +137,43 @@ export async function simulateSafeExec(safe: SafeSpec, to: string, data: string,
     const safeState: any = { [pad('0x5')]: pad(ethers.utils.hexValue(nonce)) }
     const withApprovals: any = { ...safeState }
     for (const a of approvers) withApprovals[approvedSlot(a, hash)] = pad('0x1')
+    const noApprovals: any = { ...safeState }
+    for (const o of safe.owners) noApprovals[approvedSlot(o, hash)] = pad('0x0')
     const target = targetOwnerSlot0 ? { [to]: { stateDiff: { [pad('0x0')]: pad(safe.address) } } } : {}
-    const run = async (from: string, calldata: string, ov: any) => {
-        try {
-            return { ok: true, result: await provider.send('eth_call', [{ from, to: safe.address, data: calldata }, 'latest', ov]) }
-        } catch (e: any) {
-            return { ok: false, error: String(e?.body || e?.message || e).slice(0, 240) }
-        }
-    }
+    const existingApprovals: string[] = []
+    for (const o of safe.owners) if (BigInt((await must(safe.address, SAFE_IFACE, 'approvedHashes', [o, hash])).toString()) === 1n) existingApprovals.push(o)
     const approve = []
-    for (const a of approvers) approve.push({ owner: a, ...(await run(a, SAFE_IFACE.encodeFunctionData('approveHash', [hash]), { [safe.address]: { stateDiff: safeState } })) })
+    for (const a of approvers) {
+        const r = await simulate(a, safe.address, SAFE_IFACE.encodeFunctionData('approveHash', [hash]), { [safe.address]: { stateDiff: safeState } })
+        approve.push({ owner: a, ok: r.ok, error: r.ok ? undefined : r.error })
+    }
     // the approval override must really read back as approved
-    const approvedReadsBack = await Promise.all(approvers.map(async a => BigInt((await run(executor, SAFE_IFACE.encodeFunctionData('approvedHashes', [a, hash]), { [safe.address]: { stateDiff: withApprovals } })).result || '0x0') === 1n))
-    const executed = await run(executor, exec, { ...target, [safe.address]: { stateDiff: withApprovals } })
-    const execReturnsTrue = executed.ok && SAFE_IFACE.decodeFunctionResult('execTransaction', executed.result)[0] === true
-    const withoutApproval = await run(executor, exec, { ...target, [safe.address]: { stateDiff: safeState } })
+    const approvedReadsBack = []
+    for (const a of approvers) {
+        const r = await simulate(executor, safe.address, SAFE_IFACE.encodeFunctionData('approvedHashes', [a, hash]), { [safe.address]: { stateDiff: withApprovals } })
+        approvedReadsBack.push(r.ok && BigInt(r.result!) === 1n)
+    }
+    const execOv = { ...target, [safe.address]: { stateDiff: withApprovals } }
+    const returnsTrue = (r: Sim) => r.ok && SAFE_IFACE.decodeFunctionResult("execTransaction", r.result!)[0] === true
+    const executed = await simulate(executor, safe.address, exec, execOv)
+    const execReturnsTrue = returnsTrue(executed)
+    const withoutApproval = await simulate(executor, safe.address, exec, { ...target, [safe.address]: { stateDiff: noApprovals } })
+    // smallest outer gas limit that still executes (binary search; the RPC has no override-aware eth_estimateGas)
+    let minExecGas: number | null = null
+    if (execReturnsTrue) {
+        let lo = 21_000, hi = 2_000_000
+        while (hi - lo > 500) {
+            const mid = Math.floor((lo + hi) / 2)
+            if (returnsTrue(await simulate(executor, safe.address, exec, execOv, mid))) hi = mid
+            else lo = mid
+        }
+        minExecGas = hi
+    }
     return {
-        safeTxHash: hash, approvers, executor,
+        safeTxHash: hash, safeTxHashMatchesLocalEip712: hash.toLowerCase() === hashLocal.toLowerCase(), approvers, executor, existingApprovals,
         approveHash: approve, approvedReadsBack: approvedReadsBack.every(Boolean),
-        execTransaction: { ok: execReturnsTrue, error: executed.ok ? undefined : executed.error },
+        execTransaction: { ok: execReturnsTrue, error: executed.ok ? undefined : executed.error, minGasLimit: minExecGas },
         withoutApprovalReverts: !withoutApproval.ok,
-        ok: approve.every(a => a.ok) && approvedReadsBack.every(Boolean) && execReturnsTrue && !withoutApproval.ok,
+        ok: hash.toLowerCase() === hashLocal.toLowerCase() && approve.every(a => a.ok) && approvedReadsBack.every(Boolean) && execReturnsTrue && !withoutApproval.ok,
     }
 }

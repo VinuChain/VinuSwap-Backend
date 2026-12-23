@@ -111,7 +111,7 @@ async function readPool(pool: string) {
     }
 }
 
-/** price of token1 in token0 units (human), from sqrtPriceX96 */
+/** One row per (pool, tx.origin): swap count, VC volume, nominal LP fee, block range, router and size buckets. */
 function aggregate(swaps: { pool: string; origin: string; txTo: string | null; amountInVC: number; nominalFeeVC: number; block: number }[]) {
     const m = new Map<string, any>()
     for (const s of swaps) {
@@ -129,7 +129,8 @@ function aggregate(swaps: { pool: string; origin: string; txTo: string | null; a
     return [...m.values()].sort((a, b) => a.pool.localeCompare(b.pool) || b.swaps - a.swaps)
 }
 
-function price1in0(p: any) {
+/** Human units of token1 per 1 token0, from sqrtPriceX96. */
+function token1PerToken0(p: any) {
     const sp = Number(p.sqrtPriceX96) / 2 ** 96
     const raw = sp * sp // token1 per token0 (raw units)
     return raw * 10 ** (p.decimals0 - p.decimals1) // human token1 per 1 token0
@@ -254,7 +255,7 @@ async function main() {
         const prev = (priceVC as any)['__bal_' + other] ?? -1n
         if (wvcBal <= prev) continue
         ;(priceVC as any)['__bal_' + other] = wvcBal
-        const px = price1in0(p) // token1 per token0
+        const px = token1PerToken0(p)
         priceVC[other] = p.token0 === ADDR.WVC ? 1 / px : px
     }
     for (const k of Object.keys(priceVC)) if (k.startsWith('__bal_')) delete (priceVC as any)[k]

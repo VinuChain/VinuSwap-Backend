@@ -5,7 +5,7 @@ be switched on and off per pool. They can. `OverridableFeeManager` (OFM) keeps a
 per-pool override, and every current-factory pool calls OFM on every swap step.
 
 All figures were read live from `https://rpc.vinuchain.org` (chain 207) at blocks
-15,701,588–15,701,677 (2026-12-22). Machine-readable copy:
+15,706,796–15,706,834 (2026-12-23). Machine-readable copy:
 [`discount-pilot.json`](discount-pilot.json). Raw survey:
 [`state-snapshot.json`](state-snapshot.json). Reproduce by running, in this order:
 
@@ -17,20 +17,23 @@ npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 The scripts use a provider that refuses every method except reads. They send
 nothing. Both tier tables are pinned in `scripts/owner-actions/pilot-constants.ts`;
 `pilot.ts` stops if either live table matches neither pinned table, so a
-re-run can never adopt a changed table as the new baseline.
+re-run can never adopt a changed table as the new baseline. It also stops if a
+pilot pool has no liquidity or any quote on it reverts, and it simulates every
+toggle from the OFM's live owner (the EOA before migration step 2, the Safe
+after), so it can be re-run at any point of the migration.
 
 ## Recommendation
 
 | Item | Value |
 |---|---|
 | Discount instance | **TieredDiscount #2 `0xE86FA507cb7E4E16DA7377baf70845D0016F65E3`** (the unreferenced one) |
-| Pilot pools | **VINU/VIR 0.3% `0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A`** and **VIR/WVC 0.3% `0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43`** |
+| Pilot pools | **VIR/WVC 0.3% `0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43`** and **VINU/WVC 1% `0x5174703D6Ae67c044459bC41E55019A03b52B9cC`**. See "Pilot pools" for why, and for VINU/VIR, the earlier choice that lost its liquidity. |
 | Tier table | Optional recalibration **B** (thresholds ÷100) if you want the pilot to discount anyone at all. See "Tiers". |
 | Switch on | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)`, once per pool |
 | Switch off | `OFM.setFeeManagerOverride(pool, 0x0)`, once per pool |
 | Who sends it | The OFM owner. Today that is the deployer EOA. After the [migration](multisig-migration.md) it is VinuSafe `0xA529…B93a`, using the files in [`vinusafe/`](vinusafe/). |
-| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas measured on this Safe's 31 past approvals) plus one `execTransaction` (median 60.6k, max 85.6k over its 22 past executions), ≈ 0.0047 VC, up to 0.0057 VC. |
-| LP revenue at risk | About 0 VC on the 90-day sample. The worst case (every swap at the 75% tier) is 685.5 VC over 90 days across both pools (about $0.19 at the on-chain VC/USDT price). |
+| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas on each of this Safe's 31 past approvals) plus one `execTransaction`. Simulated per file, `execTransaction` needs a gas limit of at least 77.5k for an ON file and 105.6k for the canary (`PACKET.md` lists each); this Safe's 22 past executions used 60.6k (median) to 85.6k, which is an observation, not a bound. About 0.0054 VC per ON transaction and 0.0065 VC for the canary. |
+| LP revenue at risk | About 0 VC on the 90-day sample under table A, 0.25 VC under B. The worst case (every swap at the 75% tier) is 1,128.7 VC over 90 days across both pools (about $0.31 at the on-chain VC/USDT price). |
 
 ## Live state (confirmed on chain)
 
@@ -39,7 +42,7 @@ re-run can never adopt a changed table as the new baseline.
 | `OFM.owner()` | `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` (the deployer EOA) |
 | `OFM.defaultFeeManager()` | `0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be` (NoDiscount, so `computeFee(f) == f`). Storage slot 2 holds the same value. |
 | `Controller.defaultFeeManager(factory 0xd74d…3EEe)` | OFM `0xA15770c5692646667c195446996e1fE9D210374c` |
-| Current-factory pools | **46** (the August record said 35; 11 more were created since then by third parties through the permissionless `createStandardPool`). All 46 have `feeManager() == OFM`. 12 have liquidity. |
+| Current-factory pools | **46** (the August record said 35; 11 more were created since then by third parties through the permissionless `createStandardPool`). All 46 have `feeManager() == OFM`. 11 have liquidity. |
 | `OFM.feeManagerOverride(pool)` | `0x0` for **all 46** (the per-pool table is in `discount-pilot.json` under `liveState.currentFactoryPools`) |
 | Net effect today | No discount on any current-factory pool. Discounts are live only on the six legacy pools, which hardwire TieredDiscount #1. |
 
@@ -82,12 +85,12 @@ The #2 table is not misconfigured: it equals #1 and passes every `updateInfo`
 rule. But it discounts nobody who trades today. Over the last 90 days only **22
 distinct `tx.origin` addresses** swapped on any VinuSwap pool, current or legacy. The largest VINU
 balance among them is 24.4 B, about a quarter of tier 0 (100 B). VINU supply is
-900 T, and on-chain 100 B VINU ≈ 139k VC.
+900 T, and on-chain 100 B VINU ≈ 147k VC.
 
 | Option | Table | Who qualifies today (of the 22 recent traders) | Calldata |
 |---|---|---|---|
-| **A**: keep | as above | nobody | none. Byte-identical restore: `calldata.updateInfo.A_restore` |
-| **B**: thresholds ÷100 | 1 B → 5%, 5 B → 10%, 10 B → 25%, 50 B → 50%, 100 B → 75% | 3 addresses (one at 25%, two at 5%) | below |
+| **A**: keep | as above | nobody | none. Restoring A: `calldata.updateInfo.A_restore`, the same thresholds and discounts as the live table, so the stored table is unchanged |
+| **B**: thresholds ÷100 | 1 B → 5%, 5 B → 10%, 10 B → 25%, 50 B → 50%, 100 B → 75% | 4 addresses (one at 25%, three at 5%) | below |
 
 `TieredDiscount(0xE86F…65E3).updateInfo(VINU, [1e27, 5e27, 1e28, 5e28, 1e29], [500, 1000, 2500, 5000, 7500])`:
 
@@ -95,8 +98,8 @@ balance among them is 24.4 B, about a quarter of tier 0 (100 B). VINU supply is
 0x29a8067600000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000033b2e3c9fd0803ce800000000000000000000000000000000000000000000001027e72f1f128130880000000000000000000000000000000000000000000000204fce5e3e250261100000000000000000000000000000000000000000000000a18f07d736b90be5500000000000000000000000000000000000000000000001431e0fae6d7217caa0000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c
 ```
 
-Under B, the top tier (75%) needs 100 B VINU, worth about 139k VC at the
-current spot price; under A it needs 10 T VINU, about 13.9 M VC at spot. These
+Under B, the top tier (75%) needs 100 B VINU, worth about 147k VC at the
+current spot price; under A it needs 10 T VINU, about 14.7 M VC at spot. These
 are spot valuations (balance × marginal price), not acquisition costs: buying
 that much VINU would move the price far beyond spot, given the liquidity in the
 VINU pools, so the real cost is higher. At current volumes either amount dwarfs the fees it saves.
@@ -109,25 +112,42 @@ Whichever option you pick, this transaction doubles as the Safe canary in the
 
 ## Pilot pools
 
-The table ranks current-factory pools by 90-day swap volume. The window is
-blocks 14,923,643–15,701,588: the first block at or after head time − 90 days,
-found by binary search on block timestamps. It holds 1,760 swaps: 620 on
-current-factory pools and 1,140 on the six legacy pools. The ranking uses gross
-input valued at on-chain VC spot prices.
+The window is blocks 14,928,060–15,706,796: the first block at or after head
+time − 90 days, found by binary search on block timestamps. It holds 1,784
+swaps: 631 on current-factory pools and 1,153 on the six legacy pools. Every
+current-factory pool that had a swap in the window, by volume (gross input
+valued at on-chain VC spot prices; TVL at the head block):
 
-| Pool | Pair, fee | TVL (VC) | Swaps | Volume (VC) | LP fees (VC) | Distinct origins |
-|---|---|---|---|---|---|---|
-| `0x8FA5…be5A` | VIR/USDT 0.3% | 210,466 | 175 | 388,651 | 1,166.0 | 5 |
-| **`0xb5A8…7B43`** | **VIR/WVC 0.3%** | **505,380** | **209** | **299,192** | **897.6** | **6** |
-| `0xB032…AF57` | VIN/WVC 0.3% | 3,585,731 | 40 | 95,865 | 287.6 | 9 |
-| **`0xd93f…7a2A`** | **VINU/VIR 0.3%** | **4,495** | **84** | **5,487** | **16.5** | **4** |
-| `0x5174…B9cC` | VINU/WVC 1% | 1,604 | 61 | 2,086 | 20.9 | 5 |
+| Pool | Pair, fee | Liquidity now | TVL (VC) | Swaps | Volume (VC) | LP fees (VC) | Distinct origins |
+|---|---|---|---|---|---|---|---|
+| `0x8FA5…be5A` | VIR/USDT 0.3% | yes | 295,235 | 175 | 602,744 | 1,808.2 | 5 |
+| **`0xb5A8…7B43`** | **VIR/WVC 0.3%** | **yes** | **231,387** | **220** | **494,473** | **1,483.4** | **8** |
+| `0xB032…AF57` | VIN/WVC 0.3% | yes | 3,585,731 | 40 | 95,865 | 287.6 | 9 |
+| `0xd93f…7a2A` | VINU/VIR 0.3% | **none** | 0 | 84 | 8,122 | 24.4 | 4 |
+| `0xD0Ee…7498` | USDT/ETH 0.3% | none | 0 | 4 | 4,688 | 14.1 | 2 |
+| **`0x5174…B9cC`** | **VINU/WVC 1%** | **yes** | **1,649** | **61** | **2,146** | **21.5** | **5** |
+| `0xD83B…5D70` | VIN/WVC 1% | yes | 165,806 | 7 | 1,340 | 13.4 | 3 |
+| `0xDD5f…7762` | VIN/VIR 1% | none | 0 | 13 | 1,052 | 10.5 | 5 |
+| `0x2f50…7112` | USDT/WVC 0.3% | yes | 888 | 24 | 410 | 1.2 | 4 |
+| `0x4820…748a` | BTC/USDT 0.3% | none | 0 | 1 | 185 | 0.6 | 1 |
+| `0x4617…B82F` | VINU/ORE 0.05% | none | 0 | 1 | 15 | 0.0 | 1 |
+| `0xa72B…3A50` | VINU/VIN 1% | yes | 11 | 1 | 0.15 | 0.0 | 1 |
 
-- **VINU/VIR 0.3%** is the VINU pool. It has the most swaps and the largest TVL
-  of any current-factory VINU pair.
-- **VIR/WVC 0.3%** has the most swaps of any current pool, the second-highest
-  volume, and 2.4× the TVL of VIR/USDT. That gives a meaningful sample with
-  bounded LP exposure.
+- **VIR/WVC 0.3%** has the most swaps of any current pool (220, from 8
+  traders) and the second-highest volume. It gives the pilot a meaningful
+  sample.
+- **VINU/WVC 1%** is the only current-factory VINU pool that still has
+  liquidity and trades (61 swaps). A VINU pair is where VINU holders, the
+  people the discount rewards, already trade. Its small TVL keeps the LP
+  exposure small.
+- **VINU/VIR 0.3% `0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A`** was the first
+  choice. Its only position was withdrawn at block 15,704,226 (Burn, tx
+  `0x98f4f10f0ee7343cb3707e2ef89372ac75ba9d853f5f91b9c6aebb7dcb0987a8`;
+  Collect at 15,704,229), after the first packet was generated, and every quote
+  on it now reverts. That is why the generators now refuse a pool without
+  liquidity, and why the packet must be regenerated before each signing session.
+- VIR/USDT has more volume than VIR/WVC but fewer swaps and traders; it stays
+  the comparison pool.
 
 LPs earn the whole fee on these pools (`feeProtocol == 0` on every
 current-factory pool).
@@ -143,31 +163,42 @@ price on the day of each swap.
 
 | Pool | LP fees, 90 d | Option A foregone | Option B foregone | Worst case (all at 75%) |
 |---|---|---|---|---|
-| VINU/VIR 0.3% | 16.46 VC | 0 (0 origins qualify) | 0 (0 origins) | 12.35 VC |
-| VIR/WVC 0.3% | 897.58 VC | 0 (0 origins) | 0.014 VC (1 origin, 15 swaps, < 0.01%) | 673.18 VC |
+| VIR/WVC 0.3% | 1,483.42 VC | 0 (0 origins qualify) | 0.033 VC (3 origins, 26 swaps, < 0.01%) | 1,112.56 VC |
+| VINU/WVC 1% | 21.46 VC | 0 (0 origins) | 0.222 VC (1 origin, 14 swaps, 1.03%) | 16.10 VC |
 
-Total LP fees on all current-factory pools over 90 days: 2,425.4 VC (about $0.67
-at 1 VC ≈ $0.000276 from the USDT/WVC pools). Most VinuSwap volume still runs on
-the legacy USDT/WVC pool (622 swaps, 19.9 M VC), which is not a pilot candidate.
+Total LP fees on all current-factory pools over 90 days: 3,664.8 VC (about $0.99
+at 1 VC ≈ $0.000271 from the USDT/WVC pools). Most VinuSwap volume still runs on
+the legacy USDT/WVC pool (625 swaps, 20.3 M VC), which is not a pilot candidate.
 
 Gas: with the pilot on, a pilot pool calls `TieredDiscount.computeFee` on
 **every swap step** (`VinuSwapPool.swap` calls the fee manager once per step, so a
 swap that crosses initialized ticks pays it once per step). Each call does one
-`VINU.balanceOf(tx.origin)` and loops over the tiers. The quoter's `gasEstimate`
-for a single-step 100 VC swap, at 40.98 gwei:
+`VINU.balanceOf(tx.origin)` and walks the tiers until the first one the balance
+misses, so each extra tier reached costs more. Measured per tier with the
+quoter's `gasEstimate` for a single-step 100 VC swap: the pool's override set
+to #2 and a tier table the holder reaches up to tier k, against the same quote
+with the pilot off (`discount-pilot.json` → `simulations.gasOverheadByTier`).
+Break-even is the swap size at which the fee saved (`size × fee × discount`)
+equals the extra gas at 40.98 gwei:
 
-| Pool | Pilot off | On, no tier reached | On, holder reaches a tier |
-|---|---|---|---|
-| VINU/VIR 0.3% | 101,004 | 108,816 (+7.8k, +8%, ≈ 0.00032 VC) | 121,383 (+20.4k, +20%, ≈ 0.00084 VC) |
-| VIR/WVC 0.3% | 101,961 | 112,273 (+10.3k, +10%, ≈ 0.00042 VC) | 124,824 (+22.9k, +22%, ≈ 0.00094 VC) |
+| Tier reached | VIR/WVC 0.3%: extra gas | Break-even swap | VINU/WVC 1%: extra gas | Break-even swap |
+|---|---|---|---|---|
+| pilot off | 101,906 total | — | 100,877 total | — |
+| none (every trader) | +10,312 (+10.1%) | no saving | +7,812 (+7.7%) | no saving |
+| 5% | +17,129 (+16.8%) | 4.68 VC | +14,645 (+14.5%) | 1.20 VC |
+| 10% | +19,996 (+19.6%) | 2.73 VC | +17,496 (+17.3%) | 0.72 VC |
+| 25% | +22,863 (+22.4%) | 1.25 VC | +20,373 (+20.2%) | 0.33 VC |
+| 50% | +25,730 (+25.2%) | 0.70 VC | +23,242 (+23.0%) | 0.19 VC |
+| 75% | +26,283 (+25.8%) | 0.48 VC | +23,837 (+23.6%) | 0.13 VC |
 
-Every trader on those pools pays the "no tier" overhead, discount or not. For a
-qualifying trader the discount saves `amount × 0.3% × discount`, so it only
-covers the extra gas above a break-even size: about 1.1–1.25 VC per swap at the
-25% tier and about 5.6–6.3 VC at the 5% tier. The one origin that would have
-qualified on the pilot pools under B made 15 swaps of 1–10 VC each (19 VC in
-total), right around break-even. At today's sizes and gas price the pilot is a
-behaviour test, not a saving for traders.
+Every trader on a pilot pool pays the "none" overhead, discount or not. Under
+B, three traders on the pilot pools would have qualified, with 40 swaps in the
+window. The 25%-tier holder made 14 swaps on VINU/WVC (12 of 1–10 VC, 2 of
+10–100 VC; break-even 0.33 VC) and 15 on VIR/WVC (all 1–10 VC, 21.6 VC in
+total; break-even 1.25 VC). The two 5%-tier traders made 11 swaps of about
+10 VC each on VIR/WVC (break-even 4.68 VC). So under B the discount would just
+outweigh the extra gas for them, by fractions of a cent. At today's sizes and
+gas price the pilot is a behaviour test, not a saving for traders.
 
 ## Calldata
 
@@ -175,10 +206,10 @@ Target for all four transactions: **OFM `0xA15770c5692646667c195446996e1fE9D2103
 
 | Action | Function | Data |
 |---|---|---|
-| ON, VINU/VIR | `setFeeManagerOverride(0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A, 0xE86FA507cb7E4E16DA7377baf70845D0016F65E3)` | `0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3` |
 | ON, VIR/WVC | `setFeeManagerOverride(0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43, 0xE86FA507cb7E4E16DA7377baf70845D0016F65E3)` | `0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b43000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3` |
-| OFF, VINU/VIR | `setFeeManagerOverride(0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A, 0x0)` | `0x115b0345000000000000000000000000d93fda8e8a5027c0be24d0ad62ee4683ce027a2a0000000000000000000000000000000000000000000000000000000000000000` |
+| ON, VINU/WVC | `setFeeManagerOverride(0x5174703D6Ae67c044459bC41E55019A03b52B9cC, 0xE86FA507cb7E4E16DA7377baf70845D0016F65E3)` | `0x115b03450000000000000000000000005174703d6ae67c044459bc41e55019a03b52b9cc000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3` |
 | OFF, VIR/WVC | `setFeeManagerOverride(0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43, 0x0)` | `0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b430000000000000000000000000000000000000000000000000000000000000000` |
+| OFF, VINU/WVC | `setFeeManagerOverride(0x5174703D6Ae67c044459bC41E55019A03b52B9cC, 0x0)` | `0x115b03450000000000000000000000005174703d6ae67c044459bc41e55019a03b52b9cc0000000000000000000000000000000000000000000000000000000000000000` |
 
 Setting the override to `0x0` hands the pool back to `defaultFeeManager`
 (NoDiscount). That is the exact pre-pilot state, so it is also the emergency
@@ -186,9 +217,12 @@ stop. **There is no single global stop for the pilot.** `OFM.computeFee` checks
 the per-pool override first and only falls back to `defaultFeeManager` when the
 override is `0x0`, so `setDefaultFeeManager(...)` never reaches a pool that has
 an override (and the default is already NoDiscount). Stopping means clearing
-each active override, one transaction per pilot pool, then running
-`check.ts pilot off <A|B>` to confirm both pools read `0x0`. If the prepared OFF
-files are stale, any signer can build the same call in the VinuSafe UI
+each active override, one transaction per pilot pool. Regenerate with
+`PILOT_INTENT=stop`: `migration.ts` then emits only the OFF transactions for the
+pools that are on, numbered from the live Safe nonce, with no canary or ON file
+ahead of them. Afterwards run `check.ts pilot off <A|B>` to confirm every pool
+reads `0x0`. If the prepared OFF files are stale and regenerating is not
+possible, any signer can build the same call in the VinuSafe UI
 (`setFeeManagerOverride(pool, 0x0)` on OFM); the UI then uses the Safe's current
 nonce.
 
@@ -196,36 +230,45 @@ nonce.
 
 Each call above was simulated with `eth_call` state overrides. The OFM mapping
 slot `keccak256(pool, 3)` was set to #2, and for option B the threshold slots
-`keccak256(2) + i` were rewritten. Results for 100 VC of VIR in, from the
-holder `0xDAAA…447f` (24.4 B VINU) and from a zero-VINU address:
+`keccak256(2) + i` were rewritten. Inputs worth about 100 VC (53.16 VIR into
+VIR/WVC, 100 WVC into VINU/WVC), from the holder `0xDAAA…447f` (24.4 B VINU,
+the largest live balance among the 22 recent traders; `PILOT_HOLDER` picks
+another) and from a zero-VINU address:
 
-| Scenario | VINU/VIR, holder out | VINU/VIR, non-holder out | VIR/WVC, holder out | VIR/WVC, non-holder out |
+| Scenario | VIR/WVC, holder out | VIR/WVC, non-holder out | VINU/WVC, holder out | VINU/WVC, non-holder out |
 |---|---|---|---|---|
-| today | 69,811,284.92 VINU | same | 99.6606 WVC | same |
+| today | 99.6141 WVC | same | 58,323,159.15 VINU | same |
 | ON, tiers A | same as today | same | same as today | same |
-| ON, tiers B | **69,861,542.72** (+0.072%) | 69,811,284.92 | **99.7356** (+0.075%) | 99.6606 |
+| ON, tiers B | **99.6890** (+0.075%) | 99.6141 | **58,454,463.08** (+0.225%) | 58,323,159.15 |
 
-The +0.07% is the 25% discount on a 0.3% fee. Every toggle (on and off, both
-pools) was also simulated three ways, recorded in `discount-pilot.json` under
-`simulations.toggles`: from the EOA (today's owner) it succeeds; from the target
-Safe, with OFM's owner slot set to the Safe, it succeeds; from any other address
-it reverts with `Ownable: caller is not the owner`. `audit.ts` repeats this for
-every calldata in the pack and also runs each VinuSafe file through
-`approveHash` and `execTransaction` from the Safe's own owners.
+The holder reaches the 25% tier under B: a quarter of a 0.3% fee is +0.075%,
+and a quarter of a 1% fee is +0.25% minus price impact. Every toggle (on and
+off, both pools) was also simulated, recorded in `discount-pilot.json` under
+`simulations.toggles`: from the OFM's current owner (the EOA today) it succeeds,
+with `eth_estimateGas`; from the target Safe, with OFM's owner slot set to the
+Safe, it succeeds; once the Safe owns OFM, from the EOA it must revert; from any
+other address it reverts with `Ownable: caller is not the owner`. A transport
+error never counts as a revert. `audit.ts` repeats this for every calldata in
+the pack and also runs each VinuSafe file through `approveHash` and
+`execTransaction` from the Safe's own owners.
 
 ## Checks after each toggle
 
 Run `npx ts-node --transpile-only scripts/owner-actions/check.ts pilot <on|off> <A|B>`,
-naming the state you expect: `off A` before the canary, `off B` after it,
-`on B` with the pilot running. Set `HOLDER=<address>` to use a different
-VINU holder and `PILOT_POOLS=<pool>` to check one pool. The script exits 1 if
-anything differs from the stated state:
+naming the state you expect for every selected pool (`off A` before the canary,
+`off B` after it, `on B` with the pilot running), or
+`PILOT_EXPECT=<pool>:on,<pool>:off … check.ts pilot mixed <A|B>` while the pools
+differ (half-way through switching on or off). `PACKET.md` prints the exact
+command after every Safe file. `PILOT_HOLDER=<address>` uses a different VINU
+holder and `PILOT_POOLS=<pool>` checks one pool. The script exits 1 if anything
+differs from the stated state:
 
 1. `OFM.defaultFeeManager()` is still NoDiscount `0xb961…1be`.
 2. TieredDiscount #2: `owner()` is the EOA or the target Safe, `token()` is VINU,
    and the whole tier table equals pinned table A or B, whichever was named.
 3. Per pilot pool, `OFM.feeManagerOverride(pool)` is exactly `0xE86F…65E3` (on)
-   or `0x0` (off).
+   or `0x0` (off), and the pool has liquidity (a pool without it is reported as
+   a named failure and the next pool is still checked).
 4. `TieredDiscount#2.computeFee(fee)` via `eth_call` **from the holder** equals
    the fee computed independently from the holder's live VINU balance and the
    named table (`fee × (10000 − discount) / 10000`, rounded down). From a
@@ -238,9 +281,10 @@ anything differs from the stated state:
    always gets the default NoDiscount fee.
 6. End to end through `pool.swap`: `VinuSwapQuoter.quoteExactInputSingle` via
    `eth_call` from the holder returns more than from the non-holder when on and
-   the holder reaches a tier, and exactly the same amount otherwise.
+   the holder reaches a tier, and exactly the same amount otherwise. A quote
+   that reverts is a named failure.
 
-Today's run of `check.ts pilot off A` passes every check (15 of 15).
+Today's run of `check.ts pilot off A` passes every check.
 
 ## tx.origin caveats
 
@@ -251,14 +295,14 @@ Today's run of `check.ts pilot off A` passes every check (15 of 15).
   bundler, a meta-transaction forwarder or a Safe owner sends the transaction,
   the discount follows *that* EOA's VINU balance, not the user's or the
   contract wallet's. VINU held in a Safe or other contract wallet never counts.
-- Router and aggregator calls still work. On the pilot pools, 235 of 293 swaps
-  went through the SwapRouter and 58 through an 11.4 KB non-router contract
+- Router and aggregator calls still work. On the pilot pools, 224 of 281 swaps
+  went through the SwapRouter and 57 through an 11.4 KB non-router contract
   (`0x020c…465e`). Its `tx.origin` is still the trader's EOA.
 - Every quote must be an `eth_call` *from the user's address*. A quote sent
   without `from` (so `tx.origin` is `0x0`) shows the undiscounted output. The
   user then receives slightly more than quoted, which is harmless but hides
   the discount. Before a pilot launch, the VinuSwap frontend's quoter calls
-  should pass `from: <connected wallet>`.
+  should pass `from: <connected wallet>` (tracked in VinuChain/VinuSwap-Frontend#125).
 - The balance is read at swap time, so it can be dressed up inside the same
   transaction: an EOA that has pre-approved a contract can have VINU sent to it
   and pulled back. VinuSwap pools have no `flash()`, which bounds this, but

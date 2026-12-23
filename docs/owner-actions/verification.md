@@ -10,8 +10,9 @@ explorer.
 - **7 contracts are fully verified**: every contract that reproduces exactly
   (metadata hash included). With the owner's approval they were submitted on
   2026-12-22 at 15:50 UTC through the explorer's standard-JSON endpoint, with
-  the inputs in `verification/`
-  (`verification/explorer-submissions.json` records each request and response):
+  the inputs `reproduce.ts` writes to the gitignored
+  `cache/owner-actions/verification/`, each pinned by `standardInputKeccak`
+  (`verification/explorer-submissions.json` records each request, input hash and response):
   NoDiscount, OverridableFeeManager, TieredDiscount #2 and the NFTDescriptor
   library were unverified before; Controller, SwapRouter and
   NonfungiblePositionManager had been *partially* verified by someone else
