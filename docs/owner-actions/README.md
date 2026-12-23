@@ -11,7 +11,7 @@ verified (see verification.md).
 | **[PACKET.md](PACKET.md)** | **The owner's ready-to-sign packet**: every EOA and Safe transaction with decoded calldata, its simulations from the real sending addresses, nonce and `safeTxHash`, and the exact VinuSafe UI steps |
 | [discount-pilot.md](discount-pilot.md) / [.json](discount-pilot.json) | VINU fee-discount pilot on two pools: live fee-manager state, both TieredDiscount tier tables, impact estimate, toggle calldata and post-checks |
 | [multisig-migration.md](multisig-migration.md) / [safe-tx-batch.json](safe-tx-batch.json) / [vinusafe/](vinusafe/) | Moving every EOA-owned contract to VinuSafe `0xA529…B93a`: inventory, ordered steps, VinuSafe UI transaction files |
-| [verification.md](verification.md) / [verification/](verification/) | Which commit reproduces each deployed runtime, the standard-JSON inputs, and explorer verification status |
+| [verification.md](verification.md) / [verification/](verification/) | Which commit reproduces each deployed runtime, the keccak of each standard-JSON input, and explorer verification status |
 | [state-snapshot.json](state-snapshot.json), [migration-inventory.json](migration-inventory.json) | Survey data behind the docs (swaps aggregated per pool and `tx.origin`) |
 | [audit.json](audit.json) | Every calldata decoded and simulated, every Safe file's nonce and `safeTxHash`, every address and link checked |
 
@@ -25,7 +25,7 @@ the pilot pools and both tier tables in `pilot-constants.ts`.
 | `survey.ts` | Writes the snapshot: owners, Safes, fee managers, pools, 90 days of swaps. Several minutes. |
 | `pilot.ts` | Writes the pilot JSON, simulations and calldata |
 | `migration.ts` | Writes the inventory, the batch and `vinusafe/*.json` for the pending actions, with nonces from the live Safe nonce. Refuses to write unless the Safe matches its approved identity and every simulation passes. Another Safe needs `TARGET_SAFE`, `EXPECT_OWNERS` and `EXPECT_THRESHOLD`. |
-| `reproduce.ts` | Bytecode reproduction and standard-JSON inputs |
+| `reproduce.ts` | Bytecode reproduction; writes standard-JSON inputs to the gitignored `cache/owner-actions/verification/` |
 | `explorer.ts` | Explorer verification status of every contract (HTTP GET only). Exits 1 if an exact reproduction isn't fully verified. |
 | `check.ts pilot <on\|off> <A\|B>` \| `check.ts ownership <pre\|progress\|post>` | Pre- and post-action checks against a stated expected state. Exits 1 on failure. |
 | `packet.ts` | Renders `PACKET.md` from the files `migration.ts` wrote |

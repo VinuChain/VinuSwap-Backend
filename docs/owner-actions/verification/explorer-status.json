@@ -1,7 +1,7 @@
 {
   "generatedBy": "scripts/owner-actions/explorer.ts",
   "api": "https://mainnet.vinuexplorer.org/api/v2",
-  "readAt": "2026-12-22T15:52:19.217Z",
+  "readAt": "2026-12-23T03:46:32.445Z",
   "contracts": [
     {
       "name": "Controller",

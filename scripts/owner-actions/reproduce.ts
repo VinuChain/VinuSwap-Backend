@@ -121,6 +121,8 @@ function loadSources(commit: string, entry: string, patches: Patch[] = [], varia
     return { sources, applied }
 }
 
+const INPUT_DIR = 'cache/owner-actions/verification'
+
 function standardInput(sources: Record<string, { content: string }>, entry: string, libraries?: Target['libraries'], evmVersion?: string) {
     return {
         language: 'Solidity',
@@ -238,14 +240,19 @@ async function main() {
             if (cmp.executableMatch && cmp.metadataMatch) break
         }
         const verdict = !best ? 'no-compile' : best.executableMatch && best.metadataMatch ? 'exact' : best.executableMatch ? 'partial (executable identical, metadata hash differs)' : 'mismatch'
-        const file = `docs/owner-actions/verification/${t.address}-${t.contract}.standard-input.json`
-        // Inputs are written only where the executable reproduces (exact or partial); a mismatch input
-        // would fail any verifier. results.json still records the best attempt for every contract.
+        // Inputs go to the gitignored cache, not docs/: they are verbatim compiler input, and older
+        // sources carry a lowercase address in a comment that the docs address guard rejects. They are
+        // written only where the executable reproduces (exact or partial); a mismatch input would fail
+        // any verifier. results.json pins each input's keccak, so a regenerated file can be checked.
+        const file = `${INPUT_DIR}/${t.address}-${t.contract}.standard-input.json`
         const usable = !!best && best.executableMatch
-        if (usable) writeJson(file, best.input)
-        else if (fs.existsSync(path.join(ROOT, file))) fs.unlinkSync(path.join(ROOT, file))
+        let standardInputKeccak: string | null = null
+        if (usable) {
+            writeJson(file, best.input)
+            standardInputKeccak = ethers.utils.keccak256(fs.readFileSync(path.join(ROOT, file)))
+        } else if (fs.existsSync(path.join(ROOT, file))) fs.unlinkSync(path.join(ROOT, file))
         const { input, ...rest } = best || {}
-        results.push({ name: t.name, address: t.address, source: t.source, contract: t.contract, verdict, standardInput: usable ? path.posix.relative('docs/owner-actions', file) : null, compiler: 'v0.7.6+commit.7338295f', ...rest, attempts })
+        results.push({ name: t.name, address: t.address, source: t.source, contract: t.contract, verdict, standardInput: usable ? file : null, standardInputKeccak, compiler: 'v0.7.6+commit.7338295f', ...rest, attempts })
         console.log(t.name.padEnd(38), verdict, best ? `${best.commit} [${best.variant}] diff=${best.differingBytes}` : '')
     }
     writeJson('docs/owner-actions/verification/results.json', { generatedBy: 'scripts/owner-actions/reproduce.ts', solc: 'v0.7.6+commit.7338295f', results })

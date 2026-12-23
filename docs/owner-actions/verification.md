@@ -30,11 +30,15 @@ Re-check at any time with `npx ts-node --transpile-only scripts/owner-actions/ex
 Results: [`verification/results.json`](verification/results.json). It holds the
 commit SHA, verdict, byte-diff ranges, live and built CBOR metadata, immutable
 values and constructor arguments for each contract: 7 exact, 12 partial and 3
-mismatch, 22 in all. Inputs live in
-`verification/<address>-<Contract>.standard-input.json`, one per exact or partial
-contract (19). None is written for the three mismatching factories, because it
-would fail any verifier; `reproduce.ts` regenerates the closest attempt on
-demand and `results.json` records it.
+mismatch, 22 in all. `reproduce.ts` writes the Standard JSON inputs to the
+gitignored `cache/owner-actions/verification/<address>-<Contract>.standard-input.json`,
+one per exact or partial contract (19), and `results.json` pins each file's
+keccak (`standardInputKeccak`), so a regenerated input can be checked byte for
+byte. They are not committed: they are verbatim compiler input, and the older
+`NFTDescriptor.sol` carries a lowercase address in a comment that the repo's
+docs address guard (`test/deployment-records.spec.ts`) rightly rejects in
+`docs/`. None is written for the three mismatching factories, because it would
+fail any verifier; `results.json` still records the closest attempt.
 
 Reproduce with:
 
@@ -178,7 +182,8 @@ Per contract, `POST /api/v2/smart-contracts/<address>/verification/via/standard-
 with compiler `v0.7.6+commit.7338295f`, contract name `<source path>:<Name>` (for
 example `contracts/periphery/Controller.sol:Controller`), `constructorArgs` from
 `results.json`, the license from the source's SPDX header, and the matching
-`verification/*.standard-input.json`. The descriptors' inputs already carry
+`cache/owner-actions/verification/*.standard-input.json` from `reproduce.ts`
+(its keccak equal to `standardInputKeccak`). The descriptors' inputs already carry
 `settings.libraries` (`NFTDescriptor` at the address in the tables above). The
 same fields work in the explorer UI (Verify & Publish → "Solidity (Standard JSON
 input)").
