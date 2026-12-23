@@ -6,13 +6,15 @@
 // progress, canary, tier table, which pilot pools are on).
 //
 //   npx ts-node --transpile-only scripts/owner-actions/packet.ts
+//
+// render() is exported: audit.ts renders the packet in memory and requires PACKET.md to equal it.
 import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR } from './lib'
 
 const DOCS = path.join(__dirname, '../../docs/owner-actions')
 const batch = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8'))
-const inv = JSON.parse(fs.readFileSync(path.join(DOCS, 'migration-inventory.json'), 'utf8'))
+// a stop reads no inventory: only start and ownership packets load it (render below)
 const DECODERS = [ABI.ofm, ABI.tiered]
 const RUN = 'npx ts-node --transpile-only scripts/owner-actions'
 // The environment the packet was generated with (target Safe, pool subset, holder): every command
@@ -30,14 +32,16 @@ const sh = (cmd: string, extra: Env = {}) => [...Object.entries({ ...ENV, ...ext
 /**
  * The same command for PowerShell. The recorded environment stays set for the session (it is the
  * packet's selection); per-command variables (`extra`, such as PILOT_INTENT or PILOT_ROUTING_ONLY) are
- * cleared right after the command, so they never leak into a later check. With `stop`, a failed
+ * cleared right after the command (or set back to the recorded value), so they never leak into a later check. With `stop`, a failed
  * command throws and ends the sequence.
  */
 const pwsh = (cmd: string, extra: Env = {}, stop = false) => {
     const parts = [...Object.entries({ ...ENV, ...extra }).map(([k, v]) => `$env:${k}=${q(v)};`), `${RUN}/${cmd}`]
+    // per-command variables are cleared; one that narrows a recorded variable (a stop's PILOT_POOLS) gets the recorded value back
     const extras = Object.keys(extra).filter(k => !(k in ENV))
-    if (!extras.length && !stop) return parts.join(' ')
-    const tail = [stop || extras.length ? '$rc=$LASTEXITCODE' : '', ...extras.map(k => `$env:${k}=$null`), stop ? `if ($rc -ne 0) { throw '${cmd.split(' ')[0]} failed: stop here' }` : ''].filter(Boolean)
+    const restored = Object.keys(extra).filter(k => k in ENV && extra[k] !== ENV[k])
+    if (!extras.length && !restored.length && !stop) return parts.join(' ')
+    const tail = [stop || extras.length || restored.length ? '$rc=$LASTEXITCODE' : '', ...extras.map(k => `$env:${k}=$null`), ...restored.map(k => `$env:${k}=${q(ENV[k])}`), stop ? `if ($rc -ne 0) { throw '${cmd.split(' ')[0]} failed: stop here' }` : ''].filter(Boolean)
     return `${parts.join(' ')}; ${tail.join('; ')}`
 }
 
@@ -73,27 +77,39 @@ const gas = (n: number) => n.toLocaleString('en-US')
  * Returns [cmd, extraEnv].
  */
 function pilotCheck(table: string, on: Record<string, boolean>): [string, Env] {
-    const pools = Object.keys(on)
-    const vals = Object.values(on)
     // full mode (start) pins the evidence holder pilot.ts chose, so every check uses that one holder;
     // a fork-funded fallback is not pinned (check.ts finds that no live holder qualifies on its own)
     const h = batch.state.evidenceHolder
     const pin: Env = h && h.source !== 'fork-funded' && !ENV.PILOT_HOLDER ? { PILOT_HOLDER: h.address } : {}
-    const stopping: Env = batch.state.intent === 'start' ? pin : { PILOT_ROUTING_ONLY: 'yes' }
+    let stopping: Env = batch.state.intent === 'start' ? pin : { PILOT_ROUTING_ONLY: 'yes' }
+    // a stop gates only the pools it can switch: a pool with a foreign override (warned at generation)
+    // gets no OFF file, and expecting 0x0 for it would block the other pool's OFF
+    const foreign: string[] = batch.state.intent === 'stop' ? batch.state.foreignOverrides ?? [] : []
+    if (foreign.length) {
+        on = Object.fromEntries(Object.entries(on).filter(([p]) => !foreign.includes(p)))
+        if (!Object.keys(on).length) throw new Error('pilotCheck: every selected pool has a foreign override; nothing to check')
+        stopping = { ...stopping, PILOT_POOLS: Object.keys(on).join(',') }
+    }
+    const pools = Object.keys(on)
+    const vals = Object.values(on)
     if (vals.every(v => !v)) return [`check.ts pilot off ${table}`, stopping]
     if (vals.every(v => v)) return [`check.ts pilot on ${table}`, stopping]
     return [`check.ts pilot mixed ${table}`, { ...stopping, PILOT_EXPECT: pools.map(p => `${p}:${on[p] ? 'on' : 'off'}`).join(',') }]
 }
 const both = ([cmd, extra]: [string, Env]) => `\`${sh(cmd, extra)}\`<br>PowerShell: \`${pwsh(cmd, extra, true)}\``
 
-function main() {
+/** The packet's Markdown for the files migration.ts wrote. Throws on anything it cannot render faithfully. */
+export function render(): string {
     const safe = batch.targetSafe
     const st = batch.state
     const STOP = st.intent === 'stop'
     if (!['start', 'ownership', 'stop'].includes(st.intent)) throw new Error(`unknown PILOT_INTENT ${st.intent} in safe-tx-batch.json`)
     const steps = batch.eoaTransactions.steps
+    // a step is pending exactly when the EOA owned its contract at generation: a missing or contradicting flag would render a step as done
+    for (const s of steps) if (typeof s.pending !== 'boolean' || !['EOA', 'SAFE'].includes(s.ownerAtGeneration) || s.pending !== (s.ownerAtGeneration === 'EOA')) throw new Error(`step ${s.step} (${s.to}): pending ${JSON.stringify(s.pending)} with ownerAtGeneration ${JSON.stringify(s.ownerAtGeneration)}: regenerate with migration.ts`)
     const pending = steps.filter((s: any) => s.pending)
-    const byAddr = Object.fromEntries(inv.inventory.map((e: any) => [e.address, e]))
+    const inv = STOP ? null : JSON.parse(fs.readFileSync(path.join(DOCS, 'migration-inventory.json'), 'utf8'))
+    const byAddr = inv ? Object.fromEntries(inv.inventory.map((e: any) => [e.address, e])) : {}
     const xfer = steps[0]?.data
     if (!STOP && !xfer) throw new Error('safe-tx-batch.json has no EOA steps: regenerate with migration.ts')
     // a stop run reads no inventory, so it records no ownership state
@@ -104,7 +120,7 @@ function main() {
     L.push('')
     L.push(`> **Sign only a packet regenerated right before signing.** Owner decision 2026-12-23: the ownership transfer and the pilot switch are signed at the final phase of the 100x transformation. This copy was generated at block ${batch.generatedAtBlock.toLocaleString('en-US')}, and its nonces, hashes and simulations go stale. Follow [README.md → Final-phase signing runbook](README.md#final-phase-signing-runbook).`)
     L.push('')
-    L.push(`Generated by \`scripts/owner-actions/packet.ts\` from the files \`migration.ts\` wrote at block ${batch.generatedAtBlock.toLocaleString('en-US')} (chain ${batch.chainId}, \`PILOT_INTENT=${st.intent}\`). Nothing here has been signed or sent. Every simulation below is an \`eth_call\` against \`https://rpc.vinuchain.org\` from the address that will really send the transaction; \`audit.ts\` re-runs every one of them live (including Part 1's columns (b)–(d)) and must pass before you sign (\`audit.json\`).`)
+    L.push(`Generated by \`scripts/owner-actions/packet.ts\` from the files \`migration.ts\` wrote at block ${batch.generatedAtBlock.toLocaleString('en-US')} (chain ${batch.chainId}, \`PILOT_INTENT=${st.intent}\`). Nothing here has been signed or sent. Every simulation below is an \`eth_call\` against \`https://rpc.vinuchain.org\` from the address that will really send the transaction; ${STOP ? '`audit.ts` (scoped to a stop: the Safe files and this packet) re-runs every one of them live' : "`audit.ts` re-runs every one of them live (including Part 1's columns (b)–(d))"} and must pass before you sign (\`audit.json\`).`)
     L.push('')
     L.push(`**Target Safe: \`${safe.address}\`**, VinuSafe 1.4.1, ${threshold}-of-${safe.owners.length}, owners ${safe.owners.map((o: string) => `\`${o}\``).join(', ')}. Safe nonce at generation: ${safe.nonceAtGeneration}. Never use \`0x4bF24314202c196f663e39862455558909FCaC76\`: same owners, threshold 1.`)
     L.push('')
@@ -125,7 +141,7 @@ function main() {
     ]
     // a stop's only gate is routing: ownership, canary and pool-wide checks can fail for reasons OFF does not depend on
     const checks: [string, Env][] = STOP
-        ? [pilotCheck('any', st.pilotOn)]
+        ? (Object.keys(st.pilotOn).some(p => !(st.foreignOverrides ?? []).includes(p)) ? [pilotCheck('any', st.pilotOn)] : [])
         : [[`check.ts ownership ${ownershipCheck}`, {}], ...(st.canary.done ? [['check.ts canary', {}] as [string, Env]] : []), ['check.ts pools', {}], pilotCheck(st.tieredDiscount2Table ?? 'any', st.pilotOn)]
     L.push(`Before signing anything, regenerate and check (all read-only). ${Object.keys(ENV).length ? `The commands carry the environment this packet was generated with (${Object.keys(ENV).map(k => `\`${k}\``).join(', ')}); without it they would regenerate for a different Safe or pool selection, and \`migration.ts\` refuses that unless \`CONFIRM_SELECTION_CHANGE=yes\`.` : 'It was generated with no selection environment (the approved Safe and both pilot pools).'}`)
     L.push('')
@@ -146,6 +162,11 @@ function main() {
     if (STOP) {
         L.push(`Informational only, not gates for a stop (they can fail for reasons OFF does not depend on): ${both(['check.ts ownership progress', {}])}, and ${both(['check.ts pools', {}])}.`)
         L.push('')
+        const foreign: string[] = st.foreignOverrides ?? []
+        if (foreign.length) {
+            L.push(`The pilot checks in this packet leave out ${foreign.map(p => `\`${p}\` (override \`${st.overrides[p]}\`)`).join(', ')}: a foreign override, not the pilot's, so this stop does not switch it and does not expect 0x0 for it (see the warning above). Their \`PILOT_POOLS\` names only the pools this stop switches off.`)
+            L.push('')
+        }
     }
     L.push('If any value below changes after regenerating (nonce, hash, owner, pool), sign the regenerated packet, not this one.')
     L.push('')
@@ -259,7 +280,9 @@ function main() {
         L.push(`Order: ${order.join(', then ')}. Every file's nonce is fixed, so they execute only in nonce order; regenerate right before each signing session so every nonce is current.`)
         L.push('')
     }
-    fs.writeFileSync(path.join(DOCS, 'PACKET.md'), L.join('\n'))
+    return L.join('\n')
+}
+if (require.main === module) {
+    fs.writeFileSync(path.join(DOCS, 'PACKET.md'), render())
     console.log('wrote docs/owner-actions/PACKET.md')
 }
-main()

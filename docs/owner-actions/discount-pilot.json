@@ -2,7 +2,7 @@
   "generatedBy": "scripts/owner-actions/pilot.ts",
   "chainId": 207,
   "liveState": {
-    "block": 15712604,
+    "block": 15713208,
     "overridableFeeManager": {
       "address": "0xA15770c5692646667c195446996e1fE9D210374c",
       "owner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
@@ -554,6 +554,7 @@
       "address": "0xDAAA428bFA92cB15326986cd490243801659447f",
       "vinu": "24414024871795415046004990212",
       "source": "trader",
+      "requested": null,
       "sourceMeans": "largest live VINU balance among the survey origins",
       "noLiveHolderQualifies": false,
       "funding": null
@@ -666,7 +667,7 @@
     ],
     "gasOverheadByTier": {
       "method": "quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas",
-      "gasPriceWei": "40975320000",
+      "gasPriceWei": "40975640000",
       "rows": [
         {
           "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",

@@ -67,11 +67,14 @@ export type Holder = {
     funding: any | null
     /** with a pinned PILOT_HOLDER that does not qualify: a live address that does */
     betterLive?: string
+    /** the PILOT_HOLDER that was set, when the fork-funded fallback replaced it */
+    requested?: string
     note?: string
 }
 
 const vinuOf = async (a: string) => BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [a])).toString())
 const largest = async (list: string[]) => {
+    if (!list.length) throw new Error('largest(): empty address list')
     let best = { address: list[0], vinu: -1n }
     for (const a of list) {
         const v = await vinuOf(a)
@@ -111,13 +114,15 @@ export async function fundVinu(holder: string, amount: bigint) {
  * fork-funded fallback (FALLBACK_HOLDER, given the table's third threshold by state override),
  * which is diagnostic evidence, never a live holder. A pinned PILOT_HOLDER that does not qualify
  * is kept, with `betterLive` naming a live address that does (callers fail on it); if none does, the
- * fallback is used. Balances are always read live.
+ * fallback is used, with `requested` naming the pin. A pinned PILOT_HOLDER must be an EOA: the
+ * discount keys on tx.origin, which a contract never is. With no trader at all and no discount to
+ * show, the largest EOA of the scan is used. Balances are always read live.
  */
 export async function pickHolder(traders: string[], tiers: Tier[] | null, need: boolean): Promise<Holder> {
     const reaches = (v: bigint) => !!tiers && discountFor(v, tiers) > 0
-    const fallback = async (note: string): Promise<Holder> => {
+    const fallback = async (note: string, requested?: string): Promise<Holder> => {
         const vinu = BigInt(tiers![Math.min(2, tiers!.length - 1)].threshold)
-        return { address: FALLBACK_HOLDER, vinu, source: 'fork-funded', qualifies: true, funding: await fundVinu(FALLBACK_HOLDER, vinu), note }
+        return { address: FALLBACK_HOLDER, vinu, source: 'fork-funded', qualifies: true, funding: await fundVinu(FALLBACK_HOLDER, vinu), ...(requested ? { requested } : {}), note }
     }
     const live = async () => {
         const best = await largest([...new Set([...traders.map(a => ethers.utils.getAddress(a)), ...(await vinuHolderScan())])])
@@ -125,15 +130,24 @@ export async function pickHolder(traders: string[], tiers: Tier[] | null, need: 
     }
     const env = process.env.PILOT_HOLDER || process.env.HOLDER
     if (env) {
-        const address = ethers.utils.getAddress(env)
+        const address = ethers.utils.getAddress(env.trim())
+        if (address === ethers.constants.AddressZero) throw new Error('PILOT_HOLDER is the zero address')
+        if ((await codeHash(address)).size > 0) throw new Error(`PILOT_HOLDER ${address} is a contract: the discount keys on tx.origin, so the holder must be an EOA`)
         const vinu = await vinuOf(address)
         if (!need || !tiers || reaches(vinu)) return { address, vinu, source: 'PILOT_HOLDER', qualifies: reaches(vinu), funding: null }
         const other = await live()
         if (other) return { address, vinu, source: 'PILOT_HOLDER', qualifies: false, funding: null, betterLive: other.address }
-        return fallback(`PILOT_HOLDER ${address} reaches no tier and no live address does`)
+        return fallback(`PILOT_HOLDER ${address} reaches no tier and no live address does`, address)
     }
-    const best = await largest([...new Set(traders.map(a => ethers.utils.getAddress(a)))])
-    if (!need || !tiers || reaches(best.vinu)) return { ...best, source: 'trader', qualifies: reaches(best.vinu), funding: null }
+    const best = traders.length ? await largest([...new Set(traders.map(a => ethers.utils.getAddress(a)))]) : null
+    if (best && (!need || !tiers || reaches(best.vinu))) return { ...best, source: 'trader', qualifies: reaches(best.vinu), funding: null }
+    if (!need || !tiers) {
+        // no trader in the survey window, and nothing to show: the largest EOA that ever held VINU
+        const scanned = await vinuHolderScan()
+        if (!scanned.length) throw new Error('no survey trader and no VINU holder in the Transfer history')
+        const b = await largest(scanned)
+        return { ...b, source: 'scan', qualifies: reaches(b.vinu), funding: null }
+    }
     const other = await live()
     if (other) return { ...other, source: 'scan', qualifies: true, funding: null }
     return fallback('no live address reaches a tier')

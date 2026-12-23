@@ -4,8 +4,12 @@ Owner decision: pilot VINU fee discounts on one or two pools, only if they can
 be switched on and off per pool. They can. `OverridableFeeManager` (OFM) keeps a
 per-pool override, and every current-factory pool calls OFM on every swap step.
 
-All figures were read live from `https://rpc.vinuchain.org` (chain 207) at blocks
-15,710,768–15,710,809 (2026-12-23). Machine-readable copy:
+All figures were read live from `https://rpc.vinuchain.org` (chain 207) on
+2026-12-23. The survey (`state-snapshot.json`: pools, the 90-day trader sample,
+prices) was read at blocks 15,710,768–15,710,809. The pilot evidence in
+`discount-pilot.json` (live state, holder, quotes, gas, toggles) was refreshed at
+block 15,713,208. The VINU holders outside the trader sample ("Tiers") were read at
+block 15,713,180. Machine-readable copy:
 [`discount-pilot.json`](discount-pilot.json). Raw survey:
 [`state-snapshot.json`](state-snapshot.json). Reproduce by running, in this order:
 
@@ -32,7 +36,7 @@ after), so it can be re-run at any point of the migration.
 | Switch on | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)`, once per pool |
 | Switch off | `OFM.setFeeManagerOverride(pool, 0x0)`, once per pool |
 | Who sends it | The OFM owner. Today that is the deployer EOA. After the [migration](multisig-migration.md) it is VinuSafe `0xA529…B93a`, using the files in [`vinusafe/`](vinusafe/). |
-| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas on each of this Safe's 31 past approvals) plus one `execTransaction`. Simulated per file at the Safe's live nonce, `execTransaction` needs at least 80,128 gas for an ON file, 62,942 for an OFF file (60,142 measured plus 2,800 for clearing a slot that is set by then) and 105,200 for the canary; `PACKET.md` lists each with a gas limit to use (+20%: 97,000 ON, 76,000 OFF, 127,000 canary). This Safe's 22 past executions used 60.6k (median) to 85.6k, which is an observation, not a bound. About 0.0054 VC per ON transaction, 0.0047 VC per OFF and 0.0065 VC for the canary. |
+| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas on each of this Safe's 31 past approvals) plus one `execTransaction`. Simulated per file at the Safe's live nonce (block 15,713,215), `execTransaction` needs at least 80,128 gas for an ON file, 105,200 for the table-B canary and 90,800 for the table-A no-op; `PACKET.md` lists each with a gas limit to use (+20%: 97,000 ON, 127,000 and 109,000 canary). OFF files exist only in a stop packet, which measures them when it is generated; an estimate is about 62,900 gas (a harness measured 60,142 for a no-op clear, about 2,800 below a real one), so a limit near 76,000. This Safe's 22 past executions used 60.6k (median) to 85.6k, which is an observation, not a bound. About 0.0054 VC per ON transaction, 0.0047 VC per OFF (estimate) and 0.0065 VC for the canary. |
 | LP revenue at risk | About 0 VC on the 90-day sample under table A, 0.25 VC under B. The worst case (every swap at the 75% tier) is 1,128.7 VC over 90 days across both pools (about $0.31 at the on-chain VC/USDT price). |
 
 ## Live state (confirmed on chain)
@@ -42,7 +46,7 @@ after), so it can be re-run at any point of the migration.
 | `OFM.owner()` | `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` (the deployer EOA) |
 | `OFM.defaultFeeManager()` | `0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be` (NoDiscount, so `computeFee(f) == f`). Storage slot 2 holds the same value. |
 | `Controller.defaultFeeManager(factory 0xd74d…3EEe)` | OFM `0xA15770c5692646667c195446996e1fE9D210374c` |
-| Current-factory pools | **46** (the August record said 35; 11 more were created since then by third parties through the permissionless `createStandardPool`). All 46 have `feeManager() == OFM`. 11 have liquidity. |
+| Current-factory pools | **46** (the August record said 35; 11 more were created since then by third parties through the permissionless `createStandardPool`). All 46 have `feeManager() == OFM`. 10 had liquidity at the survey block 15,710,768, and 11 at block 15,713,215 (`migration-inventory.json`). |
 | `OFM.feeManagerOverride(pool)` | `0x0` for **all 46** (the per-pool table is in `discount-pilot.json` under `liveState.currentFactoryPools`) |
 | Net effect today | No discount on any current-factory pool. Discounts are live only on the six legacy pools, which hardwire TieredDiscount #1. |
 
@@ -91,6 +95,23 @@ balance among them is 24.4 B, about a quarter of tier 0 (100 B). VINU supply is
 |---|---|---|---|
 | **A**: keep | as above | nobody | none. Restoring A: `calldata.updateInfo.A_restore`, the same thresholds and discounts as the live table, so the stored table is unchanged |
 | **B**: thresholds ÷100 | 1 B → 5%, 5 B → 10%, 10 B → 25%, 50 B → 50%, 100 B → 75% | 4 addresses (one at 25%, three at 5%) | below |
+
+Holders outside the trader sample also qualify. A full scan of the VINU
+`Transfer` history (241 EOAs that ever sent or received VINU; block 15,713,180)
+finds:
+
+- Under table A, 4 EOAs qualify, none of them a recent trader:
+  - `0xeC78bC29E9CFe99802a2620F973D3C966CbB63C4` (~795 T VINU) and
+    `0x59C43FF121ef137Dd8F08d286c3531339AE4b9Ac` (~99.6 T) at 75%;
+  - `0xeB00524f87BFb149f9eF28C9a9F29A86c2Bf077c` (~733 B) at 10%;
+  - `0x1F2aC2470A9e11F772Aa69334eFe218E7E74E394` (100 B) at 5%.
+- Under table B, 36 EOAs qualify: the same four at 75%, one at 50%, and the
+  rest at 5–25%. Four of the 36 are recent traders (the row above).
+
+So "table A discounts nobody" holds for the people who trade today, not for every
+holder: if one of these addresses starts trading through a pilot pool, it gets
+its tier's discount under either table.
+[#19](https://github.com/VinuChain/VinuSwap-Backend/issues/19) decides on this.
 
 `TieredDiscount(0xE86F…65E3).updateInfo(VINU, [1e27, 5e27, 1e28, 5e28, 1e29], [500, 1000, 2500, 5000, 7500])`:
 
@@ -243,8 +264,10 @@ while a pool is still on.
 The stop packet's `PACKET.md` prints exactly these commands. Its only gate
 before signing is the pilot check with `PILOT_ROUTING_ONLY=yes`, and so is every
 check after a file. That mode requires each pool's override, the OFM default and
-the undiscounted OFM fee of each pool expected off. TieredDiscount #2's owner,
-token and fees, the holders, liquidity and quotes are informational, so a
+the undiscounted OFM fee of each pool expected off (and, with a named table A or
+B, that table and the VINU token). TieredDiscount #2's owner and fees, the
+fee() of each pool expected on, the holders, liquidity and quotes are
+informational, so a
 drained pool that is still on never fails the check before or between the OFF
 files. `check.ts ownership` and `check.ts pools` are printed as informational
 only.
@@ -276,7 +299,11 @@ key), given the table's third threshold by state override. `pilot.ts` and `migra
 qualifies"; the ON files are still generated, and whether to activate then is
 [#19](https://github.com/VinuChain/VinuSwap-Backend/issues/19)'s decision. A
 pinned `PILOT_HOLDER` that reaches no tier while a live address does stops
-`pilot.ts` and fails `check.ts`.
+`pilot.ts` and fails `check.ts`; if no live address does either, the fallback
+replaces it, and `discount-pilot.json` records the pin as `holder.requested`,
+so `migration.ts` accepts the same `PILOT_HOLDER`. A pinned `PILOT_HOLDER` must
+be an EOA (the discount keys on `tx.origin`, which a contract never is): a
+contract or the zero address is refused.
 
 | Scenario | VIR/WVC, holder out | VIR/WVC, non-holder out | VINU/WVC, holder out | VINU/WVC, non-holder out |
 |---|---|---|---|---|

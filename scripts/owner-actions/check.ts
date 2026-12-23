@@ -9,7 +9,7 @@
 //   PILOT_EXPECT=<pool>:on,<pool>:off \
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot mixed B  # pools in different states
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts canary          # the Safe executed the canary (before step 2)
-//   npx ts-node --transpile-only scripts/owner-actions/check.ts pools           # every current-factory pool, fail-closed
+//   npx ts-node --transpile-only scripts/owner-actions/check.ts pools           # every pool of the nine pinned factories, fail-closed
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts ownership pre       # before step 1: all EOA
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts ownership progress  # mid-migration: SAFE… then EOA…
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts ownership post      # done: all SAFE
@@ -19,13 +19,15 @@
 // have liquidity. PILOT_ROUTING_ONLY=yes (every pilot check a stop or ownership packet prints)
 // requires only what routes each swap: each pool's override, the OFM default (NoDiscount), the
 // OFM fee of each pool expected off (the undiscounted fee), and the table when it is A or B. With
-// it, TieredDiscount #2's owner, token and fees, the holder balances, liquidity and quotes only
-// report (a failed read is a WARN), so nothing unrelated to the overrides can block a stop.
+// it, TieredDiscount #2's owner and fees, the pools' fee() of each pool expected on, the holder
+// balances, liquidity and quotes only report (a failed read is a WARN), so nothing unrelated to the
+// overrides can block a stop. TieredDiscount #2's token is required whenever the table is (A or B).
 // The non-holder's expected fee follows its live VINU balance (anyone can send it VINU).
 //
-// Optional env: PILOT_HOLDER=<address holding VINU> (default: the largest live balance among the
-// survey's traders), PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD
-// trio of safe-constants.ts.
+// Optional env: PILOT_HOLDER=<EOA holding VINU> (default: pilot-constants.ts pickHolder: the largest
+// live balance among the survey's traders; if none reaches a tier where a discount is expected, the
+// largest EOA from the full VINU Transfer scan; if none does, the fork-funded fallback),
+// PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD trio of safe-constants.ts.
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, must, provider, simulate } from './lib'
 import { APPROVED_PILOT_POOLS, discountFor, expectedFee, Holder, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
@@ -76,7 +78,7 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     if (process.env.PILOT_STOPPING) throw new Error('PILOT_STOPPING was renamed: use PILOT_ROUTING_ONLY=yes')
     const routing = process.env.PILOT_ROUTING_ONLY === 'yes'
     if (process.env.PILOT_ROUTING_ONLY && !routing) throw new Error('PILOT_ROUTING_ONLY must be yes or unset')
-    if (routing) console.log(`PILOT_ROUTING_ONLY=yes: required are each pool's override, the OFM default, the OFM fee of each pool expected off${table === 'any' ? '' : ` and table ${table}`}; TieredDiscount #2's owner, token and fees, the holders, liquidity and quotes are informational`)
+    if (routing) console.log(`PILOT_ROUTING_ONLY=yes: required are each pool's override, the OFM default, the OFM fee of each pool expected off${table === 'any' ? '' : ` and table ${table} with the VINU token`}; TieredDiscount #2's owner and fees, the fee() of each pool expected on, the holders, liquidity and quotes are informational`)
     // routing first: what decides every swap's fee manager
     for (const pool of PILOT_POOLS) {
         const override = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
@@ -89,15 +91,18 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
         const liveTable = whichTable(t.thresholds, t.discounts)
         if (table === 'any') console.log(`TieredDiscount #2 holds ${liveTable ? `table ${liveTable}` : 'neither pinned table'} (not checked: "any"; expected fees follow the live table)`)
         else check(liveTable === table, `TieredDiscount #2 holds exactly table ${table} (live: ${liveTable ?? 'neither A nor B'})`)
+        // the token decides every TieredDiscount #2 fee as much as the table does: required with it
+        const token = await must(PILOT_DISCOUNT, ABI.tiered, 'token')
+        if (table === 'any') console.log(`TieredDiscount #2 token ${token}${token === ADDR.VINU ? ' (VINU)' : ' (not VINU)'} (not checked: "any")`)
+        else check(token === ADDR.VINU, `TieredDiscount #2 token() is VINU (live: ${token})`)
         // the fee a holder gets from TieredDiscount #2 follows its live table (with "any", whatever that is)
         tiers = table === 'A' ? TIERS_A : table === 'B' ? TIERS_B : t.thresholds.map((x, i) => ({ threshold: x, discountBps: t.discounts[i] }))
     }
     if (routing && table === 'any') await soft(true, 'TieredDiscount #2 table', readTable)
     else await readTable()
-    await soft(routing, 'TieredDiscount #2 owner/token', async c => {
+    await soft(routing, 'TieredDiscount #2 owner', async c => {
         const tdOwner = await must(PILOT_DISCOUNT, ABI.tiered, 'owner')
         c(tdOwner === ADDR.deployer || tdOwner === SAFE.address, `TieredDiscount #2 owner ${tdOwner} is the EOA or the target Safe`)
-        c((await must(PILOT_DISCOUNT, ABI.tiered, 'token')) === ADDR.VINU, 'TieredDiscount #2 token() is VINU')
     })
     let holder: Holder | null = null
     let nonVinu: bigint | null = null
@@ -116,12 +121,17 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     })
     for (const pool of PILOT_POOLS) {
         const expectOn = want[pool]
-        const fee = Number(await must(pool, ABI.pool, 'fee'))
-        console.log(`\npool ${pool} fee ${fee} (expected ${expectOn ? 'ON' : 'OFF'})`)
         // OFM answers on msg.sender (the pool); in an eth_call from the pool, tx.origin is the pool too.
-        // Off: the OFM default (NoDiscount) answers, so the undiscounted fee is required in both modes.
-        if (!expectOn) check((await uint(pool, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [fee]))) === fee, `OFM.computeFee(${fee}) from the pool = the undiscounted ${fee}`)
-        else await soft(routing, `OFM fee of ${pool}`, async c => {
+        // Off: the OFM default (NoDiscount) answers, so the pool's fee and the undiscounted fee are required
+        // in both modes. On: only reported in routing-only mode (the override above decides the routing).
+        const f: { fee: number | null } = { fee: null } // set inside soft() below, read by the later blocks
+        if (!expectOn) {
+            const fee = (f.fee = Number(await must(pool, ABI.pool, 'fee')))
+            console.log(`\npool ${pool} fee ${fee} (expected OFF)`)
+            check((await uint(pool, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [fee]))) === fee, `OFM.computeFee(${fee}) from the pool = the undiscounted ${fee}`)
+        } else await soft(routing, `OFM fee of ${pool}`, async c => {
+            const fee = (f.fee = Number(await must(pool, ABI.pool, 'fee')))
+            console.log(`\npool ${pool} fee ${fee} (expected ON)`)
             if (!tiers) throw new Error('TieredDiscount #2 table unknown')
             const poolVinu = BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [pool])).toString())
             const wantPool = expectedFee(fee, poolVinu, tiers)
@@ -132,7 +142,8 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
         let wantHolder: number | null = null
         let wantNon: number | null = null
         await soft(routing, `TieredDiscount #2 fees for ${pool}`, async c => {
-            if (!tiers || !holder || nonVinu === null) throw new Error('table or holder balances unknown')
+            const fee = f.fee
+            if (!tiers || !holder || nonVinu === null || fee === null) throw new Error('table, holder balances or pool fee unknown')
             const h: Holder = holder
             wantHolder = expectedFee(fee, h.vinu, tiers)
             const gotHolder = await uint(h.address, PILOT_DISCOUNT, ABI.tiered.encodeFunctionData('computeFee', [fee]), h.funding ?? {})
@@ -145,7 +156,8 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
             const liquidity = BigInt((await must(pool, ABI.pool, 'liquidity')).toString())
             if (expectOn && !routing) c(liquidity > 0n, `pool has liquidity (${liquidity})`)
             else console.log(`     pool liquidity ${liquidity}${routing ? ' (routing only: quotes skipped)' : liquidity === 0n ? ' (drained: the quotes are skipped; the override and fee checks above still apply)' : ''}`)
-            if (liquidity === 0n || routing || wantHolder === null || wantNon === null || !holder) return // for a pool expected ON (full mode) the FAIL above names a drained pool
+            const fee = f.fee
+            if (liquidity === 0n || routing || wantHolder === null || wantNon === null || !holder || fee === null) return // for a pool expected ON (full mode) the FAIL above names a drained pool
             // end to end through pool.swap: quoter from holder vs non-holder
             const h: Holder = holder
             const [t0, t1] = await Promise.all([must(pool, ABI.pool, 'token0'), must(pool, ABI.pool, 'token1')])
@@ -191,26 +203,27 @@ async function pools() {
     const current = all.filter(p => p.factory === ADDR.factory)
     const legacy = all.filter(p => p.factory !== ADDR.factory)
     check(current.length > 0, `${current.length} current-factory pools and ${legacy.length} legacy-factory pools found from PoolCreated logs (${FACTORY_CONTROLLERS.length} factories)`)
-    const before = failed
+    let poolFailures = 0
+    const poolCheck = (ok: boolean, msg: string) => { if (!ok) poolFailures++; check(ok, msg) }
     let on = 0
     for (const { pool, feeManager: fm } of current) {
         const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
         const pilot = APPROVED_PILOT_POOLS.includes(pool)
         const okOverride = ov === ZERO || (pilot && ov === PILOT_DISCOUNT)
         if (ov === PILOT_DISCOUNT && pilot) { on++; console.log(`     pilot ON: ${pool}${PILOT_POOLS.includes(pool) ? '' : ' (approved, not in this PILOT_POOLS selection)'}`) }
-        if (fm !== ADDR.ofm || !okOverride) check(false, `pool ${pool}: feeManager ${fm}, override ${ov}${pilot ? ' (pilot pool)' : ''}`)
+        if (fm !== ADDR.ofm || !okOverride) poolCheck(false, `pool ${pool}: feeManager ${fm}, override ${ov}${pilot ? ' (pilot pool)' : ''}`)
     }
     const managers: Record<string, number> = {}
     for (const { pool, factory, feeManager: fm } of legacy) {
         managers[fm] = (managers[fm] ?? 0) + 1
-        if (fm === PILOT_DISCOUNT) check(false, `legacy pool ${pool} (factory ${factory}): feeManager is TieredDiscount #2`)
+        if (fm === PILOT_DISCOUNT) poolCheck(false, `legacy pool ${pool} (factory ${factory}): feeManager is TieredDiscount #2`)
         if (fm === ADDR.ofm) {
             const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
-            if (ov !== ZERO) check(false, `legacy pool ${pool} (factory ${factory}) routes through the OFM with override ${ov}`)
+            if (ov !== ZERO) poolCheck(false, `legacy pool ${pool} (factory ${factory}) routes through the OFM with override ${ov}`)
         }
     }
     console.log(`     legacy pools by feeManager: ${Object.entries(managers).map(([m, n]) => `${m} ×${n}`).join(', ') || 'none'}`)
-    check(failed === before, `every one of the ${current.length} current-factory pools routes through the OFM with override 0x0${on ? `, except ${on} pilot pool(s) on TieredDiscount #2` : ''}; none of the ${legacy.length} legacy pools references TieredDiscount #2 or has an OFM override`)
+    check(poolFailures === 0, `every one of the ${current.length} current-factory pools routes through the OFM with override 0x0${on ? `, except ${on} pilot pool(s) on TieredDiscount #2` : ''}; none of the ${legacy.length} legacy pools references TieredDiscount #2 or has an OFM override`)
 }
 
 async function ownership(expect: 'pre' | 'progress' | 'post') {

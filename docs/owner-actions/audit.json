@@ -1,7 +1,7 @@
 {
   "generatedBy": "scripts/owner-actions/audit.ts",
   "chainId": 207,
-  "block": 15712656,
+  "block": 15714147,
   "targetSafe": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
   "intent": "start",
   "scope": "full",
@@ -1279,10 +1279,10 @@
       "codeBytes": 2945,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:29",
-        "discount-pilot.md:51",
-        "discount-pilot.md:209",
-        "discount-pilot.md:210",
+        "discount-pilot.md:33",
+        "discount-pilot.md:55",
+        "discount-pilot.md:230",
+        "discount-pilot.md:231",
         "multisig-migration.md:142",
         "multisig-migration.md:236",
         "PACKET.md:60",
@@ -1299,9 +1299,9 @@
       "codeBytes": 22158,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:30",
-        "discount-pilot.md:209",
-        "discount-pilot.md:211",
+        "discount-pilot.md:34",
+        "discount-pilot.md:230",
+        "discount-pilot.md:232",
         "PACKET.md:140",
         "PACKET.md:148"
       ]
@@ -1312,9 +1312,9 @@
       "codeBytes": 22158,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:30",
-        "discount-pilot.md:210",
-        "discount-pilot.md:212",
+        "discount-pilot.md:34",
+        "discount-pilot.md:231",
+        "discount-pilot.md:233",
         "PACKET.md:148",
         "PACKET.md:159"
       ]
@@ -1325,10 +1325,10 @@
       "codeBytes": 0,
       "nonce": 332,
       "refs": [
-        "discount-pilot.md:42",
+        "discount-pilot.md:46",
         "multisig-migration.md:4",
         "PACKET.md:48",
-        "README.md:106"
+        "README.md:107"
       ]
     },
     {
@@ -1337,8 +1337,8 @@
       "codeBytes": 157,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:43",
-        "discount-pilot.md:237",
+        "discount-pilot.md:47",
+        "discount-pilot.md:258",
         "verification.md:93"
       ]
     },
@@ -1348,8 +1348,8 @@
       "codeBytes": 1712,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:44",
-        "discount-pilot.md:205",
+        "discount-pilot.md:48",
+        "discount-pilot.md:226",
         "multisig-migration.md:143",
         "PACKET.md:61",
         "PACKET.md:138",
@@ -1363,7 +1363,7 @@
       "codeBytes": 2945,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:51",
+        "discount-pilot.md:55",
         "multisig-migration.md:144",
         "PACKET.md:62",
         "verification.md:110"
@@ -1375,9 +1375,45 @@
       "codeBytes": 2570,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:55",
+        "discount-pilot.md:59",
         "PACKET.md:102",
         "PACKET.md:121"
+      ]
+    },
+    {
+      "address": "0xeC78bC29E9CFe99802a2620F973D3C966CbB63C4",
+      "kind": "eoa",
+      "codeBytes": 0,
+      "nonce": 1,
+      "refs": [
+        "discount-pilot.md:104"
+      ]
+    },
+    {
+      "address": "0x59C43FF121ef137Dd8F08d286c3531339AE4b9Ac",
+      "kind": "vinu-holder",
+      "codeBytes": 0,
+      "nonce": 0,
+      "refs": [
+        "discount-pilot.md:105"
+      ]
+    },
+    {
+      "address": "0xeB00524f87BFb149f9eF28C9a9F29A86c2Bf077c",
+      "kind": "eoa",
+      "codeBytes": 0,
+      "nonce": 267,
+      "refs": [
+        "discount-pilot.md:106"
+      ]
+    },
+    {
+      "address": "0x1F2aC2470A9e11F772Aa69334eFe218E7E74E394",
+      "kind": "eoa",
+      "codeBytes": 0,
+      "nonce": 48,
+      "refs": [
+        "discount-pilot.md:107"
       ]
     },
     {
@@ -1386,16 +1422,16 @@
       "codeBytes": 22158,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:143"
+        "discount-pilot.md:164"
       ]
     },
     {
       "address": "0xDAAA428bFA92cB15326986cd490243801659447f",
       "kind": "eoa",
       "codeBytes": 0,
-      "nonce": 175,
+      "nonce": 177,
       "refs": [
-        "discount-pilot.md:265",
+        "discount-pilot.md:288",
         "PACKET.md:23",
         "PACKET.md:36",
         "PACKET.md:110",
@@ -1410,7 +1446,7 @@
       "codeBytes": 11418,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:354"
+        "discount-pilot.md:381"
       ]
     },
     {
@@ -1705,7 +1741,7 @@
       "nonce": 1,
       "refs": [
         "PACKET.md:7",
-        "README.md:188"
+        "README.md:198"
       ]
     },
     {
@@ -1856,133 +1892,133 @@
   "shortened": [
     {
       "text": "0xE86F…65E3",
-      "ref": "discount-pilot.md:32",
+      "ref": "discount-pilot.md:36",
       "resolves": [
         "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3"
       ]
     },
     {
       "text": "0xA529…B93a",
-      "ref": "discount-pilot.md:34",
+      "ref": "discount-pilot.md:38",
       "resolves": [
         "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a"
       ]
     },
     {
       "text": "0xd74d…3EEe",
-      "ref": "discount-pilot.md:44",
+      "ref": "discount-pilot.md:48",
       "resolves": [
         "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe"
       ]
     },
     {
       "text": "0xE86F…65E3",
-      "ref": "discount-pilot.md:95",
+      "ref": "discount-pilot.md:116",
       "resolves": [
         "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3"
       ]
     },
     {
       "text": "0x8FA5…be5A",
-      "ref": "discount-pilot.md:123",
+      "ref": "discount-pilot.md:144",
       "resolves": [
         "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A"
       ]
     },
     {
       "text": "0xb5A8…7B43",
-      "ref": "discount-pilot.md:124",
+      "ref": "discount-pilot.md:145",
       "resolves": [
         "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43"
       ]
     },
     {
       "text": "0xB032…AF57",
-      "ref": "discount-pilot.md:125",
+      "ref": "discount-pilot.md:146",
       "resolves": [
         "0xB03226E7a1a9b2CAe365d1800cfa95D47d36AF57"
       ]
     },
     {
       "text": "0xd93f…7a2A",
-      "ref": "discount-pilot.md:126",
+      "ref": "discount-pilot.md:147",
       "resolves": [
         "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A"
       ]
     },
     {
       "text": "0xD0Ee…7498",
-      "ref": "discount-pilot.md:127",
+      "ref": "discount-pilot.md:148",
       "resolves": [
         "0xD0Ee99E67120635D7108869E31A0AB0c82367498"
       ]
     },
     {
       "text": "0x5174…B9cC",
-      "ref": "discount-pilot.md:128",
+      "ref": "discount-pilot.md:149",
       "resolves": [
         "0x5174703D6Ae67c044459bC41E55019A03b52B9cC"
       ]
     },
     {
       "text": "0xD83B…5D70",
-      "ref": "discount-pilot.md:129",
+      "ref": "discount-pilot.md:150",
       "resolves": [
         "0xD83BcAC4bbD0Ae141f4ADC8b68a9DA3FAd295D70"
       ]
     },
     {
       "text": "0xDD5f…7762",
-      "ref": "discount-pilot.md:130",
+      "ref": "discount-pilot.md:151",
       "resolves": [
         "0xDD5fe2604EF465dC3F3E1ef78bBFD45aB9517762"
       ]
     },
     {
       "text": "0x2f50…7112",
-      "ref": "discount-pilot.md:131",
+      "ref": "discount-pilot.md:152",
       "resolves": [
         "0x2f50d5E141A5B9F148187008DE4795A4Be407112"
       ]
     },
     {
       "text": "0x4820…748a",
-      "ref": "discount-pilot.md:132",
+      "ref": "discount-pilot.md:153",
       "resolves": [
         "0x482051A706Bb7D8988fE2a6d9fC48B4eD099748a"
       ]
     },
     {
       "text": "0x4617…B82F",
-      "ref": "discount-pilot.md:133",
+      "ref": "discount-pilot.md:154",
       "resolves": [
         "0x46178e48752c5498dF3B3491085e22012cabB82F"
       ]
     },
     {
       "text": "0xa72B…3A50",
-      "ref": "discount-pilot.md:134",
+      "ref": "discount-pilot.md:155",
       "resolves": [
         "0xa72B608719b9E0602a9106877561a22d4BdF3A50"
       ]
     },
     {
       "text": "0xa72B…3A50",
-      "ref": "discount-pilot.md:140",
+      "ref": "discount-pilot.md:161",
       "resolves": [
         "0xa72B608719b9E0602a9106877561a22d4BdF3A50"
       ]
     },
     {
       "text": "0xb961…1be",
-      "ref": "discount-pilot.md:314",
+      "ref": "discount-pilot.md:341",
       "resolves": [
         "0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be"
       ]
     },
     {
       "text": "0xE86F…65E3",
-      "ref": "discount-pilot.md:318",
+      "ref": "discount-pilot.md:345",
       "resolves": [
         "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3"
       ]
@@ -2248,49 +2284,49 @@
     },
     {
       "text": "0xA529…B93a",
-      "ref": "multisig-migration.md:288",
+      "ref": "multisig-migration.md:292",
       "resolves": [
         "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a"
       ]
     },
     {
       "text": "0xA157…374c",
-      "ref": "multisig-migration.md:293",
+      "ref": "multisig-migration.md:297",
       "resolves": [
         "0xA15770c5692646667c195446996e1fE9D210374c"
       ]
     },
     {
       "text": "0x5881…579E",
-      "ref": "multisig-migration.md:294",
+      "ref": "multisig-migration.md:298",
       "resolves": [
         "0x58818859dD0179498c530f549270F40fEB48579E"
       ]
     },
     {
       "text": "0x47fF…5528",
-      "ref": "multisig-migration.md:295",
+      "ref": "multisig-migration.md:299",
       "resolves": [
         "0x47fF80713b1d66DdA47237AB374F3080E2075528"
       ]
     },
     {
       "text": "0xd74d…3EEe",
-      "ref": "multisig-migration.md:295",
+      "ref": "multisig-migration.md:299",
       "resolves": [
         "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe"
       ]
     },
     {
       "text": "0x4bC4…4E76",
-      "ref": "multisig-migration.md:296",
+      "ref": "multisig-migration.md:300",
       "resolves": [
         "0x4bC45A5db58d4535FaF668F392035407d2a14E76"
       ]
     },
     {
       "text": "0xE86F…65E3",
-      "ref": "multisig-migration.md:324",
+      "ref": "multisig-migration.md:328",
       "resolves": [
         "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3"
       ]
@@ -2487,37 +2523,42 @@
   ],
   "links": [
     {
-      "ref": "discount-pilot.md:9",
+      "ref": "discount-pilot.md:13",
       "target": "discount-pilot.json",
       "exists": true
     },
     {
-      "ref": "discount-pilot.md:10",
+      "ref": "discount-pilot.md:14",
       "target": "state-snapshot.json",
       "exists": true
     },
     {
-      "ref": "discount-pilot.md:34",
+      "ref": "discount-pilot.md:38",
       "target": "multisig-migration.md",
       "exists": true
     },
     {
-      "ref": "discount-pilot.md:34",
+      "ref": "discount-pilot.md:38",
       "target": "vinusafe/",
       "exists": true
     },
     {
-      "ref": "discount-pilot.md:63",
+      "ref": "discount-pilot.md:67",
       "target": "verification.md",
       "exists": true
     },
     {
-      "ref": "discount-pilot.md:110",
+      "ref": "discount-pilot.md:114",
+      "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/19",
+      "kind": "external"
+    },
+    {
+      "ref": "discount-pilot.md:131",
       "target": "multisig-migration.md",
       "exists": true
     },
     {
-      "ref": "discount-pilot.md:277",
+      "ref": "discount-pilot.md:300",
       "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/19",
       "kind": "external"
     },
@@ -2612,17 +2653,17 @@
       "exists": true
     },
     {
-      "ref": "README.md:133",
+      "ref": "README.md:134",
       "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/19",
       "kind": "external"
     },
     {
-      "ref": "README.md:146",
+      "ref": "README.md:147",
       "target": "multisig-migration.md",
       "exists": true
     },
     {
-      "ref": "README.md:158",
+      "ref": "README.md:165",
       "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/19",
       "kind": "external"
     },

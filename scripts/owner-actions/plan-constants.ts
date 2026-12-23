@@ -165,18 +165,38 @@ export async function eoaOwnedOutsidePlan(head: number): Promise<{ address: stri
     return out
 }
 
+/**
+ * PoolCreated logs of `factories`, in one grouped eth_getLogs scan (all addresses per request) from
+ * the earliest factory's creation block, split per factory. One scan instead of one per factory:
+ * about 160 requests at block 15.7M instead of about 1,250.
+ */
+export async function poolCreatedByFactory(factories: string[], head: number): Promise<Record<string, ethers.providers.Log[]>> {
+    const topic = ethers.utils.id('PoolCreated(address,address,uint24,int24,address,address)')
+    const starts = factories.map(f => {
+        const created = snapshot.ownership.ownershipEventsNamingDeployer.find((e: any) => e.contract === f && e.event === 'OwnerChanged' && e.from === ZERO)
+        if (!created) throw new Error(`factory ${f}: no creation block in the snapshot`)
+        return created.block as number
+    })
+    const out: Record<string, ethers.providers.Log[]> = Object.fromEntries(factories.map(f => [f, []]))
+    if (!factories.length) return out
+    for (const l of await getLogs({ address: factories, topics: [topic] }, Math.min(...starts), head)) {
+        const f = ethers.utils.getAddress(l.address)
+        if (!out[f]) throw new Error(`eth_getLogs returned a log from ${f}, which was not asked for`)
+        out[f].push(l)
+    }
+    return out
+}
+/** The pool address a PoolCreated log names. */
+export const poolOfLog = (l: ethers.providers.Log) => ethers.utils.getAddress(ethers.utils.defaultAbiCoder.decode(['int24', 'address', 'address'], l.data)[2])
+
 /** Every pool of the pinned factories (FACTORY_CONTROLLERS), from PoolCreated logs since each factory's creation. */
 export async function factoryPoolList(head: number): Promise<{ factory: string; pool: string; feeManager: string }[]> {
-    const topic = ethers.utils.id('PoolCreated(address,address,uint24,int24,address,address)')
-    const per = await mapLimit(FACTORY_CONTROLLERS, 3, async ([factory]) => {
-        const created = snapshot.ownership.ownershipEventsNamingDeployer.find((e: any) => e.contract === factory && e.event === 'OwnerChanged' && e.from === ZERO)
-        if (!created) throw new Error(`factory ${factory}: no creation block in the snapshot`)
-        const logs = await getLogs({ address: factory, topics: [topic] }, created.block, head)
-        return mapLimit(logs, 4, async (l: any) => {
-            const pool = ethers.utils.getAddress(ethers.utils.defaultAbiCoder.decode(['int24', 'address', 'address'], l.data)[2])
+    const byFactory = await poolCreatedByFactory(FACTORY_CONTROLLERS.map(([f]) => f), head)
+    const per = await mapLimit(FACTORY_CONTROLLERS, 3, async ([factory]) =>
+        mapLimit(byFactory[factory], 4, async l => {
+            const pool = poolOfLog(l)
             return { factory, pool, feeManager: await must(pool, ABI.pool, 'feeManager') }
-        })
-    })
+        }))
     return per.flat()
 }
 

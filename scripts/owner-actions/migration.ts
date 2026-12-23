@@ -8,7 +8,7 @@
 //   PILOT_POOLS=<addr>[,<addr>]                   a subset of the approved pilot pools
 //   PILOT_INTENT=start|ownership|stop             start (default): canary if not yet executed, table B (01b)
 //                                                 if the Safe chose the table-A canary, ON for every pilot
-//                                                 pool still off, then OFF files for later. ownership: only
+//                                                 pool still off; never an OFF file (only stop writes those). ownership: only
 //                                                 the canary (if not yet executed) and the EOA steps; no
 //                                                 ON/OFF, no quote, liquidity or holder, so a dry pilot pool
 //                                                 never blocks the migration. stop: only OFF for the pools
@@ -35,7 +35,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
-import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, ROLE, tableUpdates, td2References } from './plan-constants'
+import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, ROLE, tableUpdates, td2References } from './plan-constants'
 import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
@@ -179,7 +179,7 @@ async function stopMain() {
         targetSafe: { address: SAFE.address, threshold: safeLive.threshold, owners: safeLive.owners, nonceAtGeneration: safeLive.nonce },
         eoaTransactions: carried,
         safeTransactions,
-        state: { intent: INTENT, env: RUN_ENV, pilotPools: PILOT_POOLS, pilotPoolsIsSubset: !!process.env.PILOT_POOLS, ofmOwner, ofmDefault, tieredDiscount2Table: tableNow, overrides: overrideNow, pilotOn: Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT])), warnings },
+        state: { intent: INTENT, env: RUN_ENV, pilotPools: PILOT_POOLS, pilotPoolsIsSubset: !!process.env.PILOT_POOLS, ofmOwner, ofmDefault, tieredDiscount2Table: tableNow, overrides: overrideNow, foreignOverrides: PILOT_POOLS.filter(p => ![ZERO, PILOT_DISCOUNT].includes(overrideNow[p])), pilotOn: Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT])), warnings },
         alreadyDone: done,
         neverSend: prev?.neverSend ?? [],
     })
@@ -259,14 +259,12 @@ async function main() {
 
     // ---- factories controlled through each Controller ----
     const factories = snapshot.ownership.currentOwnerOfThoseContracts.filter((x: any) => inventory.some(o => o.address === x.owner) && x.contract !== x.owner)
-    const poolCreatedTopic = ethers.utils.id('PoolCreated(address,address,uint24,int24,address,address)')
+    const poolLogs = await poolCreatedByFactory(factories.map((f: any) => f.contract), head) // one grouped scan
     const factoryPools = await mapLimit(factories, 3, async (f: any) => {
         const ownerNow = await must(f.contract, ABI.factory, 'owner')
         if (ownerNow !== f.owner) essential(`factory ${f.contract} is now owned by ${ownerNow}, not its Controller ${f.owner}`)
-        const created = snapshot.ownership.ownershipEventsNamingDeployer.find((e: any) => e.contract === f.contract && e.event === 'OwnerChanged' && e.from === ZERO)
-        const logs = await getLogs({ address: f.contract, topics: [poolCreatedTopic] }, created.block, head)
-        const pools = await mapLimit(logs, 4, async (l: any) => {
-            const pool = ethers.utils.getAddress(ethers.utils.defaultAbiCoder.decode(['int24', 'address', 'address'], l.data)[2])
+        const pools = await mapLimit(poolLogs[f.contract], 4, async (l: any) => {
+            const pool = poolOfLog(l)
             const t0 = await must(pool, ABI.pool, 'token0')
             const t1 = await must(pool, ABI.pool, 'token1')
             return {
@@ -293,6 +291,9 @@ async function main() {
     const tableNow = whichTable(tdNow.thresholds, tdNow.discounts)
     const drift = (msg: string) => { throw new Error(`${msg}: investigate before generating`) }
     if (!tableNow) drift('TieredDiscount #2 holds neither pinned table A nor B')
+    // every updateInfo file rewrites the token too: the 01alt no-op and every table file are exact only while it is VINU
+    const tdToken = await must(PILOT_DISCOUNT, ABI.tiered, 'token')
+    if (tdToken !== ADDR.VINU) drift(`TieredDiscount #2 token() is ${tdToken}, not VINU ${ADDR.VINU}: an updateInfo file would change it`)
     const overrideNow: Record<string, string> = {}
     const liquidityNow: Record<string, string> = {}
     for (const p of PILOT_POOLS) {
@@ -340,7 +341,7 @@ async function main() {
             // table B would change live fees on whatever already routes through TieredDiscount #2: only the no-op
             files['01alt-canary-td2-updateInfo-tiersA-noop'] = safeTxFile('01alt_canary_TD2_updateInfo_tiersA_noop', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_A), CANARY.A, n++)
             snap('01alt-canary-td2-updateInfo-tiersA-noop')
-            warnings.push(`TieredDiscount #2 is already referenced by ${td2Refs.join(', ')}: only the table-A no-op canary is generated, and no ON file (table B would change those fees, and ON under table A discounts nobody)`)
+            warnings.push(`TieredDiscount #2 is already referenced by ${td2Refs.join(', ')}: only the table-A no-op canary is generated, and no ON file (table B would change those fees, and ON under table A discounts none of the surveyed traders)`)
         } else {
             if (!canary.done) {
                 files['01-canary-td2-updateInfo-tiersB'] = safeTxFile('01_canary_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n)
@@ -356,7 +357,7 @@ async function main() {
             if (onAllowed && table === 'A') {
                 if (td2Refs.length) {
                     onAllowed = false
-                    warnings.push(`TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: no table-B update and no ON file (table B would change those fees, and ON under table A discounts nobody)`)
+                    warnings.push(`TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: no table-B update and no ON file (table B would change those fees, and ON under table A discounts none of the surveyed traders)`)
                 } else {
                     files['01b-td2-updateInfo-tiersB'] = safeTxFile('01b_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n++)
                     table = 'B'
@@ -419,12 +420,15 @@ async function main() {
     selectionGuard()
 
     // ---- the evidence holder pilot.ts chose (start only): every full-mode check the packet prints pins it ----
-    let evidenceHolder: { address: string; source: string } | null = null
+    let evidenceHolder: { address: string; source: string; requested: string | null } | null = null
     if (INTENT === 'start') {
         const h = JSON.parse(fs.readFileSync(path.join(__dirname, '../../docs/owner-actions/discount-pilot.json'), 'utf8')).simulations?.holder
         if (!h?.address || !h?.source) throw new Error('discount-pilot.json has no evidence holder: run pilot.ts first')
-        if (RUN_ENV.PILOT_HOLDER && RUN_ENV.PILOT_HOLDER !== h.address) throw new Error(`PILOT_HOLDER is ${RUN_ENV.PILOT_HOLDER}, but discount-pilot.json was generated for ${h.address}: re-run pilot.ts with the same PILOT_HOLDER`)
-        evidenceHolder = { address: h.address, source: h.source }
+        // the pin pilot.ts was run with (recorded separately: a pin that reaches no tier, with no live
+        // holder that does, is replaced by the fork-funded fallback)
+        const requested: string | null = h.requested !== undefined ? h.requested : h.source === 'PILOT_HOLDER' ? h.address : null
+        if (RUN_ENV.PILOT_HOLDER && RUN_ENV.PILOT_HOLDER !== requested && RUN_ENV.PILOT_HOLDER !== h.address) throw new Error(`PILOT_HOLDER is ${RUN_ENV.PILOT_HOLDER}, but discount-pilot.json was generated for ${h.address}${requested ? ` (PILOT_HOLDER ${requested})` : ' (no PILOT_HOLDER)'}: re-run pilot.ts with the same PILOT_HOLDER`)
+        evidenceHolder = { address: h.address, source: h.source, requested }
         if (h.source === 'fork-funded') warnings.push(`no live holder qualifies under table B: the pilot evidence uses the fork-funded fallback ${h.address} (state-override funding, diagnostic only). The ON files are still generated; whether to activate is BE#19's decision`)
     }
 
