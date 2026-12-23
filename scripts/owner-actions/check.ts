@@ -5,6 +5,7 @@
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot off B    # after the canary (option B)
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot on B     # pilot running on every selected pool
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot off any  # after a stop: overrides cleared, whatever the table
+//   (`any` works with every mode: the table is not pinned, and the expected fees follow the live table)
 //   PILOT_EXPECT=<pool>:on,<pool>:off \
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot mixed B  # pools in different states
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts canary          # the Safe executed the canary (before step 2)
@@ -59,7 +60,6 @@ function expectedStates(mode: 'on' | 'off' | 'mixed'): Record<string, boolean> {
 
 async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const want = expectedStates(mode)
-    if (table === 'any' && Object.values(want).some(v => v)) throw new Error('table "any" is only for checking that every pool is off')
     check((await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')) === ADDR.noDiscount, 'OFM.defaultFeeManager() is still NoDiscount 0xb961…1be (the pilot never touches the default)')
     const tdOwner = await must(PILOT_DISCOUNT, ABI.tiered, 'owner')
     check(tdOwner === ADDR.deployer || tdOwner === SAFE.address, `TieredDiscount #2 owner ${tdOwner} is the EOA or the target Safe`)
@@ -73,7 +73,7 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
         discounts.push(Number(await must(PILOT_DISCOUNT, ABI.tiered, 'discounts', [i])))
     }
     const liveTable = whichTable(thresholds, discounts)
-    if (table === 'any') console.log(`TieredDiscount #2 holds ${liveTable ? `table ${liveTable}` : 'neither pinned table'} (not checked: every pool is expected off)`)
+    if (table === 'any') console.log(`TieredDiscount #2 holds ${liveTable ? `table ${liveTable}` : 'neither pinned table'} (not checked: "any"; expected fees follow the live table)`)
     else check(liveTable === table, `TieredDiscount #2 holds exactly table ${table} (live: ${liveTable ?? 'neither A nor B'})`)
     // the fee a holder gets from TieredDiscount #2 follows its live table (with "any", whatever that is)
     const tiers = table === 'A' ? TIERS_A : table === 'B' ? TIERS_B : thresholds.map((t, i) => ({ threshold: t, discountBps: discounts[i] }))

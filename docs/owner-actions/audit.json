@@ -1,7 +1,7 @@
 {
   "generatedBy": "scripts/owner-actions/audit.ts",
   "chainId": 207,
-  "block": 15711198,
+  "block": 15711248,
   "targetSafe": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
   "failures": 0,
   "eoaSteps": {

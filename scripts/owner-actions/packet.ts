@@ -75,7 +75,7 @@ function main() {
         L.push('')
     }
     for (const w of st.warnings || []) { L.push(`> Warning at generation: ${w}`); L.push('') }
-    L.push(`State at generation: ownership ${st.ownership.safe} of ${steps.length} moved to the Safe; canary ${st.canary.done ? `executed (table ${st.canary.table}, nonce ${st.canary.nonce})` : 'not yet executed'}; TieredDiscount #2 holds table ${st.tieredDiscount2Table}; pilot ${Object.entries(st.pilotOn).map(([p, v]) => `${short(p)} ${v ? 'ON' : 'OFF'}`).join(', ')}.`)
+    L.push(`State at generation: ownership ${st.ownership.safe} of ${steps.length} moved to the Safe; canary ${st.canary.done ? `executed (table ${st.canary.table}, nonce ${st.canary.nonce})` : 'not yet executed'}; TieredDiscount #2 holds ${st.tieredDiscount2Table ? `table ${st.tieredDiscount2Table}` : 'neither pinned table'}; pilot ${Object.entries(st.pilotOn).map(([p, v]) => `${short(p)} ${v ? 'ON' : 'OFF'}`).join(', ')}.`)
     L.push('')
     // stop needs no quote, liquidity or holder: pilot.ts (and the survey it reads) are skipped
     const regen: [string, Env][] = st.intent === 'stop'
