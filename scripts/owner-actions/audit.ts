@@ -24,8 +24,8 @@
 //    order from the live Safe nonce (only the 01/01alt canary pair shares a nonce); each
 //    file does exactly what its name says (plan-constants expectedSafeAction: target,
 //    calldata, UI name, the table or pool state it leaves), for the batch's pool selection,
-//    which must be this run's, and only actions its PILOT_INTENT allows (stop: OFF for a pool
-//    that is on; ownership: the canary); each file's functionName and inputInfo (count,
+//    which must be this run's, and only actions its PILOT_INTENT allows (start: canary, table B
+//    and ON, never OFF; stop: OFF for a pool that is on; ownership: the canary); each file's functionName and inputInfo (count,
 //    names, types, values) match its calldata; safeTxHash read from the Safe and recomputed
 //    off chain; the signing path simulated, including a VinuSafe UI executor.
 // 2. Addresses: every full address in the Markdown docs is checksum-checked and
@@ -36,13 +36,24 @@
 // 3. Links: every relative Markdown link must resolve to a file or directory.
 // 4. PACKET.md: renders no **FAILED** result.
 //
+// A PILOT_INTENT=stop batch gets a scoped audit: only 1b (with the exact coverage below) and 4.
+// A stop run reads no inventory and carries the EOA steps over unchanged, so the EOA steps, the
+// reference payloads, the addresses and the links are not re-audited for it. Its OFF files must be
+// exactly one per selected pool whose override is TieredDiscount #2 now (an empty stop batch fails
+// while a pool is on).
+//
+// Fee-economics gates in 1b, every intent: an ON or OFF file fails unless the OFM default is
+// NoDiscount (OFF falls back to the default); a file that sets table B (01, 01b) fails while
+// anything routes through TieredDiscount #2 (plan-constants td2References); an ON file needs table
+// B in effect: a table-B file earlier in the batch, or table B live.
+//
 // Writes docs/owner-actions/audit.json. Exit code 1 on any failure.
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, mapLimit, must, NOT_OWNER, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { APPROVED_PILOT_POOLS, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable, ZERO } from './pilot-constants'
-import { expectedSafeAction, gasAllowance, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, ROLE } from './plan-constants'
+import { expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, ROLE, td2References, tieredTable } from './plan-constants'
 import { simulateSafeExec, targetSafe } from './safe-constants'
 
 const DOCS = path.join(__dirname, '../../docs/owner-actions')
@@ -94,7 +105,7 @@ function intent(to: string, sig: string, args: any[]): string | null {
     }
 }
 
-type Payload = { to: string; data: string; sources: string[]; inputInfo?: any[]; functionName?: string }
+type Payload = { to: string; data: string; sources: string[] }
 function collect(): Payload[] {
     const byKey = new Map<string, Payload>()
     const walk = (node: any, where: string, target: string | undefined, file: string) => {
@@ -106,7 +117,6 @@ function collect(): Payload[] {
             const key = `${t.toLowerCase()}:${node.data.toLowerCase()}`
             const p: Payload = byKey.get(key) || { to: ethers.utils.getAddress(t), data: node.data.toLowerCase(), sources: [] }
             p.sources.push(`${file}${where || '$'}`)
-            if (node.inputInfo) { p.inputInfo = node.inputInfo; p.functionName = node.functionName }
             byKey.set(key, p)
         }
         for (const [k, v] of Object.entries(node)) walk(v, `${where}.${k}`, t, file)
@@ -241,7 +251,7 @@ function uiProblems(file: any): string[] {
     if (file.inputInfo.length !== frag.inputs.length) out.push(`inputInfo has ${file.inputInfo.length} entries, the function ${frag.inputs.length}`)
     frag.inputs.forEach((inp, k) => {
         const ii = file.inputInfo[k]
-        if (!ii) return
+        if (!ii || typeof ii !== 'object' || Array.isArray(ii)) { out.push(`inputInfo[${k}] is ${JSON.stringify(ii)}, not an object`); return }
         if (ii.name !== inp.name) out.push(`inputInfo[${k}].name ${ii.name} != ${inp.name}`)
         if (ii.type !== inp.type) out.push(`inputInfo[${k}].type ${ii.type} != ${inp.type}`)
         let v: any
@@ -251,7 +261,8 @@ function uiProblems(file: any): string[] {
     return out
 }
 
-async function auditSafeFiles() {
+async function auditSafeFiles(head: number) {
+    const failuresBefore = failures
     const batch = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8'))
     const nonce = Number(await must(SAFE, ABI.safe, 'nonce'))
     const out: any[] = []
@@ -281,6 +292,19 @@ async function auditSafeFiles() {
     const liveOverride: Record<string, string> = {}
     for (const p of APPROVED_PILOT_POOLS) liveOverride[p] = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [p])
     const ofmOwner = await must(ADDR.ofm, ABI.ofm, 'owner')
+    const ofmDefault = await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')
+    const actions = batch.safeTransactions.map((t: any) => expectedSafeAction(t.file, pools))
+    // a stop must switch off exactly the selected pools that are on now, no more and no fewer
+    if (intent === 'stop') {
+        const need = pools.filter(p => liveOverride[p] === PILOT_DISCOUNT).sort()
+        const have = actions.filter((a: any) => a?.kind === 'off').map((a: any) => a.pool).sort()
+        if (JSON.stringify(need) !== JSON.stringify(have)) fail(`stop batch switches off ${have.join(',') || 'nothing'}, but the selected pools on now are ${need.join(',') || 'none'}: regenerate with PILOT_INTENT=stop`)
+    }
+    // fee-economics gates, read live
+    const setsB = (a: any) => a && (a.kind === 'canary' || a.kind === 'table') && a.table === 'B'
+    const td2Refs = actions.some(setsB) ? await td2References(head) : []
+    const live = await tieredTable(PILOT_DISCOUNT)
+    const liveTable = whichTable(live.thresholds, live.discounts)
     for (const t of batch.safeTransactions) {
         const file = JSON.parse(fs.readFileSync(path.join(DOCS, t.file), 'utf8'))
         if (ethers.utils.keccak256(ethers.utils.toUtf8Bytes(JSON.stringify(file))) !== t.fileKeccak) fail(`${t.file} does not match its fileKeccak in safe-tx-batch.json`)
@@ -292,25 +316,33 @@ async function auditSafeFiles() {
         if (!want) fail(`${t.file}: not a file the plan generates for pools ${pools.join(',')}`)
         else {
             if (file.to !== want.to || file.data.toLowerCase() !== want.data.toLowerCase() || file.name !== want.name) fail(`${t.file}: does not do what its name says (expected ${want.name}: to ${want.to}, data ${want.data.slice(0, 10)}…)`)
-            const allowed = intent === 'stop' ? ['off'] : intent === 'ownership' ? ['canary'] : ['canary', 'table', 'on', 'off']
+            const allowed = intent === 'stop' ? ['off'] : intent === 'ownership' ? ['canary'] : ['canary', 'table', 'on']
             if (!allowed.includes(want.kind)) fail(`${t.file}: a ${want.kind} file in a PILOT_INTENT=${intent} batch`)
             if (want.table && t.stateAfter?.table !== want.table) fail(`${t.file}: leaves table ${want.table}, but the batch records ${t.stateAfter?.table}`)
             if (want.pool && t.stateAfter?.on?.[want.pool] !== (want.kind === 'on')) fail(`${t.file}: switches ${want.pool} ${want.kind.toUpperCase()}, but the batch records it ${t.stateAfter?.on?.[want.pool] ? 'on' : 'off'} afterwards`)
             if (want.kind === 'on' && liveOverride[want.pool!] !== ZERO) fail(`${t.file}: ON for ${want.pool}, which is not off now (override ${liveOverride[want.pool!]})`)
             if (want.kind === 'off' && intent === 'stop' && liveOverride[want.pool!] !== PILOT_DISCOUNT) fail(`${t.file}: stop OFF for ${want.pool}, which is not on now (override ${liveOverride[want.pool!]})`)
             if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, 0x0)`)
+            if ((want.kind === 'on' || want.kind === 'off') && ofmDefault !== ADDR.noDiscount) fail(`${t.file}: OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount: an override cleared by OFF falls back to it, so the pilot cannot be switched off (setDefaultFeeManager(${ADDR.noDiscount}) first)`)
+            if (setsB(want) && td2Refs.length) fail(`${t.file}: sets table B, but TieredDiscount #2 is referenced by ${td2Refs.join(', ')} (table B would change those fees)`)
+            if (want.kind === 'on') {
+                const earlierB = actions.slice(0, batch.safeTransactions.indexOf(t)).some(setsB)
+                if (!earlierB && liveTable !== 'B') fail(`${t.file}: ON needs table B in effect (table A discounts none of the surveyed traders), but no earlier file sets it and TieredDiscount #2 holds ${liveTable ?? 'neither pinned table'}`)
+            }
         }
+        // the inner call must be refused from an unrelated address by onlyOwner itself
+        const fromStranger = await simulate(STRANGER, file.to, file.data)
+        if (!refusedNotOwner(fromStranger, STRANGER)) fail(`${t.file}: from an unrelated address the inner call ${fromStranger.ok ? 'succeeds' : `reverts with "${fromStranger.reason ?? fromStranger.error}"`}, not onlyOwner's refusal`)
         // one simulation: it reads safeTxHash from the Safe, recomputes it off chain (EIP-712), and runs the signing path
-        const allowance = gasAllowance(file.to, file.data, p => liveOverride[p] ?? ZERO)
-        const exec = await simulateSafeExec(targetSafe(), file.to, file.data, file.nonce, true, allowance.gas)
+        const exec = await simulateSafeExec(targetSafe(), file.to, file.data, file.nonce, true)
         if (exec.safeTxHash !== t.safeTxHash) fail(`${t.file}: safeTxHash ${t.safeTxHash} != live getTransactionHash ${exec.safeTxHash}`)
         if (!exec.safeTxHashMatchesLocalEip712) fail(`${t.file}: off-chain EIP-712 hash differs from the Safe's getTransactionHash`)
         if (!exec.uiExecutable) fail(`${t.file}: ${exec.uiProblem}`)
         if (!exec.withoutApprovalRevertsGS025) fail(`${t.file}: with no approvals execTransaction must revert with GS025, got ${exec.withoutApprovalReason}`)
         if (!exec.ok) fail(`${t.file}: approveHash + execTransaction simulation failed: ${JSON.stringify(exec)}`)
-        out.push({ file: t.file, nonce: file.nonce, safeTxHash: exec.safeTxHash, gasAllowance: allowance, approveAndExecute: exec })
+        out.push({ file: t.file, nonce: file.nonce, safeTxHash: exec.safeTxHash, approveAndExecute: exec })
     }
-    ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the generated set, in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce`)
+    if (failures === failuresBefore) ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the generated set, in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce; unrelated address refused; OFM default ${ofmDefault === ADDR.noDiscount ? 'NoDiscount' : ofmDefault}; table ${liveTable ?? 'neither'} live${actions.some(setsB) ? '; nothing else routes through TieredDiscount #2' : ''}${intent === 'stop' ? '; OFF exactly for the selected pools on now' : ''}`)
     return { files: out, ignored: IGNORED_FILES }
 }
 
@@ -331,19 +363,26 @@ function auditLinks() {
     return links
 }
 
+const INTENTS = ['start', 'ownership', 'stop']
 async function main() {
     await assertChain()
     const block = await provider.getBlockNumber()
-    const eoaSteps = auditEoaSteps()
-    const calldata = await auditCalldata()
-    const { addresses, shortened } = await auditAddresses()
-    const safeFiles = await auditSafeFiles()
-    const links = auditLinks()
+    const intent = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8')).state?.intent
+    if (!INTENTS.includes(intent)) throw new Error(`safe-tx-batch.json records PILOT_INTENT=${intent}: not one of ${INTENTS.join(', ')}`)
+    if (process.env.PILOT_INTENT && !INTENTS.includes(process.env.PILOT_INTENT)) throw new Error(`PILOT_INTENT=${process.env.PILOT_INTENT}: not one of ${INTENTS.join(', ')}`)
+    // a stop batch reads no inventory: audit only its Safe files and the packet (see the header)
+    const scoped = intent === 'stop'
+    if (scoped) console.log('note PILOT_INTENT=stop: scoped audit (Safe files and PACKET.md); EOA steps, reference payloads, addresses and links are audited by the start/ownership packets')
+    const eoaSteps = scoped ? null : auditEoaSteps()
+    const calldata = scoped ? null : await auditCalldata()
+    const { addresses, shortened } = scoped ? { addresses: null, shortened: null } : await auditAddresses()
+    const safeFiles = await auditSafeFiles(block)
+    const links = scoped ? null : auditLinks()
     const packet = fs.readFileSync(path.join(DOCS, 'PACKET.md'), 'utf8')
     const failedRows = packet.split('\n').map((l, i) => [l, i + 1] as [string, number]).filter(([l]) => l.includes('**FAILED**'))
     for (const [, n] of failedRows) fail(`PACKET.md:${n}: renders a **FAILED** result`)
     if (!failedRows.length) ok('PACKET.md renders no **FAILED** result')
-    writeJson('docs/owner-actions/audit.json', { generatedBy: 'scripts/owner-actions/audit.ts', chainId: 207, block, targetSafe: SAFE, failures, eoaSteps, calldata, safeFiles, addresses, shortened, links })
+    writeJson('docs/owner-actions/audit.json', { generatedBy: 'scripts/owner-actions/audit.ts', chainId: 207, block, targetSafe: SAFE, intent, scope: scoped ? 'stop: Safe files and PACKET.md' : 'full', failures, eoaSteps, calldata, safeFiles, addresses, shortened, links })
     console.log(failures ? `${failures} failure(s)` : 'all checks passed')
     process.exit(failures ? 1 : 0)
 }

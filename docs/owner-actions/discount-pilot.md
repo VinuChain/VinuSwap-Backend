@@ -223,23 +223,37 @@ To stop, regenerate with `PILOT_INTENT=stop migration.ts`, then `packet.ts` and
 `audit.ts`, and skip `survey.ts` and `pilot.ts`. `migration.ts` then emits only
 the OFF transactions for the pools that are on, numbered from the live Safe
 nonce, with no canary or ON file ahead of them. It builds them from live state
-alone (each pool's override, the Safe's nonce and owners). It needs no
+alone, on a separate path that reads only the Safe (identity, owners, nonce),
+the OFM's owner and default, and each pilot pool's override. It needs no
 liquidity, quote or qualifying holder, so a pool that has gone dry, the likely
-reason to stop, can still be switched off. It reads only what OFF needs: a tier
-table that drifted, an inventory or factory surprise, or another product's
-ownership change is only a warning in stop mode, because OFF depends on none of
-them. It warns if the Safe does not own the OFM yet (then the OFM's owner sends
-`setFeeManagerOverride(pool, 0x0)` itself, and `audit.ts` fails the stop files).
-The stopped packet's `PACKET.md` prints exactly these commands, and every pilot
-check in it carries `PILOT_STOPPING=yes`: routing only (overrides, default,
-table, fees), with liquidity and quotes informational, so a drained pool that is
-still on never fails the check before or between the OFF files.
+reason to stop, can still be switched off. It never reads the inventory, the
+factories, the pools or the Safe's history, so none of them can block a stop,
+and it carries the batch's EOA steps over unchanged. It only warns about the
+rest: a pilot pool with an override that is neither `0x0` nor TieredDiscount #2
+(no OFF file for it), a tier table it cannot read, an OFM the Safe does not own
+yet (then the OFM's owner sends `setFeeManagerOverride(pool, 0x0)` itself), or
+an OFM default that is not NoDiscount (then clearing an override falls back to
+that default, so OFF does not remove the discount until
+`setDefaultFeeManager(0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be)` runs).
+`audit.ts` fails the stop files in the last two cases. For a stop batch,
+`audit.ts` audits only the Safe files and `PACKET.md`. The OFF files must be
+exactly one per selected pool that is on now, so an empty stop batch fails
+while a pool is still on.
 
-Afterwards run `PILOT_STOPPING=yes check.ts pilot off any` (or `off A`/`off B` to
+The stop packet's `PACKET.md` prints exactly these commands. Its only gate
+before signing is the pilot check with `PILOT_ROUTING_ONLY=yes`, and so is every
+check after a file. That mode requires each pool's override, the OFM default and
+the undiscounted OFM fee of each pool expected off. TieredDiscount #2's owner,
+token and fees, the holders, liquidity and quotes are informational, so a
+drained pool that is still on never fails the check before or between the OFF
+files. `check.ts ownership` and `check.ts pools` are printed as informational
+only.
+
+Afterwards run `PILOT_ROUTING_ONLY=yes check.ts pilot off any` (or `off A`/`off B` to
 also pin the table) to confirm every pilot pool reads `0x0`. `check.ts pools`
-then confirms that no current-factory pool keeps an override (an approved pilot
-pool you left running may keep TieredDiscount #2). If the prepared
-OFF files are stale and regenerating is not possible, any signer can build the
+then confirms that no pool of the nine factories keeps an override or
+references TieredDiscount #2 (an approved pilot pool you left running may keep
+it). If the stop packet's OFF files are stale and regenerating is not possible, any signer can build the
 same call in the VinuSafe UI (`setFeeManagerOverride(pool, 0x0)` on OFM); the UI
 then uses the Safe's current nonce.
 
@@ -249,8 +263,20 @@ Each call above was simulated with `eth_call` state overrides. The OFM mapping
 slot `keccak256(pool, 3)` was set to #2, and for option B the threshold slots
 `keccak256(2) + i` were rewritten. Inputs worth about 100 VC (53.16 VIR into
 VIR/WVC, 100 WVC into VINU/WVC), from the holder `0xDAAA428bFA92cB15326986cd490243801659447f` (24.4 B VINU,
-the largest live balance among the 22 recent traders; `PILOT_HOLDER` picks
-another) and from a zero-VINU address:
+the largest live balance among the 22 recent traders, which reaches a tier of
+table B) and from a zero-VINU address. The holder rule (`pilot-constants.ts`
+`pickHolder`, shared by `pilot.ts` and `check.ts`): `PILOT_HOLDER` if set;
+otherwise the largest live balance among the survey's traders; if none reaches
+a tier of the table the evidence is for, the largest live balance among every
+EOA in VINU's whole `Transfer` history (284 sender or receiver addresses,
+contracts included, at block 15,712,541; a holder that never traded is found
+this way); and if no live address qualifies,
+a fork-funded fallback: the synthetic address `FALLBACK_HOLDER` (no code, no
+key), given the table's third threshold by state override. `pilot.ts` and `migration.ts` label that case "no live holder
+qualifies"; the ON files are still generated, and whether to activate then is
+[#19](https://github.com/VinuChain/VinuSwap-Backend/issues/19)'s decision. A
+pinned `PILOT_HOLDER` that reaches no tier while a live address does stops
+`pilot.ts` and fails `check.ts`.
 
 | Scenario | VIR/WVC, holder out | VIR/WVC, non-holder out | VINU/WVC, holder out | VINU/WVC, non-holder out |
 |---|---|---|---|---|
@@ -277,10 +303,13 @@ naming the state you expect for every selected pool (`off A` before the canary,
 `PILOT_EXPECT=<pool>:on,<pool>:off … check.ts pilot mixed <A|B|any>` while the pools
 differ (half-way through switching on or off). `any` leaves the table unpinned
 and takes the expected fees from the live table. `PACKET.md` prints the exact
-command after every Safe file. `PILOT_HOLDER=<address>` uses a different VINU
-holder, `PILOT_POOLS=<pool>` checks one pool, and `PILOT_STOPPING=yes` (printed
-by a stop packet) makes liquidity and quotes informational for every pool. The
-script exits 1 if anything differs from the stated state:
+command after every Safe file, pinning `pilot.ts`'s evidence holder with
+`PILOT_HOLDER` in a start packet, so generation and every check use one holder.
+`PILOT_HOLDER=<address>` uses a different VINU holder, `PILOT_POOLS=<pool>` checks one pool, and `PILOT_ROUTING_ONLY=yes`
+(printed by stop and ownership packets) requires only checks 1, 3 (the
+override) and 5 for a pool expected off, plus the table in check 2 when it is A
+or B. It reports the rest without failing, and a read that fails there is a
+`WARN`. The script exits 1 if anything required differs from the stated state:
 
 1. `OFM.defaultFeeManager()` is still NoDiscount `0xb961…1be`.
 2. TieredDiscount #2: `owner()` is the EOA or the target Safe, `token()` is VINU,
@@ -289,13 +318,14 @@ script exits 1 if anything differs from the stated state:
 3. Per pilot pool, `OFM.feeManagerOverride(pool)` is exactly `0xE86F…65E3` (on)
    or `0x0` (off). A pool expected on must have liquidity (a pool without it is a
    named failure, and the next pool is still checked), unless
-   `PILOT_STOPPING=yes`. A pool expected off may be drained: its liquidity is
+   `PILOT_ROUTING_ONLY=yes`. A pool expected off may be drained: its liquidity is
    printed, and only the quotes in step 6 are skipped.
 4. `TieredDiscount#2.computeFee(fee)` via `eth_call` **from the holder** equals
    the fee computed independently from the holder's live VINU balance and the
-   named table (`fee × (10000 − discount) / 10000`, rounded down). From a
-   zero-VINU address it equals `fee`. This works because `eth_call` sets
-   `tx.origin` to `from`.
+   named table (`fee × (10000 − discount) / 10000`, rounded down). From the
+   non-holder (the fixed address `check.ts` names `NON_HOLDER`) it
+   equals the fee for that address's live balance, because anyone can send it VINU (zero today, so
+   `fee`). This works because `eth_call` sets `tx.origin` to `from`.
 5. `OFM.computeFee(fee)` via `eth_call` **from the pool address** equals the
    independently computed fee for the pool's own VINU balance when on (in that
    call `tx.origin` is the pool), and `fee` when off. Calling OFM *from a holder*
@@ -303,9 +333,10 @@ script exits 1 if anything differs from the stated state:
    always gets the default NoDiscount fee.
 6. End to end through `pool.swap`: `VinuSwapQuoter.quoteExactInputSingle` via
    `eth_call` from the holder returns more than from the non-holder when on and
-   the holder reaches a tier, and exactly the same amount otherwise. A quote
-   that reverts is a named failure. Skipped for a drained pool, and for every
-   pool with `PILOT_STOPPING=yes`.
+   the holder's tier gives a lower fee than the non-holder's, and exactly the
+   same amount when both fees are equal. A quote that reverts is a named
+   failure. Skipped for a drained pool, and for every pool with
+   `PILOT_ROUTING_ONLY=yes`.
 
 Today's run of `check.ts pilot off A` passes every check.
 

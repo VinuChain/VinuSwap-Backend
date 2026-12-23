@@ -1,7 +1,7 @@
 {
   "format": "Index of the VinuSafe UI (MULTISIG-P, schemaVersion 1) transaction files in docs/owner-actions/vinusafe/: each entry references one file by path and fileKeccak (keccak256 of the file's compact JSON) and repeats its to/data/functionName; the files themselves are the source. Load one file at a time via \"Load a transaction file\" and check that the UI shows the listed nonce and safeTxHash.",
   "chainId": 207,
-  "generatedAtBlock": 15711499,
+  "generatedAtBlock": 15712609,
   "targetSafe": {
     "address": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
     "threshold": 2,
@@ -347,7 +347,6 @@
             "ok": true,
             "minGasLimit": 105200,
             "measuredAtNonce": 22,
-            "extraGas": 0,
             "gasLimitToUse": 127000
           },
           "uiExecutable": true,
@@ -355,10 +354,6 @@
           "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
-        },
-        "gasAllowance": {
-          "gas": 0,
-          "why": null
         }
       }
     },
@@ -402,7 +397,6 @@
             "ok": true,
             "minGasLimit": 90800,
             "measuredAtNonce": 22,
-            "extraGas": 0,
             "gasLimitToUse": 109000
           },
           "uiExecutable": true,
@@ -410,10 +404,6 @@
           "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
-        },
-        "gasAllowance": {
-          "gas": 0,
-          "why": null
         }
       }
     },
@@ -457,7 +447,6 @@
             "ok": true,
             "minGasLimit": 80128,
             "measuredAtNonce": 22,
-            "extraGas": 0,
             "gasLimitToUse": 97000
           },
           "uiExecutable": true,
@@ -465,10 +454,6 @@
           "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
-        },
-        "gasAllowance": {
-          "gas": 0,
-          "why": null
         }
       }
     },
@@ -512,7 +497,6 @@
             "ok": true,
             "minGasLimit": 80128,
             "measuredAtNonce": 22,
-            "extraGas": 0,
             "gasLimitToUse": 97000
           },
           "uiExecutable": true,
@@ -520,120 +504,6 @@
           "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
-        },
-        "gasAllowance": {
-          "gas": 0,
-          "why": null
-        }
-      }
-    },
-    {
-      "file": "vinusafe/90-pilot-off-b5a8f3.json",
-      "fileKeccak": "0x17f071b964cadb6cbcc8dedb185d8af409786692547623a5f9e2f0363475307f",
-      "nonce": 25,
-      "safeTxHash": "0xebbf69218ead9732a4db55da1ebb68f2ae1095ea011c5233c1260df835a59f42",
-      "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-      "functionName": "setFeeManagerOverride(address,address)",
-      "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b430000000000000000000000000000000000000000000000000000000000000000",
-      "stateAfter": {
-        "table": "B",
-        "on": {
-          "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43": false,
-          "0x5174703D6Ae67c044459bC41E55019A03b52B9cC": true
-        }
-      },
-      "simulated": {
-        "innerCallFromSafe": {
-          "ok": true
-        },
-        "innerCallFromUnrelatedAddressRefusedNotOwner": true,
-        "approveAndExecute": {
-          "safeTxHash": "0xebbf69218ead9732a4db55da1ebb68f2ae1095ea011c5233c1260df835a59f42",
-          "safeTxHashMatchesLocalEip712": true,
-          "existingApprovals": [],
-          "approvalsStillNeeded": 1,
-          "approvers": [
-            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-          ],
-          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-          "approveHash": [
-            {
-              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-              "ok": true
-            }
-          ],
-          "approvedReadsBack": true,
-          "execTransaction": {
-            "ok": true,
-            "minGasLimit": 60142,
-            "measuredAtNonce": 22,
-            "extraGas": 2800,
-            "gasLimitToUse": 76000
-          },
-          "uiExecutable": true,
-          "uiProblem": null,
-          "withoutApprovalRevertsGS025": true,
-          "withoutApprovalReason": "GS025",
-          "ok": true
-        },
-        "gasAllowance": {
-          "gas": 2800,
-          "why": "OFF clears a slot that is 0 today but set when this file executes: +2,800 gas (EIP-2200 clean-slot clear 2,900 vs simulated no-op 100)"
-        }
-      }
-    },
-    {
-      "file": "vinusafe/91-pilot-off-517470.json",
-      "fileKeccak": "0xbdf20ede75422dcaaff82d7b3c587bc4b469614bf2d8f37ed43f828334476b0d",
-      "nonce": 26,
-      "safeTxHash": "0x3dd23ed965eacbbb511a08a4d377ba023c14fdf7f345cf64d5613eea4cc91d34",
-      "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-      "functionName": "setFeeManagerOverride(address,address)",
-      "data": "0x115b03450000000000000000000000005174703d6ae67c044459bc41e55019a03b52b9cc0000000000000000000000000000000000000000000000000000000000000000",
-      "stateAfter": {
-        "table": "B",
-        "on": {
-          "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43": false,
-          "0x5174703D6Ae67c044459bC41E55019A03b52B9cC": false
-        }
-      },
-      "simulated": {
-        "innerCallFromSafe": {
-          "ok": true
-        },
-        "innerCallFromUnrelatedAddressRefusedNotOwner": true,
-        "approveAndExecute": {
-          "safeTxHash": "0x3dd23ed965eacbbb511a08a4d377ba023c14fdf7f345cf64d5613eea4cc91d34",
-          "safeTxHashMatchesLocalEip712": true,
-          "existingApprovals": [],
-          "approvalsStillNeeded": 1,
-          "approvers": [
-            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-          ],
-          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-          "approveHash": [
-            {
-              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-              "ok": true
-            }
-          ],
-          "approvedReadsBack": true,
-          "execTransaction": {
-            "ok": true,
-            "minGasLimit": 60142,
-            "measuredAtNonce": 22,
-            "extraGas": 2800,
-            "gasLimitToUse": 76000
-          },
-          "uiExecutable": true,
-          "uiProblem": null,
-          "withoutApprovalRevertsGS025": true,
-          "withoutApprovalReason": "GS025",
-          "ok": true
-        },
-        "gasAllowance": {
-          "gas": 2800,
-          "why": "OFF clears a slot that is 0 today but set when this file executes: +2,800 gas (EIP-2200 clean-slot clear 2,900 vs simulated no-op 100)"
         }
       }
     }
@@ -656,6 +526,10 @@
       "done": false
     },
     "tieredDiscount2References": [],
+    "evidenceHolder": {
+      "address": "0xDAAA428bFA92cB15326986cd490243801659447f",
+      "source": "trader"
+    },
     "pilotOn": {
       "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43": false,
       "0x5174703D6Ae67c044459bC41E55019A03b52B9cC": false

@@ -129,11 +129,11 @@ export async function executedSafeTxHashes(safe: string, fromBlock: number, toBl
  * approval, or an unrelated failure, can't make the negative control pass), and the smallest outer gas limit at which execTransaction still
  * returns true is found to the gas. That search runs at the Safe's live nonce with no nonce
  * override, because an overridden slot is priced as already written (EIP-2200): the nonce
- * increment would come out ~2,800 gas cheaper than in the real transaction. `extraGas` adds what
- * the simulation cannot see (plan-constants gasAllowance); gasLimitToUse is (minimum + extraGas)
- * plus 20%, rounded up to 1,000.
+ * increment would come out ~2,800 gas cheaper than in the real transaction. gasLimitToUse is the
+ * minimum plus 20%, rounded up to 1,000. (Every file is measured against the state it will meet:
+ * the Safe files touch distinct slots, and OFF files are generated only while their pool is on.)
  */
-export async function simulateSafeExec(safe: SafeSpec, to: string, data: string, nonce: number, targetOwnerSlot0: boolean, extraGas = 0) {
+export async function simulateSafeExec(safe: SafeSpec, to: string, data: string, nonce: number, targetOwnerSlot0: boolean) {
     const hash = await safeTxHash(safe.address, to, data, nonce)
     const hashLocal = safeTxHashLocal(safe.address, to, data, nonce)
     const liveNonce = Number(await must(safe.address, ABI.safe, 'nonce'))
@@ -184,12 +184,12 @@ export async function simulateSafeExec(safe: SafeSpec, to: string, data: string,
         }
         minExecGas = hi
     }
-    const gasLimitToUse = minExecGas === null ? null : Math.ceil(((minExecGas + extraGas) * 1.2) / 1000) * 1000
+    const gasLimitToUse = minExecGas === null ? null : Math.ceil((minExecGas * 1.2) / 1000) * 1000
     return {
         safeTxHash: hash, safeTxHashMatchesLocalEip712: hash.toLowerCase() === hashLocal.toLowerCase(),
         existingApprovals, approvalsStillNeeded: newApprovers.length, approvers: newApprovers, executor,
         approveHash: approve, approvedReadsBack: approvedReadsBack.every(Boolean),
-        execTransaction: { ok: execReturnsTrue, error: executed.ok ? undefined : executed.error, minGasLimit: minExecGas, measuredAtNonce: liveNonce, extraGas, gasLimitToUse },
+        execTransaction: { ok: execReturnsTrue, error: executed.ok ? undefined : executed.error, minGasLimit: minExecGas, measuredAtNonce: liveNonce, gasLimitToUse },
         uiExecutable: uiExecutor !== undefined, uiProblem: uiExecutor ? null : 'every owner has already approved: the VinuSafe UI shows "You have already signed" to each of them and offers no Execute button',
         withoutApprovalRevertsGS025: revertedWith(withoutApproval, 'GS025'), withoutApprovalReason: withoutApproval.reason ?? withoutApproval.error,
         ok: hash.toLowerCase() === hashLocal.toLowerCase() && approve.every(a => a.ok) && approvedReadsBack.every(Boolean) && execReturnsTrue && minExecGas !== null && revertedWith(withoutApproval, 'GS025') && uiExecutor !== undefined,

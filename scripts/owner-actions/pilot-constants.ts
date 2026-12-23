@@ -2,7 +2,7 @@
 // The tier tables are pinned literals, not derived from live state: regenerating
 // after a table change must never turn the new table into the new baseline.
 import { ethers } from 'ethers'
-import { ABI, ADDR, must, simulate } from './lib'
+import { ABI, ADDR, codeHash, getLogs, mapLimit, must, provider, simulate } from './lib'
 
 // Chosen from the 90-day survey (discount-pilot.md, "Pilot pools"). VINU/VIR 0.3%
 // (0xd93f…7a2A) was the first choice until its only position was withdrawn at block
@@ -11,14 +11,19 @@ export const APPROVED_PILOT_POOLS = [
     '0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43', // VIR/WVC 0.3%  (most swaps on the current factory)
     '0x5174703D6Ae67c044459bC41E55019A03b52B9cC', // VINU/WVC 1%   (the most active VINU pool that still has liquidity)
 ]
-// PILOT_POOLS=<addr>[,<addr>] narrows the pilot to a subset of the approved pools.
-export const PILOT_POOLS = process.env.PILOT_POOLS
-    ? process.env.PILOT_POOLS.split(',').map(p => {
+// PILOT_POOLS=<addr>[,<addr>] narrows the pilot to a subset of the approved pools: each one approved,
+// no duplicates, kept in the approved order (file numbers follow it).
+export function parsePilotPools(env: string | undefined): string[] {
+    if (!env) return APPROVED_PILOT_POOLS
+    const got = env.split(',').map(p => {
         const a = ethers.utils.getAddress(p.trim())
         if (!APPROVED_PILOT_POOLS.includes(a)) throw new Error(`PILOT_POOLS: ${a} is not an approved pilot pool`)
         return a
     })
-    : APPROVED_PILOT_POOLS
+    if (new Set(got).size !== got.length) throw new Error(`PILOT_POOLS: duplicate pool in ${env}`)
+    return APPROVED_PILOT_POOLS.filter(a => got.includes(a))
+}
+export const PILOT_POOLS = parsePilotPools(process.env.PILOT_POOLS)
 export const PILOT_DISCOUNT = ADDR.tieredUnreferenced
 export const ZERO = ethers.constants.AddressZero
 
@@ -49,20 +54,96 @@ export function discountFor(balance: bigint, tiers: Tier[]) {
     return d
 }
 
-/**
- * The VINU holder whose eth_calls show the discount: PILOT_HOLDER if set, otherwise the largest
- * live VINU balance among `candidates` (the survey's tx.origins). Balances are read live, never
- * taken from the snapshot, so a trader leaving the 90-day sample does not break regeneration.
- */
-export async function pickHolder(candidates: string[]) {
-    const env = process.env.PILOT_HOLDER || process.env.HOLDER
-    const list = env ? [ethers.utils.getAddress(env)] : [...new Set(candidates.map(a => ethers.utils.getAddress(a)))]
+/** A synthetic evidence address (no code, no key) for the fork-funded fallback. */
+export const FALLBACK_HOLDER = '0x000000000000000000000000000000000000F00D'
+export type Holder = {
+    address: string
+    vinu: bigint
+    /** PILOT_HOLDER; the largest trader; the live balance scan; or the fork-funded fallback */
+    source: 'PILOT_HOLDER' | 'trader' | 'scan' | 'fork-funded'
+    /** reaches a tier of the tiers it was picked for (false when no tiers were given) */
+    qualifies: boolean
+    /** the state override that funds the fallback's VINU balance (null for a live holder) */
+    funding: any | null
+    /** with a pinned PILOT_HOLDER that does not qualify: a live address that does */
+    betterLive?: string
+    note?: string
+}
+
+const vinuOf = async (a: string) => BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [a])).toString())
+const largest = async (list: string[]) => {
     let best = { address: list[0], vinu: -1n }
     for (const a of list) {
-        const v = BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [a])).toString())
+        const v = await vinuOf(a)
         if (v > best.vinu) best = { address: a, vinu: v }
     }
     return best
+}
+
+/** Every address that ever sent or received VINU (Transfer logs over the whole chain), EOAs only. */
+export async function vinuHolderScan(): Promise<string[]> {
+    const head = await provider.getBlockNumber()
+    const logs = await getLogs({ address: ADDR.VINU, topics: [ethers.utils.id('Transfer(address,address,uint256)')] }, 0, head)
+    const all = [...new Set(logs.flatMap(l => [l.topics[1], l.topics[2]]).map(t => ethers.utils.getAddress(ethers.utils.hexDataSlice(t, 12))))]
+    const eoa = await mapLimit(all, 8, async a => ((await codeHash(a)).size === 0 && a !== ethers.constants.AddressZero ? a : null))
+    return eoa.filter((a): a is string => a !== null)
+}
+
+let balanceSlot: number | null = null
+/** A state override giving `holder` exactly `amount` VINU (the balances mapping slot is found by probing, then checked). */
+export async function fundVinu(holder: string, amount: bigint) {
+    const ov = (slot: number) => ({ [ADDR.VINU]: { stateDiff: { [ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [holder, slot]))]: word(amount) } } })
+    const reads = async (slot: number) => {
+        const r = await simulate(holder, ADDR.VINU, ABI.erc20.encodeFunctionData('balanceOf', [holder]), ov(slot))
+        return r.ok && BigInt(r.result!) === amount
+    }
+    if (balanceSlot === null) for (let i = 0; i < 20 && balanceSlot === null; i++) if (await reads(i)) balanceSlot = i
+    if (balanceSlot === null || !(await reads(balanceSlot))) throw new Error('VINU balances mapping slot not found: the fork-funded fallback cannot be built')
+    return ov(balanceSlot)
+}
+
+/**
+ * The VINU holder whose eth_calls show the discount, for `tiers` (the table the evidence is for).
+ * PILOT_HOLDER if set. Otherwise the largest live balance among `traders` (the survey's
+ * tx.origins). With `need` (the evidence must show a discount), a holder that reaches no tier is
+ * replaced: first by the largest live balance among every EOA that ever held VINU (a full Transfer
+ * scan, so an address that never traded is found), and when no live address qualifies, by the
+ * fork-funded fallback (FALLBACK_HOLDER, given the table's third threshold by state override),
+ * which is diagnostic evidence, never a live holder. A pinned PILOT_HOLDER that does not qualify
+ * is kept, with `betterLive` naming a live address that does (callers fail on it); if none does, the
+ * fallback is used. Balances are always read live.
+ */
+export async function pickHolder(traders: string[], tiers: Tier[] | null, need: boolean): Promise<Holder> {
+    const reaches = (v: bigint) => !!tiers && discountFor(v, tiers) > 0
+    const fallback = async (note: string): Promise<Holder> => {
+        const vinu = BigInt(tiers![Math.min(2, tiers!.length - 1)].threshold)
+        return { address: FALLBACK_HOLDER, vinu, source: 'fork-funded', qualifies: true, funding: await fundVinu(FALLBACK_HOLDER, vinu), note }
+    }
+    const live = async () => {
+        const best = await largest([...new Set([...traders.map(a => ethers.utils.getAddress(a)), ...(await vinuHolderScan())])])
+        return reaches(best.vinu) ? best : null
+    }
+    const env = process.env.PILOT_HOLDER || process.env.HOLDER
+    if (env) {
+        const address = ethers.utils.getAddress(env)
+        const vinu = await vinuOf(address)
+        if (!need || !tiers || reaches(vinu)) return { address, vinu, source: 'PILOT_HOLDER', qualifies: reaches(vinu), funding: null }
+        const other = await live()
+        if (other) return { address, vinu, source: 'PILOT_HOLDER', qualifies: false, funding: null, betterLive: other.address }
+        return fallback(`PILOT_HOLDER ${address} reaches no tier and no live address does`)
+    }
+    const best = await largest([...new Set(traders.map(a => ethers.utils.getAddress(a)))])
+    if (!need || !tiers || reaches(best.vinu)) return { ...best, source: 'trader', qualifies: reaches(best.vinu), funding: null }
+    const other = await live()
+    if (other) return { ...other, source: 'scan', qualifies: true, funding: null }
+    return fallback('no live address reaches a tier')
+}
+
+/** Merges eth_call state overrides (stateDiff per address); later ones win on the same slot. */
+export function mergeOverrides(...os: any[]) {
+    const out: any = {}
+    for (const o of os) for (const [a, v] of Object.entries(o || {})) out[a] = { ...(out[a] || {}), ...(v as any), stateDiff: { ...(out[a]?.stateDiff || {}), ...((v as any).stateDiff || {}) } }
+    return out
 }
 
 /** The fee TieredDiscount returns: fee * (DENOMINATOR - discount) / DENOMINATOR, rounded down. */

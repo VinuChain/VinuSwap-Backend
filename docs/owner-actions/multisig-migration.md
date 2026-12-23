@@ -4,7 +4,7 @@ Owner decision: move all contract ownership off the single deployer EOA
 `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` onto a Safe multisig, at minimum cost.
 
 All reads were live on `https://rpc.vinuchain.org` (chain 207) at block
-15,711,499 (2026-12-23; survey at 15,710,768). Data: [`migration-inventory.json`](migration-inventory.json).
+15,712,609 (2026-12-23; survey at 15,710,768). Data: [`migration-inventory.json`](migration-inventory.json).
 Transactions: [`safe-tx-batch.json`](safe-tx-batch.json) and [`vinusafe/`](vinusafe/).
 Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`
 (`PILOT_INTENT=ownership` for only the canary and the EOA steps, which needs no
@@ -107,8 +107,9 @@ an owner decision.** The brief's suggested 3-of-5 works either way:
 - **Or create a fresh Safe** with `createProxyWithNonce(0x4C8E…4429, setup([5 owners], 3, 0x0, 0x, 0xA537…F850, 0x0, 0, 0x0), saltNonce)`
   on `0xeAa0…5Bed`. Measured at 357,510 gas (0.0146 VC) with five placeholder
   owners. Alternatively use VinuSafe UI → "Deploy a new multisig". Then run
-  `TARGET_SAFE=<new safe> EXPECT_OWNERS=<o1,o2,o3,o4,o5> EXPECT_THRESHOLD=3 npx ts-node --transpile-only scripts/owner-actions/migration.ts`
-  to re-target every file; the owner list and threshold must be the ones the
+  `TARGET_SAFE=<new safe> EXPECT_OWNERS=<o1,o2,o3,o4,o5> EXPECT_THRESHOLD=3 CONFIRM_SELECTION_CHANGE=yes npx ts-node --transpile-only scripts/owner-actions/migration.ts`
+  to re-target every file (`CONFIRM_SELECTION_CHANGE=yes` is needed on that
+  first run only, because the committed packet targets the VinuSafe); the owner list and threshold must be the ones the
   owner chose, and the run fails if the live Safe differs, has a module, a guard
   or another fallback handler, or is the 1-of-3 lookalike `0x4bF2…aC76`. Run
   `pilot.ts`, `check.ts`, `audit.ts` and `packet.ts` with the same three
@@ -260,13 +261,24 @@ is refused.
      drops the canary from regenerated files only then. It also finds every later
      pinned-table update the Safe executed (for example an A restore), and
      refuses to generate ON files if TieredDiscount #2 does not hold the table of
-     the last one (someone else changed it). For a stop that is only a warning.
-     If anything already routes through TieredDiscount #2 before the canary (a
-     pool's feeManager, an OFM override, or the OFM default), it generates only
-     the table-A no-op, because table B would change those fees. After the
-     table-A canary, `PILOT_INTENT=start` emits `01b` (table B) before any ON
-     file, since table A discounts none of the surveyed traders; with anything
-     routing through TieredDiscount #2 it emits neither, and warns.
+     the last one (someone else changed it). A stop does not read the table's
+     history at all (it reads only what OFF needs). If anything already routes
+     through TieredDiscount #2 before the canary (a pool's feeManager, an OFM
+     override, or the OFM default), it generates only the table-A no-op,
+     because table B would change those fees. After the canary, an OFM default
+     other than NoDiscount aborts generation, because OFF falls back to that
+     default and would not restore the undiscounted fee. After the table-A
+     canary, `PILOT_INTENT=start` emits `01b` (table B) before any ON file,
+     since table A discounts none of the surveyed traders; with anything
+     routing through TieredDiscount #2 it emits neither, and warns. `audit.ts`
+     re-checks both live, independently of `migration.ts`: a file that sets
+     table B fails while anything routes through TieredDiscount #2, and an ON
+     file fails unless table B is live or an earlier file in the batch sets it.
+   - `check.ts ownership` and `migration.ts` also look for contracts the EOA
+     owns outside the plan, live: every CREATE address of a deployer nonce
+     after the snapshot's, and every `OwnershipTransferred`/`OwnerChanged` to
+     the EOA after the snapshot block. Any such contract fails the check and
+     aborts generation until it is classified in `plan-constants.ts` `ROLE`.
 5. **Stop here if the Safe can't execute.** Only TieredDiscount #2 is affected,
    and it routes no pool.
 
@@ -278,7 +290,7 @@ the contract, then verifies `owner()`:
 
 | Step | Contract | After this step |
 |---|---|---|
-| 2 | OFM `0xA157…374c` | The Safe can run the pilot toggles. Run `check.ts pilot off B` (or `off A`): default still NoDiscount, pilot overrides `0x0`. Then `check.ts pools`: all current-factory pools, enumerated live, route through the OFM with override `0x0`. |
+| 2 | OFM `0xA157…374c` | The Safe can run the pilot toggles. Run `check.ts pilot off B` (or `off A`): default still NoDiscount, pilot overrides `0x0`. Then `check.ts pools`: every pool of the nine pinned factories, enumerated live; the current-factory pools route through the OFM with override `0x0`, and no legacy pool references TieredDiscount #2 or carries an OFM override. |
 | 3 | TieredDiscount #1 `0x5881…579E` | |
 | 4 | Controller `0x47fF…5528` | Also verify factory `0xd74d…3EEe` `owner()` is still the Controller. |
 | 5 | Legacy Controller `0x4bC4…4E76` | Also verify both legacy factories are still owned by it. |
@@ -310,7 +322,7 @@ tool the key holder normally uses.
 |---|---|---|
 | Pilot tiers | `TieredDiscount#2.updateInfo` | `vinusafe/01-…json`, `01alt-…json`; `01b-td2-updateInfo-tiersB.json` after the table-A canary |
 | Pilot ON | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)` | `vinusafe/02-pilot-on-b5a8f3.json`, `03-pilot-on-517470.json` |
-| Pilot OFF | `OFM.setFeeManagerOverride(pool, 0x0)` | `vinusafe/90-pilot-off-b5a8f3.json`, `91-pilot-off-517470.json`; to stop, regenerate with `PILOT_INTENT=stop` |
+| Pilot OFF | `OFM.setFeeManagerOverride(pool, 0x0)` | generated only by `PILOT_INTENT=stop`, as `vinusafe/90-pilot-off-b5a8f3.json` and `91-pilot-off-517470.json` for the pools that are on |
 | Emergency fee-manager swap | `OFM.setDefaultFeeManager` for pools without an override; per-pool `setFeeManagerOverride` for pools with one (an override always wins over the default) | build in the UI (OWNERSHIP.md runbook) |
 | Legacy tier tuning (changes legacy-pool fees immediately) | `TieredDiscount#1.updateInfo` | build in the UI |
 | New pools with custom params, `initialize`, `setFeeProtocol`, `setDefault*` | Controller | build in the UI. Permissionless `createStandardPool` keeps working with no signatures. |
@@ -325,15 +337,19 @@ succeeds (`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction`
 shown in `PACKET.md`). It measures at the Safe's live nonce with no nonce
 override: an overridden slot is priced as already written (EIP-2200), which
 made the earlier figures about 2,800 gas too low for files after the first.
-Measured at block 15,711,499: 105,200 for the table-B canary, 90,800 for the A
-no-op, 80,128 for each pilot ON and 60,142 for each OFF. An OFF file adds an
-allowance of 2,800 when its pool is still off at generation, because clearing a
-slot that the ON file will have set costs 2,900 gas on chain but simulates as a
-100-gas no-op. That gives 62,942. `PACKET.md` prints a "gas limit to use" per
-file, the minimum plus allowance plus 20%: 127,000, 109,000, 97,000 and 76,000.
-With `safeTxGas` 0, a limit below the measured minimum makes the inner call
-fail and the Safe revert with `GS013`; the 20% margin above it covers state that
-changes between generation and execution, so set at least the limit to use.
+Measured at block 15,712,609: 105,200 for the table-B canary, 90,800 for the A
+no-op and 80,128 for each pilot ON. `PACKET.md` prints a "gas limit to use"
+per file, the minimum plus 20%: 127,000, 109,000 and 97,000. OFF files are
+generated only by a stop, while their pool is on, so their simulation prices
+the real slot clear. Round 5 measured an OFF while its pool was off at 60,142
+gas, a no-op write that is 2,800 below a real clear, which suggests about 62,900
+and a limit near 76,000 at stop time; the stop packet prints the measured
+value.
+With `safeTxGas` 0, a limit below the measured minimum fails: depending on
+where the gas runs out, the inner call fails and the Safe reverts with `GS013`,
+`execTransaction` reverts another way, or the transaction runs out of gas. The
+20% margin above the minimum covers state that changes between generation and
+execution, so set at least the limit to use.
 This Safe's 22 past executions used 60.6k (median) to 85.6k, an observation
 only, not a bound. At 40.98 gwei a pilot ON costs about 0.0054 VC, an OFF about 0.0047 VC and
 the canary about 0.0065 VC.
@@ -378,8 +394,8 @@ So:
   canary (`01` and `01alt` share one nonce; execute only one of them; left out
   once the Safe's `ExecutionSuccess` for it is on chain), then `01b` (table B)
   if the Safe chose `01alt`, then each pilot ON
-  whose override isn't set yet, then the OFF files. With `PILOT_INTENT=stop` it
-  emits only the OFF files for the pools that are on, starting at the live
+  whose override isn't set yet; never an OFF file. Only `PILOT_INTENT=stop`
+  emits OFF files, one for each pool that is on, starting at the live
   nonce, so a regeneration mid-shutdown never schedules switching a pool back
   on. Actions already in effect are left out and listed under `alreadyDone`. So a regenerated set never
   has a gap, and `PILOT_POOLS=<one pool>` produces a gap-free set for that pool

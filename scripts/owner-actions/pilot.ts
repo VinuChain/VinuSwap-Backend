@@ -6,7 +6,7 @@
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, codeHash, must, provider, refusedNotOwner, simulate, writeJson } from './lib'
-import { discountFor, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, word, ZERO } from './pilot-constants'
+import { discountFor, mergeOverrides, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, word, ZERO } from './pilot-constants'
 import { targetSafe } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
@@ -108,10 +108,13 @@ async function main() {
     const encOff = (pool: string) => ABI.ofm.encodeFunctionData('setFeeManagerOverride', [pool, ZERO])
     const encUpdate = (tiers: any[]) => ABI.tiered.encodeFunctionData('updateInfo', [ADDR.VINU, tiers.map(t => t.threshold), tiers.map(t => t.discountBps)])
 
-    // ---- the evidence holder: live balance, must qualify under table B ----
-    const holder = await pickHolder(Object.keys(snapshot.origins))
+    // ---- the evidence holder: must reach a tier of table B (pilot-constants pickHolder) ----
+    const holder = await pickHolder(Object.keys(snapshot.origins), TIERS_B, true)
     const HOLDER = holder.address
-    if (discountFor(holder.vinu, TIERS_B) === 0) throw new Error(`holder ${HOLDER} (${ethers.utils.formatUnits(holder.vinu, 18)} VINU) reaches no tier of table B; set PILOT_HOLDER to a qualifying address`)
+    if (holder.betterLive) throw new Error(`PILOT_HOLDER ${HOLDER} (${ethers.utils.formatUnits(holder.vinu, 18)} VINU) reaches no tier of table B, but the live address ${holder.betterLive} does: unset PILOT_HOLDER or set it to a qualifying address`)
+    if (holder.source === 'fork-funded') console.log(`WARNING no live holder qualifies under table B (${holder.note}): the evidence uses the fork-funded fallback ${HOLDER}, given ${ethers.utils.formatUnits(holder.vinu, 18)} VINU by state override. Diagnostic only; whether to activate is BE#19's decision.`)
+    // every eth_call from the holder carries its funding (fallback only)
+    const fromHolder = (ov: any) => (holder.funding ? mergeOverrides(ov, holder.funding) : ov)
     const gasPrice = BigInt(await provider.send('eth_gasPrice', []))
 
     // ---- simulations ----
@@ -134,10 +137,10 @@ async function main() {
             pilotOn_tiersA: overrides(addr, TIERS_A),
         })) {
             scenarios[name] = {
-                holder: await quote(HOLDER, p, tokenIn, amountIn, ov),
+                holder: await quote(HOLDER, p, tokenIn, amountIn, fromHolder(ov)),
                 nonHolder: await quote(NON_HOLDER, p, tokenIn, amountIn, ov),
                 ofmFeeManagerOverride: await rawCall(NON_HOLDER, ADDR.ofm, ABI.ofm.encodeFunctionData('feeManagerOverride', [addr]), ov).then(r => (r.ok ? ethers.utils.getAddress(ethers.utils.hexDataSlice(r.result, 12)) : r)),
-                tieredComputeFeeFromHolder: uintOf(await rawCall(HOLDER, PILOT_DISCOUNT, ABI.tiered.encodeFunctionData('computeFee', [p.fee]), ov)),
+                tieredComputeFeeFromHolder: uintOf(await rawCall(HOLDER, PILOT_DISCOUNT, ABI.tiered.encodeFunctionData('computeFee', [p.fee]), fromHolder(ov))),
                 ofmComputeFeeFromPool: uintOf(await rawCall(addr, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [p.fee]), ov)),
             }
         }
@@ -145,7 +148,7 @@ async function main() {
         // gas the discount path adds to a swap, per tier the holder reaches (0 = pilot on, no tier reached)
         const baseGas = Number(scenarios.baseline.holder.gasEstimate) // the same pilot-OFF baseline
         for (let k = 0; k <= TIERS_A.length; k++) {
-            const g = Number((await quote(HOLDER, p, tokenIn, amountIn, overrides(addr, tableReaching(k, holder.vinu)))).gasEstimate)
+            const g = Number((await quote(HOLDER, p, tokenIn, amountIn, fromHolder(overrides(addr, tableReaching(k, holder.vinu))))).gasEstimate)
             const d = k ? TIERS_A[k - 1].discountBps : 0
             const extraVC = Number(BigInt(g - baseGas) * gasPrice) / 1e18
             // swap size (in VC of input) at which the fee saved equals the extra gas: size x fee/1e6 x d/1e4 = extraVC
@@ -237,7 +240,7 @@ async function main() {
                 A_restore: { fn: 'updateInfo(VINU, table A thresholds, same discounts) — byte-for-byte the table TieredDiscount #1 holds and #2 held before the canary', data: encUpdate(TIERS_A) },
             },
         },
-        simulations: { method: 'eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent', holder: { address: HOLDER, vinu: holder.vinu.toString(), source: process.env.PILOT_HOLDER || process.env.HOLDER ? 'PILOT_HOLDER' : 'largest live VINU balance among the survey origins' }, quotes: sims, gasOverheadByTier: { method: 'quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas', gasPriceWei: gasPrice.toString(), rows: gasOverheadByTier }, toggles: toggleSims, toggleGasNote: 'estimateFromCurrentOwner is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on.' },
+        simulations: { method: 'eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent', holder: { address: HOLDER, vinu: holder.vinu.toString(), source: holder.source, sourceMeans: { PILOT_HOLDER: 'pinned by PILOT_HOLDER', trader: 'largest live VINU balance among the survey origins', scan: 'no survey trader reaches a tier of table B: largest live VINU balance among every EOA in the VINU Transfer history', 'fork-funded': 'no live address reaches a tier of table B: a synthetic address funded by state override (diagnostic only)' }[holder.source], noLiveHolderQualifies: holder.source === 'fork-funded', funding: holder.funding }, quotes: sims, gasOverheadByTier: { method: 'quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas', gasPriceWei: gasPrice.toString(), rows: gasOverheadByTier }, toggles: toggleSims, toggleGasNote: 'estimateFromCurrentOwner is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on.' },
         impact: { window: snapshot.swapWindow, vcUsd, method: 'nominal LP fee = gross amountIn x fee / 1e6 per Swap event; foregone = nominal x discount(tx.origin VINU balance now) / 1e4', pools: impact, originBalances, pilotPoolTxTo: txToCounts },
     })
 }

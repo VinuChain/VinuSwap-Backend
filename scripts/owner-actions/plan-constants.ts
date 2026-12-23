@@ -1,9 +1,12 @@
 // The migration plan's fixed parts, shared by migration.ts (which generates from them),
 // check.ts and audit.ts (which verify generated files against them, never against
 // what migration.ts happened to write).
-import { ABI, ADDR } from './lib'
+import { ethers } from 'ethers'
+import { ABI, ADDR, call, codeHash, getLogs, mapLimit, must, pad32, provider } from './lib'
 import { APPROVED_PILOT_POOLS, PILOT_DISCOUNT, TIERS_A, TIERS_B, Tier, ZERO } from './pilot-constants'
 import { executedSafeTxHashes, safeTxHashLocal } from './safe-constants'
+
+const snapshot = require('../../docs/owner-actions/state-snapshot.json')
 
 export type Status = 'live' | 'pilot' | 'abandoned' | 'other-product'
 
@@ -118,16 +121,78 @@ export async function tableUpdates(safe: string, liveNonce: number, executed: { 
 }
 export { executedSafeTxHashes }
 
+/** A TieredDiscount's live table (thresholds/discounts read until the array ends). */
+export async function tieredTable(td: string) {
+    const thresholds: string[] = []
+    const discounts: number[] = []
+    for (let i = 0; i < 64; i++) {
+        const t = await call(td, ABI.tiered, 'thresholds', [i]) // reverts past the end of the array
+        if (t === null) break
+        thresholds.push(t.toString())
+        discounts.push(Number(await must(td, ABI.tiered, 'discounts', [i])))
+    }
+    return { thresholds, discounts }
+}
+
 /**
- * Gas a Safe file's simulation cannot see, to add to its measured minimum. Clearing a pilot
- * override (OFF) that will be set when the file executes, but is 0 today, is simulated as a
- * no-op write: EIP-2200/2929 price a real non-zero → zero SSTORE on a clean slot at 2,900 gas,
- * the simulated zero → zero write at 100. (Nonces are not a concern: simulateSafeExec measures
- * gas at the live nonce, so the nonce write is priced as in the real transaction.)
+ * Contracts the deployer EOA owns today that ROLE does not classify, found live rather than from the
+ * snapshot alone: the snapshot's created/owned contracts, every CREATE address of a deployer nonce the
+ * snapshot did not see (snapshot.ownership.deployerNonce up to the live nonce) that has code, and every
+ * contract whose OwnershipTransferred / OwnerChanged log after the snapshot block names the EOA as the
+ * new owner. Shared by migration.ts (aborts) and check.ts ownership (FAIL).
  */
-export function gasAllowance(to: string, data: string, liveOverride: (pool: string) => string): { gas: number; why: string | null } {
-    if (to !== ADDR.ofm) return { gas: 0, why: null }
-    const tx = ABI.ofm.parseTransaction({ data })
-    if (tx.name !== 'setFeeManagerOverride' || tx.args[1] !== ZERO || liveOverride(tx.args[0]) !== ZERO) return { gas: 0, why: null }
-    return { gas: 2_800, why: 'OFF clears a slot that is 0 today but set when this file executes: +2,800 gas (EIP-2200 clean-slot clear 2,900 vs simulated no-op 100)' }
+export async function eoaOwnedOutsidePlan(head: number): Promise<{ address: string; how: string }[]> {
+    const how = new Map<string, string>()
+    const add = (a: string, why: string) => { const k = ethers.utils.getAddress(a); if (!how.has(k)) how.set(k, why) }
+    for (const c of snapshot.ownership.contractsCreatedByDeployer) add(c.address, `created by the deployer at nonce ${c.nonce} (snapshot)`)
+    for (const c of snapshot.ownership.currentOwnerOfThoseContracts) add(c.contract, 'named by an ownership event (snapshot)')
+    const liveNonce = parseInt(await provider.send('eth_getTransactionCount', [ADDR.deployer, 'latest']), 16)
+    const fresh = [...Array(Math.max(0, liveNonce - snapshot.ownership.deployerNonce)).keys()].map(i => snapshot.ownership.deployerNonce + i)
+    await mapLimit(fresh, 8, async n => {
+        const a = ethers.utils.getContractAddress({ from: ADDR.deployer, nonce: n })
+        if ((await codeHash(a)).size > 0) add(a, `created by the deployer at nonce ${n}, after the snapshot`)
+    })
+    const eoa = pad32(ADDR.deployer)
+    const from = snapshot.head.block + 1
+    if (from <= head) for (const t of [ABI.ownershipTransferred, ABI.ownerChanged]) {
+        for (const l of await getLogs({ topics: [t, null, eoa] }, from, head)) add(l.address, `ownership moved to the deployer at block ${parseInt(String(l.blockNumber), 16)}, after the snapshot`)
+    }
+    const out: { address: string; how: string }[] = []
+    for (const [address, why] of how) {
+        if (ROLE[address]) continue
+        if ((await call(address, ABI.ownable, 'owner')) === ADDR.deployer) out.push({ address, how: why })
+    }
+    return out
+}
+
+/** Every pool of the pinned factories (FACTORY_CONTROLLERS), from PoolCreated logs since each factory's creation. */
+export async function factoryPoolList(head: number): Promise<{ factory: string; pool: string; feeManager: string }[]> {
+    const topic = ethers.utils.id('PoolCreated(address,address,uint24,int24,address,address)')
+    const per = await mapLimit(FACTORY_CONTROLLERS, 3, async ([factory]) => {
+        const created = snapshot.ownership.ownershipEventsNamingDeployer.find((e: any) => e.contract === factory && e.event === 'OwnerChanged' && e.from === ZERO)
+        if (!created) throw new Error(`factory ${factory}: no creation block in the snapshot`)
+        const logs = await getLogs({ address: factory, topics: [topic] }, created.block, head)
+        return mapLimit(logs, 4, async (l: any) => {
+            const pool = ethers.utils.getAddress(ethers.utils.defaultAbiCoder.decode(['int24', 'address', 'address'], l.data)[2])
+            return { factory, pool, feeManager: await must(pool, ABI.pool, 'feeManager') }
+        })
+    })
+    return per.flat()
+}
+
+/**
+ * Everything that routes through TieredDiscount #2 today (a table change on it changes these fees):
+ * the OFM default (every current-factory pool without an override inherits it), any pool whose
+ * immutable feeManager is TieredDiscount #2, and any OFM-managed pool whose override is it.
+ * Shared by migration.ts and audit.ts.
+ */
+export async function td2References(head: number, pools?: { pool: string; feeManager: string }[], ofmDefault?: string): Promise<string[]> {
+    const refs: string[] = []
+    const def = ofmDefault ?? (await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager'))
+    if (def === PILOT_DISCOUNT) refs.push('the OFM default (every current-factory pool without an override)')
+    for (const p of pools ?? (await factoryPoolList(head))) {
+        if (p.feeManager === PILOT_DISCOUNT) refs.push(`${p.pool} (feeManager)`)
+        else if (p.feeManager === ADDR.ofm && (await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [p.pool])) === PILOT_DISCOUNT) refs.push(`${p.pool} (OFM override)`)
+    }
+    return refs
 }

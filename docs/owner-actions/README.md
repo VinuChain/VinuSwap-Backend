@@ -34,13 +34,13 @@ the exact names of the generated Safe files in `plan-constants.ts`.
 | Script | Does |
 |---|---|
 | `survey.ts` | Writes the snapshot: owners, Safes, fee managers, pools, 90 days of swaps. Several minutes. |
-| `pilot.ts` | Writes the pilot JSON, simulations, per-tier gas overhead (against a pilot-off baseline, whatever the live state) and calldata. Stops if a pilot pool has no liquidity or a quote reverts; simulates toggles from the OFM's live owner. `PILOT_HOLDER` picks the VINU holder (default: the largest live balance among recent traders). Not needed to stop the pilot. |
-| `migration.ts` | Writes the inventory, the batch and `vinusafe/*.json` for the pending actions, with nonces from the live Safe nonce. Detects the canary and later table updates from the Safe's own `ExecutionSuccess` logs. `PILOT_INTENT=start` (default; each ON file needs liquidity and a working quote, and table B, so after the table-A canary it first emits `01b`), `ownership` (only the canary and the EOA steps; no pilot pool needs liquidity) or `stop` (only OFF files for the pools that are on; reads only what OFF needs, and every unrelated problem is a warning). Refuses to write unless the Safe matches its approved identity and every read and simulation passes, and refuses a different Safe or pool selection than the committed packet unless `CONFIRM_SELECTION_CHANGE=yes`; replaces only the files it owns (exact names). Another Safe needs `TARGET_SAFE`, `EXPECT_OWNERS` and `EXPECT_THRESHOLD`. |
+| `pilot.ts` | Writes the pilot JSON, simulations, per-tier gas overhead (against a pilot-off baseline, whatever the live state) and calldata. Stops if a pilot pool has no liquidity or a quote reverts; simulates toggles from the OFM's live owner. `PILOT_HOLDER` pins the VINU evidence holder (default: the largest live VINU balance among the survey's traders; if none reaches a tier of table B, the largest among every EOA in VINU's whole `Transfer` history; if no live address does, a fork-funded fallback (a synthetic address given VINU by state override, labelled as diagnostic); a pinned holder that reaches no tier while a live address does stops the run). Not needed to stop the pilot. |
+| `migration.ts` | Writes the inventory, the batch and `vinusafe/*.json` for the pending actions, with nonces from the live Safe nonce. Detects the canary and later table updates from the Safe's own `ExecutionSuccess` logs. `PILOT_INTENT=start` (default: the canary, `01b` and ON files, never OFF; each ON file needs liquidity and a working quote, and table B, so after the table-A canary it first emits `01b`; it records `pilot.ts`'s evidence holder, which every printed full-mode check pins with `PILOT_HOLDER`, and warns when that holder is the fork-funded fallback), `ownership` (only the canary and the EOA steps; no pilot pool needs liquidity) or `stop` (only OFF files for the pools that are on, on a separate path that reads only the Safe, the OFM's owner and default and the pilot overrides; it carries the EOA steps over unchanged and warns about everything else). Live, it also aborts on any contract the EOA owns outside the plan (deployer nonces and ownership events after the snapshot). Refuses to write unless the Safe matches its approved identity and every read and simulation passes, and refuses a different Safe or pool selection than the committed packet unless `CONFIRM_SELECTION_CHANGE=yes`; replaces only the files it owns (exact names). Another Safe needs `TARGET_SAFE`, `EXPECT_OWNERS` and `EXPECT_THRESHOLD`. |
 | `reproduce.ts` | Bytecode reproduction; writes standard-JSON inputs to the gitignored `cache/owner-actions/verification/` |
 | `explorer.ts` | Explorer verification status of every contract (HTTP GET only). Exits 1 if an exact reproduction isn't fully verified. |
-| `check.ts pilot <on\|off\|mixed> <A\|B\|any>` \| `check.ts canary` \| `check.ts pools` \| `check.ts ownership <pre\|progress\|post>` | Pre- and post-action checks against a stated expected state (`mixed` reads `PILOT_EXPECT=<pool>:on\|off,...`; `any` leaves the table unpinned and takes the expected fees from the live table; a drained pool expected off skips only the quotes; `PILOT_STOPPING=yes`, which a stop packet prints, makes liquidity and quotes informational for every pool; `pools` checks every current-factory pool, enumerated live, and allows TieredDiscount #2 only on an approved pilot pool). Exits 1 on failure. |
+| `check.ts pilot <on\|off\|mixed> <A\|B\|any>` \| `check.ts canary` \| `check.ts pools` \| `check.ts ownership <pre\|progress\|post>` | Pre- and post-action checks against a stated expected state (`mixed` reads `PILOT_EXPECT=<pool>:on\|off,...`; `any` leaves the table unpinned and takes the expected fees from the live table; a drained pool expected off skips only the quotes; `PILOT_ROUTING_ONLY=yes`, which stop and ownership packets print, requires only the overrides, the OFM default, the OFM fee of each pool expected off and a named table, and reports the rest; the non-holder's expected fee follows its live balance; `ownership` also fails on any contract the EOA owns outside the plan, found live; with a pool expected on, the holder is chosen as in `pilot.ts` for the checked table, and the check fails if a pinned `PILOT_HOLDER` reaches no tier while a live address does; `pools` checks every pool of the nine pinned factories, enumerated live: a current-factory pool routes through the OFM with override `0x0` (TieredDiscount #2 only on an approved pilot pool), and a legacy pool never references TieredDiscount #2 or carries an OFM override). Exits 1 on failure. |
 | `packet.ts` | Renders `PACKET.md` from the files `migration.ts` wrote, with the checks for the recorded state and the check to run after each Safe file, in Git Bash and PowerShell form (the PowerShell lines stop at the first failure) and carrying the environment the packet was generated with; per file, the approvals still needed, whether the VinuSafe UI can execute it, and the gas limit to use. Throws instead of rendering a recorded result that is missing |
-| `audit.ts` | Decodes every calldata in the JSON files, checks it is the exact action the plan allows on that target, and simulates it (from the current owner, from the Safe after migration, the post-transfer state for pending transfers, and from an unrelated address that must be refused with `Ownable: caller is not the owner`); checks the EOA steps against `MIGRATION_ORDER`; checks the `vinusafe/` files are exactly the generated set, in nonce order, each doing exactly what its name says for the batch's pool selection and `PILOT_INTENT`, with `inputInfo` matching the calldata; recomputes every Safe file's `safeTxHash` on chain and off chain (EIP-712) and simulates its `approveHash` + `execTransaction` (a UI executor must exist; without approvals it must revert `GS025`); checks every address and link in the docs (shortened forms only against pinned sources), and that `PACKET.md` renders no `**FAILED**`. Writes `audit.json`; exits 1 on failure. |
+| `audit.ts` | Decodes every calldata in the JSON files, checks it is the exact action the plan allows on that target, and simulates it (from the current owner, from the Safe after migration, the post-transfer state for pending transfers, and from an unrelated address that must be refused with `Ownable: caller is not the owner`); checks the EOA steps against `MIGRATION_ORDER`; checks the `vinusafe/` files are exactly the generated set, in nonce order, each doing exactly what its name says for the batch's pool selection and `PILOT_INTENT`, with `inputInfo` matching the calldata; recomputes every Safe file's `safeTxHash` on chain and off chain (EIP-712) and simulates its `approveHash` + `execTransaction` (a UI executor must exist; without approvals it must revert `GS025`); fails an ON or OFF file unless the OFM default is NoDiscount, a table-B file while anything routes through TieredDiscount #2, and an ON file without table B in effect; checks every address and link in the docs (shortened forms only against pinned sources), and that `PACKET.md` renders no `**FAILED**`. A stop batch gets a scoped audit (its Safe files, which must switch off exactly the selected pools that are on, and `PACKET.md`). Writes `audit.json`; exits 1 on failure. |
 
 Run them with `npx ts-node --transpile-only scripts/owner-actions/<script>.ts`, in
 the order survey → pilot → migration → packet → audit, because each reads the files the
@@ -67,9 +67,11 @@ $R/survey.ts && $R/pilot.ts && PILOT_INTENT=start $R/migration.ts && $R/packet.t
 If a pilot pool has gone dry, `pilot.ts` and `PILOT_INTENT=start` stop, by
 design: ON needs a live pool. The ownership transfer never depends on the
 pilot pools. Either sign only the migration first, with
-`PILOT_INTENT=ownership $R/migration.ts && $R/packet.ts && PILOT_INTENT=ownership $R/audit.ts`
-(the canary and the EOA steps, no `survey.ts` or `pilot.ts`), or let the owner
-narrow the pilot to the pool that still trades (`PILOT_POOLS=…` below).
+`$R/survey.ts && PILOT_INTENT=ownership $R/migration.ts && $R/packet.ts && PILOT_INTENT=ownership $R/audit.ts`
+(the canary and the EOA steps; `survey.ts` refreshes the snapshot and
+`migration.ts` also finds contracts created or received since it, but
+`pilot.ts` is skipped), or let the owner narrow the pilot to the pool that
+still trades (`PILOT_POOLS=…` below).
 
 For a different Safe or a single pilot pool, prefix every command with
 `TARGET_SAFE=… EXPECT_OWNERS=… EXPECT_THRESHOLD=…` and/or `PILOT_POOLS=…`. Add
@@ -86,39 +88,60 @@ $R/check.ts pools
 $R/check.ts pilot off A
 ```
 
+For the ownership-only packet, the last gate is
+`PILOT_ROUTING_ONLY=yes $R/check.ts pilot off A`: it still requires the
+overrides, the OFM default, the undiscounted fee of each pool and table A, but
+a drained pool or a reverting quote does not block the migration. The
+regenerated `PACKET.md` prints the gates for its intent; use those.
+
 **3. Expected simulation results.** Compare the regenerated `audit.json` and
 `PACKET.md` with this table. Stop on any difference other than the values that
 move (nonce, hashes, gas, balances).
 
-| Check | Expected | Reference (block 15,711,499) |
+| Check | Expected | Reference (block 15,712,609) |
 |---|---|---|
-| `audit.ts` | last line `all checks passed`, exit 0; `audit.json` → `failures` 0 | 0 failures, 25 payloads, 6 Safe files |
+| `audit.ts` | last line `all checks passed`, exit 0; `audit.json` → `failures` 0 | 0 failures, 25 payloads, 4 Safe files |
 | `PACKET.md` | no `**FAILED**` anywhere (`audit.ts` fails on one) | none |
 | `migration.ts` warnings | none, except the expected ones below; `safe-tx-batch.json` → `state.env` is the selection you meant | `[]`, `{}` |
 | Part 1 targets | the 17 contracts of `plan-constants.ts` `MIGRATION_ORDER`, in that order, from `0x12BD0b15D5010De455DCe7944265Fe1D35a84023`, value 0 | 17 pending |
 | Part 1 calldata | `0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a` for every step | same |
 | Part 1 simulations | per step: (a) the EOA's `eth_call` succeeds; (b) with the owner slot set to the Safe, `owner()` reads the Safe; (c) the Safe passes `onlyOwner`; (d) the EOA and a stranger are refused with `Ownable: caller is not the owner` | all pass; 487,444 gas in total |
-| Safe files | see "Files per selection" below; one nonce each from the live Safe nonce, except `01` and `01alt`, which share it | nonces 22, 22, 23, 24, 25, 26 |
+| Safe files | see "Files per state and selection" below; one nonce each from the live Safe nonce, except `01` and `01alt`, which share it | nonces 22, 22, 23, 24 |
 | `safeTxHash` | equal to the Safe's `getTransactionHash` and to the off-chain EIP-712 hash | e.g. `01`: `0x9e4fae0b53b653082c5b60dbd9d256cb958406d95c50d72f9d35e452009e4cd9` |
 | Signing path | `approveHash` from the owners still needed succeeds; `execTransaction` from an owner who has not approved returns `true` (the VinuSafe UI shows Execute only to such an owner); with every approval zeroed it reverts `GS025`; the inner call from a stranger is refused by `onlyOwner` | all pass |
-| Gas limit to use | printed per file in `PACKET.md` | `01` 127,000; `01alt` 109,000; ON 97,000; OFF 76,000 |
+| Gas limit to use | printed per file in `PACKET.md` | `01` 127,000; `01alt` 109,000; ON 97,000 (OFF files exist only in a stop packet, measured then) |
 
-Files per selection (`PILOT_INTENT=start`, canary not yet executed):
+Files per state and selection (`PILOT_INTENT=start` unless the row says
+otherwise):
 
-| Selection | Files |
+| State and selection | Files |
 |---|---|
-| both pilot pools (default) | 6: `01`, `01alt` (same nonce), `02`, `03` (ON), `90`, `91` (OFF) |
-| `PILOT_POOLS=<one pool>` | 4: `01`, `01alt` (same nonce), `02` (ON), `90` (OFF) |
-| `PILOT_INTENT=ownership` | 2: `01`, `01alt` (same nonce) |
-| anything already routes through TieredDiscount #2 | 1: `01alt`, with a warning; no ON file |
-| after the table-A canary (`01alt`), start | `01b` (table B), then the ON and OFF files |
-| `PILOT_INTENT=stop` | one OFF file per pool that is on |
+| canary not yet executed, both pilot pools (default) | 4: `01`, `01alt` (same nonce), `02`, `03` (ON) |
+| canary not yet executed, `PILOT_POOLS=<one pool>` | 3: `01`, `01alt` (same nonce), `02` (ON) |
+| canary not yet executed, `PILOT_INTENT=ownership` | 2: `01`, `01alt` (same nonce); none once the canary is done |
+| canary not yet executed, and something already routes through TieredDiscount #2 | `01alt` only, with a warning; no `01b` and no ON file |
+| after `01` (table B) | 2: `02`, `03` (ON) |
+| after `01alt` (table A) | 3: `01b` (table B), `02`, `03` |
+| after `01alt`, and a pool's feeManager or an OFM override routes through TieredDiscount #2 | none, with a warning (see "Blocked table B" below); a TieredDiscount #2 OFM default aborts instead, because OFF would fall back to it |
+| part-way through a start (one pool on) | the remaining ON file |
+| `PILOT_INTENT=stop` | one OFF file per selected pool that is on (the only way to get OFF files) |
 
 Expected warnings, and only these: `selection changed with CONFIRM_SELECTION_CHANGE=yes`
 on the one run that changes the selection (a second run without
 `CONFIRM_SELECTION_CHANGE` must print none); `target Safe … is not the
-owner-approved VinuSafe` on every run for another Safe the owner approved; and
-the TieredDiscount #2 reference warning in the 1-file case above.
+owner-approved VinuSafe` on every run for another Safe the owner approved; the
+TieredDiscount #2 reference warning in the rows above that name it; `no live holder qualifies under table B` when the evidence uses the fork-funded fallback (the ON files are still generated; activating then is [#19](https://github.com/VinuChain/VinuSwap-Backend/issues/19)'s decision); and, in a
+stop only, a foreign override on a pilot pool (no OFF file for it), an
+unreadable tier table, an OFM the Safe does not own, or an OFM default that is
+not NoDiscount. `audit.ts` fails the stop files in the last two cases.
+
+**Blocked table B.** If anything routes through TieredDiscount #2 besides the
+pilot (a pool's feeManager, an OFM override, or the OFM default), table B would
+change those fees, so the pilot cannot start. Before the canary the packet
+carries only the table-A canary `01alt`; after the table-A canary it carries no
+`01b` and no ON file. Removing that reference is a
+separate owner decision; regenerate after it, and `01b` and the ON files
+return.
 
 **4. Migration.** In [multisig-migration.md](multisig-migration.md) section 4 order:
 
@@ -135,23 +158,31 @@ the TieredDiscount #2 reference warning in the 1-file case above.
 **5. Pilot ON** ([#19](https://github.com/VinuChain/VinuSwap-Backend/issues/19)).
 Regenerate again with step 1, because the nonces have moved. Run the gates
 `ownership post`, `canary`, `pools` and `pilot off B` (or `pilot off A` after
-`01alt`). The pilot runs on table B only: after `01alt`, the regenerated packet
-starts with `01b` (table B); execute it first and check `pilot off B`. Then
-execute the ON files, running the "Check after it executes" command `PACKET.md`
-prints for each.
+`01alt`). After `01` the packet holds `02` and `03`. The pilot runs
+on table B only: after `01alt`, the regenerated packet starts with `01b` (table
+B); execute it first and check `pilot off B`. Then execute the ON files,
+running the "Check after it executes" command `PACKET.md` prints for each.
+
+To resume after a session that stopped part-way (for example `02` executed and
+`03` not), regenerate with step 1: `migration.ts` reads which pools are on and
+emits only the remaining files, from the live nonce. Run the regenerated
+packet's own gates (for one pool on, a `pilot mixed` check with
+`PILOT_EXPECT`), not the ones above.
 
 **6. Stop.** Run
 `PILOT_INTENT=stop $R/migration.ts && $R/packet.ts && PILOT_INTENT=stop $R/audit.ts`,
-skipping `survey.ts` and `pilot.ts`. This works with a drained pool: the stop
-packet's checks all carry `PILOT_STOPPING=yes` (routing only; liquidity and
-quotes informational). Before the first OFF file, run the pilot check the stop
-packet prints (for example `PILOT_STOPPING=yes $R/check.ts pilot on B` with both
-pools on); execute the
-OFF files with the check after each; then
-`PILOT_STOPPING=yes $R/check.ts pilot off any` and `$R/check.ts pools`. To stop
-one pool and keep the other running, set `PILOT_POOLS=<that pool>` (with
-`CONFIRM_SELECTION_CHANGE=yes` once); `check.ts pools` accepts an approved pilot
-pool that is still on.
+skipping `survey.ts` and `pilot.ts`. The stop path reads only the Safe, the
+OFM's owner and default and the pilot overrides, so nothing unrelated
+(inventory, factories, a drained pool, a reverting quote) can block it, and
+`audit.ts` audits only its Safe files and `PACKET.md`. Its only gate before the
+first OFF file is the pilot check the stop packet prints, with
+`PILOT_ROUTING_ONLY=yes` (for example `PILOT_ROUTING_ONLY=yes $R/check.ts pilot on any`
+with both pools on); `check.ts ownership` and `check.ts pools` are printed as
+informational only. Execute the OFF files with the check after each; then
+`PILOT_ROUTING_ONLY=yes $R/check.ts pilot off any` and `$R/check.ts pools`. To
+stop one pool and keep the other running, set `PILOT_POOLS=<that pool>` (with
+`CONFIRM_SELECTION_CHANGE=yes` once); `check.ts pools` accepts an approved
+pilot pool that is still on.
 
 Never send `renounceOwnership()`, `Controller.transferFactoryOwnership(...)` or
 `factory.setOwner(...)`. Never use `0x4bF24314202c196f663e39862455558909FCaC76`,
