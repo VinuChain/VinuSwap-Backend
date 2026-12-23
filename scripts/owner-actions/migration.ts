@@ -9,9 +9,14 @@
 //   PILOT_INTENT=start|stop                       start (default): canary if not yet executed, ON for every
 //                                                 pilot pool still off, then OFF files for later; stop: only
 //                                                 OFF for the pools that are on, from the live Safe nonce
+//                                                 (needs no quote, liquidity or holder: pilot.ts is not run)
+//   CONFIRM_SELECTION_CHANGE=yes                  required when the target Safe or the pilot pools differ from
+//                                                 the ones the committed safe-tx-batch.json was generated for
 //
 // The canary counts as done only when the target Safe executed it: an ExecutionSuccess log
-// whose safeTxHash is the canary's (table B, or the table-A no-op) at some earlier nonce.
+// whose safeTxHash is a pinned-table updateInfo on TieredDiscount #2 (table B, or the table-A
+// no-op) at some earlier nonce. TieredDiscount #2 must hold the table of the last such update;
+// in stop mode a mismatch is only a warning, because OFF does not depend on the table.
 // Writes docs/owner-actions/migration-inventory.json, docs/owner-actions/safe-tx-batch.json
 // and one VinuSafe-UI transaction file per pending Safe transaction under
 // docs/owner-actions/vinusafe/ (replacing only the files it owns). Every read and simulation
@@ -19,10 +24,10 @@
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
-import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, pad32, provider, simulate, writeJson } from './lib'
-import { PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
-import { CANARY, GENERATED_SAFE_FILE, MIGRATED, MIGRATION_ORDER, ROLE } from './plan-constants'
-import { executedSafeTxHashes, safeTxHashLocal, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
+import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
+import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
+import { CANARY, factoryPairProblems, gasAllowance, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, ROLE, tableUpdates } from './plan-constants'
+import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
 
@@ -55,8 +60,11 @@ const estimate = async (from: string, to: string, data: string) => parseInt(awai
 const ownerIs = (who: string, to: string) => ({ [to]: { stateDiff: { [pad32('0x0')]: pad32(who) } } })
 const sim = async (from: string, to: string, data: string, ov: any = {}) => {
     const r = await simulate(from, to, data, ov)
-    return r.ok ? { ok: true } : { ok: false, error: r.error }
+    return r.ok ? { ok: true } : { ok: false, error: r.error, reason: r.reason }
 }
+// The selection this run generates for, recorded so packet.ts can print commands that reproduce it.
+const ENV_KEYS = ['TARGET_SAFE', 'EXPECT_OWNERS', 'EXPECT_THRESHOLD', 'PILOT_POOLS', 'PILOT_HOLDER'] as const
+const RUN_ENV = Object.fromEntries(ENV_KEYS.filter(k => process.env[k]).map(k => [k, process.env[k]!]))
 
 // keccak256 of the file's canonical (compact) JSON, so line-ending conversion on checkout doesn't matter
 const fileKeccak = (tx: any) => ethers.utils.keccak256(ethers.utils.toUtf8Bytes(JSON.stringify(tx)))
@@ -123,7 +131,7 @@ async function main() {
         if (!MIGRATED(role.status) && state === 'EOA') {
             // other products: not in this batch, but record that the same transfer works from the EOA
             entry.transferOwnership = { data: xfer, simulateFromEoa: await sim(ADDR.deployer, address, xfer), gasEstimate: await estimate(ADDR.deployer, address, xfer), simulateFromUnrelatedAddress: await sim(STRANGER, address, xfer) }
-            if (!entry.transferOwnership.simulateFromEoa.ok || entry.transferOwnership.simulateFromUnrelatedAddress.ok) throw new Error(`${address}: transferOwnership simulation failed: ${JSON.stringify(entry.transferOwnership)}`)
+            if (!entry.transferOwnership.simulateFromEoa.ok || !refusedNotOwner(entry.transferOwnership.simulateFromUnrelatedAddress, STRANGER)) throw new Error(`${address}: transferOwnership simulation failed: ${JSON.stringify(entry.transferOwnership)}`)
         }
         if (MIGRATED(role.status) && state === 'EOA') {
             entry.transferOwnership = {
@@ -136,7 +144,7 @@ async function main() {
                 ownerReadsSafeAfter: ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_call', [{ to: address, data: ABI.ownable.encodeFunctionData('owner') }, 'latest', ownerIs(SAFE.address, address)]), 12)) === SAFE.address,
             }
             const t = entry.transferOwnership
-            if (!t.simulateFromEoa.ok || !t.simulateSafePassesOnlyOwnerAfter.ok || t.simulateEoaRejectedAfter.ok || !t.ownerReadsSafeAfter) throw new Error(`${address}: transferOwnership simulations failed: ${JSON.stringify(t)}`)
+            if (!t.simulateFromEoa.ok || !t.simulateSafePassesOnlyOwnerAfter.ok || !refusedNotOwner(t.simulateEoaRejectedAfter, ADDR.deployer) || !t.ownerReadsSafeAfter) throw new Error(`${address}: transferOwnership simulations failed: ${JSON.stringify(t)}`)
         }
         inventory.push(entry)
     }
@@ -161,6 +169,8 @@ async function main() {
         })
         return { factory: f.contract, owner: f.owner, poolCount: pools.length, poolsWithLiquidity: pools.filter(p => p.liquidity !== '0').length, pools }
     })
+    const pairProblems = factoryPairProblems(factoryPools.map(f => [f.factory, f.owner] as [string, string]))
+    if (pairProblems.length) throw new Error(`factory → Controller pairs differ from plan-constants FACTORY_CONTROLLERS: ${pairProblems.join('; ')}`)
 
     // ---- fresh-Safe alternative: gas for createProxyWithNonce, 5 placeholder owners, threshold 3 ----
     const safeIface = iface(['function setup(address[] _owners, uint256 _threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)'])
@@ -174,7 +184,13 @@ async function main() {
     const ofm = ABI.ofm
     const tdNow = await tieredTable(PILOT_DISCOUNT)
     const tableNow = whichTable(tdNow.thresholds, tdNow.discounts)
-    if (!tableNow) throw new Error('TieredDiscount #2 holds neither pinned table A nor B: investigate before generating')
+    const warnings: string[] = []
+    // in stop mode nothing below depends on the table, so drift is reported, not fatal
+    const drift = (msg: string) => {
+        if (INTENT === 'start') throw new Error(`${msg}: investigate before generating`)
+        warnings.push(msg)
+    }
+    if (!tableNow) drift('TieredDiscount #2 holds neither pinned table A nor B')
     const overrideNow: Record<string, string> = {}
     const liquidityNow: Record<string, string> = {}
     for (const p of PILOT_POOLS) {
@@ -182,17 +198,22 @@ async function main() {
         if (![ZERO, PILOT_DISCOUNT].includes(overrideNow[p])) throw new Error(`pool ${p} has an unexpected override ${overrideNow[p]}`)
         liquidityNow[p] = (await must(p, ABI.pool, 'liquidity')).toString()
     }
-    // The canary is done only if the target Safe executed it (B, or the A no-op) at an earlier nonce.
-    const safeCreated = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE.address)?.createdBlock ?? 0
-    const executed = await executedSafeTxHashes(SAFE.address, safeCreated, head)
-    let canary: any = { done: false }
-    for (let k = 0; k < safeLive.nonce && !canary.done; k++) for (const table of ['B', 'A'] as const) {
-        const h = safeTxHashLocal(SAFE.address, CANARY.to, CANARY[table], k).toLowerCase()
-        const hit = executed.find(e => e.safeTxHash === h)
-        if (hit) { canary = { done: true, table, nonce: k, safeTxHash: h, txHash: hit.txHash, block: hit.block }; break }
+    // Everything that routes through TieredDiscount #2 today: an immutable pool feeManager, or an OFM override.
+    const td2Refs: string[] = []
+    for (const f of factoryPools) for (const p of f.pools) {
+        if (p.feeManager === PILOT_DISCOUNT) td2Refs.push(`${p.pool} (feeManager)`)
+        else if (p.feeManager === ADDR.ofm && (await must(ADDR.ofm, ofm, 'feeManagerOverride', [p.pool])) === PILOT_DISCOUNT) td2Refs.push(`${p.pool} (OFM override)`)
     }
-    if (tableNow === 'B' && !(canary.done && canary.table === 'B')) throw new Error('TieredDiscount #2 holds table B but the target Safe never executed the table-B canary: someone else changed it; investigate before generating')
-    if (canary.done && canary.table !== tableNow) throw new Error(`the Safe executed the table-${canary.table} canary but TieredDiscount #2 now holds table ${tableNow}: investigate before generating`)
+    // One scan of the Safe's history: executions (canary and table updates) and approvals (gas history).
+    const safeCreated = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE.address)?.createdBlock ?? 0
+    const safeEvents = { approveHash: ethers.utils.id('ApproveHash(bytes32,address)'), executionSuccess: ethers.utils.id('ExecutionSuccess(bytes32,uint256)') }
+    const safeLogs = await getLogs({ address: SAFE.address, topics: [[safeEvents.approveHash, safeEvents.executionSuccess]] }, safeCreated, head)
+    const executed = safeLogs.filter(l => l.topics[0] === safeEvents.executionSuccess).map(l => ({ safeTxHash: l.topics[1].toLowerCase(), txHash: l.transactionHash, block: parseInt(String(l.blockNumber), 16) }))
+    const updates = await tableUpdates(SAFE.address, safeLive.nonce, executed)
+    const canary: any = updates.length ? { done: true, ...updates[0] } : { done: false }
+    const lastUpdate = updates[updates.length - 1]
+    const expectedTable = lastUpdate?.table ?? 'A' // TieredDiscount #2 held table A before any Safe update
+    if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const tiersArg = (t: Tier[]) => [
         { name: '_token', type: 'address', value: ADDR.VINU },
         { name: '_thresholds', type: 'uint256[]', value: JSON.stringify(t.map(x => x.threshold)) },
@@ -204,28 +225,39 @@ async function main() {
     const files: Record<string, any> = {}
     const done: string[] = []
     // the pilot state after each file, so the packet can print the exact check for that point
-    let table: string = tableNow
+    let table: string = tableNow ?? 'any'
     const on: Record<string, boolean> = Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT]))
     const stateAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
     const snap = (k: string) => (stateAfter[k] = { table, on: { ...on } })
+    const prerequisites: Record<string, any> = {}
     if (canary.done) done.push(`canary: table ${canary.table} executed by the Safe at nonce ${canary.nonce} (tx ${canary.txHash})`)
+    for (const u of updates.slice(1)) done.push(`table update: table ${u.table} executed by the Safe at nonce ${u.nonce} (tx ${u.txHash})`)
     if (INTENT === 'start') {
-        if (!canary.done) {
-            files['01-canary-td2-updateInfo-tiersB'] = safeTxFile('01_canary_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n)
-            files['01alt-canary-td2-updateInfo-tiersA-noop'] = safeTxFile('01alt_canary_TD2_updateInfo_tiersA_noop', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_A), CANARY.A, n)
-            stateAfter['01alt-canary-td2-updateInfo-tiersA-noop'] = { table: 'A', on: { ...on } }
-            table = 'B'
-            snap('01-canary-td2-updateInfo-tiersB')
-            n++
+        if (!canary.done && td2Refs.length) {
+            // table B would change live fees on whatever already routes through TieredDiscount #2: only the no-op
+            files['01alt-canary-td2-updateInfo-tiersA-noop'] = safeTxFile('01alt_canary_TD2_updateInfo_tiersA_noop', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_A), CANARY.A, n++)
+            snap('01alt-canary-td2-updateInfo-tiersA-noop')
+            warnings.push(`TieredDiscount #2 is already referenced by ${td2Refs.join(', ')}: only the table-A no-op canary is generated, and no ON file (table B would change those fees, and ON under table A discounts nobody)`)
+        } else {
+            if (!canary.done) {
+                files['01-canary-td2-updateInfo-tiersB'] = safeTxFile('01_canary_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n)
+                files['01alt-canary-td2-updateInfo-tiersA-noop'] = safeTxFile('01alt_canary_TD2_updateInfo_tiersA_noop', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_A), CANARY.A, n)
+                stateAfter['01alt-canary-td2-updateInfo-tiersA-noop'] = { table: 'A', on: { ...on } }
+                table = 'B'
+                snap('01-canary-td2-updateInfo-tiersB')
+                n++
+            }
+            for (const [i, p] of PILOT_POOLS.entries()) {
+                if (on[p]) { done.push(`pilot ON for ${p}`); continue }
+                const pre = await pilotPrerequisite(p)
+                if (!pre.ok) throw new Error(`pilot pool ${p}: ${pre.why}; the owner must pick another pool (APPROVED_PILOT_POOLS) before starting`)
+                prerequisites[p] = pre
+                const k = `0${2 + i}-pilot-on-${p.slice(2, 8).toLowerCase()}`
+                files[k] = safeTxFile(`0${2 + i}_pilot_ON_${p.slice(0, 8)}`, ADDR.ofm, 'setFeeManagerOverride(address,address)', overrideArgs(p, PILOT_DISCOUNT), setOverride(p, PILOT_DISCOUNT), n++)
+                on[p] = true
+                snap(k)
+            }
         }
-        PILOT_POOLS.forEach((p, i) => {
-            if (on[p]) return void done.push(`pilot ON for ${p}`)
-            if (liquidityNow[p] === '0') throw new Error(`pilot pool ${p} has no liquidity: the owner must pick another pool (APPROVED_PILOT_POOLS) before starting`)
-            const k = `0${2 + i}-pilot-on-${p.slice(2, 8).toLowerCase()}`
-            files[k] = safeTxFile(`0${2 + i}_pilot_ON_${p.slice(0, 8)}`, ADDR.ofm, 'setFeeManagerOverride(address,address)', overrideArgs(p, PILOT_DISCOUNT), setOverride(p, PILOT_DISCOUNT), n++)
-            on[p] = true
-            snap(k)
-        })
     }
     // OFF per pool: in start, prepared for later (nonces after every start action); in stop, only the pools that are on
     PILOT_POOLS.forEach((p, i) => {
@@ -244,16 +276,16 @@ async function main() {
     for (const [file, tx] of Object.entries(files)) {
         const fromSafe = await sim(SAFE.address, tx.to, tx.data, ownerIs(SAFE.address, tx.to))
         const fromStranger = await sim(STRANGER, tx.to, tx.data)
-        const exec = await simulateSafeExec(SAFE, tx.to, tx.data, tx.nonce, true)
-        if (!fromSafe.ok || fromStranger.ok || !exec.ok) throw new Error(`${file}: Safe-side simulation failed (fromSafe ${JSON.stringify(fromSafe)}, stranger ok=${fromStranger.ok}, exec ${JSON.stringify(exec)})`)
-        safeTransactions.push({ file: `vinusafe/${file}.json`, fileKeccak: fileKeccak(tx), nonce: tx.nonce, safeTxHash: exec.safeTxHash, to: tx.to, functionName: tx.functionName, data: tx.data, stateAfter: stateAfter[file], simulated: { innerCallFromSafe: fromSafe, innerCallFromUnrelatedAddressReverts: !fromStranger.ok, approveAndExecute: exec } })
+        const allowance = gasAllowance(tx.to, tx.data, p => overrideNow[p] ?? ZERO)
+        const exec = await simulateSafeExec(SAFE, tx.to, tx.data, tx.nonce, true, allowance.gas)
+        if (!fromSafe.ok || !refusedNotOwner(fromStranger, STRANGER) || !exec.ok) throw new Error(`${file}: Safe-side simulation failed (fromSafe ${JSON.stringify(fromSafe)}, stranger ${JSON.stringify(fromStranger)}, exec ${JSON.stringify(exec)})`)
+        safeTransactions.push({ file: `vinusafe/${file}.json`, fileKeccak: fileKeccak(tx), nonce: tx.nonce, safeTxHash: exec.safeTxHash, to: tx.to, functionName: tx.functionName, data: tx.data, stateAfter: stateAfter[file], simulated: { innerCallFromSafe: fromSafe, innerCallFromUnrelatedAddressRefusedNotOwner: refusedNotOwner(fromStranger, STRANGER), approveAndExecute: exec, gasAllowance: allowance } })
     }
 
     // Real cost of a Safe transaction on this Safe: gasUsed of its past approveHash / execTransaction txs.
-    const safeEvents = { approveHash: ethers.utils.id('ApproveHash(bytes32,address)'), executionSuccess: ethers.utils.id('ExecutionSuccess(bytes32,uint256)') }
     const pastGas: Record<string, number[]> = {}
     for (const [k, topic] of Object.entries(safeEvents)) {
-        const logs = await getLogs({ address: SAFE.address, topics: [topic] }, safeCreated, head)
+        const logs = safeLogs.filter(l => l.topics[0] === topic) // the one scan above
         pastGas[k] = await mapLimit([...new Set(logs.map(l => l.transactionHash))], 6, async h => parseInt((await provider.send('eth_getTransactionReceipt', [h])).gasUsed, 16))
     }
     const range = (xs: number[]) => (xs.length ? { count: xs.length, min: Math.min(...xs), median: [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)], max: Math.max(...xs) } : null)
@@ -274,8 +306,20 @@ async function main() {
     const deployerBalanceVC = Number(ethers.utils.formatEther(await provider.send('eth_getBalance', [ADDR.deployer, 'latest'])))
     const ownershipState = { safe: eoaSteps.filter(s => s.ownerAtGeneration === 'SAFE').length, eoa: eoaSteps.filter(s => s.ownerAtGeneration === 'EOA').length }
 
+    // ---- a different target or pool selection than the committed packet needs explicit confirmation ----
+    const batchPath = path.join(__dirname, '../../docs/owner-actions/safe-tx-batch.json')
+    if (fs.existsSync(batchPath)) {
+        const prev = JSON.parse(fs.readFileSync(batchPath, 'utf8'))
+        const changes: string[] = []
+        if (prev.targetSafe?.address !== SAFE.address) changes.push(`target Safe ${prev.targetSafe?.address} → ${SAFE.address}`)
+        if (prev.state?.pilotPools && JSON.stringify(prev.state.pilotPools) !== JSON.stringify(PILOT_POOLS)) changes.push(`pilot pools ${prev.state.pilotPools.join(',')} → ${PILOT_POOLS.join(',')}`)
+        if (changes.length && process.env.CONFIRM_SELECTION_CHANGE !== 'yes') throw new Error(`this run would change the committed packet's selection (${changes.join('; ')}). If that is intended, re-run with CONFIRM_SELECTION_CHANGE=yes; otherwise set the environment the packet records (PACKET.md, "Before signing")`)
+        if (changes.length) warnings.push(`selection changed with CONFIRM_SELECTION_CHANGE=yes: ${changes.join('; ')}`)
+    }
+    if (SAFE.address !== APPROVED_SAFE.address) warnings.push(`target Safe ${SAFE.address} is not the owner-approved VinuSafe ${APPROVED_SAFE.address}`)
+
     // ---- every read done and validated: write (only the files this generator owns) ----
-    for (const f of fs.readdirSync(VINUSAFE_DIR)) if (GENERATED_SAFE_FILE.test(f)) fs.unlinkSync(path.join(VINUSAFE_DIR, f))
+    for (const f of fs.readdirSync(VINUSAFE_DIR)) if (isGeneratedSafeFile(f)) fs.unlinkSync(path.join(VINUSAFE_DIR, f))
     for (const [k, v] of Object.entries(files)) writeJson(`docs/owner-actions/vinusafe/${k}.json`, v)
     writeJson('docs/owner-actions/migration-inventory.json', {
         generatedBy: 'scripts/owner-actions/migration.ts', chainId: 207, block: head,
@@ -294,7 +338,7 @@ async function main() {
         targetSafe: { address: SAFE.address, threshold: safe.threshold, owners: safe.owners, nonceAtGeneration: safeLive.nonce },
         eoaTransactions: { note: 'Sent by the deployer EOA, not by the Safe. Unsigned; to/data only. Execute pending steps in order; verify owner() == targetSafe after each.', steps: eoaSteps },
         safeTransactions,
-        state: { intent: INTENT, pilotPools: PILOT_POOLS, pilotPoolsIsSubset: !!process.env.PILOT_POOLS, ownership: ownershipState, tieredDiscount2Table: tableNow, canary, pilotOn: Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT])), poolLiquidity: liquidityNow },
+        state: { intent: INTENT, env: RUN_ENV, pilotPools: PILOT_POOLS, pilotPoolsIsSubset: !!process.env.PILOT_POOLS, ownership: ownershipState, tieredDiscount2Table: tableNow, tableUpdates: updates, canary, tieredDiscount2References: td2Refs, pilotOn: Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT])), poolLiquidity: liquidityNow, pilotPrerequisites: prerequisites, warnings },
         alreadyDone: done,
         neverSend: [
             'renounceOwnership() on any contract',
@@ -302,6 +346,7 @@ async function main() {
             'factory.setOwner(...) directly (only the Controller can call it anyway)',
         ],
     })
+    for (const w of warnings) console.log(`WARNING ${w}`)
     console.log(`target ${SAFE.address} ok; ${inventory.length} inventory entries; ${eoaSteps.filter(s => s.pending).length}/${eoaSteps.length} EOA steps pending; ${safeTransactions.length} Safe files from nonce ${safeLive.nonce}; done: ${done.join('; ') || 'nothing'}`)
 }
 

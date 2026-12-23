@@ -5,17 +5,15 @@
 //
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, codeHash, must, provider, simulate, writeJson } from './lib'
-import { discountFor, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
+import { ABI, ADDR, assertChain, codeHash, must, provider, refusedNotOwner, simulate, writeJson } from './lib'
+import { discountFor, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, word, ZERO } from './pilot-constants'
 import { targetSafe } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
 
 const NON_HOLDER = '0x1111111111111111111111111111111111111111'
 
-const ofmOverrideSlot = (pool: string) => ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [pool, 3]))
 const thresholdSlot = (i: number) => ethers.BigNumber.from(ethers.utils.keccak256(ethers.utils.hexZeroPad('0x2', 32))).add(i).toHexString()
-const word = (v: string | bigint) => ethers.utils.hexZeroPad(ethers.BigNumber.from(v.toString()).toHexString(), 32)
 
 function overrides(pool: string | null, tiers: any[] | null) {
     const o: any = {}
@@ -29,7 +27,8 @@ function overrides(pool: string | null, tiers: any[] | null) {
 }
 
 // a revert is recorded; a transport failure throws (lib.simulate)
-const rawCall = (from: string, to: string, data: string, ov: any) => simulate(from, to, data, ov).then(r => (r.ok ? { ok: true, result: r.result! } : { ok: false, error: r.error }))
+const rawCall = (from: string, to: string, data: string, ov: any) => simulate(from, to, data, ov).then(r => (r.ok ? { ok: true, result: r.result! } : { ok: false, error: r.error, reason: r.reason }))
+
 const uintOf = (r: { ok: boolean; result?: string; error?: string }) => (r.ok ? Number(BigInt(r.result!)) : r)
 
 /** A quote that must succeed: a pool that cannot quote cannot carry the pilot, so the run stops. */
@@ -89,12 +88,18 @@ async function main() {
     const tableOf = (td: any) => whichTable(td.tiers.map((t: any) => t.thresholdWei), td.tiers.map((t: any) => t.discountBps))
     if (tableOf(tdLegacy) !== 'A') throw new Error('TieredDiscount #1 no longer holds table A: re-survey and investigate before using this pack')
     if (!tableOf(tdUnref)) throw new Error('TieredDiscount #2 holds neither table A nor B: re-survey and investigate before using this pack')
+    const td2TableNow = tableOf(tdUnref)
     if (tdUnref.token !== ADDR.VINU || tdLegacy.token !== ADDR.VINU) throw new Error('a TieredDiscount token is no longer VINU')
     const codeL = (await codeHash(ADDR.tieredLegacy)).code
     const codeU = (await codeHash(ADDR.tieredUnreferenced)).code
     const diff = byteDiff(codeL, codeU)
     const legacyPoolsOnTd1 = snapshot.pools.legacy.filter((p: any) => p.feeManager === ADDR.tieredLegacy).map((p: any) => p.address)
-    const refsToTd2 = [...snapshot.pools.current, ...snapshot.pools.legacy].filter((p: any) => p.feeManager === ADDR.tieredUnreferenced || p.feeManagerOverride === ADDR.tieredUnreferenced)
+    // live, not from the survey: pilot pools that are on now reference TieredDiscount #2
+    const refsToTd2 = [
+        ...snapshot.pools.legacy.filter((p: any) => p.feeManager === ADDR.tieredUnreferenced).map((p: any) => ({ pool: p.address, how: 'immutable pool.feeManager' })),
+        ...overridesLive.filter(o => o.feeManager === ADDR.tieredUnreferenced).map(o => ({ pool: o.pool, how: 'immutable pool.feeManager' })),
+        ...overridesLive.filter(o => o.feeManagerOverride === ADDR.tieredUnreferenced).map(o => ({ pool: o.pool, how: 'OFM override (pilot on)' })),
+    ]
 
     // ---- calldata ----
     const encOn = (pool: string) => ABI.ofm.encodeFunctionData('setFeeManagerOverride', [pool, PILOT_DISCOUNT])
@@ -122,7 +127,7 @@ async function main() {
         const amountIn = ethers.utils.parseUnits((100 / pxVC).toFixed(Math.min(decIn, 6)), decIn).toString()
         const scenarios: any = {}
         for (const [name, ov] of Object.entries({
-            baseline: {},
+            baseline: overrideTo(addr, ZERO), // pilot OFF for this pool, whatever its live state
             pilotOn_tiersB: overrides(addr, TIERS_B),
             pilotOn_tiersA: overrides(addr, TIERS_A),
         })) {
@@ -136,7 +141,7 @@ async function main() {
         }
         sims.push({ pool: addr, pair: p.pair, fee: p.fee, liquidity, tokenIn, amountIn, holder: HOLDER, holderVinu: holder.vinu.toString(), nonHolder: NON_HOLDER, scenarios })
         // gas the discount path adds to a swap, per tier the holder reaches (0 = pilot on, no tier reached)
-        const baseGas = Number((await quote(HOLDER, p, tokenIn, amountIn, {})).gasEstimate)
+        const baseGas = Number(scenarios.baseline.holder.gasEstimate) // the same pilot-OFF baseline
         for (let k = 0; k <= TIERS_A.length; k++) {
             const g = Number((await quote(HOLDER, p, tokenIn, amountIn, overrides(addr, tableReaching(k, holder.vinu)))).gasEstimate)
             const d = k ? TIERS_A[k - 1].discountBps : 0
@@ -167,7 +172,7 @@ async function main() {
             fromStranger: await rawCall(NON_HOLDER, ADDR.ofm, data, {}),
         })
     }
-    const toggleBad = toggleSims.filter(t => !t.fromCurrentOwner.ok || (t.fromTargetSafeAfterMigration && !t.fromTargetSafeAfterMigration.ok) || (t.fromFormerOwner && t.fromFormerOwner.ok) || t.fromStranger.ok)
+    const toggleBad = toggleSims.filter(t => !t.fromCurrentOwner.ok || (t.fromTargetSafeAfterMigration && !t.fromTargetSafeAfterMigration.ok) || (t.fromFormerOwner && !refusedNotOwner(t.fromFormerOwner, former!)) || !refusedNotOwner(t.fromStranger, NON_HOLDER))
     if (toggleBad.length) throw new Error('a toggle simulation failed: ' + JSON.stringify(toggleBad))
 
     // ---- impact estimate from the 90-day swap sample ----
@@ -212,9 +217,13 @@ async function main() {
         },
         recommendation: {
             pilotInstance: PILOT_DISCOUNT,
-            why: 'Unreferenced: no pool and no override points at it, so updateInfo on it changes nothing until setFeeManagerOverride routes a pilot pool to it. Tuning 0x5881...579E would immediately change fees on the six legacy pools that hardwire it.',
+            why: (refsToTd2.length
+                ? `Referenced now by ${refsToTd2.map(r => `${r.pool} (${r.how})`).join(', ')}: updateInfo on it changes those pools' fees at once.`
+                : 'Unreferenced: no pool and no override points at it, so updateInfo on it changes nothing until setFeeManagerOverride routes a pilot pool to it.') +
+                ' Tuning 0x5881...579E would immediately change fees on the six legacy pools that hardwire it.',
+            tieredDiscount2TableNow: td2TableNow ?? 'neither pinned table',
             pilotPools: PILOT_POOLS,
-            tiers: { A_current: TIERS_A, B_scaledDown100x: TIERS_B },
+            tiers: { A_original: TIERS_A, B_scaledDown100x: TIERS_B },
         },
         calldata: {
             target: ADDR.ofm,
@@ -223,7 +232,7 @@ async function main() {
             updateInfo: {
                 target: PILOT_DISCOUNT,
                 B: { fn: 'updateInfo(VINU, thresholds/100, same discounts)', data: encUpdate(TIERS_B) },
-                A_restore: { fn: 'updateInfo(VINU, current thresholds, same discounts) — byte-for-byte the live table', data: encUpdate(TIERS_A) },
+                A_restore: { fn: 'updateInfo(VINU, table A thresholds, same discounts) — byte-for-byte the table TieredDiscount #1 holds and #2 held before the canary', data: encUpdate(TIERS_A) },
             },
         },
         simulations: { method: 'eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent', holder: { address: HOLDER, vinu: holder.vinu.toString(), source: process.env.PILOT_HOLDER || process.env.HOLDER ? 'PILOT_HOLDER' : 'largest live VINU balance among the survey origins' }, quotes: sims, gasOverheadByTier: { method: 'quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas', gasPriceWei: gasPrice.toString(), rows: gasOverheadByTier }, toggles: toggleSims, toggleGasNote: 'estimateFromCurrentOwner is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on.' },

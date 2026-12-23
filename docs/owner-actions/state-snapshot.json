@@ -3,10 +3,10 @@
   "rpc": "https://rpc.vinuchain.org",
   "chainId": 207,
   "head": {
-    "block": 15706796,
-    "timestamp": 1797998945,
-    "date": "2026-12-23T04:09:05.000Z",
-    "avgBlockTimeSec": 9.98541225781266
+    "block": 15710768,
+    "timestamp": 1798034588,
+    "date": "2026-12-23T14:03:08.000Z",
+    "avgBlockTimeSec": 9.979521119927925
   },
   "safeInfrastructure": {
     "canonicalAddressesCodeSize": {
@@ -1438,7 +1438,7 @@
         "tickSpacing": 200,
         "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
         "factory": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
-        "liquidity": "496867063198511932308741",
+        "liquidity": "0",
         "sqrtPriceX96": "12888470773187259879822764865",
         "tick": -36322,
         "feeProtocol": 0,
@@ -1462,7 +1462,7 @@
         "tickSpacing": 60,
         "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
         "factory": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
-        "liquidity": "10992606948898996310225503",
+        "liquidity": "10502196364810727896041633",
         "sqrtPriceX96": "12868721361320703356381938686",
         "tick": -36353,
         "feeProtocol": 0,
@@ -2559,19 +2559,23 @@
   },
   "swapWindow": {
     "days": 90,
-    "fromBlock": 14928060,
-    "fromTimestamp": 1790222945,
-    "toBlock": 15706796,
+    "fromBlock": 14931575,
+    "fromTimestamp": 1790258615,
+    "toBlock": 15710768,
     "swapCount": 1784,
     "txCount": 1135,
     "originCount": 22
   },
   "origins": {
-    "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294": {
+    "0x6542EB425E55859df7874F727Fe50b04da8d4b6c": {
+      "vinu": "3160453967699108142987242350",
+      "codeSize": 0
+    },
+    "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be": {
       "vinu": "0",
       "codeSize": 0
     },
-    "0xb096A9a14c7aE865138f8b557B75802ff1656f5F": {
+    "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294": {
       "vinu": "0",
       "codeSize": 0
     },
@@ -2579,15 +2583,7 @@
       "vinu": "0",
       "codeSize": 0
     },
-    "0x6542EB425E55859df7874F727Fe50b04da8d4b6c": {
-      "vinu": "3160453967699108142987242350",
-      "codeSize": 0
-    },
-    "0xaEb74C2692601068FF87e8FC22194853a9fA2303": {
-      "vinu": "0",
-      "codeSize": 0
-    },
-    "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be": {
+    "0xb096A9a14c7aE865138f8b557B75802ff1656f5F": {
       "vinu": "0",
       "codeSize": 0
     },
@@ -2595,23 +2591,11 @@
       "vinu": "0",
       "codeSize": 0
     },
+    "0xaEb74C2692601068FF87e8FC22194853a9fA2303": {
+      "vinu": "0",
+      "codeSize": 0
+    },
     "0xc6990F0AFDF616B150914eE9C68857B1ABC32943": {
-      "vinu": "0",
-      "codeSize": 0
-    },
-    "0xC0D2DF37e29884BC7F7508f9957e236320b16eaB": {
-      "vinu": "646000000000000000",
-      "codeSize": 0
-    },
-    "0x583c746620cd8f32e1095AB80053249f67142749": {
-      "vinu": "0",
-      "codeSize": 0
-    },
-    "0x333bFd50bF4d5810Bb94a6BF87fc3095e162Eae2": {
-      "vinu": "0",
-      "codeSize": 0
-    },
-    "0x92a5e5e1d49Ee352F6f22854C29976599de7b21a": {
       "vinu": "0",
       "codeSize": 0
     },
@@ -2623,12 +2607,28 @@
       "vinu": "24414024871795415046004990212",
       "codeSize": 0
     },
-    "0x9b936b0CED152388ed1050f05f89b864284CF2B5": {
-      "vinu": "1630872319465247681257152100",
+    "0x583c746620cd8f32e1095AB80053249f67142749": {
+      "vinu": "0",
+      "codeSize": 0
+    },
+    "0x92a5e5e1d49Ee352F6f22854C29976599de7b21a": {
+      "vinu": "0",
+      "codeSize": 0
+    },
+    "0xC0D2DF37e29884BC7F7508f9957e236320b16eaB": {
+      "vinu": "646000000000000000",
       "codeSize": 0
     },
     "0xdc7eeD1C3E1420a26d53334F42Af07b878004638": {
       "vinu": "0",
+      "codeSize": 0
+    },
+    "0x333bFd50bF4d5810Bb94a6BF87fc3095e162Eae2": {
+      "vinu": "0",
+      "codeSize": 0
+    },
+    "0x9b936b0CED152388ed1050f05f89b864284CF2B5": {
+      "vinu": "1630872319465247681257152100",
       "codeSize": 0
     },
     "0x94Ac095DBb1d293848AEEb659Bd79a02CbF9cb1a": {
@@ -2639,15 +2639,15 @@
       "vinu": "0",
       "codeSize": 0
     },
-    "0x34a167a810c6884Fa5EEb1FC4D08DbB39d9723C5": {
-      "vinu": "0",
-      "codeSize": 0
-    },
     "0x8e691792E33082e53f80B96D45B1F013eB097201": {
       "vinu": "1000000000000000000000",
       "codeSize": 0
     },
     "0x953c1Ba7029c92741a1739dCD18A8a462109b618": {
+      "vinu": "0",
+      "codeSize": 0
+    },
+    "0x34a167a810c6884Fa5EEb1FC4D08DbB39d9723C5": {
       "vinu": "0",
       "codeSize": 0
     },

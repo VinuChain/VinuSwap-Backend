@@ -1,8 +1,8 @@
 {
   "generatedBy": "scripts/owner-actions/migration.ts",
   "chainId": 207,
-  "block": 15710547,
-  "gasPriceWei": "40975400000",
+  "block": 15710874,
+  "gasPriceWei": "40975320000",
   "targetSafe": {
     "address": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
     "owners": [
@@ -62,7 +62,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":67,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -92,7 +93,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":75,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -122,7 +124,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":83,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -152,7 +155,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":91,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -182,7 +186,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":99,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -212,7 +217,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":107,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -242,7 +248,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":115,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -272,7 +279,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":123,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -302,7 +310,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":131,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -332,7 +341,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":139,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -362,7 +372,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":147,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -392,7 +403,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":155,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -422,7 +434,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":163,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -452,7 +465,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":171,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -482,7 +496,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":179,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -512,7 +527,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":187,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -542,7 +558,8 @@
         },
         "simulateEoaRejectedAfter": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":195,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         },
         "ownerReadsSafeAfter": true
       }
@@ -569,7 +586,8 @@
         "gasEstimate": 28705,
         "simulateFromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":202,\"error\":{\"code\":3,\"message\":\"execution reverted\",\"data\":\"0x118cdaa7000000000000000000000000000000000000000000000000000000000000dead\"}}\n"
+          "error": "execution reverted",
+          "reason": "OwnableUnauthorizedAccount(0x000000000000000000000000000000000000dEaD)"
         }
       }
     },
@@ -595,7 +613,8 @@
         "gasEstimate": 28715,
         "simulateFromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":208,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     }
@@ -728,7 +747,7 @@
       "factory": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
       "owner": "0x47fF80713b1d66DdA47237AB374F3080E2075528",
       "poolCount": 46,
-      "poolsWithLiquidity": 11,
+      "poolsWithLiquidity": 10,
       "pools": [
         {
           "pool": "0x2f50d5E141A5B9F148187008DE4795A4Be407112",
@@ -768,23 +787,23 @@
         {
           "pool": "0xD83BcAC4bbD0Ae141f4ADC8b68a9DA3FAd295D70",
           "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
-          "liquidity": "496867063198511932308741",
+          "liquidity": "0",
           "balance0": "3088941720901435622575651",
           "balance1": "84312816997317303921676"
         },
         {
           "pool": "0xB03226E7a1a9b2CAe365d1800cfa95D47d36AF57",
           "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
-          "liquidity": "10992606948898996310225503",
-          "balance0": "67881897660452693187873561",
-          "balance1": "1794854313297826765136514"
+          "liquidity": "10502196364810727896041633",
+          "balance0": "67358772615502132450954505",
+          "balance1": "1780904496092110326021969"
         },
         {
           "pool": "0xa72B608719b9E0602a9106877561a22d4BdF3A50",
           "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
-          "liquidity": "5512614224059894045487",
-          "balance0": "6349274728590366915566197",
-          "balance1": "54088954743723447164"
+          "liquidity": "4583831312695166764709",
+          "balance0": "4275841258187771944937993",
+          "balance1": "42380045100884724704"
         },
         {
           "pool": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",

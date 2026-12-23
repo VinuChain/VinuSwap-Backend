@@ -1,9 +1,13 @@
 {
   "generatedBy": "scripts/owner-actions/audit.ts",
   "chainId": 207,
-  "block": 15710597,
+  "block": 15711198,
   "targetSafe": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
   "failures": 0,
+  "eoaSteps": {
+    "steps": 17,
+    "ok": true
+  },
   "calldata": [
     {
       "to": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
@@ -39,12 +43,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":49,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":50,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -82,12 +88,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":56,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":57,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -125,12 +133,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":63,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":64,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -168,12 +178,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":70,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":71,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -211,12 +223,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":77,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":78,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -254,12 +268,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":84,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":85,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -297,12 +313,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":91,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":92,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -340,12 +358,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":98,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":99,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -383,12 +403,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":105,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":106,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -426,12 +448,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":112,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":113,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -469,12 +493,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":119,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":120,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -512,12 +538,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":126,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":127,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -555,12 +583,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":133,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":134,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -598,12 +628,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":140,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":141,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -641,12 +673,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":147,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":148,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -684,12 +718,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":154,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":155,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -727,12 +763,14 @@
           },
           "eoaRefused": {
             "ok": false,
-            "error": "{\"jsonrpc\":\"2.0\",\"id\":161,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+            "error": "execution reverted: Ownable: caller is not the owner",
+            "reason": "Ownable: caller is not the owner"
           }
         },
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":162,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -791,7 +829,8 @@
         "afterTransfer": null,
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":168,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -850,7 +889,8 @@
         "afterTransfer": null,
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":174,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -893,7 +933,8 @@
         "afterTransfer": null,
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":181,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -936,7 +977,8 @@
         "afterTransfer": null,
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":188,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -979,7 +1021,8 @@
         "afterTransfer": null,
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":194,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -1022,7 +1065,8 @@
         "afterTransfer": null,
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":200,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     },
@@ -1054,7 +1098,8 @@
         "afterTransfer": null,
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":204,\"error\":{\"code\":3,\"message\":\"execution reverted\",\"data\":\"0x118cdaa7000000000000000000000000000000000000000000000000000000000000dead\"}}\n"
+          "error": "execution reverted",
+          "reason": "OwnableUnauthorizedAccount(0x000000000000000000000000000000000000dEaD)"
         }
       }
     },
@@ -1086,175 +1131,233 @@
         "afterTransfer": null,
         "fromUnrelatedAddress": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":208,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     }
   ],
-  "safeFiles": [
-    {
-      "file": "vinusafe/01-canary-td2-updateInfo-tiersB.json",
-      "nonce": 22,
-      "safeTxHash": "0x9e4fae0b53b653082c5b60dbd9d256cb958406d95c50d72f9d35e452009e4cd9",
-      "approveAndExecute": {
+  "safeFiles": {
+    "files": [
+      {
+        "file": "vinusafe/01-canary-td2-updateInfo-tiersB.json",
+        "nonce": 22,
         "safeTxHash": "0x9e4fae0b53b653082c5b60dbd9d256cb958406d95c50d72f9d35e452009e4cd9",
-        "safeTxHashMatchesLocalEip712": true,
-        "approvers": [
-          "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-        ],
-        "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-        "existingApprovals": [],
-        "approveHash": [
-          {
-            "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-            "ok": true
-          }
-        ],
-        "approvedReadsBack": true,
-        "execTransaction": {
-          "ok": true,
-          "minGasLimit": 105550
+        "gasAllowance": {
+          "gas": 0,
+          "why": null
         },
-        "withoutApprovalReverts": true,
-        "ok": true
-      }
-    },
-    {
-      "file": "vinusafe/01alt-canary-td2-updateInfo-tiersA-noop.json",
-      "nonce": 22,
-      "safeTxHash": "0x2ac450fbb6c67ccc7b279f4c94260c81470b426f823ce6969c87eace8b1fae2d",
-      "approveAndExecute": {
+        "approveAndExecute": {
+          "safeTxHash": "0x9e4fae0b53b653082c5b60dbd9d256cb958406d95c50d72f9d35e452009e4cd9",
+          "safeTxHashMatchesLocalEip712": true,
+          "existingApprovals": [],
+          "approvalsStillNeeded": 1,
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true,
+            "minGasLimit": 105200,
+            "measuredAtNonce": 22,
+            "extraGas": 0,
+            "gasLimitToUse": 127000
+          },
+          "withoutApprovalReverts": true,
+          "withoutApprovalReason": "GS025",
+          "ok": true
+        }
+      },
+      {
+        "file": "vinusafe/01alt-canary-td2-updateInfo-tiersA-noop.json",
+        "nonce": 22,
         "safeTxHash": "0x2ac450fbb6c67ccc7b279f4c94260c81470b426f823ce6969c87eace8b1fae2d",
-        "safeTxHashMatchesLocalEip712": true,
-        "approvers": [
-          "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-        ],
-        "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-        "existingApprovals": [],
-        "approveHash": [
-          {
-            "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-            "ok": true
-          }
-        ],
-        "approvedReadsBack": true,
-        "execTransaction": {
-          "ok": true,
-          "minGasLimit": 91056
+        "gasAllowance": {
+          "gas": 0,
+          "why": null
         },
-        "withoutApprovalReverts": true,
-        "ok": true
-      }
-    },
-    {
-      "file": "vinusafe/02-pilot-on-b5a8f3.json",
-      "nonce": 23,
-      "safeTxHash": "0x9b70030f79ae4f7fa0d128250c10409112915c4dd4f661b61f8224feec372782",
-      "approveAndExecute": {
+        "approveAndExecute": {
+          "safeTxHash": "0x2ac450fbb6c67ccc7b279f4c94260c81470b426f823ce6969c87eace8b1fae2d",
+          "safeTxHashMatchesLocalEip712": true,
+          "existingApprovals": [],
+          "approvalsStillNeeded": 1,
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true,
+            "minGasLimit": 90800,
+            "measuredAtNonce": 22,
+            "extraGas": 0,
+            "gasLimitToUse": 109000
+          },
+          "withoutApprovalReverts": true,
+          "withoutApprovalReason": "GS025",
+          "ok": true
+        }
+      },
+      {
+        "file": "vinusafe/02-pilot-on-b5a8f3.json",
+        "nonce": 23,
         "safeTxHash": "0x9b70030f79ae4f7fa0d128250c10409112915c4dd4f661b61f8224feec372782",
-        "safeTxHashMatchesLocalEip712": true,
-        "approvers": [
-          "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-        ],
-        "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-        "existingApprovals": [],
-        "approveHash": [
-          {
-            "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-            "ok": true
-          }
-        ],
-        "approvedReadsBack": true,
-        "execTransaction": {
-          "ok": true,
-          "minGasLimit": 77527
+        "gasAllowance": {
+          "gas": 0,
+          "why": null
         },
-        "withoutApprovalReverts": true,
-        "ok": true
-      }
-    },
-    {
-      "file": "vinusafe/03-pilot-on-517470.json",
-      "nonce": 24,
-      "safeTxHash": "0x3abccc383f7b9441d96bdb79c08b95b131cfa9902c7bcaceb2ea4e13de2fee4f",
-      "approveAndExecute": {
+        "approveAndExecute": {
+          "safeTxHash": "0x9b70030f79ae4f7fa0d128250c10409112915c4dd4f661b61f8224feec372782",
+          "safeTxHashMatchesLocalEip712": true,
+          "existingApprovals": [],
+          "approvalsStillNeeded": 1,
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true,
+            "minGasLimit": 80128,
+            "measuredAtNonce": 22,
+            "extraGas": 0,
+            "gasLimitToUse": 97000
+          },
+          "withoutApprovalReverts": true,
+          "withoutApprovalReason": "GS025",
+          "ok": true
+        }
+      },
+      {
+        "file": "vinusafe/03-pilot-on-517470.json",
+        "nonce": 24,
         "safeTxHash": "0x3abccc383f7b9441d96bdb79c08b95b131cfa9902c7bcaceb2ea4e13de2fee4f",
-        "safeTxHashMatchesLocalEip712": true,
-        "approvers": [
-          "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-        ],
-        "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-        "existingApprovals": [],
-        "approveHash": [
-          {
-            "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-            "ok": true
-          }
-        ],
-        "approvedReadsBack": true,
-        "execTransaction": {
-          "ok": true,
-          "minGasLimit": 77527
+        "gasAllowance": {
+          "gas": 0,
+          "why": null
         },
-        "withoutApprovalReverts": true,
-        "ok": true
-      }
-    },
-    {
-      "file": "vinusafe/90-pilot-off-b5a8f3.json",
-      "nonce": 25,
-      "safeTxHash": "0xebbf69218ead9732a4db55da1ebb68f2ae1095ea011c5233c1260df835a59f42",
-      "approveAndExecute": {
+        "approveAndExecute": {
+          "safeTxHash": "0x3abccc383f7b9441d96bdb79c08b95b131cfa9902c7bcaceb2ea4e13de2fee4f",
+          "safeTxHashMatchesLocalEip712": true,
+          "existingApprovals": [],
+          "approvalsStillNeeded": 1,
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true,
+            "minGasLimit": 80128,
+            "measuredAtNonce": 22,
+            "extraGas": 0,
+            "gasLimitToUse": 97000
+          },
+          "withoutApprovalReverts": true,
+          "withoutApprovalReason": "GS025",
+          "ok": true
+        }
+      },
+      {
+        "file": "vinusafe/90-pilot-off-b5a8f3.json",
+        "nonce": 25,
         "safeTxHash": "0xebbf69218ead9732a4db55da1ebb68f2ae1095ea011c5233c1260df835a59f42",
-        "safeTxHashMatchesLocalEip712": true,
-        "approvers": [
-          "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-        ],
-        "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-        "existingApprovals": [],
-        "approveHash": [
-          {
-            "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-            "ok": true
-          }
-        ],
-        "approvedReadsBack": true,
-        "execTransaction": {
-          "ok": true,
-          "minGasLimit": 57718
+        "gasAllowance": {
+          "gas": 2800,
+          "why": "OFF clears a slot that is 0 today but set when this file executes: +2,800 gas (EIP-2200 clean-slot clear 2,900 vs simulated no-op 100)"
         },
-        "withoutApprovalReverts": true,
-        "ok": true
-      }
-    },
-    {
-      "file": "vinusafe/91-pilot-off-517470.json",
-      "nonce": 26,
-      "safeTxHash": "0x3dd23ed965eacbbb511a08a4d377ba023c14fdf7f345cf64d5613eea4cc91d34",
-      "approveAndExecute": {
+        "approveAndExecute": {
+          "safeTxHash": "0xebbf69218ead9732a4db55da1ebb68f2ae1095ea011c5233c1260df835a59f42",
+          "safeTxHashMatchesLocalEip712": true,
+          "existingApprovals": [],
+          "approvalsStillNeeded": 1,
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true,
+            "minGasLimit": 60142,
+            "measuredAtNonce": 22,
+            "extraGas": 2800,
+            "gasLimitToUse": 76000
+          },
+          "withoutApprovalReverts": true,
+          "withoutApprovalReason": "GS025",
+          "ok": true
+        }
+      },
+      {
+        "file": "vinusafe/91-pilot-off-517470.json",
+        "nonce": 26,
         "safeTxHash": "0x3dd23ed965eacbbb511a08a4d377ba023c14fdf7f345cf64d5613eea4cc91d34",
-        "safeTxHashMatchesLocalEip712": true,
-        "approvers": [
-          "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-        ],
-        "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-        "existingApprovals": [],
-        "approveHash": [
-          {
-            "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-            "ok": true
-          }
-        ],
-        "approvedReadsBack": true,
-        "execTransaction": {
-          "ok": true,
-          "minGasLimit": 57718
+        "gasAllowance": {
+          "gas": 2800,
+          "why": "OFF clears a slot that is 0 today but set when this file executes: +2,800 gas (EIP-2200 clean-slot clear 2,900 vs simulated no-op 100)"
         },
-        "withoutApprovalReverts": true,
-        "ok": true
+        "approveAndExecute": {
+          "safeTxHash": "0x3dd23ed965eacbbb511a08a4d377ba023c14fdf7f345cf64d5613eea4cc91d34",
+          "safeTxHashMatchesLocalEip712": true,
+          "existingApprovals": [],
+          "approvalsStillNeeded": 1,
+          "approvers": [
+            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
+          ],
+          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
+          "approveHash": [
+            {
+              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
+              "ok": true
+            }
+          ],
+          "approvedReadsBack": true,
+          "execTransaction": {
+            "ok": true,
+            "minGasLimit": 60142,
+            "measuredAtNonce": 22,
+            "extraGas": 2800,
+            "gasLimitToUse": 76000
+          },
+          "withoutApprovalReverts": true,
+          "withoutApprovalReason": "GS025",
+          "ok": true
+        }
       }
-    }
-  ],
+    ],
+    "ignored": []
+  },
   "addresses": [
     {
       "address": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
@@ -1268,11 +1371,11 @@
         "discount-pilot.md:210",
         "multisig-migration.md:139",
         "multisig-migration.md:233",
-        "PACKET.md:33",
-        "PACKET.md:73",
-        "PACKET.md:91",
-        "PACKET.md:111",
-        "PACKET.md:129",
+        "PACKET.md:60",
+        "PACKET.md:100",
+        "PACKET.md:119",
+        "PACKET.md:140",
+        "PACKET.md:159",
         "verification.md:92"
       ]
     },
@@ -1285,10 +1388,10 @@
         "discount-pilot.md:30",
         "discount-pilot.md:209",
         "discount-pilot.md:211",
-        "PACKET.md:111",
-        "PACKET.md:118",
-        "PACKET.md:147",
-        "PACKET.md:154"
+        "PACKET.md:140",
+        "PACKET.md:148",
+        "PACKET.md:178",
+        "PACKET.md:186"
       ]
     },
     {
@@ -1300,10 +1403,10 @@
         "discount-pilot.md:30",
         "discount-pilot.md:210",
         "discount-pilot.md:212",
-        "PACKET.md:118",
-        "PACKET.md:129",
-        "PACKET.md:154",
-        "PACKET.md:165"
+        "PACKET.md:148",
+        "PACKET.md:159",
+        "PACKET.md:186",
+        "PACKET.md:197"
       ]
     },
     {
@@ -1314,7 +1417,8 @@
       "refs": [
         "discount-pilot.md:42",
         "multisig-migration.md:4",
-        "PACKET.md:21"
+        "PACKET.md:48",
+        "README.md:87"
       ]
     },
     {
@@ -1336,11 +1440,11 @@
         "discount-pilot.md:44",
         "discount-pilot.md:205",
         "multisig-migration.md:140",
-        "PACKET.md:34",
-        "PACKET.md:109",
-        "PACKET.md:127",
-        "PACKET.md:145",
-        "PACKET.md:163",
+        "PACKET.md:61",
+        "PACKET.md:138",
+        "PACKET.md:157",
+        "PACKET.md:176",
+        "PACKET.md:195",
         "verification.md:94"
       ]
     },
@@ -1352,7 +1456,7 @@
       "refs": [
         "discount-pilot.md:51",
         "multisig-migration.md:141",
-        "PACKET.md:35",
+        "PACKET.md:62",
         "verification.md:110"
       ]
     },
@@ -1363,8 +1467,8 @@
       "nonce": 1,
       "refs": [
         "discount-pilot.md:55",
-        "PACKET.md:75",
-        "PACKET.md:93"
+        "PACKET.md:102",
+        "PACKET.md:121"
       ]
     },
     {
@@ -1385,8 +1489,8 @@
         "multisig-migration.md:29",
         "multisig-migration.md:73",
         "multisig-migration.md:77",
-        "PACKET.md:5",
-        "PACKET.md:27"
+        "PACKET.md:7",
+        "PACKET.md:54"
       ]
     },
     {
@@ -1478,7 +1582,7 @@
       "nonce": 43,
       "refs": [
         "multisig-migration.md:85",
-        "PACKET.md:5"
+        "PACKET.md:7"
       ]
     },
     {
@@ -1488,7 +1592,7 @@
       "nonce": 198,
       "refs": [
         "multisig-migration.md:85",
-        "PACKET.md:5"
+        "PACKET.md:7"
       ]
     },
     {
@@ -1498,7 +1602,7 @@
       "nonce": 10,
       "refs": [
         "multisig-migration.md:85",
-        "PACKET.md:5"
+        "PACKET.md:7"
       ]
     },
     {
@@ -1508,7 +1612,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:142",
-        "PACKET.md:36",
+        "PACKET.md:63",
         "verification.md:88"
       ]
     },
@@ -1519,7 +1623,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:143",
-        "PACKET.md:37",
+        "PACKET.md:64",
         "verification.md:111"
       ]
     },
@@ -1530,7 +1634,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:174",
-        "PACKET.md:38"
+        "PACKET.md:65"
       ]
     },
     {
@@ -1540,7 +1644,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:175",
-        "PACKET.md:39"
+        "PACKET.md:66"
       ]
     },
     {
@@ -1550,7 +1654,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:176",
-        "PACKET.md:40"
+        "PACKET.md:67"
       ]
     },
     {
@@ -1560,7 +1664,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:177",
-        "PACKET.md:41"
+        "PACKET.md:68"
       ]
     },
     {
@@ -1570,7 +1674,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:178",
-        "PACKET.md:42"
+        "PACKET.md:69"
       ]
     },
     {
@@ -1580,7 +1684,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:179",
-        "PACKET.md:43"
+        "PACKET.md:70"
       ]
     },
     {
@@ -1590,7 +1694,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:180",
-        "PACKET.md:44"
+        "PACKET.md:71"
       ]
     },
     {
@@ -1600,7 +1704,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:181",
-        "PACKET.md:45"
+        "PACKET.md:72"
       ]
     },
     {
@@ -1610,7 +1714,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:182",
-        "PACKET.md:46"
+        "PACKET.md:73"
       ]
     },
     {
@@ -1620,7 +1724,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:183",
-        "PACKET.md:47"
+        "PACKET.md:74"
       ]
     },
     {
@@ -1630,7 +1734,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:184",
-        "PACKET.md:48"
+        "PACKET.md:75"
       ]
     },
     {
@@ -1640,7 +1744,7 @@
       "nonce": 1,
       "refs": [
         "multisig-migration.md:185",
-        "PACKET.md:49"
+        "PACKET.md:76"
       ]
     },
     {
@@ -1667,7 +1771,8 @@
       "codeBytes": 171,
       "nonce": 1,
       "refs": [
-        "PACKET.md:5"
+        "PACKET.md:7",
+        "README.md:117"
       ]
     },
     {
@@ -1676,8 +1781,8 @@
       "codeBytes": 0,
       "nonce": 17177,
       "refs": [
-        "PACKET.md:147",
-        "PACKET.md:165"
+        "PACKET.md:178",
+        "PACKET.md:197"
       ]
     },
     {
@@ -1939,29 +2044,36 @@
       ]
     },
     {
+      "text": "0xa72B…3A50",
+      "ref": "discount-pilot.md:140",
+      "resolves": [
+        "0xa72B608719b9E0602a9106877561a22d4BdF3A50"
+      ]
+    },
+    {
       "text": "0xDAAA…447f",
-      "ref": "discount-pilot.md:234",
+      "ref": "discount-pilot.md:245",
       "resolves": [
         "0xDAAA428bFA92cB15326986cd490243801659447f"
       ]
     },
     {
       "text": "0xb961…1be",
-      "ref": "discount-pilot.md:266",
+      "ref": "discount-pilot.md:277",
       "resolves": [
         "0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be"
       ]
     },
     {
       "text": "0xE86F…65E3",
-      "ref": "discount-pilot.md:269",
+      "ref": "discount-pilot.md:280",
       "resolves": [
         "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3"
       ]
     },
     {
       "text": "0x020c…465e",
-      "ref": "discount-pilot.md:300",
+      "ref": "discount-pilot.md:311",
       "resolves": [
         "0x020c038BF101d49F5778dad0292af10205E9465e"
       ]
@@ -2227,154 +2339,154 @@
     },
     {
       "text": "0xA529…B93a",
-      "ref": "multisig-migration.md:266",
+      "ref": "multisig-migration.md:270",
       "resolves": [
         "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a"
       ]
     },
     {
       "text": "0xA157…374c",
-      "ref": "multisig-migration.md:271",
+      "ref": "multisig-migration.md:275",
       "resolves": [
         "0xA15770c5692646667c195446996e1fE9D210374c"
       ]
     },
     {
       "text": "0x5881…579E",
-      "ref": "multisig-migration.md:272",
+      "ref": "multisig-migration.md:276",
       "resolves": [
         "0x58818859dD0179498c530f549270F40fEB48579E"
       ]
     },
     {
       "text": "0x47fF…5528",
-      "ref": "multisig-migration.md:273",
+      "ref": "multisig-migration.md:277",
       "resolves": [
         "0x47fF80713b1d66DdA47237AB374F3080E2075528"
       ]
     },
     {
       "text": "0xd74d…3EEe",
-      "ref": "multisig-migration.md:273",
+      "ref": "multisig-migration.md:277",
       "resolves": [
         "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe"
       ]
     },
     {
       "text": "0x4bC4…4E76",
-      "ref": "multisig-migration.md:274",
+      "ref": "multisig-migration.md:278",
       "resolves": [
         "0x4bC45A5db58d4535FaF668F392035407d2a14E76"
       ]
     },
     {
       "text": "0xE86F…65E3",
-      "ref": "multisig-migration.md:302",
+      "ref": "multisig-migration.md:306",
       "resolves": [
         "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3"
       ]
     },
     {
       "text": "0xb5A8…7B43",
-      "ref": "PACKET.md:7",
+      "ref": "PACKET.md:9",
       "resolves": [
         "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43"
       ]
     },
     {
       "text": "0x5174…B9cC",
-      "ref": "PACKET.md:7",
+      "ref": "PACKET.md:9",
       "resolves": [
         "0x5174703D6Ae67c044459bC41E55019A03b52B9cC"
       ]
     },
     {
       "text": "0x2DFE…10dE",
-      "ref": "PACKET.md:80",
+      "ref": "PACKET.md:107",
       "resolves": [
         "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
       ]
     },
     {
       "text": "0x5d0F…5279",
-      "ref": "PACKET.md:81",
+      "ref": "PACKET.md:108",
       "resolves": [
         "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279"
       ]
     },
     {
       "text": "0x2DFE…10dE",
-      "ref": "PACKET.md:98",
+      "ref": "PACKET.md:126",
       "resolves": [
         "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
       ]
     },
     {
       "text": "0x5d0F…5279",
-      "ref": "PACKET.md:99",
+      "ref": "PACKET.md:127",
       "resolves": [
         "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279"
       ]
     },
     {
       "text": "0x2DFE…10dE",
-      "ref": "PACKET.md:116",
+      "ref": "PACKET.md:145",
       "resolves": [
         "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
       ]
     },
     {
       "text": "0x5d0F…5279",
-      "ref": "PACKET.md:117",
+      "ref": "PACKET.md:146",
       "resolves": [
         "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279"
       ]
     },
     {
       "text": "0x2DFE…10dE",
-      "ref": "PACKET.md:134",
+      "ref": "PACKET.md:164",
       "resolves": [
         "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
       ]
     },
     {
       "text": "0x5d0F…5279",
-      "ref": "PACKET.md:135",
+      "ref": "PACKET.md:165",
       "resolves": [
         "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279"
       ]
     },
     {
       "text": "0x2DFE…10dE",
-      "ref": "PACKET.md:152",
+      "ref": "PACKET.md:183",
       "resolves": [
         "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
       ]
     },
     {
       "text": "0x5d0F…5279",
-      "ref": "PACKET.md:153",
+      "ref": "PACKET.md:184",
       "resolves": [
         "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279"
       ]
     },
     {
       "text": "0x2DFE…10dE",
-      "ref": "PACKET.md:170",
+      "ref": "PACKET.md:202",
       "resolves": [
         "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
       ]
     },
     {
       "text": "0x5d0F…5279",
-      "ref": "PACKET.md:171",
+      "ref": "PACKET.md:203",
       "resolves": [
         "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279"
       ]
     },
     {
       "text": "0xA529…B93a",
-      "ref": "README.md:13",
+      "ref": "README.md:22",
       "resolves": [
         "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a"
       ]
@@ -2539,59 +2651,89 @@
       "exists": true
     },
     {
+      "ref": "PACKET.md:3",
+      "target": "README.md#final-phase-signing-runbook",
+      "exists": true
+    },
+    {
+      "ref": "README.md:10",
+      "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/20",
+      "kind": "external"
+    },
+    {
       "ref": "README.md:11",
+      "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/19",
+      "kind": "external"
+    },
+    {
+      "ref": "README.md:16",
+      "target": "#final-phase-signing-runbook",
+      "kind": "external"
+    },
+    {
+      "ref": "README.md:20",
       "target": "PACKET.md",
       "exists": true
     },
     {
-      "ref": "README.md:12",
+      "ref": "README.md:21",
       "target": "discount-pilot.md",
       "exists": true
     },
     {
-      "ref": "README.md:12",
+      "ref": "README.md:21",
       "target": "discount-pilot.json",
       "exists": true
     },
     {
-      "ref": "README.md:13",
+      "ref": "README.md:22",
       "target": "multisig-migration.md",
       "exists": true
     },
     {
-      "ref": "README.md:13",
+      "ref": "README.md:22",
       "target": "safe-tx-batch.json",
       "exists": true
     },
     {
-      "ref": "README.md:13",
+      "ref": "README.md:22",
       "target": "vinusafe/",
       "exists": true
     },
     {
-      "ref": "README.md:14",
+      "ref": "README.md:23",
       "target": "verification.md",
       "exists": true
     },
     {
-      "ref": "README.md:14",
+      "ref": "README.md:23",
       "target": "verification/",
       "exists": true
     },
     {
-      "ref": "README.md:15",
+      "ref": "README.md:24",
       "target": "state-snapshot.json",
       "exists": true
     },
     {
-      "ref": "README.md:15",
+      "ref": "README.md:24",
       "target": "migration-inventory.json",
       "exists": true
     },
     {
-      "ref": "README.md:16",
+      "ref": "README.md:25",
       "target": "audit.json",
       "exists": true
+    },
+    {
+      "ref": "README.md:95",
+      "target": "multisig-migration.md",
+      "exists": true
+    },
+    {
+      "ref": "README.md:106",
+      "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/19",
+      "kind": "external"
     },
     {
       "ref": "verification.md:31",

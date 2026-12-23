@@ -2,7 +2,7 @@
   "generatedBy": "scripts/owner-actions/pilot.ts",
   "chainId": 207,
   "liveState": {
-    "block": 15706834,
+    "block": 15710809,
     "overridableFeeManager": {
       "address": "0xA15770c5692646667c195446996e1fE9D210374c",
       "owner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
@@ -458,12 +458,13 @@
   "recommendation": {
     "pilotInstance": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
     "why": "Unreferenced: no pool and no override points at it, so updateInfo on it changes nothing until setFeeManagerOverride routes a pilot pool to it. Tuning 0x5881...579E would immediately change fees on the six legacy pools that hardwire it.",
+    "tieredDiscount2TableNow": "A",
     "pilotPools": [
       "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
       "0x5174703D6Ae67c044459bC41E55019A03b52B9cC"
     ],
     "tiers": {
-      "A_current": [
+      "A_original": [
         {
           "threshold": "100000000000000000000000000000",
           "discountBps": 500
@@ -542,7 +543,7 @@
         "data": "0x29a8067600000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000033b2e3c9fd0803ce800000000000000000000000000000000000000000000001027e72f1f128130880000000000000000000000000000000000000000000000204fce5e3e250261100000000000000000000000000000000000000000000000a18f07d736b90be5500000000000000000000000000000000000000000000001431e0fae6d7217caa0000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c"
       },
       "A_restore": {
-        "fn": "updateInfo(VINU, current thresholds, same discounts) — byte-for-byte the live table",
+        "fn": "updateInfo(VINU, table A thresholds, same discounts) — byte-for-byte the table TieredDiscount #1 holds and #2 held before the canary",
         "data": "0x29a8067600000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000001431e0fae6d7217caa000000000000000000000000000000000000000000000064f964e68233a76f520000000000000000000000000000000000000000000000c9f2c9cd04674edea40000000000000000000000000000000000000000000003f1bdf10116048a59340000000000000000000000000000000000000000000007e37be2022c0914b2680000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c"
       }
     }
@@ -662,7 +663,7 @@
     ],
     "gasOverheadByTier": {
       "method": "quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas",
-      "gasPriceWei": "40975000000",
+      "gasPriceWei": "40975440000",
       "rows": [
         {
           "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
@@ -841,7 +842,8 @@
         "fromFormerOwner": null,
         "fromStranger": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":213,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       },
       {
@@ -862,7 +864,8 @@
         "fromFormerOwner": null,
         "fromStranger": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":217,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       },
       {
@@ -883,7 +886,8 @@
         "fromFormerOwner": null,
         "fromStranger": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":221,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       },
       {
@@ -904,7 +908,8 @@
         "fromFormerOwner": null,
         "fromStranger": {
           "ok": false,
-          "error": "{\"jsonrpc\":\"2.0\",\"id\":225,\"error\":{\"code\":3,\"message\":\"execution reverted: Ownable: caller is not the owner\",\"data\":\"0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000"
+          "error": "execution reverted: Ownable: caller is not the owner",
+          "reason": "Ownable: caller is not the owner"
         }
       }
     ],
@@ -913,9 +918,9 @@
   "impact": {
     "window": {
       "days": 90,
-      "fromBlock": 14928060,
-      "fromTimestamp": 1790222945,
-      "toBlock": 15706796,
+      "fromBlock": 14931575,
+      "fromTimestamp": 1790258615,
+      "toBlock": 15710768,
       "swapCount": 1784,
       "txCount": 1135,
       "originCount": 22
@@ -1275,14 +1280,14 @@
         "isContract": false
       },
       {
-        "origin": "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294",
+        "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
         "isContract": false
       },
       {
-        "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
+        "origin": "0xD24Ac9Bb506a9234778b1bbE0Ee8883FA39de294",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
@@ -1296,14 +1301,7 @@
         "isContract": false
       },
       {
-        "origin": "0xaEb74C2692601068FF87e8FC22194853a9fA2303",
-        "vinu": "0.0",
-        "tierA_bps": 0,
-        "tierB_bps": 0,
-        "isContract": false
-      },
-      {
-        "origin": "0x2133a6261ff10322EE5ebDe0920afbe9EC68E2Be",
+        "origin": "0xb096A9a14c7aE865138f8b557B75802ff1656f5F",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
@@ -1317,28 +1315,14 @@
         "isContract": false
       },
       {
+        "origin": "0xaEb74C2692601068FF87e8FC22194853a9fA2303",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
         "origin": "0xc6990F0AFDF616B150914eE9C68857B1ABC32943",
-        "vinu": "0.0",
-        "tierA_bps": 0,
-        "tierB_bps": 0,
-        "isContract": false
-      },
-      {
-        "origin": "0x583c746620cd8f32e1095AB80053249f67142749",
-        "vinu": "0.0",
-        "tierA_bps": 0,
-        "tierB_bps": 0,
-        "isContract": false
-      },
-      {
-        "origin": "0x333bFd50bF4d5810Bb94a6BF87fc3095e162Eae2",
-        "vinu": "0.0",
-        "tierA_bps": 0,
-        "tierB_bps": 0,
-        "isContract": false
-      },
-      {
-        "origin": "0x92a5e5e1d49Ee352F6f22854C29976599de7b21a",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
@@ -1352,7 +1336,28 @@
         "isContract": false
       },
       {
+        "origin": "0x583c746620cd8f32e1095AB80053249f67142749",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x92a5e5e1d49Ee352F6f22854C29976599de7b21a",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
         "origin": "0xdc7eeD1C3E1420a26d53334F42Af07b878004638",
+        "vinu": "0.0",
+        "tierA_bps": 0,
+        "tierB_bps": 0,
+        "isContract": false
+      },
+      {
+        "origin": "0x333bFd50bF4d5810Bb94a6BF87fc3095e162Eae2",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
@@ -1366,14 +1371,14 @@
         "isContract": false
       },
       {
-        "origin": "0x34a167a810c6884Fa5EEb1FC4D08DbB39d9723C5",
+        "origin": "0x953c1Ba7029c92741a1739dCD18A8a462109b618",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,
         "isContract": false
       },
       {
-        "origin": "0x953c1Ba7029c92741a1739dCD18A8a462109b618",
+        "origin": "0x34a167a810c6884Fa5EEb1FC4D08DbB39d9723C5",
         "vinu": "0.0",
         "tierA_bps": 0,
         "tierB_bps": 0,

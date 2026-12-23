@@ -2,14 +2,14 @@
 // The tier tables are pinned literals, not derived from live state: regenerating
 // after a table change must never turn the new table into the new baseline.
 import { ethers } from 'ethers'
-import { ABI, ADDR, must } from './lib'
+import { ABI, ADDR, must, simulate } from './lib'
 
 // Chosen from the 90-day survey (discount-pilot.md, "Pilot pools"). VINU/VIR 0.3%
 // (0xd93f…7a2A) was the first choice until its only position was withdrawn at block
 // 15,704,226; generators refuse any pool with no liquidity or a failing quote.
 export const APPROVED_PILOT_POOLS = [
     '0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43', // VIR/WVC 0.3%  (most swaps on the current factory)
-    '0x5174703D6Ae67c044459bC41E55019A03b52B9cC', // VINU/WVC 1%   (the only current-factory VINU pool still trading)
+    '0x5174703D6Ae67c044459bC41E55019A03b52B9cC', // VINU/WVC 1%   (the most active VINU pool that still has liquidity)
 ]
 // PILOT_POOLS=<addr>[,<addr>] narrows the pilot to a subset of the approved pools.
 export const PILOT_POOLS = process.env.PILOT_POOLS
@@ -67,3 +67,30 @@ export async function pickHolder(candidates: string[]) {
 
 /** The fee TieredDiscount returns: fee * (DENOMINATOR - discount) / DENOMINATOR, rounded down. */
 export const expectedFee = (fee: number, balance: bigint, tiers: Tier[]) => Number((BigInt(fee) * BigInt(10000 - discountFor(balance, tiers))) / 10000n)
+
+/** Storage slot of OverridableFeeManager.feeManagerOverride[pool] (mapping at slot 3). */
+export const ofmOverrideSlot = (pool: string) => ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [pool, 3]))
+export const word = (v: string | bigint) => ethers.utils.hexZeroPad(ethers.BigNumber.from(v.toString()).toHexString(), 32)
+/** State override setting a pool's OFM override to `fm` (TieredDiscount #2 = pilot ON, 0x0 = pilot OFF). */
+export const overrideTo = (pool: string, fm: string) => ({ [ADDR.ofm]: { stateDiff: { [ofmOverrideSlot(pool)]: word(fm) } } })
+
+/**
+ * The live prerequisite for turning the pilot on for a pool: it has liquidity, and a quote through
+ * it with the pilot ON (override set to TieredDiscount #2 by state override) succeeds with a
+ * non-zero output. Input: the non-VINU side, 1/1000 of the pool's balance of it. Shared by pilot.ts,
+ * migration.ts and audit.ts. A transport failure throws.
+ */
+export async function pilotPrerequisite(pool: string): Promise<{ ok: boolean; why?: string; liquidity: string; amountIn?: string; amountOut?: string }> {
+    const liquidity = (await must(pool, ABI.pool, 'liquidity')).toString()
+    if (liquidity === '0') return { ok: false, why: 'no liquidity', liquidity }
+    const [t0, t1, fee] = await Promise.all([must(pool, ABI.pool, 'token0'), must(pool, ABI.pool, 'token1'), must(pool, ABI.pool, 'fee')])
+    const tokenIn = t0 === ADDR.VINU ? t1 : t0
+    const tokenOut = tokenIn === t0 ? t1 : t0
+    const bal = BigInt((await must(tokenIn, ABI.erc20, 'balanceOf', [pool])).toString())
+    const amountIn = (bal / 1000n > 0n ? bal / 1000n : 1n).toString()
+    const data = ABI.quoter.encodeFunctionData('quoteExactInputSingle', [{ tokenIn, tokenOut, amountIn, fee, sqrtPriceLimitX96: 0 }])
+    const r = await simulate('0x1111111111111111111111111111111111111111', ADDR.quoter, data, overrideTo(pool, PILOT_DISCOUNT))
+    if (!r.ok) return { ok: false, why: `quote with the pilot on reverts: ${r.error}`, liquidity, amountIn }
+    const amountOut = ABI.quoter.decodeFunctionResult('quoteExactInputSingle', r.result!).amountOut.toString()
+    return amountOut === '0' ? { ok: false, why: 'quote with the pilot on returns 0', liquidity, amountIn, amountOut } : { ok: true, liquidity, amountIn, amountOut }
+}

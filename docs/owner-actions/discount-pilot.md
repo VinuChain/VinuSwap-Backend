@@ -5,7 +5,7 @@ be switched on and off per pool. They can. `OverridableFeeManager` (OFM) keeps a
 per-pool override, and every current-factory pool calls OFM on every swap step.
 
 All figures were read live from `https://rpc.vinuchain.org` (chain 207) at blocks
-15,706,796–15,706,834 (2026-12-23). Machine-readable copy:
+15,710,768–15,710,809 (2026-12-23). Machine-readable copy:
 [`discount-pilot.json`](discount-pilot.json). Raw survey:
 [`state-snapshot.json`](state-snapshot.json). Reproduce by running, in this order:
 
@@ -26,13 +26,13 @@ after), so it can be re-run at any point of the migration.
 
 | Item | Value |
 |---|---|
-| Discount instance | **TieredDiscount #2 `0xE86FA507cb7E4E16DA7377baf70845D0016F65E3`** (the unreferenced one) |
+| Discount instance | **TieredDiscount #2 `0xE86FA507cb7E4E16DA7377baf70845D0016F65E3`** (no pool routes through it until the pilot is on) |
 | Pilot pools | **VIR/WVC 0.3% `0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43`** and **VINU/WVC 1% `0x5174703D6Ae67c044459bC41E55019A03b52B9cC`**. See "Pilot pools" for why, and for VINU/VIR, the earlier choice that lost its liquidity. |
 | Tier table | Optional recalibration **B** (thresholds ÷100) if you want the pilot to discount anyone at all. See "Tiers". |
 | Switch on | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)`, once per pool |
 | Switch off | `OFM.setFeeManagerOverride(pool, 0x0)`, once per pool |
 | Who sends it | The OFM owner. Today that is the deployer EOA. After the [migration](multisig-migration.md) it is VinuSafe `0xA529…B93a`, using the files in [`vinusafe/`](vinusafe/). |
-| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas on each of this Safe's 31 past approvals) plus one `execTransaction`. Simulated per file, `execTransaction` needs a gas limit of at least 77.5k for an ON file and 105.6k for the canary (`PACKET.md` lists each); this Safe's 22 past executions used 60.6k (median) to 85.6k, which is an observation, not a bound. About 0.0054 VC per ON transaction and 0.0065 VC for the canary. |
+| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas on each of this Safe's 31 past approvals) plus one `execTransaction`. Simulated per file at the Safe's live nonce, `execTransaction` needs at least 80,128 gas for an ON file, 62,942 for an OFF file (60,142 measured plus 2,800 for clearing a slot that is set by then) and 105,200 for the canary; `PACKET.md` lists each with a gas limit to use (+20%: 97,000 ON, 76,000 OFF, 127,000 canary). This Safe's 22 past executions used 60.6k (median) to 85.6k, which is an observation, not a bound. About 0.0054 VC per ON transaction, 0.0047 VC per OFF and 0.0065 VC for the canary. |
 | LP revenue at risk | About 0 VC on the 90-day sample under table A, 0.25 VC under B. The worst case (every swap at the 75% tier) is 1,128.7 VC over 90 days across both pools (about $0.31 at the on-chain VC/USDT price). |
 
 ## Live state (confirmed on chain)
@@ -112,7 +112,7 @@ Whichever option you pick, this transaction doubles as the Safe canary in the
 
 ## Pilot pools
 
-The window is blocks 14,928,060–15,706,796: the first block at or after head
+The window is blocks 14,931,575–15,710,768: the first block at or after head
 time − 90 days, found by binary search on block timestamps. It holds 1,784
 swaps: 631 on current-factory pools and 1,153 on the six legacy pools. Every
 current-factory pool that had a swap in the window, by volume (gross input
@@ -136,10 +136,10 @@ valued at on-chain VC spot prices; TVL at the head block):
 - **VIR/WVC 0.3%** has the most swaps of any current pool (220, from 8
   traders) and the second-highest volume. It gives the pilot a meaningful
   sample.
-- **VINU/WVC 1%** is the only current-factory VINU pool that still has
-  liquidity and trades (61 swaps). A VINU pair is where VINU holders, the
-  people the discount rewards, already trade. Its small TVL keeps the LP
-  exposure small.
+- **VINU/WVC 1%** is the most active current-factory VINU pool that still has
+  liquidity (61 swaps; VINU/VIN 1% `0xa72B…3A50` also has liquidity but traded
+  once). A VINU pair is where VINU holders, the people the discount rewards,
+  already trade. Its small TVL keeps the LP exposure small.
 - **VINU/VIR 0.3% `0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A`** was the first
   choice. Its only position was withdrawn at block 15,704,226 (Burn, tx
   `0x98f4f10f0ee7343cb3707e2ef89372ac75ba9d853f5f91b9c6aebb7dcb0987a8`;
@@ -217,14 +217,25 @@ stop. **There is no single global stop for the pilot.** `OFM.computeFee` checks
 the per-pool override first and only falls back to `defaultFeeManager` when the
 override is `0x0`, so `setDefaultFeeManager(...)` never reaches a pool that has
 an override (and the default is already NoDiscount). Stopping means clearing
-each active override, one transaction per pilot pool. Regenerate with
-`PILOT_INTENT=stop`: `migration.ts` then emits only the OFF transactions for the
-pools that are on, numbered from the live Safe nonce, with no canary or ON file
-ahead of them. Afterwards run `check.ts pilot off <A|B>` to confirm every pool
-reads `0x0`. If the prepared OFF files are stale and regenerating is not
-possible, any signer can build the same call in the VinuSafe UI
-(`setFeeManagerOverride(pool, 0x0)` on OFM); the UI then uses the Safe's current
-nonce.
+each active override, one transaction per pilot pool.
+
+To stop, regenerate with `PILOT_INTENT=stop migration.ts`, then `packet.ts` and
+`audit.ts`, and skip `survey.ts` and `pilot.ts`. `migration.ts` then emits only
+the OFF transactions for the pools that are on, numbered from the live Safe
+nonce, with no canary or ON file ahead of them. It builds them from live state
+alone (each pool's override, the Safe's nonce and owners). It needs no
+liquidity, quote or qualifying holder, so a pool that has gone dry, the likely
+reason to stop, can still be switched off. A tier table that drifted is only a
+warning in stop mode, because OFF does not depend on the table. The stopped
+packet's `PACKET.md` prints exactly these commands.
+
+Afterwards run `check.ts pilot off any` (or `off A`/`off B` to also pin the
+table) to confirm every pilot pool reads `0x0`. For a drained pool it still
+checks the override and the fees, and skips only the quotes. `check.ts pools`
+then confirms that no current-factory pool keeps an override. If the prepared
+OFF files are stale and regenerating is not possible, any signer can build the
+same call in the VinuSafe UI (`setFeeManagerOverride(pool, 0x0)` on OFM); the UI
+then uses the Safe's current nonce.
 
 ### Simulated before sending
 

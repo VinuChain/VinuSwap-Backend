@@ -43,8 +43,53 @@ export async function assertChain() {
 
 export const iface = (abi: string[]) => new ethers.utils.Interface(abi)
 
-/** True when a JSON-RPC error is the contract reverting, not the transport failing. */
-export const isRevert = (e: any) => /execution reverted|revert/i.test(String(e?.body || e?.error?.message || e?.message || e))
+/**
+ * The structured JSON-RPC error object of a failed call, or null when the failure is not a
+ * JSON-RPC error response at all (HTTP status, timeout, refused connection, unparsable body).
+ */
+function rpcError(e: any): { code: number; message: string; data?: string } | null {
+    let err = e?.error
+    if (!err && typeof e?.body === 'string') {
+        try { err = JSON.parse(e.body).error } catch { err = null }
+    }
+    return err && typeof err.code === 'number' && typeof err.message === 'string' ? err : null
+}
+/**
+ * True only when the node answered with a JSON-RPC execution error: code 3 (revert with data),
+ * or a message that starts with "execution reverted". Anything else, including a transport error
+ * whose text happens to mention "revert", is not a revert and must be rethrown.
+ */
+export const isRevert = (e: any) => {
+    const err = rpcError(e)
+    return !!err && (err.code === 3 || /^execution reverted/i.test(err.message))
+}
+/** The node ran out of the gas the caller set (only possible when eth_call is given a gas limit). */
+const isOutOfGas = (e: any) => {
+    const err = rpcError(e)
+    return !!err && err.code === -32000 && /^(out of gas|gas required exceeds allowance|intrinsic gas too low)/i.test(err.message)
+}
+/**
+ * The reason of a revert, if its data carries one: an Error(string) message, or OpenZeppelin 5's
+ * OwnableUnauthorizedAccount(address) custom error rendered as `OwnableUnauthorizedAccount(<address>)`.
+ */
+function revertReason(e: any): string | undefined {
+    const data = rpcError(e)?.data
+    if (typeof data !== 'string') return undefined
+    try {
+        if (data.startsWith('0x08c379a0')) return ethers.utils.defaultAbiCoder.decode(['string'], '0x' + data.slice(10))[0]
+        if (data.startsWith('0x118cdaa7')) return `OwnableUnauthorizedAccount(${ethers.utils.getAddress(ethers.utils.defaultAbiCoder.decode(['address'], '0x' + data.slice(10))[0])})`
+    } catch { /* undecodable: no reason */ }
+    return undefined
+}
+/** OpenZeppelin 4's onlyOwner revert reason (every VinuSwap contract in this pack). */
+export const NOT_OWNER = 'Ownable: caller is not the owner'
+/**
+ * True when a call from `from` was refused by onlyOwner itself: OpenZeppelin 4's reason, or
+ * OpenZeppelin 5's OwnableUnauthorizedAccount naming `from` (the VinuNFT Marketplace). Any other
+ * revert, or success, is not a refusal.
+ */
+export const refusedNotOwner = (r: { ok: boolean; reason?: string }, from: string) =>
+    !r.ok && (r.reason === NOT_OWNER || r.reason === `OwnableUnauthorizedAccount(${ethers.utils.getAddress(from)})`)
 
 /**
  * eth_call returning the decoded result. Returns null only when the contract
@@ -69,7 +114,9 @@ export async function call(to: string, i: ethers.utils.Interface, fn: string, ar
     }
 }
 
-export type Sim = { ok: boolean; result?: string; reverted?: boolean; error?: string }
+export type Sim = { ok: boolean; result?: string; reverted?: boolean; outOfGas?: boolean; reason?: string; error?: string }
+/** A simulation that reverted with exactly `reason` (a different reason, or success, is not a match). */
+export const revertedWith = (r: Sim, reason: string) => !r.ok && r.reverted === true && r.reason === reason
 
 /**
  * A simulation (eth_call, optionally with state overrides and a gas limit). Succeeds or reports a
@@ -82,8 +129,9 @@ export async function simulate(from: string, to: string, data: string, stateOver
     try {
         return { ok: true, result: await provider.send('eth_call', [tx, 'latest', stateOverride]) }
     } catch (e: any) {
+        if (gas && isOutOfGas(e)) return { ok: false, outOfGas: true, error: rpcError(e)!.message }
         if (!isRevert(e)) throw e
-        return { ok: false, reverted: true, error: String(e?.body || e?.error?.message || e?.message || e).slice(0, 240) }
+        return { ok: false, reverted: true, reason: revertReason(e), error: rpcError(e)!.message.slice(0, 240) }
     }
 }
 

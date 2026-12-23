@@ -4,21 +4,27 @@
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot off A    # before the canary
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot off B    # after the canary (option B)
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot on B     # pilot running on every selected pool
+//   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot off any  # after a stop: overrides cleared, whatever the table
 //   PILOT_EXPECT=<pool>:on,<pool>:off \
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot mixed B  # pools in different states
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts canary          # the Safe executed the canary (before step 2)
+//   npx ts-node --transpile-only scripts/owner-actions/check.ts pools           # every current-factory pool, fail-closed
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts ownership pre       # before step 1: all EOA
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts ownership progress  # mid-migration: SAFE… then EOA…
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts ownership post      # done: all SAFE
+//
+// A pool expected OFF may have no liquidity (a drained pool can still be switched off): its
+// override and fee checks still run, and only the quotes are skipped. A pool expected ON must
+// have liquidity.
 //
 // Optional env: PILOT_HOLDER=<address holding VINU> (default: the largest live balance among the
 // survey's traders), PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD
 // trio of safe-constants.ts.
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, call, must, provider, simulate } from './lib'
+import { ABI, ADDR, assertChain, call, getLogs, must, provider, simulate } from './lib'
 import { discountFor, expectedFee, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
-import { CANARY, MIGRATION_ORDER } from './plan-constants'
-import { executedSafeTxHashes, safeTxHashLocal, targetSafe, verifySafe } from './safe-constants'
+import { FACTORY_CONTROLLERS, factoryPairProblems, MIGRATION_ORDER, tableUpdates } from './plan-constants'
+import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
 
 const NON_HOLDER = '0x1111111111111111111111111111111111111111'
 const SAFE = targetSafe()
@@ -51,25 +57,29 @@ function expectedStates(mode: 'on' | 'off' | 'mixed'): Record<string, boolean> {
     return want
 }
 
-async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B') {
+async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const want = expectedStates(mode)
-    const tiers = table === 'A' ? TIERS_A : TIERS_B
+    if (table === 'any' && Object.values(want).some(v => v)) throw new Error('table "any" is only for checking that every pool is off')
     check((await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')) === ADDR.noDiscount, 'OFM.defaultFeeManager() is still NoDiscount 0xb961…1be (the pilot never touches the default)')
     const tdOwner = await must(PILOT_DISCOUNT, ABI.tiered, 'owner')
     check(tdOwner === ADDR.deployer || tdOwner === SAFE.address, `TieredDiscount #2 owner ${tdOwner} is the EOA or the target Safe`)
     check((await must(PILOT_DISCOUNT, ABI.tiered, 'token')) === ADDR.VINU, 'TieredDiscount #2 token() is VINU')
     const thresholds: string[] = []
     const discounts: number[] = []
-    for (let i = 0; i < tiers.length + 1; i++) {
+    for (let i = 0; i < 64; i++) { // the whole live array (a pinned table has 5 entries)
         const t = await call(PILOT_DISCOUNT, ABI.tiered, 'thresholds', [i]) // reverts past the end of the array
         if (t === null) break
         thresholds.push(BigInt(t).toString())
         discounts.push(Number(await must(PILOT_DISCOUNT, ABI.tiered, 'discounts', [i])))
     }
-    check(whichTable(thresholds, discounts) === table, `TieredDiscount #2 holds exactly table ${table} (live: ${whichTable(thresholds, discounts) ?? 'neither A nor B'})`)
+    const liveTable = whichTable(thresholds, discounts)
+    if (table === 'any') console.log(`TieredDiscount #2 holds ${liveTable ? `table ${liveTable}` : 'neither pinned table'} (not checked: every pool is expected off)`)
+    else check(liveTable === table, `TieredDiscount #2 holds exactly table ${table} (live: ${liveTable ?? 'neither A nor B'})`)
+    // the fee a holder gets from TieredDiscount #2 follows its live table (with "any", whatever that is)
+    const tiers = table === 'A' ? TIERS_A : table === 'B' ? TIERS_B : thresholds.map((t, i) => ({ threshold: t, discountBps: discounts[i] }))
 
     const { address: HOLDER, vinu: holderVinu } = await pickHolder(Object.keys(require('../../docs/owner-actions/state-snapshot.json').origins))
-    console.log(`holder ${HOLDER}: ${ethers.utils.formatUnits(holderVinu, 18)} VINU (tier ${discountFor(holderVinu, tiers)} bps under table ${table})`)
+    console.log(`holder ${HOLDER}: ${ethers.utils.formatUnits(holderVinu, 18)} VINU (tier ${discountFor(holderVinu, tiers)} bps under the ${table === 'any' ? 'live' : `table-${table}`} thresholds)`)
     check(BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [NON_HOLDER])).toString()) === 0n, `non-holder ${NON_HOLDER} holds no VINU`)
     for (const pool of PILOT_POOLS) {
         const expectOn = want[pool]
@@ -78,8 +88,8 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B') {
         console.log(`\npool ${pool} fee ${fee}`)
         check(override === (expectOn ? PILOT_DISCOUNT : ZERO), `feeManagerOverride = ${override} (expected ${expectOn ? 'TieredDiscount #2: pilot ON' : '0x0: pilot OFF'})`)
         const liquidity = BigInt((await must(pool, ABI.pool, 'liquidity')).toString())
-        check(liquidity > 0n, `pool has liquidity (${liquidity})`)
-        if (liquidity === 0n) continue // nothing below can be quoted; the FAIL above names it
+        if (expectOn) check(liquidity > 0n, `pool has liquidity (${liquidity})`)
+        else console.log(`     pool liquidity ${liquidity}${liquidity === 0n ? ' (drained: the quotes below are skipped; the override and fee checks still apply)' : ''}`)
         // TieredDiscount answers on tx.origin, so an eth_call `from` the holder is the holder's fee
         const wantHolder = expectedFee(fee, holderVinu, tiers)
         const gotHolder = await uint(HOLDER, PILOT_DISCOUNT, ABI.tiered.encodeFunctionData('computeFee', [fee]))
@@ -91,6 +101,7 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B') {
         const wantPool = expectOn ? expectedFee(fee, poolVinu, tiers) : fee
         const gotPool = await uint(pool, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [fee]))
         check(gotPool === wantPool, `OFM.computeFee(${fee}) from the pool = ${gotPool}, expected ${wantPool}`)
+        if (liquidity === 0n) continue // nothing to quote; for a pool expected ON the FAIL above names it
         // end to end through pool.swap: quoter from holder vs non-holder
         const dec1 = Number(await must(t1, ABI.erc20, 'decimals'))
         const amountIn = ethers.utils.parseUnits('100', dec1)
@@ -109,15 +120,39 @@ async function canary() {
     const snapshot = require('../../docs/owner-actions/state-snapshot.json')
     const created = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE.address)?.createdBlock ?? 0
     const executed = await executedSafeTxHashes(SAFE.address, created, await provider.getBlockNumber())
-    let hit: any = null
-    for (let k = 0; k < nonce && !hit; k++) for (const t of ['B', 'A'] as const) {
-        const h = safeTxHashLocal(SAFE.address, CANARY.to, CANARY[t], k).toLowerCase()
-        const e = executed.find(x => x.safeTxHash === h)
-        if (e) { hit = { table: t, nonce: k, ...e }; break }
-    }
+    const updates = await tableUpdates(SAFE.address, nonce, executed) // shared with migration.ts
+    const hit = updates[0]
     check(!!hit, hit ? `the Safe executed the table-${hit.table} canary at nonce ${hit.nonce} (tx ${hit.txHash}, block ${hit.block})` : `no ExecutionSuccess for the canary on ${SAFE.address} at any nonce below ${nonce}`)
-    const owner = await must(CANARY.to, ABI.tiered, 'owner')
+    for (const u of updates.slice(1)) console.log(`     later table update: table ${u.table} at nonce ${u.nonce} (tx ${u.txHash})`)
+    const owner = await must(PILOT_DISCOUNT, ABI.tiered, 'owner')
     check(owner === SAFE.address, `TieredDiscount #2 owner() is the Safe (${owner})`)
+}
+
+/**
+ * Every pool the current factory created (enumerated live from its PoolCreated logs, not from a
+ * file): feeManager is the OFM, and its override is 0x0, except a selected pilot pool, which may
+ * be TieredDiscount #2. Also the OFM default (NoDiscount) and the Controller's default for the
+ * factory (the OFM). Any failed read aborts with exit 1 (fail-closed).
+ */
+async function pools() {
+    const snapshot = require('../../docs/owner-actions/state-snapshot.json')
+    check((await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')) === ADDR.noDiscount, 'OFM.defaultFeeManager() is NoDiscount')
+    check((await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory])) === ADDR.ofm, 'Controller.defaultFeeManager(current factory) is the OFM')
+    const created = snapshot.ownership.ownershipEventsNamingDeployer.find((e: any) => e.contract === ADDR.factory && e.event === 'OwnerChanged' && e.from === ZERO)
+    if (!created) throw new Error('state-snapshot.json has no creation block for the current factory')
+    const logs = await getLogs({ address: ADDR.factory, topics: [ethers.utils.id('PoolCreated(address,address,uint24,int24,address,address)')] }, created.block, await provider.getBlockNumber())
+    const all = logs.map(l => ethers.utils.getAddress(ethers.utils.defaultAbiCoder.decode(['int24', 'address', 'address'], l.data)[2]))
+    check(all.length > 0, `${all.length} current-factory pools found from PoolCreated logs`)
+    let on = 0
+    for (const pool of all) {
+        const fm = await must(pool, ABI.pool, 'feeManager')
+        const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
+        const pilot = PILOT_POOLS.includes(pool)
+        const okOverride = ov === ZERO || (pilot && ov === PILOT_DISCOUNT)
+        if (ov === PILOT_DISCOUNT) on++
+        if (fm !== ADDR.ofm || !okOverride) check(false, `pool ${pool}: feeManager ${fm}, override ${ov}${pilot ? ' (pilot pool)' : ''}`)
+    }
+    check(!failed, `every one of the ${all.length} pools routes through the OFM with override 0x0${on ? `, except ${on} pilot pool(s) on TieredDiscount #2` : ''}`)
 }
 
 async function ownership(expect: 'pre' | 'progress' | 'post') {
@@ -144,21 +179,20 @@ async function ownership(expect: 'pre' | 'progress' | 'post') {
         const firstEoa = states.indexOf('EOA')
         check(firstEoa === -1 || states.slice(firstEoa).every(x => x === 'EOA'), `steps ran in order: ${states.filter(x => x === 'SAFE').length} done, then only EOA-owned steps remain`)
     }
-    const pairs = inv.factoriesControlledViaControllers.map((f: any) => [f.factory, f.owner])
-    check(pairs.length === 9, `${pairs.length} factory → Controller pairs recorded (expected 9: 3 surveyed, 6 abandoned generations)`)
-    for (const [f, c] of [[ADDR.factory, ADDR.controller], [ADDR.legacyFactory1, ADDR.legacyController], [ADDR.legacyFactory2, ADDR.legacyController]]) {
-        check(pairs.some(([pf, pc]: string[]) => pf === f && pc === c), `pair ${f} → ${c} is recorded`)
-    }
-    for (const [f, c] of pairs) check((await must(f, ABI.factory, 'owner')) === c, `factory ${f} still owned by its Controller ${c}`)
+    const pairs = inv.factoriesControlledViaControllers.map((f: any) => [f.factory, f.owner] as [string, string])
+    const pairProblems = factoryPairProblems(pairs)
+    check(pairProblems.length === 0, `the inventory's ${pairs.length} factory → Controller pairs are exactly the ${FACTORY_CONTROLLERS.length} pinned in plan-constants.ts${pairProblems.length ? ': ' + pairProblems.join('; ') : ''}`)
+    for (const [f, c] of FACTORY_CONTROLLERS) check((await must(f, ABI.factory, 'owner')) === c, `factory ${f} still owned by its Controller ${c}`)
 }
 
 async function main() {
     await assertChain()
     const [mode, a, b] = process.argv.slice(2)
-    if (mode === 'pilot' && (a === 'on' || a === 'off' || a === 'mixed') && (b === 'A' || b === 'B')) await pilot(a, b)
+    if (mode === 'pilot' && (a === 'on' || a === 'off' || a === 'mixed') && (b === 'A' || b === 'B' || b === 'any')) await pilot(a, b)
     else if (mode === 'ownership' && (a === 'pre' || a === 'progress' || a === 'post')) await ownership(a)
     else if (mode === 'canary') await canary()
-    else throw new Error('usage: check.ts pilot on|off|mixed A|B   |   check.ts canary   |   check.ts ownership pre|progress|post')
+    else if (mode === 'pools') await pools()
+    else throw new Error('usage: check.ts pilot on|off|mixed A|B|any   |   check.ts canary   |   check.ts pools   |   check.ts ownership pre|progress|post')
     if (failed) process.exit(1)
 }
 

@@ -2,7 +2,8 @@
 // check.ts and audit.ts (which verify generated files against them, never against
 // what migration.ts happened to write).
 import { ABI, ADDR } from './lib'
-import { PILOT_DISCOUNT, TIERS_A, TIERS_B, Tier } from './pilot-constants'
+import { APPROVED_PILOT_POOLS, PILOT_DISCOUNT, TIERS_A, TIERS_B, Tier, ZERO } from './pilot-constants'
+import { executedSafeTxHashes, safeTxHashLocal } from './safe-constants'
 
 export type Status = 'live' | 'pilot' | 'abandoned' | 'other-product'
 
@@ -44,5 +45,67 @@ export const MIGRATION_ORDER: string[] = [
 export const encUpdate = (t: Tier[]) => ABI.tiered.encodeFunctionData('updateInfo', [ADDR.VINU, t.map(x => x.threshold), t.map(x => x.discountBps)])
 export const CANARY = { to: PILOT_DISCOUNT, B: encUpdate(TIERS_B), A: encUpdate(TIERS_A) }
 
-// Files migration.ts owns in docs/owner-actions/vinusafe/ (it replaces only these).
-export const GENERATED_SAFE_FILE = /^(0\d|01alt|9\d)-(canary|pilot)-[0-9a-z-]+\.json$/i
+// Files migration.ts owns in docs/owner-actions/vinusafe/ (it replaces only these): the two canary
+// names, and ON (02..09) / OFF (90..99) files for an approved pilot pool or the withdrawn
+// VINU/VIR pool of the first packet. Any other name (notes, backups, exports) is never touched.
+const POOL_TAGS = [...APPROVED_PILOT_POOLS, '0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A'].map(p => p.slice(2, 8).toLowerCase())
+const GENERATED_RE = new RegExp(`^(01-canary-td2-updateInfo-tiersB|01alt-canary-td2-updateInfo-tiersA-noop|0[2-9]-pilot-on-(${POOL_TAGS.join('|')})|9[0-9]-pilot-off-(${POOL_TAGS.join('|')}))\\.json$`)
+export const isGeneratedSafeFile = (name: string) => GENERATED_RE.test(name)
+
+// The nine factories the deployer created, each owned by its Controller (never by the EOA, and
+// never moved by this plan). Pinned: checks compare the regenerated inventory and the live
+// owners against this list, never against each other.
+export const FACTORY_CONTROLLERS: [string, string][] = [
+    [ADDR.factory, ADDR.controller], // current factory
+    [ADDR.legacyFactory1, ADDR.legacyController],
+    [ADDR.legacyFactory2, ADDR.legacyController],
+    ['0x28f9ea921d0Ee26F2215D1350712A7072dAaA997', '0x80eC2B3D1540e821eA39Bfad64E5F085280D73D3'],
+    ['0xAe48D8fA70AFa9E00CCc89BE31546B8c5F0C3C42', '0x437623BB855375031eeC8e604613f0C7ee5A3682'],
+    ['0x92520202681617C4cD4876BBba43Ca7d343bb5Ae', '0x2534D552942fda31B45845c7Eab7C587999D17b9'],
+    ['0xdF4CB15C88a3Ba786BAf2989E78c288075e410e5', '0x71c3698d3F454f24EA85eb6657988C09Abd91A85'],
+    ['0x2bFeAD669038dBb79008fCFF6f73ac9A3550D386', '0x92f0b30d68f6D59d72e0Ab9542d252D5B08911E9'],
+    ['0xbACabff6cf93366B161596d1B418b559a52c975e', '0xb35A86BdC32683C07Dd65449D2BdD45736FB5345'],
+]
+/** Differences between a list of factory → Controller pairs and the pinned nine (empty = identical as a set, no duplicates). */
+export function factoryPairProblems(pairs: [string, string][]): string[] {
+    const key = ([f, c]: [string, string]) => `${f.toLowerCase()}>${c.toLowerCase()}`
+    const want = new Set(FACTORY_CONTROLLERS.map(key))
+    const got = pairs.map(key)
+    const out: string[] = []
+    if (new Set(got).size !== got.length) out.push('duplicate pairs')
+    for (const k of want) if (!got.includes(k)) out.push(`missing ${k}`)
+    for (const k of got) if (!want.has(k)) out.push(`unexpected ${k}`)
+    return out
+}
+
+export type TableUpdate = { table: 'A' | 'B'; nonce: number; safeTxHash: string; txHash: string; block: number }
+/**
+ * Every pinned-table updateInfo on TieredDiscount #2 (table B, or table A: the no-op canary or a
+ * later restore) that `safe` executed at a nonce below `liveNonce`, in nonce order. The first one is
+ * the canary; the last one is the table TieredDiscount #2 should hold now, if it holds a pinned table.
+ * Shared by migration.ts and check.ts so the two can never disagree.
+ */
+export async function tableUpdates(safe: string, liveNonce: number, executed: { safeTxHash: string; txHash: string; block: number }[]): Promise<TableUpdate[]> {
+    const out: TableUpdate[] = []
+    for (let k = 0; k < liveNonce; k++) for (const table of ['B', 'A'] as const) {
+        const h = safeTxHashLocal(safe, CANARY.to, CANARY[table], k).toLowerCase()
+        const hit = executed.find(e => e.safeTxHash === h)
+        if (hit) out.push({ table, nonce: k, safeTxHash: h, txHash: hit.txHash, block: hit.block })
+    }
+    return out
+}
+export { executedSafeTxHashes }
+
+/**
+ * Gas a Safe file's simulation cannot see, to add to its measured minimum. Clearing a pilot
+ * override (OFF) that will be set when the file executes, but is 0 today, is simulated as a
+ * no-op write: EIP-2200/2929 price a real non-zero → zero SSTORE on a clean slot at 2,900 gas,
+ * the simulated zero → zero write at 100. (Nonces are not a concern: simulateSafeExec measures
+ * gas at the live nonce, so the nonce write is priced as in the real transaction.)
+ */
+export function gasAllowance(to: string, data: string, liveOverride: (pool: string) => string): { gas: number; why: string | null } {
+    if (to !== ADDR.ofm) return { gas: 0, why: null }
+    const tx = ABI.ofm.parseTransaction({ data })
+    if (tx.name !== 'setFeeManagerOverride' || tx.args[1] !== ZERO || liveOverride(tx.args[0]) !== ZERO) return { gas: 0, why: null }
+    return { gas: 2_800, why: 'OFF clears a slot that is 0 today but set when this file executes: +2,800 gas (EIP-2200 clean-slot clear 2,900 vs simulated no-op 100)' }
+}

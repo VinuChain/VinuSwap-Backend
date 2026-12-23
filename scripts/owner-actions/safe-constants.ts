@@ -116,34 +116,43 @@ export async function executedSafeTxHashes(safe: string, fromBlock: number, toBl
 }
 
 /**
- * Simulates the full signing path for a Safe transaction that is due now (its nonce is the
- * Safe's current nonce): the first threshold - 1 owners (sorted by address) each send
- * approveHash, then the next owner sends execTransaction with on-chain approvals (v = 1).
- * `targetOwnerSlot0` sets the target contract's Ownable slot 0 to the Safe, for actions that run
- * after the migration. Also: execution with every approval slot explicitly zeroed must revert
- * (so a live approval can't make the negative control pass or fail), existing on-chain approvals
- * are reported, and the smallest gas limit at which execTransaction still returns true is found
- * (safeTxGas is 0, so the outer gas limit is what the inner call gets).
+ * Simulates the full signing path for a Safe transaction at `nonce`, starting from the approvals
+ * already on chain: owners who have not approved send approveHash until threshold - 1 approvals
+ * exist (the VinuSafe UI's "Sign On-Chain"), then an owner who has not approved sends
+ * execTransaction with on-chain approvals (v = 1), as the UI's "Execute" requires. When every
+ * approval already exists, an approving owner executes. `targetOwnerSlot0` sets the target
+ * contract's Ownable slot 0 to the Safe, for actions that run after the migration.
+ * Also: execution with every approval slot explicitly zeroed must revert (so a live approval can't
+ * make the negative control pass), and the smallest outer gas limit at which execTransaction still
+ * returns true is found to the gas. That search runs at the Safe's live nonce with no nonce
+ * override, because an overridden slot is priced as already written (EIP-2200): the nonce
+ * increment would come out ~2,800 gas cheaper than in the real transaction. `extraGas` adds what
+ * the simulation cannot see (plan-constants gasAllowance); gasLimitToUse is (minimum + extraGas)
+ * plus 20%, rounded up to 1,000.
  */
-export async function simulateSafeExec(safe: SafeSpec, to: string, data: string, nonce: number, targetOwnerSlot0: boolean) {
+export async function simulateSafeExec(safe: SafeSpec, to: string, data: string, nonce: number, targetOwnerSlot0: boolean, extraGas = 0) {
     const hash = await safeTxHash(safe.address, to, data, nonce)
     const hashLocal = safeTxHashLocal(safe.address, to, data, nonce)
-    const signers = [...safe.owners].sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1)).slice(0, safe.threshold)
-    const executor = signers[signers.length - 1]
-    const approvers = signers.slice(0, -1)
+    const liveNonce = Number(await must(safe.address, ABI.safe, 'nonce'))
+    const byAddr = (a: string, b: string) => (BigInt(a) < BigInt(b) ? -1 : 1)
+    const existingApprovals: string[] = []
+    for (const o of safe.owners) if (BigInt((await must(safe.address, SAFE_IFACE, 'approvedHashes', [o, hash])).toString()) === 1n) existingApprovals.push(o)
+    const notApproved = [...safe.owners].filter(o => !existingApprovals.includes(o)).sort(byAddr)
+    const newApprovers = notApproved.slice(0, Math.max(0, safe.threshold - 1 - existingApprovals.length))
+    const approvers = [...existingApprovals, ...newApprovers]
+    const executor = notApproved[newApprovers.length] ?? [...existingApprovals].sort(byAddr)[0]
+    const signers = [...new Set([...approvers, executor])].sort(byAddr).slice(0, safe.threshold)
     const sigs = '0x' + signers.map(o => ethers.utils.hexZeroPad(o, 32).slice(2) + '0'.repeat(64) + '01').join('')
     const exec = SAFE_IFACE.encodeFunctionData('execTransaction', [to, 0, data, 0, 0, 0, 0, ZERO_ADDR, ZERO_ADDR, sigs])
     const pad = (v: string) => ethers.utils.hexZeroPad(v, 32)
+    const approvalsFor = (h: string, base: any) => { const o = { ...base }; for (const a of approvers) o[approvedSlot(a, h)] = pad('0x1'); return o }
     const safeState: any = { [pad('0x5')]: pad(ethers.utils.hexValue(nonce)) }
-    const withApprovals: any = { ...safeState }
-    for (const a of approvers) withApprovals[approvedSlot(a, hash)] = pad('0x1')
+    const withApprovals = approvalsFor(hash, safeState)
     const noApprovals: any = { ...safeState }
     for (const o of safe.owners) noApprovals[approvedSlot(o, hash)] = pad('0x0')
     const target = targetOwnerSlot0 ? { [to]: { stateDiff: { [pad('0x0')]: pad(safe.address) } } } : {}
-    const existingApprovals: string[] = []
-    for (const o of safe.owners) if (BigInt((await must(safe.address, SAFE_IFACE, 'approvedHashes', [o, hash])).toString()) === 1n) existingApprovals.push(o)
     const approve = []
-    for (const a of approvers) {
+    for (const a of newApprovers) {
         const r = await simulate(a, safe.address, SAFE_IFACE.encodeFunctionData('approveHash', [hash]), { [safe.address]: { stateDiff: safeState } })
         approve.push({ owner: a, ok: r.ok, error: r.ok ? undefined : r.error })
     }
@@ -154,26 +163,30 @@ export async function simulateSafeExec(safe: SafeSpec, to: string, data: string,
         approvedReadsBack.push(r.ok && BigInt(r.result!) === 1n)
     }
     const execOv = { ...target, [safe.address]: { stateDiff: withApprovals } }
-    const returnsTrue = (r: Sim) => r.ok && SAFE_IFACE.decodeFunctionResult("execTransaction", r.result!)[0] === true
+    const returnsTrue = (r: Sim) => r.ok && SAFE_IFACE.decodeFunctionResult('execTransaction', r.result!)[0] === true
     const executed = await simulate(executor, safe.address, exec, execOv)
     const execReturnsTrue = returnsTrue(executed)
     const withoutApproval = await simulate(executor, safe.address, exec, { ...target, [safe.address]: { stateDiff: noApprovals } })
-    // smallest outer gas limit that still executes (binary search; the RPC has no override-aware eth_estimateGas)
+    // smallest outer gas limit, to the gas, at the live nonce (no nonce override; approvals for the
+    // live-nonce hash are reads, so overriding them does not change the price)
+    const gasOv = { ...target, [safe.address]: { stateDiff: approvalsFor(safeTxHashLocal(safe.address, to, data, liveNonce), {}) } }
     let minExecGas: number | null = null
-    if (execReturnsTrue) {
+    if (execReturnsTrue && returnsTrue(await simulate(executor, safe.address, exec, gasOv))) {
         let lo = 21_000, hi = 2_000_000
-        while (hi - lo > 500) {
+        while (hi - lo > 1) {
             const mid = Math.floor((lo + hi) / 2)
-            if (returnsTrue(await simulate(executor, safe.address, exec, execOv, mid))) hi = mid
+            if (returnsTrue(await simulate(executor, safe.address, exec, gasOv, mid))) hi = mid
             else lo = mid
         }
         minExecGas = hi
     }
+    const gasLimitToUse = minExecGas === null ? null : Math.ceil(((minExecGas + extraGas) * 1.2) / 1000) * 1000
     return {
-        safeTxHash: hash, safeTxHashMatchesLocalEip712: hash.toLowerCase() === hashLocal.toLowerCase(), approvers, executor, existingApprovals,
+        safeTxHash: hash, safeTxHashMatchesLocalEip712: hash.toLowerCase() === hashLocal.toLowerCase(),
+        existingApprovals, approvalsStillNeeded: newApprovers.length, approvers: newApprovers, executor,
         approveHash: approve, approvedReadsBack: approvedReadsBack.every(Boolean),
-        execTransaction: { ok: execReturnsTrue, error: executed.ok ? undefined : executed.error, minGasLimit: minExecGas },
-        withoutApprovalReverts: !withoutApproval.ok,
-        ok: hash.toLowerCase() === hashLocal.toLowerCase() && approve.every(a => a.ok) && approvedReadsBack.every(Boolean) && execReturnsTrue && !withoutApproval.ok,
+        execTransaction: { ok: execReturnsTrue, error: executed.ok ? undefined : executed.error, minGasLimit: minExecGas, measuredAtNonce: liveNonce, extraGas, gasLimitToUse },
+        withoutApprovalReverts: !withoutApproval.ok && withoutApproval.reverted === true, withoutApprovalReason: withoutApproval.reason,
+        ok: hash.toLowerCase() === hashLocal.toLowerCase() && approve.every(a => a.ok) && approvedReadsBack.every(Boolean) && execReturnsTrue && minExecGas !== null && !withoutApproval.ok,
     }
 }

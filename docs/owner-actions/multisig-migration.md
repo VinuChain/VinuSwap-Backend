@@ -4,7 +4,7 @@ Owner decision: move all contract ownership off the single deployer EOA
 `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` onto a Safe multisig, at minimum cost.
 
 All reads were live on `https://rpc.vinuchain.org` (chain 207) at block
-15,710,547 (2026-12-23; survey at 15,706,796). Data: [`migration-inventory.json`](migration-inventory.json).
+15,710,874 (2026-12-23; survey at 15,710,768). Data: [`migration-inventory.json`](migration-inventory.json).
 Transactions: [`safe-tx-batch.json`](safe-tx-batch.json) and [`vinusafe/`](vinusafe/).
 Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`
 (`PILOT_INTENT=stop` to emit only the pilot's OFF transactions). It refuses to
@@ -13,7 +13,7 @@ write anything unless the target Safe matches the pinned, approved identity in
 and it then replaces only the `vinusafe/` files it owns. `PACKET.md`
 (`packet.ts`) renders the result as one packet with the checks for the current
 state.
-Re-verify at any time with `check.ts ownership pre|progress|post`, and audit every
+Re-verify at any time with `check.ts ownership pre|progress|post` and `check.ts pools`, and audit every
 payload, address and link with `audit.ts`. Nothing here signs or sends anything.
 
 **Every literal Safe address and calldata in this document is for the
@@ -30,7 +30,7 @@ files; the inline examples below are then wrong and must not be sent.
 | Alternative | A fresh 3-of-5 VinuSafe from the existing proxy factory: about 357.5k gas, **≈ 0.0146 VC** |
 | Contracts to move | 17 VinuSwap `Ownable` contracts: 5 live, 12 from abandoned generations. Two more EOA-owned contracts belong to other products (VinuNFT Marketplace, VinuEarnFactory) and are flagged below. |
 | How | One `transferOwnership(safe)` from the EOA per contract, canary first, with `owner()` verified after each step |
-| Cost | 17 × ~28.7k gas = 487,444 gas **≈ 0.020 VC** at 40.98 gwei, from the EOA (balance 30.8 VC). Plus about 0.005–0.0065 VC per Safe transaction afterwards, depending on the action (section 5). |
+| Cost | 17 × ~28.7k gas = 487,444 gas **≈ 0.020 VC** at 40.98 gwei, from the EOA (balance 30.8 VC). Plus about 0.0047–0.0065 VC per Safe transaction afterwards, depending on the action (section 5). |
 | Never | `renounceOwnership()`, `Controller.transferFactoryOwnership(...)`, `factory.setOwner(...)` |
 
 ## 1. Safe infrastructure on chain 207
@@ -254,9 +254,13 @@ is refused.
      A no-op) for every earlier nonce and finds the Safe's `ExecutionSuccess`
      log for it, so it proves the Safe executed it, even after the A no-op,
      where the table can't show that anything happened. `migration.ts` uses the
-     same evidence: it drops the canary from regenerated files only then, and it
-     refuses to generate if TieredDiscount #2 holds table B without that
-     execution (someone else changed it).
+     same evidence (one shared function, `plan-constants.ts` `tableUpdates`): it
+     drops the canary from regenerated files only then. It also finds every later
+     pinned-table update the Safe executed (for example an A restore), and
+     refuses to generate ON files if TieredDiscount #2 does not hold the table of
+     the last one (someone else changed it). For a stop that is only a warning.
+     If anything already routes through TieredDiscount #2 before the canary, it
+     generates only the table-A no-op, because table B would change those fees.
 5. **Stop here if the Safe can't execute.** Only TieredDiscount #2 is affected,
    and it routes no pool.
 
@@ -268,7 +272,7 @@ the contract, then verifies `owner()`:
 
 | Step | Contract | After this step |
 |---|---|---|
-| 2 | OFM `0xA157…374c` | The Safe can run the pilot toggles. Run `check.ts pilot off B` (or `off A`): default still NoDiscount, pilot overrides `0x0`. |
+| 2 | OFM `0xA157…374c` | The Safe can run the pilot toggles. Run `check.ts pilot off B` (or `off A`): default still NoDiscount, pilot overrides `0x0`. Then `check.ts pools`: all current-factory pools, enumerated live, route through the OFM with override `0x0`. |
 | 3 | TieredDiscount #1 `0x5881…579E` | |
 | 4 | Controller `0x47fF…5528` | Also verify factory `0xd74d…3EEe` `owner()` is still the Controller. |
 | 5 | Legacy Controller `0x4bC4…4E76` | Also verify both legacy factories are still owned by it. |
@@ -310,15 +314,22 @@ Each Safe transaction costs one `approveHash` plus one `execTransaction`.
 `approveHash` used 52.8k gas on each of this Safe's 31 past approvals
 (`migration-inventory.json` → `safeTransactionGasFromHistory`). The
 `execTransaction` cost depends on the action: `migration.ts` finds, per file,
-the smallest gas limit at which the simulated execution still succeeds
-(`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction.minGasLimit`,
-shown in `PACKET.md`): 105.6k for the table-B canary, 91.1k for the A no-op,
-77.5k for each pilot ON and 57.7k for each OFF (measured while the pilot is
-off; regenerate before stopping). With `safeTxGas` 0 a lower limit makes the
-inner call fail and the Safe revert with `GS013`, so let the wallet estimate it.
+the smallest gas limit, to the gas, at which the simulated execution still
+succeeds (`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction`,
+shown in `PACKET.md`). It measures at the Safe's live nonce with no nonce
+override: an overridden slot is priced as already written (EIP-2200), which
+made the earlier figures about 2,800 gas too low for files after the first.
+Measured at block 15,710,874: 105,200 for the table-B canary, 90,800 for the A
+no-op, 80,128 for each pilot ON and 60,142 for each OFF. An OFF file adds an
+allowance of 2,800 when its pool is still off at generation, because clearing a
+slot that the ON file will have set costs 2,900 gas on chain but simulates as a
+100-gas no-op. That gives 62,942. `PACKET.md` prints a "gas limit to use" per
+file, the minimum plus allowance plus 20%: 127,000, 109,000, 97,000 and 76,000.
+With `safeTxGas` 0 a lower limit makes the inner call fail and the Safe revert
+with `GS013`, so set at least that limit.
 This Safe's 22 past executions used 60.6k (median) to 85.6k, an observation
-only, not a bound. At 40.98 gwei a pilot ON costs about 0.0054 VC and the canary
-about 0.0065 VC.
+only, not a bound. At 40.98 gwei a pilot ON costs about 0.0054 VC, an OFF about 0.0047 VC and
+the canary about 0.0065 VC.
 
 ## 6. Batch format: VinuSafe UI, not Safe Transaction Builder
 
