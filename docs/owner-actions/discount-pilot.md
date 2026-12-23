@@ -225,14 +225,20 @@ the OFF transactions for the pools that are on, numbered from the live Safe
 nonce, with no canary or ON file ahead of them. It builds them from live state
 alone (each pool's override, the Safe's nonce and owners). It needs no
 liquidity, quote or qualifying holder, so a pool that has gone dry, the likely
-reason to stop, can still be switched off. A tier table that drifted is only a
-warning in stop mode, because OFF does not depend on the table. The stopped
-packet's `PACKET.md` prints exactly these commands.
+reason to stop, can still be switched off. It reads only what OFF needs: a tier
+table that drifted, an inventory or factory surprise, or another product's
+ownership change is only a warning in stop mode, because OFF depends on none of
+them. It warns if the Safe does not own the OFM yet (then the OFM's owner sends
+`setFeeManagerOverride(pool, 0x0)` itself, and `audit.ts` fails the stop files).
+The stopped packet's `PACKET.md` prints exactly these commands, and every pilot
+check in it carries `PILOT_STOPPING=yes`: routing only (overrides, default,
+table, fees), with liquidity and quotes informational, so a drained pool that is
+still on never fails the check before or between the OFF files.
 
-Afterwards run `check.ts pilot off any` (or `off A`/`off B` to also pin the
-table) to confirm every pilot pool reads `0x0`. For a drained pool it still
-checks the override and the fees, and skips only the quotes. `check.ts pools`
-then confirms that no current-factory pool keeps an override. If the prepared
+Afterwards run `PILOT_STOPPING=yes check.ts pilot off any` (or `off A`/`off B` to
+also pin the table) to confirm every pilot pool reads `0x0`. `check.ts pools`
+then confirms that no current-factory pool keeps an override (an approved pilot
+pool you left running may keep TieredDiscount #2). If the prepared
 OFF files are stale and regenerating is not possible, any signer can build the
 same call in the VinuSafe UI (`setFeeManagerOverride(pool, 0x0)` on OFM); the UI
 then uses the Safe's current nonce.
@@ -242,7 +248,7 @@ then uses the Safe's current nonce.
 Each call above was simulated with `eth_call` state overrides. The OFM mapping
 slot `keccak256(pool, 3)` was set to #2, and for option B the threshold slots
 `keccak256(2) + i` were rewritten. Inputs worth about 100 VC (53.16 VIR into
-VIR/WVC, 100 WVC into VINU/WVC), from the holder `0xDAAA…447f` (24.4 B VINU,
+VIR/WVC, 100 WVC into VINU/WVC), from the holder `0xDAAA428bFA92cB15326986cd490243801659447f` (24.4 B VINU,
 the largest live balance among the 22 recent traders; `PILOT_HOLDER` picks
 another) and from a zero-VINU address:
 
@@ -265,21 +271,26 @@ the pack and also runs each VinuSafe file through `approveHash` and
 
 ## Checks after each toggle
 
-Run `npx ts-node --transpile-only scripts/owner-actions/check.ts pilot <on|off> <A|B>`,
+Run `npx ts-node --transpile-only scripts/owner-actions/check.ts pilot <on|off|mixed> <A|B|any>`,
 naming the state you expect for every selected pool (`off A` before the canary,
 `off B` after it, `on B` with the pilot running), or
-`PILOT_EXPECT=<pool>:on,<pool>:off … check.ts pilot mixed <A|B>` while the pools
-differ (half-way through switching on or off). `PACKET.md` prints the exact
+`PILOT_EXPECT=<pool>:on,<pool>:off … check.ts pilot mixed <A|B|any>` while the pools
+differ (half-way through switching on or off). `any` leaves the table unpinned
+and takes the expected fees from the live table. `PACKET.md` prints the exact
 command after every Safe file. `PILOT_HOLDER=<address>` uses a different VINU
-holder and `PILOT_POOLS=<pool>` checks one pool. The script exits 1 if anything
-differs from the stated state:
+holder, `PILOT_POOLS=<pool>` checks one pool, and `PILOT_STOPPING=yes` (printed
+by a stop packet) makes liquidity and quotes informational for every pool. The
+script exits 1 if anything differs from the stated state:
 
 1. `OFM.defaultFeeManager()` is still NoDiscount `0xb961…1be`.
 2. TieredDiscount #2: `owner()` is the EOA or the target Safe, `token()` is VINU,
-   and the whole tier table equals pinned table A or B, whichever was named.
+   and the whole tier table equals pinned table A or B, whichever was named
+   (with `any`, it is printed and not checked).
 3. Per pilot pool, `OFM.feeManagerOverride(pool)` is exactly `0xE86F…65E3` (on)
-   or `0x0` (off), and the pool has liquidity (a pool without it is reported as
-   a named failure and the next pool is still checked).
+   or `0x0` (off). A pool expected on must have liquidity (a pool without it is a
+   named failure, and the next pool is still checked), unless
+   `PILOT_STOPPING=yes`. A pool expected off may be drained: its liquidity is
+   printed, and only the quotes in step 6 are skipped.
 4. `TieredDiscount#2.computeFee(fee)` via `eth_call` **from the holder** equals
    the fee computed independently from the holder's live VINU balance and the
    named table (`fee × (10000 − discount) / 10000`, rounded down). From a
@@ -293,7 +304,8 @@ differs from the stated state:
 6. End to end through `pool.swap`: `VinuSwapQuoter.quoteExactInputSingle` via
    `eth_call` from the holder returns more than from the non-holder when on and
    the holder reaches a tier, and exactly the same amount otherwise. A quote
-   that reverts is a named failure.
+   that reverts is a named failure. Skipped for a drained pool, and for every
+   pool with `PILOT_STOPPING=yes`.
 
 Today's run of `check.ts pilot off A` passes every check.
 
@@ -308,7 +320,7 @@ Today's run of `check.ts pilot off A` passes every check.
   contract wallet's. VINU held in a Safe or other contract wallet never counts.
 - Router and aggregator calls still work. On the pilot pools, 224 of 281 swaps
   went through the SwapRouter and 57 through an 11.4 KB non-router contract
-  (`0x020c…465e`). Its `tx.origin` is still the trader's EOA.
+  (`0x020c038BF101d49F5778dad0292af10205E9465e`). Its `tx.origin` is still the trader's EOA.
 - Every quote must be an `eth_call` *from the user's address*. A quote sent
   without `from` (so `tx.origin` is `0x0`) shows the undiscounted output. The
   user then receives slightly more than quoted, which is harmless but hides

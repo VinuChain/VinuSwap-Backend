@@ -46,11 +46,33 @@ export const encUpdate = (t: Tier[]) => ABI.tiered.encodeFunctionData('updateInf
 export const CANARY = { to: PILOT_DISCOUNT, B: encUpdate(TIERS_B), A: encUpdate(TIERS_A) }
 
 // Files migration.ts owns in docs/owner-actions/vinusafe/ (it replaces only these): the two canary
-// names, and ON (02..09) / OFF (90..99) files for an approved pilot pool or the withdrawn
-// VINU/VIR pool of the first packet. Any other name (notes, backups, exports) is never touched.
+// names, the table-B update after a table-A canary (01b), and ON (02..09) / OFF (90..99) files for
+// an approved pilot pool or the withdrawn VINU/VIR pool of the first packet. Any other name
+// (notes, backups, exports) is never touched.
 const POOL_TAGS = [...APPROVED_PILOT_POOLS, '0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A'].map(p => p.slice(2, 8).toLowerCase())
-const GENERATED_RE = new RegExp(`^(01-canary-td2-updateInfo-tiersB|01alt-canary-td2-updateInfo-tiersA-noop|0[2-9]-pilot-on-(${POOL_TAGS.join('|')})|9[0-9]-pilot-off-(${POOL_TAGS.join('|')}))\\.json$`)
+const GENERATED_RE = new RegExp(`^(01-canary-td2-updateInfo-tiersB|01alt-canary-td2-updateInfo-tiersA-noop|01b-td2-updateInfo-tiersB|0[2-9]-pilot-on-(${POOL_TAGS.join('|')})|9[0-9]-pilot-off-(${POOL_TAGS.join('|')}))\\.json$`)
 export const isGeneratedSafeFile = (name: string) => GENERATED_RE.test(name)
+
+/**
+ * What a generated Safe file must do, derived from its name and the selected pilot pools alone
+ * (never from the file): target, exact calldata, UI name, the tier table it leaves and the pool it
+ * switches. `pilotPools` is the batch's selection; ON/OFF index i is pilotPools[i] (02+i / 90+i),
+ * and the name's tag must be that pool's. Returns null for a name that is not a generated file.
+ */
+export function expectedSafeAction(file: string, pilotPools: string[]): { to: string; data: string; name: string; kind: 'canary' | 'table' | 'on' | 'off'; table?: 'A' | 'B'; pool?: string } | null {
+    const base = file.replace(/^vinusafe\//, '').replace(/\.json$/, '')
+    if (base === '01-canary-td2-updateInfo-tiersB') return { to: CANARY.to, data: CANARY.B, name: '01_canary_TD2_updateInfo_tiersB', kind: 'canary', table: 'B' }
+    if (base === '01alt-canary-td2-updateInfo-tiersA-noop') return { to: CANARY.to, data: CANARY.A, name: '01alt_canary_TD2_updateInfo_tiersA_noop', kind: 'canary', table: 'A' }
+    if (base === '01b-td2-updateInfo-tiersB') return { to: CANARY.to, data: CANARY.B, name: '01b_TD2_updateInfo_tiersB', kind: 'table', table: 'B' }
+    const m = base.match(/^(0[2-9]|9[0-9])-pilot-(on|off)-([0-9a-f]{6})$/)
+    if (!m) return null
+    const on = m[2] === 'on'
+    const i = Number(m[1]) - (on ? 2 : 90)
+    const pool = pilotPools[i]
+    if (!pool || pool.slice(2, 8).toLowerCase() !== m[3] || (on ? !m[1].startsWith('0') : !m[1].startsWith('9'))) return null
+    const fm = on ? PILOT_DISCOUNT : ZERO
+    return { to: ADDR.ofm, data: ABI.ofm.encodeFunctionData('setFeeManagerOverride', [pool, fm]), name: `${m[1]}_pilot_${on ? 'ON' : 'OFF'}_${pool.slice(0, 8)}`, kind: on ? 'on' : 'off', pool }
+}
 
 // The nine factories the deployer created, each owned by its Controller (never by the EOA, and
 // never moved by this plan). Pinned: checks compare the regenerated inventory and the live

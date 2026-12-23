@@ -2,7 +2,7 @@
 // check against it. Generators and checkers compare the chain to these values;
 // they never adopt what they read as the new expectation.
 import { ethers } from 'ethers'
-import { ABI, ADDR, codeHash, getLogs, must, provider, Sim, simulate } from './lib'
+import { ABI, ADDR, codeHash, getLogs, must, provider, revertedWith, Sim, simulate } from './lib'
 
 // VinuSafe v1.4.1 deployment on chain 207 (MULTISIG-P/src/config.json safeConfig."207").
 export const VINUSAFE = {
@@ -119,11 +119,14 @@ export async function executedSafeTxHashes(safe: string, fromBlock: number, toBl
  * Simulates the full signing path for a Safe transaction at `nonce`, starting from the approvals
  * already on chain: owners who have not approved send approveHash until threshold - 1 approvals
  * exist (the VinuSafe UI's "Sign On-Chain"), then an owner who has not approved sends
- * execTransaction with on-chain approvals (v = 1), as the UI's "Execute" requires. When every
- * approval already exists, an approving owner executes. `targetOwnerSlot0` sets the target
+ * execTransaction with on-chain approvals (v = 1), as the UI's "Execute" requires: MULTISIG-P
+ * ExecuteTransaction.js renders "You have already signed" to every owner who approved, before it
+ * considers canExecute, so only an owner who has not approved can execute from the UI. When every
+ * owner has already approved, no owner can execute from the UI: the chain path is still simulated
+ * (from an approving owner), but `uiExecutable` is false and `ok` fails. `targetOwnerSlot0` sets the target
  * contract's Ownable slot 0 to the Safe, for actions that run after the migration.
- * Also: execution with every approval slot explicitly zeroed must revert (so a live approval can't
- * make the negative control pass), and the smallest outer gas limit at which execTransaction still
+ * Also: execution with every approval slot explicitly zeroed must revert with GS025 (so a live
+ * approval, or an unrelated failure, can't make the negative control pass), and the smallest outer gas limit at which execTransaction still
  * returns true is found to the gas. That search runs at the Safe's live nonce with no nonce
  * override, because an overridden slot is priced as already written (EIP-2200): the nonce
  * increment would come out ~2,800 gas cheaper than in the real transaction. `extraGas` adds what
@@ -140,7 +143,8 @@ export async function simulateSafeExec(safe: SafeSpec, to: string, data: string,
     const notApproved = [...safe.owners].filter(o => !existingApprovals.includes(o)).sort(byAddr)
     const newApprovers = notApproved.slice(0, Math.max(0, safe.threshold - 1 - existingApprovals.length))
     const approvers = [...existingApprovals, ...newApprovers]
-    const executor = notApproved[newApprovers.length] ?? [...existingApprovals].sort(byAddr)[0]
+    const uiExecutor = notApproved[newApprovers.length] // undefined when every owner already approved
+    const executor = uiExecutor ?? [...existingApprovals].sort(byAddr)[0]
     const signers = [...new Set([...approvers, executor])].sort(byAddr).slice(0, safe.threshold)
     const sigs = '0x' + signers.map(o => ethers.utils.hexZeroPad(o, 32).slice(2) + '0'.repeat(64) + '01').join('')
     const exec = SAFE_IFACE.encodeFunctionData('execTransaction', [to, 0, data, 0, 0, 0, 0, ZERO_ADDR, ZERO_ADDR, sigs])
@@ -186,7 +190,8 @@ export async function simulateSafeExec(safe: SafeSpec, to: string, data: string,
         existingApprovals, approvalsStillNeeded: newApprovers.length, approvers: newApprovers, executor,
         approveHash: approve, approvedReadsBack: approvedReadsBack.every(Boolean),
         execTransaction: { ok: execReturnsTrue, error: executed.ok ? undefined : executed.error, minGasLimit: minExecGas, measuredAtNonce: liveNonce, extraGas, gasLimitToUse },
-        withoutApprovalReverts: !withoutApproval.ok && withoutApproval.reverted === true, withoutApprovalReason: withoutApproval.reason,
-        ok: hash.toLowerCase() === hashLocal.toLowerCase() && approve.every(a => a.ok) && approvedReadsBack.every(Boolean) && execReturnsTrue && minExecGas !== null && !withoutApproval.ok,
+        uiExecutable: uiExecutor !== undefined, uiProblem: uiExecutor ? null : 'every owner has already approved: the VinuSafe UI shows "You have already signed" to each of them and offers no Execute button',
+        withoutApprovalRevertsGS025: revertedWith(withoutApproval, 'GS025'), withoutApprovalReason: withoutApproval.reason ?? withoutApproval.error,
+        ok: hash.toLowerCase() === hashLocal.toLowerCase() && approve.every(a => a.ok) && approvedReadsBack.every(Boolean) && execReturnsTrue && minExecGas !== null && revertedWith(withoutApproval, 'GS025') && uiExecutor !== undefined,
     }
 }

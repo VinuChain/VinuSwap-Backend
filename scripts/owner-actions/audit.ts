@@ -3,9 +3,8 @@
 //   npx ts-node --transpile-only scripts/owner-actions/audit.ts
 //
 // 1. Calldata: every `data` hex string in the owner-action JSON files is decoded
-//    against the known ABIs, re-encoded (must be byte-identical), checked against
-//    its VinuSafe `inputInfo`/`functionName` where present, and simulated with
-//    eth_call:
+//    against the known ABIs, re-encoded (must be byte-identical), and simulated with
+//    eth_call (the VinuSafe `inputInfo`/`functionName` are checked per file in 1b):
 //      - from the target contract's current owner() (the deployer EOA today);
 //      - from the target Safe, with the Ownable owner slot (slot 0) overridden to
 //        the Safe, for every action the Safe sends after the migration;
@@ -23,20 +22,27 @@
 //    deployer, value 0.
 // 1b. VinuSafe files: exactly the generated set listed in safe-tx-batch.json, in nonce
 //    order from the live Safe nonce (only the 01/01alt canary pair shares a nonce); each
-//    file's functionName and inputInfo (count, names, types, values) match its calldata;
-//    safeTxHash read from the Safe and recomputed off chain; the signing path simulated.
+//    file does exactly what its name says (plan-constants expectedSafeAction: target,
+//    calldata, UI name, the table or pool state it leaves), for the batch's pool selection,
+//    which must be this run's, and only actions its PILOT_INTENT allows (stop: OFF for a pool
+//    that is on; ownership: the canary); each file's functionName and inputInfo (count,
+//    names, types, values) match its calldata; safeTxHash read from the Safe and recomputed
+//    off chain; the signing path simulated, including a VinuSafe UI executor.
 // 2. Addresses: every full address in the Markdown docs is checksum-checked and
 //    classified live (contract / EOA / unused); every shortened 0xabcd…1234 form
-//    must match exactly one full address the docs name.
+//    must match exactly one full address from a pinned source (the docs, the
+//    generated packet files, the snapshot without its rolling 90-day trader sample),
+//    so a later survey can never make an old reference unresolvable.
 // 3. Links: every relative Markdown link must resolve to a file or directory.
+// 4. PACKET.md: renders no **FAILED** result.
 //
 // Writes docs/owner-actions/audit.json. Exit code 1 on any failure.
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, mapLimit, must, NOT_OWNER, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
-import { APPROVED_PILOT_POOLS, pilotPrerequisite, PILOT_DISCOUNT, whichTable, ZERO } from './pilot-constants'
-import { gasAllowance, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, ROLE } from './plan-constants'
+import { APPROVED_PILOT_POOLS, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable, ZERO } from './pilot-constants'
+import { expectedSafeAction, gasAllowance, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, ROLE } from './plan-constants'
 import { simulateSafeExec, targetSafe } from './safe-constants'
 
 const DOCS = path.join(__dirname, '../../docs/owner-actions')
@@ -128,14 +134,6 @@ async function auditCalldata() {
         if (!d.canonical) fail(`${label}: calldata is not the canonical ABI encoding of ${d.signature}`)
         const why = intent(p.to, d.signature, d.args)
         if (why) fail(`${label}: ${why}`)
-        if (p.inputInfo) {
-            if (p.functionName !== d.signature) fail(`${label}: functionName ${p.functionName} != decoded ${d.signature}`)
-            d.args.forEach((arg, k) => {
-                const ii = p.inputInfo![k]
-                const v = ii && (ii.type.endsWith('[]') ? JSON.parse(ii.value) : ii.value)
-                if (!ii || ii.type !== arg.type || JSON.stringify(norm(v)) !== JSON.stringify(arg.value)) fail(`${label}: inputInfo[${k}] does not match decoded ${arg.name}`)
-            })
-        }
         const owner: string | null = await call(p.to, ABI.ownable, 'owner')
         if (!owner) { fail(`${label}: target has no owner()`); continue }
         const fromOwner = await sim(owner, p.to, p.data)
@@ -178,7 +176,13 @@ async function auditAddresses() {
     const short: { text: string; ref: string }[] = []
     const known = new Set<string>()
     // Shortened forms may name an address or a 32-byte hash (init-code hashes in verification.md).
-    for (const f of [...PAYLOAD_FILES, 'state-snapshot.json', 'verification/results.json']) for (const m of fs.readFileSync(path.join(DOCS, f), 'utf8').matchAll(/0x(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?![0-9a-fA-F])/g)) known.add(m[0].toLowerCase())
+    // Pinned sources only: discount-pilot.json and the snapshot's trader sample (origins,
+    // swapsByPoolOrigin) roll with every survey, so a shortened form must not depend on them.
+    const snapshot = JSON.parse(fs.readFileSync(path.join(DOCS, 'state-snapshot.json'), 'utf8'))
+    delete snapshot.origins
+    delete snapshot.swapsByPoolOrigin
+    const pinnedTexts = [...PAYLOAD_FILES.filter(f => f !== 'discount-pilot.json'), 'verification/results.json'].map(f => fs.readFileSync(path.join(DOCS, f), 'utf8')).concat(JSON.stringify(snapshot))
+    for (const text of pinnedTexts) for (const m of text.matchAll(/0x(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?![0-9a-fA-F])/g)) known.add(m[0].toLowerCase())
     for (const f of MD_FILES) {
         fs.readFileSync(path.join(DOCS, f), 'utf8').split('\n').forEach((line, n) => {
             for (const m of line.matchAll(/0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g)) {
@@ -252,6 +256,12 @@ async function auditSafeFiles() {
     const nonce = Number(await must(SAFE, ABI.safe, 'nonce'))
     const out: any[] = []
     if (batch.targetSafe.address !== SAFE) fail(`safe-tx-batch.json targets ${batch.targetSafe.address}, not ${SAFE}`)
+    // the batch must be the one this run's selection and intent would generate (a failed regeneration leaves the old batch behind)
+    const intent = batch.state.intent
+    if (process.env.PILOT_INTENT && process.env.PILOT_INTENT !== intent) fail(`safe-tx-batch.json was generated with PILOT_INTENT=${intent}, this run expects ${process.env.PILOT_INTENT}: regenerate with migration.ts`)
+    const pools: string[] = batch.state.pilotPools
+    if (JSON.stringify(pools) !== JSON.stringify(PILOT_POOLS)) fail(`safe-tx-batch.json was generated for pilot pools ${pools.join(',')}, this run selects ${PILOT_POOLS.join(',')}`)
+    if (pools.some(p => !APPROVED_PILOT_POOLS.includes(p))) fail(`safe-tx-batch.json selects a pool that is not approved: ${pools.join(',')}`)
     // exact one-to-one coverage: the generated files on disk are exactly the files the batch lists, each once
     const listed: string[] = batch.safeTransactions.map((t: any) => t.file)
     if (new Set(listed).size !== listed.length) fail(`safe-tx-batch.json lists a file more than once: ${listed.join(', ')}`)
@@ -270,21 +280,37 @@ async function auditSafeFiles() {
     })
     const liveOverride: Record<string, string> = {}
     for (const p of APPROVED_PILOT_POOLS) liveOverride[p] = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [p])
+    const ofmOwner = await must(ADDR.ofm, ABI.ofm, 'owner')
     for (const t of batch.safeTransactions) {
         const file = JSON.parse(fs.readFileSync(path.join(DOCS, t.file), 'utf8'))
         if (ethers.utils.keccak256(ethers.utils.toUtf8Bytes(JSON.stringify(file))) !== t.fileKeccak) fail(`${t.file} does not match its fileKeccak in safe-tx-batch.json`)
         if (file.to !== t.to || file.data !== t.data || file.functionName !== t.functionName) fail(`${t.file}: to/data/functionName differ from safe-tx-batch.json`)
         if (file.safeAddress !== SAFE || file.type !== 'contract' || file.version !== 1 || file.value !== '0' || file.nonce !== t.nonce) fail(`${t.file}: safeAddress/type/version/value/nonce not as expected`)
         for (const why of uiProblems(file)) fail(`${t.file}: ${why}`)
+        // the file does exactly what its name says, derived independently of migration.ts's output
+        const want = expectedSafeAction(t.file, pools)
+        if (!want) fail(`${t.file}: not a file the plan generates for pools ${pools.join(',')}`)
+        else {
+            if (file.to !== want.to || file.data.toLowerCase() !== want.data.toLowerCase() || file.name !== want.name) fail(`${t.file}: does not do what its name says (expected ${want.name}: to ${want.to}, data ${want.data.slice(0, 10)}…)`)
+            const allowed = intent === 'stop' ? ['off'] : intent === 'ownership' ? ['canary'] : ['canary', 'table', 'on', 'off']
+            if (!allowed.includes(want.kind)) fail(`${t.file}: a ${want.kind} file in a PILOT_INTENT=${intent} batch`)
+            if (want.table && t.stateAfter?.table !== want.table) fail(`${t.file}: leaves table ${want.table}, but the batch records ${t.stateAfter?.table}`)
+            if (want.pool && t.stateAfter?.on?.[want.pool] !== (want.kind === 'on')) fail(`${t.file}: switches ${want.pool} ${want.kind.toUpperCase()}, but the batch records it ${t.stateAfter?.on?.[want.pool] ? 'on' : 'off'} afterwards`)
+            if (want.kind === 'on' && liveOverride[want.pool!] !== ZERO) fail(`${t.file}: ON for ${want.pool}, which is not off now (override ${liveOverride[want.pool!]})`)
+            if (want.kind === 'off' && intent === 'stop' && liveOverride[want.pool!] !== PILOT_DISCOUNT) fail(`${t.file}: stop OFF for ${want.pool}, which is not on now (override ${liveOverride[want.pool!]})`)
+            if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, 0x0)`)
+        }
         // one simulation: it reads safeTxHash from the Safe, recomputes it off chain (EIP-712), and runs the signing path
         const allowance = gasAllowance(file.to, file.data, p => liveOverride[p] ?? ZERO)
         const exec = await simulateSafeExec(targetSafe(), file.to, file.data, file.nonce, true, allowance.gas)
         if (exec.safeTxHash !== t.safeTxHash) fail(`${t.file}: safeTxHash ${t.safeTxHash} != live getTransactionHash ${exec.safeTxHash}`)
         if (!exec.safeTxHashMatchesLocalEip712) fail(`${t.file}: off-chain EIP-712 hash differs from the Safe's getTransactionHash`)
+        if (!exec.uiExecutable) fail(`${t.file}: ${exec.uiProblem}`)
+        if (!exec.withoutApprovalRevertsGS025) fail(`${t.file}: with no approvals execTransaction must revert with GS025, got ${exec.withoutApprovalReason}`)
         if (!exec.ok) fail(`${t.file}: approveHash + execTransaction simulation failed: ${JSON.stringify(exec)}`)
         out.push({ file: t.file, nonce: file.nonce, safeTxHash: exec.safeTxHash, gasAllowance: allowance, approveAndExecute: exec })
     }
-    ok(`${listed.length} VinuSafe files: exactly the generated set, in nonce order from live nonce ${nonce}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners, with the gas limit measured at the live nonce`)
+    ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the generated set, in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce`)
     return { files: out, ignored: IGNORED_FILES }
 }
 
@@ -313,6 +339,10 @@ async function main() {
     const { addresses, shortened } = await auditAddresses()
     const safeFiles = await auditSafeFiles()
     const links = auditLinks()
+    const packet = fs.readFileSync(path.join(DOCS, 'PACKET.md'), 'utf8')
+    const failedRows = packet.split('\n').map((l, i) => [l, i + 1] as [string, number]).filter(([l]) => l.includes('**FAILED**'))
+    for (const [, n] of failedRows) fail(`PACKET.md:${n}: renders a **FAILED** result`)
+    if (!failedRows.length) ok('PACKET.md renders no **FAILED** result')
     writeJson('docs/owner-actions/audit.json', { generatedBy: 'scripts/owner-actions/audit.ts', chainId: 207, block, targetSafe: SAFE, failures, eoaSteps, calldata, safeFiles, addresses, shortened, links })
     console.log(failures ? `${failures} failure(s)` : 'all checks passed')
     process.exit(failures ? 1 : 0)

@@ -1,8 +1,8 @@
 {
   "generatedBy": "scripts/owner-actions/migration.ts",
   "chainId": 207,
-  "block": 15710874,
-  "gasPriceWei": "40975320000",
+  "block": 15711499,
+  "gasPriceWei": "40976160000",
   "targetSafe": {
     "address": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
     "owners": [
@@ -747,7 +747,7 @@
       "factory": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
       "owner": "0x47fF80713b1d66DdA47237AB374F3080E2075528",
       "poolCount": 46,
-      "poolsWithLiquidity": 10,
+      "poolsWithLiquidity": 11,
       "pools": [
         {
           "pool": "0x2f50d5E141A5B9F148187008DE4795A4Be407112",
@@ -788,15 +788,15 @@
           "pool": "0xD83BcAC4bbD0Ae141f4ADC8b68a9DA3FAd295D70",
           "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
           "liquidity": "0",
-          "balance0": "3088941720901435622575651",
-          "balance1": "84312816997317303921676"
+          "balance0": "219",
+          "balance1": "614"
         },
         {
           "pool": "0xB03226E7a1a9b2CAe365d1800cfa95D47d36AF57",
           "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
           "liquidity": "10502196364810727896041633",
-          "balance0": "67358772615502132450954505",
-          "balance1": "1780904496092110326021969"
+          "balance0": "64853496617771738642198499",
+          "balance1": "1714667188713174078189305"
         },
         {
           "pool": "0xa72B608719b9E0602a9106877561a22d4BdF3A50",
@@ -881,6 +881,13 @@
           "liquidity": "910991904464578653306",
           "balance0": "1000000000000000000000",
           "balance1": "829906249999999999992"
+        },
+        {
+          "pool": "0x86911eAE318c46912BE032D8561feE8e38905709",
+          "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+          "liquidity": "185664968684841870873134",
+          "balance0": "203801452328915775870107",
+          "balance1": "169142467842229536734481"
         },
         {
           "pool": "0xFA7D6e5a8Ca2EadAECf24940b23435E7e6DE0ff5",

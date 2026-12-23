@@ -19,10 +19,27 @@ const RUN = 'npx ts-node --transpile-only scripts/owner-actions'
 // the packet prints carries it, so following the packet in a fresh shell reproduces this selection.
 const ENV: Record<string, string> = batch.state.env || {}
 type Env = Record<string, string>
+// Recorded values are normalized by migration.ts (checksummed, comma-separated, no spaces); quote
+// them anyway, and refuse anything a single-quoted shell word could not carry.
+const q = (v: string) => {
+    if (/['\n\r]/.test(v)) throw new Error(`environment value ${JSON.stringify(v)} cannot be quoted safely`)
+    return `'${v}'`
+}
 /** A command in Git Bash / POSIX form, with the recorded environment and `extra` as inline assignments. */
-const sh = (cmd: string, extra: Env = {}) => [...Object.entries({ ...ENV, ...extra }).map(([k, v]) => `${k}=${v}`), `${RUN}/${cmd}`].join(' ')
-/** The same command for PowerShell. */
-const pwsh = (cmd: string, extra: Env = {}) => [...Object.entries({ ...ENV, ...extra }).map(([k, v]) => `$env:${k}='${v}';`), `${RUN}/${cmd}`].join(' ')
+const sh = (cmd: string, extra: Env = {}) => [...Object.entries({ ...ENV, ...extra }).map(([k, v]) => `${k}=${q(v)}`), `${RUN}/${cmd}`].join(' ')
+/**
+ * The same command for PowerShell. The recorded environment stays set for the session (it is the
+ * packet's selection); per-command variables (`extra`, such as PILOT_INTENT or PILOT_STOPPING) are
+ * cleared right after the command, so they never leak into a later check. With `stop`, a failed
+ * command throws and ends the sequence.
+ */
+const pwsh = (cmd: string, extra: Env = {}, stop = false) => {
+    const parts = [...Object.entries({ ...ENV, ...extra }).map(([k, v]) => `$env:${k}=${q(v)};`), `${RUN}/${cmd}`]
+    const extras = Object.keys(extra).filter(k => !(k in ENV))
+    if (!extras.length && !stop) return parts.join(' ')
+    const tail = [stop || extras.length ? '$rc=$LASTEXITCODE' : '', ...extras.map(k => `$env:${k}=$null`), stop ? `if ($rc -ne 0) { throw '${cmd.split(' ')[0]} failed: stop here' }` : ''].filter(Boolean)
+    return `${parts.join(' ')}; ${tail.join('; ')}`
+}
 
 function decode(data: string) {
     for (const i of DECODERS) {
@@ -38,17 +55,27 @@ function decode(data: string) {
     }
     throw new Error(`cannot decode ${data.slice(0, 10)}`)
 }
-const ok = (b: boolean) => (b ? 'ok' : '**FAILED**')
+// A recorded result must be a boolean: a missing or renamed field throws instead of rendering as a failure (or a pass).
+const ok = (b: unknown) => {
+    if (typeof b !== 'boolean') throw new Error(`a recorded simulation result is ${JSON.stringify(b)}, not true/false: packet.ts and migration.ts disagree on a field name`)
+    return b ? 'ok' : '**FAILED**'
+}
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`
 const gas = (n: number) => n.toLocaleString('en-US')
 
-/** The exact pilot check for a state: uniform `pilot on|off <table>`, or `pilot mixed` with PILOT_EXPECT. Returns [cmd, extraEnv]. */
+/**
+ * The exact pilot check for a state: uniform `pilot on|off <table>`, or `pilot mixed` with PILOT_EXPECT.
+ * In a stop packet every pilot check carries PILOT_STOPPING=yes: routing only (overrides, default,
+ * table, fees), with liquidity and quotes informational, so a drained pool never blocks a stop.
+ * Returns [cmd, extraEnv].
+ */
 function pilotCheck(table: string, on: Record<string, boolean>): [string, Env] {
     const pools = Object.keys(on)
     const vals = Object.values(on)
-    if (vals.every(v => !v)) return [`check.ts pilot off ${table}`, {}]
-    if (vals.every(v => v)) return [`check.ts pilot on ${table}`, {}]
-    return [`check.ts pilot mixed ${table}`, { PILOT_EXPECT: pools.map(p => `${p}:${on[p] ? 'on' : 'off'}`).join(',') }]
+    const stopping: Env = batch.state.intent === 'stop' ? { PILOT_STOPPING: 'yes' } : {}
+    if (vals.every(v => !v)) return [`check.ts pilot off ${table}`, stopping]
+    if (vals.every(v => v)) return [`check.ts pilot on ${table}`, stopping]
+    return [`check.ts pilot mixed ${table}`, { ...stopping, PILOT_EXPECT: pools.map(p => `${p}:${on[p] ? 'on' : 'off'}`).join(',') }]
 }
 const both = ([cmd, extra]: [string, Env]) => `\`${sh(cmd, extra)}\`<br>PowerShell: \`${pwsh(cmd, extra)}\``
 
@@ -77,10 +104,10 @@ function main() {
     for (const w of st.warnings || []) { L.push(`> Warning at generation: ${w}`); L.push('') }
     L.push(`State at generation: ownership ${st.ownership.safe} of ${steps.length} moved to the Safe; canary ${st.canary.done ? `executed (table ${st.canary.table}, nonce ${st.canary.nonce})` : 'not yet executed'}; TieredDiscount #2 holds ${st.tieredDiscount2Table ? `table ${st.tieredDiscount2Table}` : 'neither pinned table'}; pilot ${Object.entries(st.pilotOn).map(([p, v]) => `${short(p)} ${v ? 'ON' : 'OFF'}`).join(', ')}.`)
     L.push('')
-    // stop needs no quote, liquidity or holder: pilot.ts (and the survey it reads) are skipped
-    const regen: [string, Env][] = st.intent === 'stop'
-        ? [['migration.ts', { PILOT_INTENT: 'stop' }], ['packet.ts', {}], ['audit.ts', {}]]
-        : [['survey.ts', {}], ['pilot.ts', {}], ['migration.ts', { PILOT_INTENT: 'start' }], ['packet.ts', {}], ['audit.ts', {}]]
+    // stop and ownership need no quote, liquidity or holder: pilot.ts (and the survey it reads) are skipped
+    const regen: [string, Env][] = st.intent === 'start'
+        ? [['survey.ts', {}], ['pilot.ts', {}], ['migration.ts', { PILOT_INTENT: 'start' }], ['packet.ts', {}], ['audit.ts', { PILOT_INTENT: 'start' }]]
+        : [['migration.ts', { PILOT_INTENT: st.intent }], ['packet.ts', {}], ['audit.ts', { PILOT_INTENT: st.intent }]]
     const checks: [string, Env][] = [[`check.ts ownership ${ownershipCheck}`, {}], ...(st.canary.done ? [['check.ts canary', {}] as [string, Env]] : []), ['check.ts pools', {}], pilotCheck(st.tieredDiscount2Table ?? 'any', st.pilotOn)]
     L.push(`Before signing anything, regenerate and check (all read-only). ${Object.keys(ENV).length ? `The commands carry the environment this packet was generated with (${Object.keys(ENV).map(k => `\`${k}\``).join(', ')}); without it they would regenerate for a different Safe or pool selection, and \`migration.ts\` refuses that unless \`CONFIRM_SELECTION_CHANGE=yes\`.` : 'It was generated with no selection environment (the approved Safe and both pilot pools).'}`)
     L.push('')
@@ -91,26 +118,29 @@ function main() {
     for (const [c, e] of checks) L.push(sh(c, e))
     L.push('```')
     L.push('')
-    L.push('PowerShell (the `$env:` assignments stay set for the session: open a new window before working on a different selection):')
+    L.push('PowerShell (each line stops the sequence if its command fails; the `$env:` assignments stay set for the session, so open a new window before working on a different selection):')
     L.push('')
     L.push('```powershell')
-    for (const [c, e] of regen) L.push(pwsh(c, e))
-    for (const [c, e] of checks) L.push(pwsh(c, e))
+    for (const [c, e] of regen) L.push(pwsh(c, e, true))
+    for (const [c, e] of checks) L.push(pwsh(c, e, true))
     L.push('```')
     L.push('')
     L.push('If any value below changes after regenerating (nonce, hash, owner, pool), sign the regenerated packet, not this one.')
     L.push('')
     if (st.intent !== 'stop') {
-        const stop: [string, Env][] = [['migration.ts', { PILOT_INTENT: 'stop' }], ['packet.ts', {}], ['audit.ts', {}]]
+        const stop: [string, Env][] = [['migration.ts', { PILOT_INTENT: 'stop' }], ['packet.ts', {}], ['audit.ts', { PILOT_INTENT: 'stop' }]]
         L.push('To stop the pilot, regenerate in stop mode. It emits only the OFF transactions for the pools that are on, from the live nonce, and needs no liquidity, quote or holder (`survey.ts` and `pilot.ts` are skipped). The regenerated packet then prints its own checks.')
         L.push('')
         L.push(`- Git Bash: \`${stop.map(([c, e]) => sh(c, e)).join(' && ')}\``)
-        L.push(`- PowerShell: \`${stop.map(([c, e]) => pwsh(c, e)).join('; ')}\``)
+        L.push(`- PowerShell: \`${stop.map(([c, e]) => pwsh(c, e, true)).join('; ')}\``)
         L.push('')
     }
     L.push('## Part 1: ownership, sent by the deployer EOA')
     L.push('')
-    if (!pending.length) {
+    if (st.intent === 'stop') {
+        // a stop reads only what OFF needs; its inventory checks are warnings, so it carries no ownership steps
+        L.push(`Not part of a stop packet (${pending.length} of ${steps.length} steps still pending at generation). For the ownership steps, regenerate with \`PILOT_INTENT=ownership\` (${both(['migration.ts', { PILOT_INTENT: 'ownership' }])}, then \`packet.ts\` and ${both(['audit.ts', { PILOT_INTENT: 'ownership' }])}).`)
+    } else if (!pending.length) {
         L.push(`Complete: all ${steps.length} contracts are owned by the Safe.`)
     } else {
         L.push(`From \`${ADDR.deployer}\` (the current owner of every pending contract below), value 0, one transaction per contract, in this order. Every step uses the same calldata:`)
@@ -141,8 +171,10 @@ function main() {
         L.push('')
         L.push('1. Send the transaction from the EOA with your usual tool: `to` from the table, `data` above, value 0.')
         L.push(`2. Confirm \`owner()\` on that contract returns the Safe, then run ${both(['check.ts ownership progress', {}])}.`)
-        if (pending[0].step === 1) L.push(`3. After step 1 only, run the Safe canary (Part 2, file \`01\` or \`01alt\`). Before step 2, ${both(['check.ts canary', {}])} must pass: it finds the Safe's \`ExecutionSuccess\` for the canary's hash. Stop if it fails.`)
-        else if (!st.canary.done) L.push(`3. The canary has not been executed yet: run Part 2 file \`01\` (or \`01alt\`) and ${both(['check.ts canary', {}])} before the next step.`)
+        const canaryFiles = batch.safeTransactions.filter((t: any) => /\/01(alt)?-canary-/.test(t.file)).map((t: any) => `\`${t.file.split('/')[1].split('-')[0]}\``)
+        const canaryHow = canaryFiles.length ? `Part 2 file ${canaryFiles.join(' (or ')}${canaryFiles.length > 1 ? ')' : ''}` : `the canary file, which this \`PILOT_INTENT=${st.intent}\` packet does not contain: first regenerate with \`PILOT_INTENT=ownership\` (${both(['migration.ts', { PILOT_INTENT: 'ownership' }])}, then \`packet.ts\` and ${both(['audit.ts', { PILOT_INTENT: 'ownership' }])}) and sign that packet's canary`
+        if (pending[0].step === 1 && !st.canary.done) L.push(`3. After step 1 only, run ${canaryHow}. Before step 2, ${both(['check.ts canary', {}])} must pass: it finds the Safe's \`ExecutionSuccess\` for the canary's hash. Stop if it fails.`)
+        else if (!st.canary.done) L.push(`3. The canary has not been executed yet: run ${canaryHow}, and ${both(['check.ts canary', {}])} must pass before the next step.`)
         else L.push(`3. The canary is done (${both(['check.ts canary', {}])} passes).`)
         L.push(`4. After step ${steps.length}, run ${both(['check.ts ownership post', {}])}.`)
     }
@@ -155,7 +187,7 @@ function main() {
     else {
         L.push('Each file in `vinusafe/` is one Safe transaction in the format the VinuSafe UI (`MULTISIG-P`) loads. Safe Transaction Builder can\'t be used: the canonical Safe contracts and Safe{Wallet} don\'t exist on chain 207.')
         L.push('')
-        L.push(`Simulations recorded per file in \`safe-tx-batch.json\` → \`safeTransactions[].simulated\`: the inner call from the Safe (target owner slot set to the Safe) succeeds and is refused from an unrelated address; and the full signing path from the Safe's own owners succeeds, starting from the approvals already on chain: \`approveHash(safeTxHash)\` until ${threshold - 1} approval${threshold > 2 ? 's' : ''} exist, then \`execTransaction\` from an owner who has not approved, with on-chain approvals, returning \`true\`, and reverting with every approval slot zeroed. Gas: "measured minimum" is the smallest outer gas limit, to the gas, at which \`execTransaction\` succeeds in simulation at the Safe's live nonce (so the nonce write is priced as in the real transaction); "allowance" adds what a simulation cannot see (clearing a pilot override that is 0 today but set by then); "gas limit to use" is both plus 20%, rounded up. Set at least that limit if your wallet asks: with \`safeTxGas\` 0, a lower limit makes the inner call fail and the Safe revert with \`GS013\`.`)
+        L.push(`Simulations recorded per file in \`safe-tx-batch.json\` → \`safeTransactions[].simulated\`: the inner call from the Safe (target owner slot set to the Safe) succeeds and is refused from an unrelated address; and the full signing path from the Safe's own owners succeeds, starting from the approvals already on chain: \`approveHash(safeTxHash)\` until ${threshold - 1} approval${threshold > 2 ? 's' : ''} exist, then \`execTransaction\` from an owner who has not approved, with on-chain approvals, returning \`true\`, and reverting with every approval slot zeroed. Gas: "measured minimum" is the smallest outer gas limit, to the gas, at which \`execTransaction\` succeeds in simulation at the Safe's live nonce (so the nonce write is priced as in the real transaction); "allowance" adds what a simulation cannot see (clearing a pilot override that is 0 today but set by then); "gas limit to use" is both plus 20%, rounded up. Set at least that limit if your wallet asks. With \`safeTxGas\` 0, a limit below the measured minimum makes the inner call fail and the Safe revert with \`GS013\`; the 20% margin above the minimum covers state that changes between generation and execution.`)
         L.push('')
         for (const t of batch.safeTransactions) {
             const file = JSON.parse(fs.readFileSync(path.join(DOCS, t.file), 'utf8'))
@@ -172,9 +204,9 @@ function main() {
             L.push(`| Value | 0 |`)
             L.push(`| Nonce | **${t.nonce}** |`)
             L.push(`| safeTxHash (the UI's "Hash") | \`${t.safeTxHash}\` |`)
-            L.push(`| Inner call from the Safe | ${ok(t.simulated.innerCallFromSafe.ok)}; unrelated address refused: ${ok(t.simulated.innerCallFromUnrelatedAddressReverts)} |`)
+            L.push(`| Inner call from the Safe | ${ok(t.simulated.innerCallFromSafe.ok)}; unrelated address refused by \`onlyOwner\`: ${ok(t.simulated.innerCallFromUnrelatedAddressRefusedNotOwner)} |`)
             L.push(`| Approvals at generation | ${ex.existingApprovals.length ? ex.existingApprovals.map((a: string) => `\`${short(a)}\``).join(', ') : 'none'}; "Sign On-Chain" still needed from ${ex.approvalsStillNeeded} owner${ex.approvalsStillNeeded === 1 ? '' : 's'}${ex.approvalsStillNeeded ? ` (simulated: ${ex.approvers.map((a: string) => `\`${short(a)}\``).join(', ')}, ${ok(ex.approveHash.every((a: any) => a.ok))})` : ''} |`)
-            L.push(`| execTransaction | from an owner who has not approved (simulated: \`${short(ex.executor)}\`): ${ok(ex.execTransaction.ok)}; with no approvals it reverts: ${ok(ex.withoutApprovalReverts)} |`)
+            L.push(`| execTransaction | from an owner who has not approved (simulated: \`${short(ex.executor)}\`; executable from the VinuSafe UI: ${ok(ex.uiExecutable)}): ${ok(ex.execTransaction.ok)}; with no approvals it reverts with \`GS025\`: ${ok(ex.withoutApprovalRevertsGS025)} |`)
             L.push(`| Gas | measured minimum ${gas(ex.execTransaction.minGasLimit)} (at nonce ${ex.execTransaction.measuredAtNonce})${ex.execTransaction.extraGas ? ` + allowance ${gas(ex.execTransaction.extraGas)}` : ''}; **gas limit to use: ${gas(ex.execTransaction.gasLimitToUse)}** |`)
             L.push(`| Check after it executes | ${both(pilotCheck(t.stateAfter.table, t.stateAfter.on))} |`)
             L.push('')
@@ -186,15 +218,16 @@ function main() {
         L.push('1. Open the VinuSafe UI on chain 207 and connect to the Safe. Check that the address it shows is exactly the target Safe above. The UI loads a file into whichever Safe is connected; it does not check the file\'s `safeAddress`.')
         L.push('2. "Load a transaction file" → pick the file. Check that "Nonce" and "Hash" equal the values in the file\'s table above, and that "Arguments" match. If they differ, stop and regenerate.')
         L.push(`3. Owners who have not approved yet, one after another, until ${threshold - 1} approval${threshold > 2 ? 's' : ''} exist (the file's "Approvals at generation" row says how many are still needed; the UI shows "Sign On-Chain" only while fewer exist): "Sign On-Chain" (sends \`approveHash\`), then "Export Transaction" and pass the file on.`)
-        L.push(`4. Then an owner who has not approved (the ${threshold}${threshold === 2 ? 'nd' : threshold === 3 ? 'rd' : 'th'} signature; the UI offers "Execute" to an owner who already approved only once ${threshold} approvals exist): load it, check nonce and hash again, then "Execute" with at least the file's gas limit to use.`)
+        L.push(`4. Then an owner who has not approved (the ${threshold}${threshold === 2 ? 'nd' : threshold === 3 ? 'rd' : 'th'} signature): load it, check nonce and hash again, then "Execute" with at least the file's gas limit to use. An owner who already approved can't execute from the UI: it shows them "You have already signed this transaction" and no Execute button. So never let every owner approve; the last one executes instead.`)
         L.push('5. Check the receipt has `ExecutionSuccess` with that hash, the Safe nonce went up by one, and the file\'s "Check after it executes" command passes.')
         L.push('')
         const hasCanary = batch.safeTransactions.some((t: any) => t.file.includes('canary'))
         const order: string[] = []
         if (hasCanary) order.push('`01` (canary, right after Part 1 step 1; or `01alt` to keep tier table A, same nonce, never both), then Part 1 steps 2–17')
+        if (batch.safeTransactions.some((t: any) => t.file.includes('/01b-'))) order.push('`01b` (sets tier table B on TieredDiscount #2: the ON files need it, because table A discounts none of the surveyed traders)')
         if (batch.safeTransactions.some((t: any) => t.file.includes('pilot-on'))) order.push('the pilot ON files when the owner starts the pilot')
         if (batch.safeTransactions.some((t: any) => t.file.includes('pilot-off'))) order.push(st.intent === 'stop' ? 'the OFF files, in nonce order' : 'the OFF files to stop it (or regenerate with `PILOT_INTENT=stop`)')
-        if (hasCanary) L.push('The "check after" lines of the files after the canary assume `01` (table B). After `01alt`, regenerate: `migration.ts` then finds the table-A canary on chain and every check names table A.')
+        if (hasCanary) L.push('The "check after" lines of the files after the canary assume `01` (table B). After `01alt`, regenerate: `migration.ts` then finds the table-A canary on chain, and with `PILOT_INTENT=start` it emits `01b` (table B) before any ON file.')
         if (hasCanary) L.push('')
         L.push(`Order: ${order.join(', then ')}. Every file's nonce is fixed, so they execute only in nonce order; regenerate right before each signing session so every nonce is current.`)
         L.push('')

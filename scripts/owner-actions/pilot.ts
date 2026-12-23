@@ -99,6 +99,8 @@ async function main() {
         ...snapshot.pools.legacy.filter((p: any) => p.feeManager === ADDR.tieredUnreferenced).map((p: any) => ({ pool: p.address, how: 'immutable pool.feeManager' })),
         ...overridesLive.filter(o => o.feeManager === ADDR.tieredUnreferenced).map(o => ({ pool: o.pool, how: 'immutable pool.feeManager' })),
         ...overridesLive.filter(o => o.feeManagerOverride === ADDR.tieredUnreferenced).map(o => ({ pool: o.pool, how: 'OFM override (pilot on)' })),
+        // the OFM default: every current-factory pool without an override inherits it
+        ...(live.overridableFeeManager.defaultFeeManager === ADDR.tieredUnreferenced ? overridesLive.filter(o => o.feeManager === ADDR.ofm && o.feeManagerOverride === ZERO).map(o => ({ pool: o.pool, how: 'OFM default (no override)' })) : []),
     ]
 
     // ---- calldata ----

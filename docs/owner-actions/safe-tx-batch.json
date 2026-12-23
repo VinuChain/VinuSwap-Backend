@@ -1,7 +1,7 @@
 {
   "format": "Index of the VinuSafe UI (MULTISIG-P, schemaVersion 1) transaction files in docs/owner-actions/vinusafe/: each entry references one file by path and fileKeccak (keccak256 of the file's compact JSON) and repeats its to/data/functionName; the files themselves are the source. Load one file at a time via \"Load a transaction file\" and check that the UI shows the listed nonce and safeTxHash.",
   "chainId": 207,
-  "generatedAtBlock": 15710874,
+  "generatedAtBlock": 15711499,
   "targetSafe": {
     "address": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
     "threshold": 2,
@@ -350,7 +350,9 @@
             "extraGas": 0,
             "gasLimitToUse": 127000
           },
-          "withoutApprovalReverts": true,
+          "uiExecutable": true,
+          "uiProblem": null,
+          "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
         },
@@ -403,7 +405,9 @@
             "extraGas": 0,
             "gasLimitToUse": 109000
           },
-          "withoutApprovalReverts": true,
+          "uiExecutable": true,
+          "uiProblem": null,
+          "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
         },
@@ -456,7 +460,9 @@
             "extraGas": 0,
             "gasLimitToUse": 97000
           },
-          "withoutApprovalReverts": true,
+          "uiExecutable": true,
+          "uiProblem": null,
+          "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
         },
@@ -509,7 +515,9 @@
             "extraGas": 0,
             "gasLimitToUse": 97000
           },
-          "withoutApprovalReverts": true,
+          "uiExecutable": true,
+          "uiProblem": null,
+          "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
         },
@@ -562,7 +570,9 @@
             "extraGas": 2800,
             "gasLimitToUse": 76000
           },
-          "withoutApprovalReverts": true,
+          "uiExecutable": true,
+          "uiProblem": null,
+          "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
         },
@@ -615,7 +625,9 @@
             "extraGas": 2800,
             "gasLimitToUse": 76000
           },
-          "withoutApprovalReverts": true,
+          "uiExecutable": true,
+          "uiProblem": null,
+          "withoutApprovalRevertsGS025": true,
           "withoutApprovalReason": "GS025",
           "ok": true
         },

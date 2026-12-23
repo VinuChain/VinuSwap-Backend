@@ -16,14 +16,17 @@
 //
 // A pool expected OFF may have no liquidity (a drained pool can still be switched off): its
 // override and fee checks still run, and only the quotes are skipped. A pool expected ON must
-// have liquidity.
+// have liquidity, except with PILOT_STOPPING=yes: while the pilot is being stopped (every check a
+// stop packet prints), only routing is checked (overrides, OFM default, TieredDiscount #2 owner,
+// token, table and fees, with eth_calls that need no liquidity), and liquidity and quotes are
+// informational for every pool, so a drained pool still ON never blocks its own OFF.
 //
 // Optional env: PILOT_HOLDER=<address holding VINU> (default: the largest live balance among the
 // survey's traders), PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD
 // trio of safe-constants.ts.
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, call, getLogs, must, provider, simulate } from './lib'
-import { discountFor, expectedFee, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
+import { APPROVED_PILOT_POOLS, discountFor, expectedFee, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
 import { FACTORY_CONTROLLERS, factoryPairProblems, MIGRATION_ORDER, tableUpdates } from './plan-constants'
 import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
 
@@ -60,6 +63,9 @@ function expectedStates(mode: 'on' | 'off' | 'mixed'): Record<string, boolean> {
 
 async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const want = expectedStates(mode)
+    const stopping = process.env.PILOT_STOPPING === 'yes'
+    if (process.env.PILOT_STOPPING && !stopping) throw new Error('PILOT_STOPPING must be yes or unset')
+    if (stopping) console.log('PILOT_STOPPING=yes: routing only; liquidity and quotes are informational for every pool')
     check((await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')) === ADDR.noDiscount, 'OFM.defaultFeeManager() is still NoDiscount 0xb961…1be (the pilot never touches the default)')
     const tdOwner = await must(PILOT_DISCOUNT, ABI.tiered, 'owner')
     check(tdOwner === ADDR.deployer || tdOwner === SAFE.address, `TieredDiscount #2 owner ${tdOwner} is the EOA or the target Safe`)
@@ -88,8 +94,8 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
         console.log(`\npool ${pool} fee ${fee}`)
         check(override === (expectOn ? PILOT_DISCOUNT : ZERO), `feeManagerOverride = ${override} (expected ${expectOn ? 'TieredDiscount #2: pilot ON' : '0x0: pilot OFF'})`)
         const liquidity = BigInt((await must(pool, ABI.pool, 'liquidity')).toString())
-        if (expectOn) check(liquidity > 0n, `pool has liquidity (${liquidity})`)
-        else console.log(`     pool liquidity ${liquidity}${liquidity === 0n ? ' (drained: the quotes below are skipped; the override and fee checks still apply)' : ''}`)
+        if (expectOn && !stopping) check(liquidity > 0n, `pool has liquidity (${liquidity})`)
+        else console.log(`     pool liquidity ${liquidity}${stopping ? ' (stopping: the quotes below are skipped; the override and fee checks still apply)' : liquidity === 0n ? ' (drained: the quotes below are skipped; the override and fee checks still apply)' : ''}`)
         // TieredDiscount answers on tx.origin, so an eth_call `from` the holder is the holder's fee
         const wantHolder = expectedFee(fee, holderVinu, tiers)
         const gotHolder = await uint(HOLDER, PILOT_DISCOUNT, ABI.tiered.encodeFunctionData('computeFee', [fee]))
@@ -101,7 +107,7 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
         const wantPool = expectOn ? expectedFee(fee, poolVinu, tiers) : fee
         const gotPool = await uint(pool, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [fee]))
         check(gotPool === wantPool, `OFM.computeFee(${fee}) from the pool = ${gotPool}, expected ${wantPool}`)
-        if (liquidity === 0n) continue // nothing to quote; for a pool expected ON the FAIL above names it
+        if (liquidity === 0n || stopping) continue // nothing to quote, or stopping; for a pool expected ON (not stopping) the FAIL above names a drained pool
         // end to end through pool.swap: quoter from holder vs non-holder
         const dec1 = Number(await must(t1, ABI.erc20, 'decimals'))
         const amountIn = ethers.utils.parseUnits('100', dec1)
@@ -130,8 +136,8 @@ async function canary() {
 
 /**
  * Every pool the current factory created (enumerated live from its PoolCreated logs, not from a
- * file): feeManager is the OFM, and its override is 0x0, except a selected pilot pool, which may
- * be TieredDiscount #2. Also the OFM default (NoDiscount) and the Controller's default for the
+ * file): feeManager is the OFM, and its override is 0x0, except an approved pilot pool (selected
+ * or not: stopping one pool leaves the other running), which may be TieredDiscount #2. Also the OFM default (NoDiscount) and the Controller's default for the
  * factory (the OFM). Any failed read aborts with exit 1 (fail-closed).
  */
 async function pools() {
@@ -147,9 +153,9 @@ async function pools() {
     for (const pool of all) {
         const fm = await must(pool, ABI.pool, 'feeManager')
         const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
-        const pilot = PILOT_POOLS.includes(pool)
+        const pilot = APPROVED_PILOT_POOLS.includes(pool)
         const okOverride = ov === ZERO || (pilot && ov === PILOT_DISCOUNT)
-        if (ov === PILOT_DISCOUNT) on++
+        if (ov === PILOT_DISCOUNT && pilot) { on++; console.log(`     pilot ON: ${pool}${PILOT_POOLS.includes(pool) ? '' : ' (approved, not in this PILOT_POOLS selection)'}`) }
         if (fm !== ADDR.ofm || !okOverride) check(false, `pool ${pool}: feeManager ${fm}, override ${ov}${pilot ? ' (pilot pool)' : ''}`)
     }
     check(!failed, `every one of the ${all.length} pools routes through the OFM with override 0x0${on ? `, except ${on} pilot pool(s) on TieredDiscount #2` : ''}`)
