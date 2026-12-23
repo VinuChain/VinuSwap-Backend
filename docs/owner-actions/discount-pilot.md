@@ -8,7 +8,7 @@ All figures were read live from `https://rpc.vinuchain.org` (chain 207) on
 2026-12-23. The survey (`state-snapshot.json`: pools, the 90-day trader sample,
 prices) was read at blocks 15,710,768–15,710,809. The pilot evidence in
 `discount-pilot.json` (live state, holder, quotes, gas, toggles) was refreshed at
-block 15,713,208. The VINU holders outside the trader sample ("Tiers") were read at
+block 15,714,385. The VINU holders outside the trader sample ("Tiers") were read at
 block 15,713,180. Machine-readable copy:
 [`discount-pilot.json`](discount-pilot.json). Raw survey:
 [`state-snapshot.json`](state-snapshot.json). Reproduce by running, in this order:
@@ -32,11 +32,11 @@ after), so it can be re-run at any point of the migration.
 |---|---|
 | Discount instance | **TieredDiscount #2 `0xE86FA507cb7E4E16DA7377baf70845D0016F65E3`** (no pool routes through it until the pilot is on) |
 | Pilot pools | **VIR/WVC 0.3% `0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43`** and **VINU/WVC 1% `0x5174703D6Ae67c044459bC41E55019A03b52B9cC`**. See "Pilot pools" for why, and for VINU/VIR, the earlier choice that lost its liquidity. |
-| Tier table | Optional recalibration **B** (thresholds ÷100) if you want the pilot to discount anyone at all. See "Tiers". |
+| Tier table | **B** (thresholds ÷100) for the pilot: the generator emits ON files only while table B is live, because table A discounts none of the surveyed traders (4 non-trading holders do qualify under A, see "Tiers"). The canary itself may be `01` (sets B) or `01alt` (keeps A); after `01alt`, `01b` sets B before the pilot can start. |
 | Switch on | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)`, once per pool |
 | Switch off | `OFM.setFeeManagerOverride(pool, 0x0)`, once per pool |
 | Who sends it | The OFM owner. Today that is the deployer EOA. After the [migration](multisig-migration.md) it is VinuSafe `0xA529…B93a`, using the files in [`vinusafe/`](vinusafe/). |
-| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas on each of this Safe's 31 past approvals) plus one `execTransaction`. Simulated per file at the Safe's live nonce (block 15,713,215), `execTransaction` needs at least 80,128 gas for an ON file, 105,200 for the table-B canary and 90,800 for the table-A no-op; `PACKET.md` lists each with a gas limit to use (+20%: 97,000 ON, 127,000 and 109,000 canary). OFF files exist only in a stop packet, which measures them when it is generated; an estimate is about 62,900 gas (a harness measured 60,142 for a no-op clear, about 2,800 below a real one), so a limit near 76,000. This Safe's 22 past executions used 60.6k (median) to 85.6k, which is an observation, not a bound. About 0.0054 VC per ON transaction, 0.0047 VC per OFF (estimate) and 0.0065 VC for the canary. |
+| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas on each of this Safe's 31 past approvals) plus one `execTransaction`. Simulated per file at the Safe's live nonce (block 15,714,393), `execTransaction` needs at least 105,200 gas for the table-B canary and 90,800 for the table-A no-op; `PACKET.md` lists each with a gas limit to use (+20%: 127,000 and 109,000). ON files exist only once table B is live and are measured then (80,128, limit 97,000, in the `a9c33a7` reference). OFF files exist only in a stop packet, which measures them when it is generated; an estimate is about 62,900 gas (a harness measured 60,142 for a no-op clear, about 2,800 below a real one), so a limit near 76,000. This Safe's 22 past executions used 60.6k (median) to 85.6k, which is an observation, not a bound. About 0.0054 VC per ON transaction, 0.0047 VC per OFF (estimate) and 0.0065 VC for the canary. |
 | LP revenue at risk | About 0 VC on the 90-day sample under table A, 0.25 VC under B. The worst case (every swap at the 75% tier) is 1,128.7 VC over 90 days across both pools (about $0.31 at the on-chain VC/USDT price). |
 
 ## Live state (confirmed on chain)
@@ -46,9 +46,9 @@ after), so it can be re-run at any point of the migration.
 | `OFM.owner()` | `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` (the deployer EOA) |
 | `OFM.defaultFeeManager()` | `0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be` (NoDiscount, so `computeFee(f) == f`). Storage slot 2 holds the same value. |
 | `Controller.defaultFeeManager(factory 0xd74d…3EEe)` | OFM `0xA15770c5692646667c195446996e1fE9D210374c` |
-| Current-factory pools | **46** (the August record said 35; 11 more were created since then by third parties through the permissionless `createStandardPool`). All 46 have `feeManager() == OFM`. 10 had liquidity at the survey block 15,710,768, and 11 at block 15,713,215 (`migration-inventory.json`). |
-| `OFM.feeManagerOverride(pool)` | `0x0` for **all 46** (the per-pool table is in `discount-pilot.json` under `liveState.currentFactoryPools`) |
-| Net effect today | No discount on any current-factory pool. Discounts are live only on the six legacy pools, which hardwire TieredDiscount #1. |
+| Current-factory pools | **47** (the August record said 35; 12 more were created since then by third parties through the permissionless `createStandardPool`, one of them, `0x1162D41fEb76Fe5D5290ce91c6D64B3147A9c6D8` (1% fee), after the survey: `pilot.ts` lists the pools live from the factory's `PoolCreated` logs and marks it `notInSnapshot`). All 47 have `feeManager() == OFM`. 10 had liquidity at the survey block 15,710,768, and 12 at block 15,714,393 (`migration-inventory.json`). |
+| `OFM.feeManagerOverride(pool)` | `0x0` for **all 47** (the per-pool table is in `discount-pilot.json` under `liveState.currentFactoryPools`) |
+| Net effect today | No discount on any current-factory pool. Discounts are live only on legacy-factory pools: all 15 route through tiered managers (TieredDiscount #1 on the six surveyed legacy pools, three older tiered managers on the other nine), and every one returns 75% off for a 10 T VINU holder. Six of the 15 have liquidity (block 15,714,276): five on TieredDiscount #1 and `0xA82d…EE83` on an older manager. |
 
 ## The two TieredDiscount deployments
 
@@ -60,7 +60,7 @@ after), so it can be re-run at any point of the migration.
 | `DENOMINATOR()` | 10000 | 10000 |
 | Runtime code keccak | `0x154613ccacb7a9c333b1c24975b563c6e6ab99e76b74441504113e9374864c72` | `0xb700cbecf960df9aa01a6784fe3c922f145e0cb8e4109afcf51f5a0628b6ad29` |
 | Runtime size | 2945 B | 2945 B |
-| Referenced by | the `feeManager` immutable of all 6 legacy pools | **nothing**: no pool's `feeManager` and no OFM override, across all 46 current and 6 legacy pools |
+| Referenced by | the `feeManager` immutable of all 6 legacy pools | **nothing**: no pool's `feeManager` and no OFM override, across all 47 current-factory and all 15 legacy-factory pools (`check.ts pools`, block 15,714,434) |
 
 The two runtimes differ only in bytes 2902–2933. That range is the 32-byte IPFS
 hash inside the trailing CBOR metadata, so the executable code is identical (see
@@ -272,11 +272,13 @@ drained pool that is still on never fails the check before or between the OFF
 files. `check.ts ownership` and `check.ts pools` are printed as informational
 only.
 
-Afterwards run `PILOT_ROUTING_ONLY=yes check.ts pilot off any` (or `off A`/`off B` to
-also pin the table) to confirm every pilot pool reads `0x0`. `check.ts pools`
-then confirms that no pool of the nine factories keeps an override or
-references TieredDiscount #2 (an approved pilot pool you left running may keep
-it). If the stop packet's OFF files are stale and regenerating is not possible, any signer can build the
+The last OFF file's "Check after it executes" command is the final check: it
+carries the stop's `PILOT_POOLS`, so it passes with the other pilot pool left
+running or on a foreign override (an unscoped `pilot off any` would fail on that
+pool). `check.ts pools` is informational after a stop: it confirms that no pool
+of the nine factories keeps an override or references TieredDiscount #2 (an
+approved pilot pool you left running may keep it), and stays red while a
+foreign override remains. If the stop packet's OFF files are stale and regenerating is not possible, any signer can build the
 same call in the VinuSafe UI (`setFeeManagerOverride(pool, 0x0)` on OFM); the UI
 then uses the Safe's current nonce.
 

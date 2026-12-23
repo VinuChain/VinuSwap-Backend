@@ -106,8 +106,9 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     })
     let holder: Holder | null = null
     let nonVinu: bigint | null = null
-    // the evidence must show a discount only where a pool is expected on
-    const needDiscount = Object.values(want).some(Boolean)
+    // the evidence must show a discount only where a pool is expected on; in routing-only mode the holder
+    // lines are informational, so the largest survey trader is used without the full VINU Transfer scan
+    const needDiscount = Object.values(want).some(Boolean) && !routing
     await soft(routing, 'holder balances', async c => {
         const h = await pickHolder(Object.keys(require('../../docs/owner-actions/state-snapshot.json').origins), tiers, needDiscount)
         holder = h
@@ -199,10 +200,11 @@ async function canary() {
 async function pools() {
     check((await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')) === ADDR.noDiscount, 'OFM.defaultFeeManager() is NoDiscount')
     check((await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory])) === ADDR.ofm, 'Controller.defaultFeeManager(current factory) is the OFM')
-    const all = await factoryPoolList(await provider.getBlockNumber())
+    const head = await provider.getBlockNumber()
+    const all = await factoryPoolList(head)
     const current = all.filter(p => p.factory === ADDR.factory)
     const legacy = all.filter(p => p.factory !== ADDR.factory)
-    check(current.length > 0, `${current.length} current-factory pools and ${legacy.length} legacy-factory pools found from PoolCreated logs (${FACTORY_CONTROLLERS.length} factories)`)
+    check(current.length > 0, `${current.length} current-factory pools and ${legacy.length} legacy-factory pools found from PoolCreated logs up to block ${head} (${FACTORY_CONTROLLERS.length} factories)`)
     let poolFailures = 0
     const poolCheck = (ok: boolean, msg: string) => { if (!ok) poolFailures++; check(ok, msg) }
     let on = 0

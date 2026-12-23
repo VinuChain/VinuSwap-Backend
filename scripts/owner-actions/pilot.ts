@@ -5,7 +5,8 @@
 //
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, codeHash, must, provider, refusedNotOwner, simulate, writeJson } from './lib'
+import { ABI, ADDR, assertChain, codeHash, mapLimit, must, provider, refusedNotOwner, simulate, writeJson } from './lib'
+import { poolCreatedByFactory, poolOfLog } from './plan-constants'
 import { discountFor, mergeOverrides, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, word, ZERO } from './pilot-constants'
 import { targetSafe } from './safe-constants'
 
@@ -65,9 +66,23 @@ async function main() {
     const head = parseInt(await provider.send('eth_blockNumber', []), 16)
 
     // ---- live state (re-read, not taken from the snapshot) ----
+    // The pool list itself is live too: every PoolCreated log of the current factory up to `head`, so a
+    // pool created after the snapshot (createStandardPool is permissionless) is covered. The pair label
+    // comes from the snapshot when the pool is in it, and is null (with notInSnapshot) when it is not.
+    const known = new Map<string, any>(snapshot.pools.current.map((p: any) => [ethers.utils.getAddress(p.address), p]))
+    const created = (await poolCreatedByFactory([ADDR.factory], head))[ADDR.factory].map(poolOfLog)
+    const overridesLive = await mapLimit(created, 4, async pool => ({
+        pool,
+        pair: known.get(pool)?.pair ?? null,
+        fee: Number(await must(pool, ABI.pool, 'fee')),
+        ...(known.has(pool) ? {} : { notInSnapshot: true }),
+        feeManager: await must(pool, ABI.pool, 'feeManager'),
+        feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool]),
+    }))
+    const missing = [...known.keys()].filter(a => !created.includes(a))
+    if (missing.length) throw new Error(`snapshot pools not found in the current factory's PoolCreated logs: ${missing.join(', ')}`)
+    // token addresses, pair labels and TVL of the surveyed pools: the pilot pools' quotes and the 90-day impact sample
     const pools = snapshot.pools.current
-    const overridesLive = []
-    for (const p of pools) overridesLive.push({ pool: p.address, pair: p.pair, fee: p.fee, feeManager: await must(p.address, ABI.pool, 'feeManager'), feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [p.address]) })
     const live = {
         block: head,
         overridableFeeManager: {
@@ -76,6 +91,8 @@ async function main() {
             defaultFeeManager: await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager'),
             controllerDefaultFeeManagerForFactory: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
         },
+        currentFactoryPoolCount: overridesLive.length,
+        createdSinceSnapshot: overridesLive.filter((o: any) => o.notInSnapshot).map(o => o.pool),
         currentFactoryPools: overridesLive,
         allOverridesZero: overridesLive.every(o => o.feeManagerOverride === ZERO),
         allPoolsRouteThroughOfm: overridesLive.every(o => o.feeManager === ADDR.ofm),

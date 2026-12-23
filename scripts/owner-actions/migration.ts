@@ -269,7 +269,8 @@ async function main() {
             const t1 = await must(pool, ABI.pool, 'token1')
             return {
                 pool, feeManager: await must(pool, ABI.pool, 'feeManager'), liquidity: (await must(pool, ABI.pool, 'liquidity')).toString(),
-                balance0: (await must(t0, ABI.erc20, 'balanceOf', [pool])).toString(), balance1: (await must(t1, ABI.erc20, 'balanceOf', [pool])).toString(),
+                // token balances are reporting only (a third-party token may not answer balanceOf): null when unavailable
+                balance0: (await call(t0, ABI.erc20, 'balanceOf', [pool]))?.toString() ?? null, balance1: (await call(t1, ABI.erc20, 'balanceOf', [pool]))?.toString() ?? null,
             }
         })
         return { factory: f.contract, owner: f.owner, poolCount: pools.length, poolsWithLiquidity: pools.filter(p => p.liquidity !== '0').length, pools }
@@ -283,7 +284,9 @@ async function main() {
     const placeholderOwners = [1, 2, 3, 4, 5].map(i => ethers.utils.getAddress('0x' + (0x1000 + i).toString(16).padStart(40, '0')))
     const initializer = safeIface.encodeFunctionData('setup', [placeholderOwners, 3, ZERO, '0x', VINUSAFE.fallbackHandler, ZERO, 0, ZERO])
     const createData = factoryIface.encodeFunctionData('createProxyWithNonce', [VINUSAFE.masterCopy, initializer, head])
-    const createGas = await estimate(ADDR.deployer, VINUSAFE.proxyFactory, createData)
+    // a comparison only: an unavailable estimate is recorded as null and never blocks the approved migration
+    let createGas: number | null = null
+    try { createGas = await estimate(ADDR.deployer, VINUSAFE.proxyFactory, createData) } catch (e: any) { console.log(`note fresh-Safe gas estimate unavailable (${e.message?.slice(0, 120)}); recorded as null`) }
 
     // ---- Safe-side transactions: only what is still pending, nonces from the live Safe nonce ----
     const ofm = ABI.ofm
@@ -351,12 +354,14 @@ async function main() {
                 snap('01-canary-td2-updateInfo-tiersB')
                 n++
             }
-            // ON needs table B (table A discounts none of the surveyed traders): after the table-A
-            // canary, set table B first, unless something already routes through TieredDiscount #2
-            let onAllowed = INTENT === 'start'
-            if (onAllowed && table === 'A') {
+            // ON files only while table B is live (token VINU checked above). A Safe file runs at a fixed
+            // nonce after whatever takes the earlier nonces: an ON generated behind 01 or 01b would run
+            // under table A if 01alt, or any other transaction, took that nonce. So before the canary a
+            // start carries only 01 and 01alt, after the table-A canary only 01b, and the ON files come
+            // from the regeneration after table B is live.
+            const onAllowed = INTENT === 'start' && tableNow === 'B'
+            if (INTENT === 'start' && table === 'A') {
                 if (td2Refs.length) {
-                    onAllowed = false
                     warnings.push(`TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: no table-B update and no ON file (table B would change those fees, and ON under table A discounts none of the surveyed traders)`)
                 } else {
                     files['01b-td2-updateInfo-tiersB'] = safeTxFile('01b_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n++)
@@ -440,7 +445,7 @@ async function main() {
         targetSafe: safe,
         inventory,
         factoriesControlledViaControllers: factoryPools.map(f => ({ ...f, pools: f.pools.filter(p => p.liquidity !== '0' || p.balance0 !== '0' || p.balance1 !== '0') })),
-        freshSafeAlternative: { proxyFactory: VINUSAFE.proxyFactory, singleton: VINUSAFE.masterCopy, fallbackHandler: VINUSAFE.fallbackHandler, owners: '5 placeholders', threshold: 3, gasEstimate: createGas, costVC: vc(createGas), calldataShape: 'createProxyWithNonce(singleton, setup(owners, 3, 0x0, 0x, fallbackHandler, 0x0, 0, 0x0), saltNonce)' },
+        freshSafeAlternative: { proxyFactory: VINUSAFE.proxyFactory, singleton: VINUSAFE.masterCopy, fallbackHandler: VINUSAFE.fallbackHandler, owners: '5 placeholders', threshold: 3, gasEstimate: createGas, costVC: createGas === null ? null : vc(createGas), calldataShape: 'createProxyWithNonce(singleton, setup(owners, 3, 0x0, 0x, fallbackHandler, 0x0, 0, 0x0), saltNonce)' },
         safeTransactionGasFromHistory: safeTxCost,
         costs: { eoaTransferStepsPending: eoaSteps.filter(s => s.pending).length, pendingEoaGas: pendingGas, pendingEoaCostVC: vc(pendingGas), deployerBalanceVC },
     })

@@ -49,9 +49,13 @@
 // Fee-economics gates in 1b, every intent: an ON or OFF file fails unless the OFM default is
 // NoDiscount (OFF falls back to the default); a file that sets table B (01, 01b) fails while
 // anything routes through TieredDiscount #2 (plan-constants td2References); an ON file needs table
-// B in effect: a table-B file earlier in the batch, or table B live. Every updateInfo file (01, 01alt,
-// 01b) is generated from table A with the VINU token, so it fails unless TieredDiscount #2 holds
-// exactly table A and token VINU live (otherwise the table-A "no-op" would change live fees).
+// B live and token VINU (a file queued behind a table-B file could run under table A if another
+// transaction took that nonce). Every updateInfo file (01, 01alt, 01b) is generated from table A with
+// the VINU token, so it fails unless TieredDiscount #2 holds exactly table A and token VINU live
+// (otherwise the table-A "no-op" would change live fees). The batch's recorded pilot state (pilotOn,
+// the table for start/ownership, the overrides and foreign overrides for a stop) and every file's
+// stateAfter, which the printed gates and "Check after it executes" lines assert, must equal the
+// state derived independently from live reads.
 //
 // Writes docs/owner-actions/audit.json. Exit code 1 on any failure.
 import { ethers } from 'ethers'
@@ -327,10 +331,37 @@ async function auditSafeFiles(head: number) {
     const td2Refs = actions.some(setsB) ? await td2References(head) : []
     // TieredDiscount #2 is read only when a file depends on it (updateInfo, ON); a stop's OFF never does
     const writesInfo = (a: any) => a && (a.kind === 'canary' || a.kind === 'table')
-    const needTd2 = actions.some((a: any) => writesInfo(a) || a?.kind === 'on')
+    // TieredDiscount #2 (table and token) is read for every start/ownership batch (its gates print the
+    // table) and never for a stop (no OFF depends on it)
+    const needTd2 = intent !== 'stop'
     const live = needTd2 ? await tieredTable(PILOT_DISCOUNT) : null
     const liveTable = live ? whichTable(live.thresholds, live.discounts) : null
-    const liveToken = actions.some(writesInfo) ? await must(PILOT_DISCOUNT, ABI.tiered, 'token') : null
+    const liveToken = needTd2 ? await must(PILOT_DISCOUNT, ABI.tiered, 'token') : null
+    // The pilot state the batch records, derived independently from live state: what each printed gate
+    // and "Check after it executes" asserts. Foreign overrides (neither 0x0 nor TieredDiscount #2) are
+    // derived live, never taken from the batch.
+    const foreignLive = pools.filter(p => ![ZERO, PILOT_DISCOUNT].includes(liveOverride[p]))
+    const onLive: Record<string, boolean> = Object.fromEntries(pools.map(p => [p, liveOverride[p] === PILOT_DISCOUNT]))
+    const same = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b)
+    if (!same(batch.state.pilotOn, onLive)) fail(`safe-tx-batch.json records pilotOn ${JSON.stringify(batch.state.pilotOn)}, live ${JSON.stringify(onLive)}: regenerate with migration.ts`)
+    if (intent === 'stop') {
+        if (!same([...(batch.state.foreignOverrides ?? [])].sort(), [...foreignLive].sort())) fail(`safe-tx-batch.json records foreign overrides ${JSON.stringify(batch.state.foreignOverrides ?? [])}, live ${JSON.stringify(foreignLive)}: the stop gates would check the wrong pools; regenerate with PILOT_INTENT=stop`)
+        for (const p of pools) if (batch.state.overrides?.[p] !== liveOverride[p]) fail(`safe-tx-batch.json records override ${batch.state.overrides?.[p]} for ${p}, live ${liveOverride[p]}`)
+    } else if (batch.state.tieredDiscount2Table !== liveTable) fail(`safe-tx-batch.json records TieredDiscount #2 table ${batch.state.tieredDiscount2Table}, live ${liveTable}: its gates would check the wrong table; regenerate with migration.ts`)
+    const expectedAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
+    {
+        let table: string = intent === 'stop' ? 'any' : liveTable ?? 'any'
+        const on = { ...onLive }
+        batch.safeTransactions.forEach((t: any, i: number) => {
+            const a = actions[i]
+            if (!a) return
+            if (a.kind === 'canary' && a.table === 'A') { expectedAfter[t.file] = { table: 'A', on: { ...on } }; return } // 01alt: the alternative, not on the running path
+            if (a.kind === 'canary' || a.kind === 'table') table = a.table
+            if (a.kind === 'on') on[a.pool] = true
+            if (a.kind === 'off') { on[a.pool] = false; table = 'any' }
+            expectedAfter[t.file] = { table, on: { ...on } }
+        })
+    }
     for (const t of batch.safeTransactions) {
         const file = JSON.parse(fs.readFileSync(path.join(DOCS, t.file), 'utf8'))
         if (ethers.utils.keccak256(ethers.utils.toUtf8Bytes(JSON.stringify(file))) !== t.fileKeccak) fail(`${t.file} does not match its fileKeccak in safe-tx-batch.json`)
@@ -351,12 +382,14 @@ async function auditSafeFiles(head: number) {
             if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, 0x0)`)
             if ((want.kind === 'on' || want.kind === 'off') && ofmDefault !== ADDR.noDiscount) fail(`${t.file}: OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount: an override cleared by OFF falls back to it, so the pilot cannot be switched off (setDefaultFeeManager(${ADDR.noDiscount}) first)`)
             // every updateInfo file is generated from table A with the VINU token: 01alt is a no-op, 01 and 01b set table B, only then
-            if (writesInfo(want) && liveToken !== ADDR.VINU) fail(`${t.file}: TieredDiscount #2 token() is ${liveToken}, not VINU: this updateInfo would change it`)
+            if ((writesInfo(want) || want.kind === 'on') && liveToken !== ADDR.VINU) fail(`${t.file}: TieredDiscount #2 token() is ${liveToken}, not VINU: ${want.kind === 'on' ? 'ON would discount on the wrong token' : 'this updateInfo would change it'}`)
+            if (!same(t.stateAfter, expectedAfter[t.file])) fail(`${t.file}: records stateAfter ${JSON.stringify(t.stateAfter)}, but the state after it is ${JSON.stringify(expectedAfter[t.file])} (derived from live state): its "Check after it executes" would assert the wrong state`)
+            if (want.kind === 'off' && foreignLive.includes(want.pool!)) fail(`${t.file}: OFF for ${want.pool}, which has a foreign override`)
             if (writesInfo(want) && liveTable !== 'A') fail(`${t.file}: TieredDiscount #2 holds ${liveTable ? `table ${liveTable}` : 'neither pinned table'}, not table A, which every updateInfo file is generated from${want.table === 'A' ? ' (the "no-op" would change the tiers)' : ''}: regenerate with migration.ts`)
             if (setsB(want) && td2Refs.length) fail(`${t.file}: sets table B, but TieredDiscount #2 is referenced by ${td2Refs.join(', ')} (table B would change those fees)`)
             if (want.kind === 'on') {
-                const earlierB = actions.slice(0, batch.safeTransactions.indexOf(t)).some(setsB)
-                if (!earlierB && liveTable !== 'B') fail(`${t.file}: ON needs table B in effect (table A discounts none of the surveyed traders), but no earlier file sets it and TieredDiscount #2 holds ${liveTable ?? 'neither pinned table'}`)
+                // ON only while table B is live: a file queued behind 01/01b would run under table A if 01alt or any other transaction took that nonce
+                if (liveTable !== 'B') fail(`${t.file}: ON needs table B live (table A discounts none of the surveyed traders, and an ON queued behind a table-B file could run under table A), but TieredDiscount #2 holds ${liveTable ?? 'neither pinned table'}`)
             }
         }
         // the inner call must be refused from an unrelated address by onlyOwner itself
@@ -371,7 +404,7 @@ async function auditSafeFiles(head: number) {
         if (!exec.ok) fail(`${t.file}: approveHash + execTransaction simulation failed: ${JSON.stringify(exec)}`)
         out.push({ file: t.file, nonce: file.nonce, safeTxHash: exec.safeTxHash, approveAndExecute: exec })
     }
-    if (failures === failuresBefore) ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the generated set, in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce; unrelated address refused; OFM default ${ofmDefault === ADDR.noDiscount ? 'NoDiscount' : ofmDefault}; ${needTd2 ? `table ${liveTable ?? 'neither'} live` : 'TieredDiscount #2 not read (no file depends on it)'}${actions.some(writesInfo) ? '; token VINU, table A before every updateInfo' : ''}${actions.some(setsB) ? '; nothing else routes through TieredDiscount #2' : ''}${intent === 'stop' ? '; OFF exactly for the selected pools on now' : ''}`)
+    if (failures === failuresBefore) ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the generated set, in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce; unrelated address refused; OFM default ${ofmDefault === ADDR.noDiscount ? 'NoDiscount' : ofmDefault}; ${needTd2 ? `table ${liveTable ?? 'neither'} live` : 'TieredDiscount #2 not read (no file depends on it)'}${needTd2 ? `; token ${liveToken === ADDR.VINU ? 'VINU' : liveToken}${actions.some(writesInfo) ? ', table A before every updateInfo' : ''}${actions.some((a: any) => a?.kind === 'on') ? ', table B live for every ON' : ''}` : ''}; recorded pilot state and every stateAfter match live state${intent === 'stop' ? ` (foreign overrides: ${foreignLive.length ? foreignLive.join(', ') : 'none'})` : ''}${actions.some(setsB) ? '; nothing else routes through TieredDiscount #2' : ''}${intent === 'stop' ? '; OFF exactly for the selected pools on now' : ''}`)
     return { files: out, ignored: IGNORED_FILES }
 }
 

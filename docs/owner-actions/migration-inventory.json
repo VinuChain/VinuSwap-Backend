@@ -1,8 +1,8 @@
 {
   "generatedBy": "scripts/owner-actions/migration.ts",
   "chainId": 207,
-  "block": 15713215,
-  "gasPriceWei": "40976040000",
+  "block": 15714393,
+  "gasPriceWei": "40975560000",
   "targetSafe": {
     "address": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
     "owners": [
@@ -746,8 +746,8 @@
     {
       "factory": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
       "owner": "0x47fF80713b1d66DdA47237AB374F3080E2075528",
-      "poolCount": 46,
-      "poolsWithLiquidity": 11,
+      "poolCount": 47,
+      "poolsWithLiquidity": 12,
       "pools": [
         {
           "pool": "0x2f50d5E141A5B9F148187008DE4795A4Be407112",
@@ -795,8 +795,8 @@
           "pool": "0xB03226E7a1a9b2CAe365d1800cfa95D47d36AF57",
           "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
           "liquidity": "10502196364810727896041633",
-          "balance0": "64853496617771738642198499",
-          "balance1": "1714667188713174078189305"
+          "balance0": "64853796617771738642198499",
+          "balance1": "1714659297822407517278922"
         },
         {
           "pool": "0xa72B608719b9E0602a9106877561a22d4BdF3A50",
@@ -895,6 +895,13 @@
           "liquidity": "897099703928096716857",
           "balance0": "1000000000000000000000",
           "balance1": "804787878787878787869"
+        },
+        {
+          "pool": "0x1162D41fEb76Fe5D5290ce91c6D64B3147A9c6D8",
+          "feeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+          "liquidity": "94615009380118966411965",
+          "balance0": "74599999999999999998053",
+          "balance1": "120000000000000000000000"
         }
       ]
     }

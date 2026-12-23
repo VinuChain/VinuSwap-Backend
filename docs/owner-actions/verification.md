@@ -5,7 +5,7 @@ API `/api/v2`). This doc gives the git commit whose compile reproduces each
 deployed runtime, the solc standard-JSON inputs, and what is verified on the
 explorer.
 
-**Explorer status (read 2026-12-22, `verification/explorer-status.json`):**
+**Explorer status (read 2026-12-23T03:46Z by `explorer.ts`, recorded in `verification/explorer-status.json` → `readAt`; submissions 2026-12-22 15:50 UTC, `verifiedAt` per contract):**
 
 - **7 contracts are fully verified**: every contract that reproduces exactly
   (metadata hash included). With the owner's approval they were submitted on

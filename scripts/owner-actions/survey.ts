@@ -85,9 +85,11 @@ async function tieredTable(address: string) {
 }
 
 // One in-flight promise per token, so concurrent readPool calls never see a half-filled entry.
-const metaCache = new Map<string, Promise<{ decimals: number; symbol: string }>>()
+// Token metadata and balances are valuation only: a permissionlessly created pool's token may not answer
+// decimals()/balanceOf(), so a missing value is null and that pool's valuation is marked unavailable.
+const metaCache = new Map<string, Promise<{ decimals: number | null; symbol: string }>>()
 function tokenMeta(t: string) {
-    if (!metaCache.has(t)) metaCache.set(t, (async () => ({ decimals: Number(await must(t, ABI.erc20, 'decimals')), symbol: String((await call(t, ABI.erc20, 'symbol')) ?? '?') }))())
+    if (!metaCache.has(t)) metaCache.set(t, (async () => { const d = await call(t, ABI.erc20, 'decimals'); return { decimals: d === null ? null : Number(d), symbol: String((await call(t, ABI.erc20, 'symbol')) ?? '?') } })())
     return metaCache.get(t)!
 }
 
@@ -99,14 +101,14 @@ async function readPool(pool: string) {
     ])
     const m0 = await tokenMeta(token0)
     const m1 = await tokenMeta(token1)
-    const bal0 = await must(token0, ABI.erc20, 'balanceOf', [pool])
-    const bal1 = await must(token1, ABI.erc20, 'balanceOf', [pool])
+    const bal0 = await call(token0, ABI.erc20, 'balanceOf', [pool])
+    const bal1 = await call(token1, ABI.erc20, 'balanceOf', [pool])
     return {
         address: pool, token0, token1, symbol0: m0.symbol, symbol1: m1.symbol, decimals0: m0.decimals, decimals1: m1.decimals,
         pair: `${m0.symbol}/${m1.symbol}`, fee: Number(fee), tickSpacing: Number(tickSpacing), feeManager, factory,
         liquidity: liquidity.toString(), sqrtPriceX96: slot0.sqrtPriceX96.toString(), tick: Number(slot0.tick),
         feeProtocol: Number(slot0.feeProtocol),
-        balance0: bal0.toString(), balance1: bal1.toString(),
+        balance0: bal0?.toString() ?? null, balance1: bal1?.toString() ?? null,
         feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool]),
     }
 }
@@ -251,6 +253,7 @@ async function main() {
         if (!p.sqrtPriceX96 || p.sqrtPriceX96 === '0') continue
         const other = p.token0 === ADDR.WVC ? p.token1 : p.token1 === ADDR.WVC ? p.token0 : null
         if (!other) continue
+        if (p.decimals0 === null || p.decimals1 === null || p.balance0 === null || p.balance1 === null) continue // unvalued pool
         const wvcBal = BigInt(p.token0 === ADDR.WVC ? p.balance0 : p.balance1)
         const prev = (priceVC as any)['__bal_' + other] ?? -1n
         if (wvcBal <= prev) continue
@@ -261,6 +264,7 @@ async function main() {
     for (const k of Object.keys(priceVC)) if (k.startsWith('__bal_')) delete (priceVC as any)[k]
     const vcUsd = 1 / priceVC[ADDR.USDT]
     const tvl = (p: any) => {
+        if (p.decimals0 === null || p.decimals1 === null || p.balance0 === null || p.balance1 === null) return { tvlVC: null, tvlUSD: null, priced: false, valuationUnavailable: true }
         const v0 = (priceVC[p.token0] ?? 0) * Number(ethers.utils.formatUnits(p.balance0 || '0', p.decimals0))
         const v1 = (priceVC[p.token1] ?? 0) * Number(ethers.utils.formatUnits(p.balance1 || '0', p.decimals1))
         return { tvlVC: v0 + v1, tvlUSD: (v0 + v1) * vcUsd, priced: priceVC[p.token0] !== undefined && priceVC[p.token1] !== undefined }
@@ -297,7 +301,7 @@ async function main() {
         const tokenIn = zeroForOne ? p.token0 : p.token1
         const decIn = zeroForOne ? p.decimals0 : p.decimals1
         const t = txInfo.get(l.transactionHash)!
-        const inHuman = Number(ethers.utils.formatUnits(amountIn.toString(), decIn))
+        const inHuman = decIn === null ? 0 : Number(ethers.utils.formatUnits(amountIn.toString(), decIn)) // unvalued token: 0 VC
         return {
             pool: p.address, block: parseInt(l.blockNumber as any, 16), tx: l.transactionHash,
             origin: t.from, txTo: t.to, sender: ethers.utils.getAddress(ev.sender),

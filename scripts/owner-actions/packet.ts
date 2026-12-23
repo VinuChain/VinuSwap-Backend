@@ -105,8 +105,11 @@ export function render(): string {
     const STOP = st.intent === 'stop'
     if (!['start', 'ownership', 'stop'].includes(st.intent)) throw new Error(`unknown PILOT_INTENT ${st.intent} in safe-tx-batch.json`)
     const steps = batch.eoaTransactions.steps
-    // a step is pending exactly when the EOA owned its contract at generation: a missing or contradicting flag would render a step as done
-    for (const s of steps) if (typeof s.pending !== 'boolean' || !['EOA', 'SAFE'].includes(s.ownerAtGeneration) || s.pending !== (s.ownerAtGeneration === 'EOA')) throw new Error(`step ${s.step} (${s.to}): pending ${JSON.stringify(s.pending)} with ownerAtGeneration ${JSON.stringify(s.ownerAtGeneration)}: regenerate with migration.ts`)
+    // a step is pending exactly when the EOA owned its contract at generation: a missing or contradicting flag would render a step as done.
+    // A stop renders no steps (it only reports the carried count), so a damaged carried record never blocks it.
+    const flagOk = (s: any) => typeof s.pending === 'boolean' && ['EOA', 'SAFE'].includes(s.ownerAtGeneration) && s.pending === (s.ownerAtGeneration === 'EOA')
+    if (!STOP) for (const s of steps) if (!flagOk(s)) throw new Error(`step ${s.step} (${s.to}): pending ${JSON.stringify(s.pending)} with ownerAtGeneration ${JSON.stringify(s.ownerAtGeneration)}: regenerate with migration.ts`)
+    const stepsComplete = steps.every(flagOk)
     const pending = steps.filter((s: any) => s.pending)
     const inv = STOP ? null : JSON.parse(fs.readFileSync(path.join(DOCS, 'migration-inventory.json'), 'utf8'))
     const byAddr = inv ? Object.fromEntries(inv.inventory.map((e: any) => [e.address, e])) : {}
@@ -148,8 +151,8 @@ export function render(): string {
     L.push('Git Bash (or any POSIX shell):')
     L.push('')
     L.push('```bash')
-    L.push(regen.map(([c, e]) => sh(c, e)).join(' && \\\n  '))
-    for (const [c, e] of checks) L.push(sh(c, e))
+    // one && chain: a failed regeneration, audit or gate stops the rest, and the block's exit status is the first failure
+    L.push([...regen, ...checks].map(([c, e]) => sh(c, e)).join(' && \\\n  '))
     L.push('```')
     L.push('')
     L.push('PowerShell (each line stops the sequence if its command fails; the `$env:` assignments stay set for the session, so open a new window before working on a different selection):')
@@ -182,7 +185,7 @@ export function render(): string {
     L.push('')
     if (st.intent === 'stop') {
         // a stop reads only what OFF needs; its inventory checks are warnings, so it carries no ownership steps
-        L.push(`Not part of a stop packet (a stop reads no inventory; ${steps.length ? `the last ownership-reading run, at block ${(batch.eoaTransactions.carriedFromBlock ?? batch.generatedAtBlock).toLocaleString('en-US')}, had ${pending.length} of ${steps.length} steps pending` : 'no earlier batch recorded the steps'}). For the ownership steps, regenerate with \`PILOT_INTENT=ownership\` (${both(['migration.ts', { PILOT_INTENT: 'ownership' }])}, then \`packet.ts\` and ${both(['audit.ts', { PILOT_INTENT: 'ownership' }])}).`)
+        L.push(`Not part of a stop packet (a stop reads no inventory; ${steps.length ? `the last ownership-reading run, at block ${(batch.eoaTransactions.carriedFromBlock ?? batch.generatedAtBlock).toLocaleString('en-US')}, ${stepsComplete ? `had ${pending.length} of ${steps.length} steps pending` : `recorded ${steps.length} steps, some without a valid pending flag (the count is unavailable)`}` : 'no earlier batch recorded the steps'}). For the ownership steps, regenerate with \`PILOT_INTENT=ownership\` (${both(['migration.ts', { PILOT_INTENT: 'ownership' }])}, then \`packet.ts\` and ${both(['audit.ts', { PILOT_INTENT: 'ownership' }])}).`)
     } else if (!pending.length) {
         L.push(`Complete: all ${steps.length} contracts are owned by the Safe.`)
     } else {
@@ -270,13 +273,18 @@ export function render(): string {
         const has01 = has(/\/01-canary-/)
         const has01alt = has(/\/01alt-canary-/)
         const order: string[] = []
+        // Part 1 steps still pending (beyond the canary's place after step 1): the OFM moves at step 2, so an ON or table file before them reverts (GS013)
+        const pendingAfterCanary = pending.filter((s: any) => s.step > 1)
+        if (!has01 && !has01alt && pendingAfterCanary.length) order.push(`the remaining Part 1 steps (${pendingAfterCanary.map((s: any) => s.step).join(', ')}; step 2 moves the OverridableFeeManager, which every ON file needs, and step 1 TieredDiscount #2, which every table file needs)`)
         if (has01 && has01alt) order.push('`01` (canary, right after Part 1 step 1; or `01alt` to keep tier table A, same nonce, never both), then Part 1 steps 2–17')
         else if (has01alt) order.push('`01alt` (the table-A no-op canary, right after Part 1 step 1: it is the only canary here, because table B would change the fees of what already routes through TieredDiscount #2; see the warning above), then Part 1 steps 2–17')
         if (has(/\/01b-/)) order.push('`01b` (sets tier table B on TieredDiscount #2: the ON files need it, because table A discounts none of the surveyed traders)')
         if (has(/pilot-on/)) order.push('the pilot ON files when the owner starts the pilot')
         if (has(/pilot-off/)) order.push('the OFF files, in nonce order') // only a stop packet has them
-        if (has01 && has01alt) L.push('The "check after" lines of the files after the canary assume `01` (table B). After `01alt`, regenerate: `migration.ts` then finds the table-A canary on chain, and with `PILOT_INTENT=start` it emits `01b` (table B) before any ON file.')
-        if (has01 && has01alt) L.push('')
+        if (st.intent === 'start' && !has(/pilot-on/) && !has(/pilot-off/)) {
+            L.push('This packet has no ON file: ON files are generated only while table B is live, because a file at a fixed nonce runs after whatever takes the earlier nonces (an ON queued behind `01` or `01b` would run under table A if `01alt` or any other transaction took that nonce). After the canary (and after `01b`), regenerate: with table B live, `PILOT_INTENT=start` emits the ON files.')
+            L.push('')
+        }
         L.push(`Order: ${order.join(', then ')}. Every file's nonce is fixed, so they execute only in nonce order; regenerate right before each signing session so every nonce is current.`)
         L.push('')
     }

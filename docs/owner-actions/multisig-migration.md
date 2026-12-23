@@ -4,7 +4,7 @@ Owner decision: move all contract ownership off the single deployer EOA
 `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` onto a Safe multisig, at minimum cost.
 
 All reads were live on `https://rpc.vinuchain.org` (chain 207) at block
-15,713,215 (2026-12-23; survey at 15,710,768). Data: [`migration-inventory.json`](migration-inventory.json).
+15,714,393 (2026-12-23; survey at 15,710,768). Data: [`migration-inventory.json`](migration-inventory.json).
 Transactions: [`safe-tx-batch.json`](safe-tx-batch.json) and [`vinusafe/`](vinusafe/).
 Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`
 (`PILOT_INTENT=ownership` for only the canary and the EOA steps, which needs no
@@ -140,9 +140,9 @@ not show up in that cross-check.
 | Step | Contract | Address | What owning it controls |
 |---|---|---|---|
 | 1 (canary) | TieredDiscount #2 | `0xE86FA507cb7E4E16DA7377baf70845D0016F65E3` | Pilot tier table. No pool references it yet, so a mistake here costs nothing. |
-| 2 | OverridableFeeManager | `0xA15770c5692646667c195446996e1fE9D210374c` | Fee policy of all 46 current-factory pools (default and per-pool overrides). Needed for the pilot toggles. |
+| 2 | OverridableFeeManager | `0xA15770c5692646667c195446996e1fE9D210374c` | Fee policy of all 47 current-factory pools (default and per-pool overrides). Needed for the pilot toggles. |
 | 3 | TieredDiscount #1 | `0x58818859dD0179498c530f549270F40fEB48579E` | Tier table that applies live to the 6 legacy pools |
-| 4 | Controller | `0x47fF80713b1d66DdA47237AB374F3080E2075528` | Owns factory `0xd74d…3EEe` (46 pools): `createPool`, `initialize`, `setFeeProtocol`, `setDefaultFeeManager`/`TickSpacing`, `collectProtocolFees`, `transferFactoryOwnership` |
+| 4 | Controller | `0x47fF80713b1d66DdA47237AB374F3080E2075528` | Owns factory `0xd74d…3EEe` (47 pools): `createPool`, `initialize`, `setFeeProtocol`, `setDefaultFeeManager`/`TickSpacing`, `collectProtocolFees`, `transferFactoryOwnership` |
 | 5 | Legacy Controller | `0x4bC45A5db58d4535FaF668F392035407d2a14E76` | Owns legacy factories `0x822F…5939` (5 pools) and `0x9070…54C5` (1 pool), including collection of their uncollected protocol fees (OWNERSHIP.md) |
 
 ### Factory ownership: leave as is
@@ -272,12 +272,16 @@ is refused.
      because table B would change those fees. After the canary, an OFM default
      other than NoDiscount aborts generation, because OFF falls back to that
      default and would not restore the undiscounted fee. After the table-A
-     canary, `PILOT_INTENT=start` emits `01b` (table B) before any ON file,
-     since table A discounts none of the surveyed traders; with anything
-     routing through TieredDiscount #2 it emits neither, and warns. `audit.ts`
-     re-checks both live, independently of `migration.ts`: a file that sets
-     table B fails while anything routes through TieredDiscount #2, and an ON
-     file fails unless table B is live or an earlier file in the batch sets it.
+     canary, `PILOT_INTENT=start` emits only `01b` (table B), since table A
+     discounts none of the surveyed traders; with anything routing through
+     TieredDiscount #2 it emits neither, and warns. ON files are generated only
+     while table B is live, in their own regeneration: a file runs at a fixed
+     nonce after whatever takes the earlier nonces, so an ON file queued behind
+     `01` or `01b` would run under table A if `01alt`, or any other
+     transaction, took that nonce. `audit.ts` re-checks both live,
+     independently of `migration.ts`: a file that sets table B fails while
+     anything routes through TieredDiscount #2, and an ON file fails unless
+     table B is live with the VINU token.
    - `check.ts ownership` and `migration.ts` also look for contracts the EOA
      owns outside the plan, live: every CREATE address of a deployer nonce
      after the snapshot's, and every `OwnershipTransferred`/`OwnerChanged` to
@@ -325,7 +329,7 @@ tool the key holder normally uses.
 | Action | Contract.function | File |
 |---|---|---|
 | Pilot tiers | `TieredDiscount#2.updateInfo` | `vinusafe/01-…json`, `01alt-…json`; `01b-td2-updateInfo-tiersB.json` after the table-A canary |
-| Pilot ON | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)` | `vinusafe/02-pilot-on-b5a8f3.json`, `03-pilot-on-517470.json` |
+| Pilot ON | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)` | generated only while table B is live, as `vinusafe/02-pilot-on-b5a8f3.json` and `03-pilot-on-517470.json` for the pools still off |
 | Pilot OFF | `OFM.setFeeManagerOverride(pool, 0x0)` | generated only by `PILOT_INTENT=stop`, as `vinusafe/90-pilot-off-b5a8f3.json` and `91-pilot-off-517470.json` for the pools that are on |
 | Emergency fee-manager swap | `OFM.setDefaultFeeManager` for pools without an override; per-pool `setFeeManagerOverride` for pools with one (an override always wins over the default) | build in the UI (OWNERSHIP.md runbook) |
 | Legacy tier tuning (changes legacy-pool fees immediately) | `TieredDiscount#1.updateInfo` | build in the UI |
@@ -341,9 +345,11 @@ succeeds (`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction`
 shown in `PACKET.md`). It measures at the Safe's live nonce with no nonce
 override: an overridden slot is priced as already written (EIP-2200), which
 made the earlier figures about 2,800 gas too low for files after the first.
-Measured at block 15,713,215: 105,200 for the table-B canary, 90,800 for the A
-no-op and 80,128 for each pilot ON. `PACKET.md` prints a "gas limit to use"
-per file, the minimum plus 20%: 127,000, 109,000 and 97,000. OFF files are
+Measured at block 15,714,393: 105,200 for the table-B canary and 90,800 for the
+A no-op; `PACKET.md` prints a "gas limit to use" per file, the minimum plus 20%:
+127,000 and 109,000. ON files are generated only once table B is live and are
+measured then; the `a9c33a7` reference (which still carried them) measured
+80,128 for each pilot ON, limit 97,000. OFF files are
 generated only by a stop, while their pool is on, so their simulation prices
 the real slot clear. Round 5 measured an OFF while its pool was off at 60,142
 gas, a no-op write that is 2,800 below a real clear, which suggests about 62,900

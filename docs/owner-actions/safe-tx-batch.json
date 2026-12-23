@@ -1,7 +1,7 @@
 {
   "format": "Index of the VinuSafe UI (MULTISIG-P, schemaVersion 1) transaction files in docs/owner-actions/vinusafe/: each entry references one file by path and fileKeccak (keccak256 of the file's compact JSON) and repeats its to/data/functionName; the files themselves are the source. Load one file at a time via \"Load a transaction file\" and check that the UI shows the listed nonce and safeTxHash.",
   "chainId": 207,
-  "generatedAtBlock": 15713215,
+  "generatedAtBlock": 15714393,
   "targetSafe": {
     "address": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
     "threshold": 2,
@@ -406,106 +406,6 @@
           "ok": true
         }
       }
-    },
-    {
-      "file": "vinusafe/02-pilot-on-b5a8f3.json",
-      "fileKeccak": "0x3da2b1c7a48e90ebde3ae31887ffdc15244b8e9b68f651f6b393b3306d918243",
-      "nonce": 23,
-      "safeTxHash": "0x9b70030f79ae4f7fa0d128250c10409112915c4dd4f661b61f8224feec372782",
-      "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-      "functionName": "setFeeManagerOverride(address,address)",
-      "data": "0x115b0345000000000000000000000000b5a8f3ef5f891e6473fd4ff29b5ac545c87e7b43000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3",
-      "stateAfter": {
-        "table": "B",
-        "on": {
-          "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43": true,
-          "0x5174703D6Ae67c044459bC41E55019A03b52B9cC": false
-        }
-      },
-      "simulated": {
-        "innerCallFromSafe": {
-          "ok": true
-        },
-        "innerCallFromUnrelatedAddressRefusedNotOwner": true,
-        "approveAndExecute": {
-          "safeTxHash": "0x9b70030f79ae4f7fa0d128250c10409112915c4dd4f661b61f8224feec372782",
-          "safeTxHashMatchesLocalEip712": true,
-          "existingApprovals": [],
-          "approvalsStillNeeded": 1,
-          "approvers": [
-            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-          ],
-          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-          "approveHash": [
-            {
-              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-              "ok": true
-            }
-          ],
-          "approvedReadsBack": true,
-          "execTransaction": {
-            "ok": true,
-            "minGasLimit": 80128,
-            "measuredAtNonce": 22,
-            "gasLimitToUse": 97000
-          },
-          "uiExecutable": true,
-          "uiProblem": null,
-          "withoutApprovalRevertsGS025": true,
-          "withoutApprovalReason": "GS025",
-          "ok": true
-        }
-      }
-    },
-    {
-      "file": "vinusafe/03-pilot-on-517470.json",
-      "fileKeccak": "0xddbb0297cef6581326d9e22ae12c21c05a01fdc8e98e1970ea2bde4c36346ca8",
-      "nonce": 24,
-      "safeTxHash": "0x3abccc383f7b9441d96bdb79c08b95b131cfa9902c7bcaceb2ea4e13de2fee4f",
-      "to": "0xA15770c5692646667c195446996e1fE9D210374c",
-      "functionName": "setFeeManagerOverride(address,address)",
-      "data": "0x115b03450000000000000000000000005174703d6ae67c044459bc41e55019a03b52b9cc000000000000000000000000e86fa507cb7e4e16da7377baf70845d0016f65e3",
-      "stateAfter": {
-        "table": "B",
-        "on": {
-          "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43": true,
-          "0x5174703D6Ae67c044459bC41E55019A03b52B9cC": true
-        }
-      },
-      "simulated": {
-        "innerCallFromSafe": {
-          "ok": true
-        },
-        "innerCallFromUnrelatedAddressRefusedNotOwner": true,
-        "approveAndExecute": {
-          "safeTxHash": "0x3abccc383f7b9441d96bdb79c08b95b131cfa9902c7bcaceb2ea4e13de2fee4f",
-          "safeTxHashMatchesLocalEip712": true,
-          "existingApprovals": [],
-          "approvalsStillNeeded": 1,
-          "approvers": [
-            "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE"
-          ],
-          "executor": "0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279",
-          "approveHash": [
-            {
-              "owner": "0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE",
-              "ok": true
-            }
-          ],
-          "approvedReadsBack": true,
-          "execTransaction": {
-            "ok": true,
-            "minGasLimit": 80128,
-            "measuredAtNonce": 22,
-            "gasLimitToUse": 97000
-          },
-          "uiExecutable": true,
-          "uiProblem": null,
-          "withoutApprovalRevertsGS025": true,
-          "withoutApprovalReason": "GS025",
-          "ok": true
-        }
-      }
     }
   ],
   "state": {
@@ -539,20 +439,7 @@
       "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43": "84279279437175916998685",
       "0x5174703D6Ae67c044459bC41E55019A03b52B9cC": "662974461769484745502713"
     },
-    "pilotPrerequisites": {
-      "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43": {
-        "ok": true,
-        "liquidity": "84279279437175916998685",
-        "amountIn": "61548686512348876222",
-        "amountOut": "115327020334247831261"
-      },
-      "0x5174703D6Ae67c044459bC41E55019A03b52B9cC": {
-        "ok": true,
-        "liquidity": "662974461769484745502713",
-        "amountIn": "835338869948778334",
-        "amountOut": "545774297668975369622144"
-      }
-    },
+    "pilotPrerequisites": {},
     "warnings": []
   },
   "alreadyDone": [],
