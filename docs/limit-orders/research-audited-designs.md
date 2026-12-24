@@ -17,10 +17,19 @@ reports. Read on 2026-12-24.
 | `transmissions11/solmate` (UniswapX submodule) | submodule pin | `27545b09183a9852f7655535d3c56f1ca46f018d` |
 
 The core 1inch files (`OrderMixin`, `OrderLib`, `AmountCalculatorLib`, `MakerTraitsLib`,
-`SeriesEpochManager`) differ between the audited `4.0.0` tag (`c8be9c67`) and `4.3.4` only in the
-pragma (0.8.23 → 0.8.30), a NatSpec wording fix, an added `hashMemory` helper, and a refactor of
-`isExpired` into `getExpirationTime`. I checked this with
-`gh api repos/1inch/limit-order-protocol/compare/4.0.0...4.3.4`. The 1inch README warns that `master` is
+`SeriesEpochManager`) differ between the audited `4.0.0` tag (`c8be9c67`) and `4.3.4` only in these ways:
+
+- the pragma, 0.8.23 → 0.8.30, in every file except `MakerTraitsLib`;
+- `OrderMixin`'s imports of `OnlyWethReceiver` and `PermitAndCall`, moved to `@1inch/solidity-utils/contracts/mixins/`;
+- a removed `solhint-disable-line` comment in `OrderMixin`;
+- two NatSpec wording fixes, in `OrderMixin._fill` and `OrderLib.hash`;
+- an added `OrderLib.hashMemory` helper;
+- a refactor in `MakerTraitsLib` that moves `isExpired`'s expiry extraction into a new `getExpirationTime`.
+
+I checked this line by line with `gh api repos/1inch/limit-order-protocol/compare/4.0.0...4.3.4`. That comparison
+covers 1inch's own sources only. The dependencies changed too: `4.0.0` uses `@1inch/solidity-utils` 3.8.2 and OZ 5.0.1,
+while `4.3.4` uses 6.7.1 and OZ 5.1.0 (`package.json` at each tag). The audits of `4.0.0` do not cover those newer
+dependency versions. The 1inch README warns that `master` is
 unaudited and points to tags `4.3.2` / `4.0.0` ([in-readme]).
 
 **Conventions.** "p.N" means the PDF page index, where the cover is p.1. I checked each
@@ -46,7 +55,7 @@ source are marked "inference".
 | Domain | `Permit2` name, chainId, Permit2 address ([p2-eip712] L15-L35) | `"1inch Limit Order Protocol"`, `"4"`, chainId, LOP address ([in-lop] L32; [oz-eip712] L37-L38, L88-L90) |
 | Cancel | `invalidateUnorderedNonces(wordPos, mask)` ([p2-st] L130-L134) | `cancelOrder`, `cancelOrders`, `bitsInvalidateForOrder`, `increaseEpoch`/`advanceEpoch` |
 | Partial fill | No. Nonce is spent on the first fill ([ux-p2lib] L10-L27) | Yes, if traits allow. Taking amount rounds up ([in-amt] L20-L27) |
-| Output check | Reactor `transferFrom`s each output from the filler after the callback ([ux-base] L106-L129) | Contract `transferFrom`s the taking amount from the taker after the taker interaction ([in-fill] L386-L425) |
+| Output check | Reactor delivers each output after the callback: an ERC-20 `transferFrom` from the filler, or, for a native output, a transfer from the reactor's own balance, which the filler funded ([ux-base] L106-L129; [ux-currency] L36-L52) | On the ordinary ERC-20 path, the contract `transferFrom`s the taking amount from the taker after the taker interaction. With WETH as the taker asset, it can take `msg.value` instead, and it can deliver native ETH to the maker's receiver when the maker asks to unwrap ([in-fill] L386-L425) |
 | Reentrancy | OZ `ReentrancyGuard` on all 4 entry points ([ux-base] L18, L31-L88) | No guard. Invalidation is written before the transfers and interaction hooks ([in-fill] L338-L342). An earlier maker-permit call is covered by a separate `ReentrancyDetected` check ([in-fill] L175-L188) |
 | Privileged | `Owned` (solmate, one-step) sets the fee controller. Fee ≤ 5 bps ([ux-fees] L30, L103-L107) | OZ `Ownable` (one-step) can `pause`/`unpause` fills. Added in `3169ea4` (Jan 2024) ([in-lop] L31-L58) |
 | ERC-1271 | Yes, via Permit2 `SignatureVerification` ([p2-sigver] L42-L45) | Yes, `fillContractOrder*` ([in-fill] L222-L239) |

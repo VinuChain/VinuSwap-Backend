@@ -5,8 +5,8 @@ pragma solidity ^0.8.24;
 /// @notice Normative trading interface of the VinuSwap limit-order settlement contract specified in
 ///         docs/limit-orders/limit-order-settlement.md (L-SPEC, VinuChain/VinuSwap-Backend#26). Together with
 ///         ILimitOrderSettlementAdmin below it is the contract's complete external ABI: the implementation
-///         (VinuChain/VinuSwap-Backend#27) must expose every function and event of both and no other external
-///         function. Errors: every error declared here, plus those inherited from OpenZeppelin 5.x (for example
+///         (VinuChain/VinuSwap-Backend#27) must expose every function and event of both, plus the receive()
+///         declared below, and no other external function. Errors: every error declared here, plus those inherited from OpenZeppelin 5.x (for example
 ///         OwnableUnauthorizedAccount, OwnableInvalidOwner, EnforcedPause, ExpectedPause,
 ///         ReentrancyGuardReentrantCall, SafeERC20FailedOperation). A change here is a spec change: edit the
 ///         spec first.
@@ -72,13 +72,14 @@ interface ILimitOrderSettlement {
     );
 
     /// @param amountOut The recipient's measured tokenOut balance increase for this fill.
+    /// @param fee The keeper fee paid for THIS fill (Order.keeperFeePaid is the running total).
     /// @param remainingIn amountIn - filledIn after this fill (0 means the order is Filled).
     event OrderFilled(
         uint256 indexed orderId,
         address indexed filler,
         uint128 fillIn,
         uint256 amountOut,
-        uint128 keeperFeePaid,
+        uint128 fee,
         uint128 remainingIn
     );
 
@@ -111,9 +112,10 @@ interface ILimitOrderSettlement {
     error InvalidFillAmount(); // fillIn is 0, exceeds remaining, breaks all-or-nothing, or leaves dust
     error InvalidPath(); // malformed, wrong first or last token, or more than MAX_HOPS hops
     error InsufficientOutput(); // recipient received less than requiredOut
-    error EscrowViolation(); // the fill moved escrowed balances other than exactly fillIn of tokenIn
+    error EscrowViolation(); // a fill or cancel debited other than exactly its amount, or changed the router's intermediates
     error RenounceDisabled();
     error InsufficientPayoutGas(); // gasleft() < PAYOUT_GAS_RESERVE + PAYOUT_MIN_CALL_GAS before a VC payout
+    error RouterMismatch(); // constructor: router.WETH9() != wvc or router.factory() != factory
 
     // ----------------------------------------------------------------------------------------------- trading
 
@@ -131,19 +133,30 @@ interface ILimitOrderSettlement {
     ///         Never paused.
     function cancelOrder(uint256 orderId) external;
 
-    // ----------------------------------------------------------------------------------------------- views
+    /// @notice Accepts VC only from WVC (WVC.withdraw during cancelOrder); reverts for any other sender.
+    ///         Not nonReentrant (WVC calls it while cancelOrder holds the guard); writes no state, makes no calls.
+    receive() external payable;
 
+    // ----------------------------------------------------------------------------------------------- views
+    // An id is unknown when it is 0 or >= nextOrderId(). Behaviour in every state: spec §5.6.
+
+    /// @notice The stored order. Reverts UnknownOrder for an unknown id. An expired order reads status Open.
     function getOrder(uint256 orderId) external view returns (Order memory);
 
+    /// @notice None for an unknown id; Expired for an Open order past its deadline; otherwise the stored status.
     function statusOf(uint256 orderId) external view returns (Status);
 
+    /// @notice Escrow still held: amountIn - filledIn while the stored status is Open (expired or not), 0 once
+    ///         Filled or Cancelled. Reverts UnknownOrder for an unknown id.
     function remainingIn(uint256 orderId) external view returns (uint128);
 
-    /// @notice ceil(minAmountOut * fillIn / amountIn): the minimum the recipient must receive for this fill.
+    /// @notice ceil(minAmountOut * fillIn / amountIn) in uint256: what fill(orderId, fillIn, ...) would require
+    ///         the recipient to receive. Reverts, in this order, UnknownOrder, OrderNotOpen (Filled or
+    ///         Cancelled), OrderExpired, InvalidFillAmount (fillIn breaks a fill amount rule).
     function requiredOut(uint256 orderId, uint128 fillIn) external view returns (uint256);
 
-    /// @notice The keeper fee a fill of `fillIn` pays: the unpaid remainder if fillIn == remainingIn,
-    ///         else floor(keeperFee * fillIn / amountIn).
+    /// @notice The keeper fee fill(orderId, fillIn, ...) would pay: the unpaid remainder if fillIn equals the
+    ///         remaining escrow, else floor(keeperFee * fillIn / amountIn) in uint256. Same reverts as requiredOut.
     function feeFor(uint256 orderId, uint128 fillIn) external view returns (uint256);
 
     /// @notice The id the next placed order receives. Ids start at 1 and are never reused.

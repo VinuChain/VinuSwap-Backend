@@ -1,5 +1,6 @@
 # Property test of the L-SPEC fill arithmetic (spec section "fill"): requiredOut rounds up, fee pro rata rounds
-# down with the remainder on the final fill, partial-fill legality (minFillIn, no dust remainder).
+# down with the remainder on the final fill, partial-fill legality (minFillIn, no dust remainder), and that an open
+# remainder never drops below minFillIn (so the final remainder needs no exception).
 import random
 U128 = 2**128 - 1
 def ceil_div(a, b): return -(-a // b)
@@ -7,7 +8,7 @@ def legal(amountIn, filled, minFillIn, fillIn):
     rem = amountIn - filled
     if fillIn == 0 or fillIn > rem: return False
     if minFillIn == 0: return fillIn == rem                       # all-or-nothing
-    if fillIn < minFillIn and fillIn != rem: return False          # chunk too small (final remainder exempt)
+    if fillIn < minFillIn: return False                            # chunk too small (no exception needed: see below)
     after = rem - fillIn
     return after == 0 or after >= minFillIn                        # never leave dust below minFillIn
 def run(trials=200000, seed=207):
@@ -21,6 +22,7 @@ def run(trials=200000, seed=207):
         assert minOut * amountIn < 2**256          # uint128*uint128 never overflows uint256
         while filled < amountIn:
             rem = amountIn - filled
+            assert minFill == 0 or rem >= minFill, "open remainder never drops below minFillIn"
             # random legal fillIn: try a few candidates, fall back to the whole remainder
             cands = [rem] + [rnd.randint(1, rem) for _ in range(3)]
             fillIn = next((c for c in cands[1:] if legal(amountIn, filled, minFill, c)), rem)
@@ -38,7 +40,7 @@ def run(trials=200000, seed=207):
     assert not legal(100, 0, 0, 50)             # all-or-nothing forbids partial
     assert not legal(100, 0, 30, 20)            # below minFillIn
     assert not legal(100, 0, 30, 80)            # leaves dust 20 < 30
-    assert legal(100, 80, 30, 20)               # final remainder below minFillIn is allowed
+    assert legal(100, 70, 30, 30)               # final remainder equal to minFillIn
     assert not legal(100, 0, 30, 0) and not legal(100, 0, 30, 101)
     print(f"OK: {trials} random orders, {fills_total} fills; all properties held")
 run()
