@@ -1073,8 +1073,9 @@ first. It's a permanent record (section 4.4).
   (`launch-ack:…` and `launch-sale-ack:…`) in memory only. Nothing is
   assumed acknowledged or known after a reload, so a reload needs a fresh
   acknowledgement before the next quote or commit. The lookup rules don't
-  change: a positive result from any factory decides at once, and if no
-  factory returns one and a read failed, the token gets F-LOCKS' output.
+  change: a positive result from any factory, or one the ticket already
+  holds in memory from this load, decides at once. Only if there's no such
+  positive and a read failed does the token get F-LOCKS' output.
   So with storage denied, a reload followed by a failed `launchOf` gives an
   unverified launch token F-LOCKS' unknown-token flow, with F-LOCKS' own
   import warning but without the launch warning. That's the same residual
@@ -1257,7 +1258,7 @@ Actors:
 | T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot values when it runs, and reverts otherwise; refunds if they're still changed when the window closes (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work after the window; each default changed and then restored within the window, then graduation succeeds; two launches created on opposite sides of a fee-manager change, where only the later one can graduate |
 | T7 | Standard pools are switched off, so graduation can't happen | Fail and refund after `endTime + 7 days` | defaults zeroed, then `Failed`, then `refund()` returns every commitment |
 | T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | every public function, called by the owner, can't move funds; the pause leaves existing launches working |
-| T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values |
+| T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values, including the factory owner's `setFeeProtocol` and `collectProtocol` powers on graduated launch pools; a BE#32 fork test where, after `transferFactoryOwnership`, the new owner sets the protocol fee and collects accrued protocol fees to an address it chooses, while the Launch LP's liquidity and LP fees stay untouched |
 | T10 | The vault's NFT is approved or `permit`ted away | The vault never approves anyone and has no ERC-1271 | `permit` for a vault-held NFT, with any signature, is rejected (it reverts: either inside the missing `isValidSignature` call or on `Unauthorized`) and `getApproved(tokenId)` stays zero; the vault has no approve path |
 | T11 | Someone impersonates a verified token, before or after graduation | ASCII-only names; on the sale page and the token page, an "unverified" label, `noindex`, no sitemap entry, the collision warning, and a warning acknowledged before the first commit or quote | F-LAUNCH SSR, sale-page and selection tests (section 8) |
 | T12 | Reentrancy through a token or a callback | Plain ERC-20, WVC only, `nonReentrant`, CEI; `LaunchSale` has no pool callback | reentrancy attempts through `commit`, `claim` and `refund` revert; calling a pool-callback selector on `LaunchSale` reverts |
@@ -1388,9 +1389,10 @@ F-LAUNCH (FE#147) tests section 8:
 - a positive `launchOf` kept after a later failure, including after a
   reload; with `sessionStorage` denied, one positive and one failed
   factory read decides "launch token", a reload asks for both
-  acknowledgements again, and a failed `launchOf` on a first load or after
-  a reload gives F-LOCKS' output (an ordinary unknown token's flow is
-  unchanged); a `sessionStorage` read
+  acknowledgements again, a positive read followed by a failure in the
+  same load keeps the launch checks, and a failed `launchOf` on a first
+  load or after a reload with no positive held gives F-LOCKS' output (an
+  ordinary unknown token's flow is unchanged); a `sessionStorage` read
   that throws and a write that throws each behave like denied storage, and several factories
   where one read fails and another returns a launch, or returns none;
 - the sale page's checks: an unlisted factory and an unknown launch ID get
