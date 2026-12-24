@@ -851,7 +851,7 @@ the Deployer EOA today, and VinuSafe after
 | Controller owner | `setFeeProtocol(pool, …)` | takes 10–25% of the swap fees as protocol fee |
 | Controller owner, or any of the Controller's share accounts | `collectProtocolFees(pool, …)` (`Controller.sol:210–262`) | moves the protocol fee already accrued (only after `setFeeProtocol`) to the Controller's fixed share accounts. It can't touch the Launch LP's liquidity or its LP fees |
 | Controller owner | `setDefaultTickSpacing(factory, 10000, x)` or `setDefaultFeeManager(factory, y)`, to **any** value that differs from the launch's snapshot (zero included) | the effect is per launch, at the moment `graduate()` runs (section 5.3, step 0). A tick spacing other than 200 blocks every launch that hasn't graduated. A fee-manager change blocks each launch whose snapshot differs from the new default. A launch created after the change snapshots the new, non-zero manager, so it can graduate while earlier launches can't. If the owner restores a launch's snapshot values within its window, that launch can graduate again. If not, it fails and refunds after its window (section 5.2) |
-| Controller owner | `transferFactoryOwnership` | detaches the factory, so `createStandardPool` reverts. That blocks every launch that hasn't graduated, whatever its snapshot, and makes `createLaunch` revert (section 4.2, step 2). A blocked launch can graduate again only if the factory's new owner hands ownership back to the Controller within its window. If not, it fails and refunds after its window |
+| Controller owner | `transferFactoryOwnership` | detaches the factory, so `createStandardPool` reverts. That blocks every launch that hasn't graduated, whatever its snapshot, and makes `createLaunch` revert (section 4.2, step 2). Pools check the factory's current owner (`onlyFactoryOwner`, `VinuSwapPool.sol:116–119, 801, 812–816`), so the new owner also gains `setFeeProtocol` (10–25% of swap fees) and `collectProtocol`, which pays accrued protocol fees to any recipient it chooses, on every graduated launch pool. The Launch LP's liquidity and its LP fees stay out of reach. A blocked launch can graduate again only if the factory's new owner hands ownership back to the Controller within its window. If not, it fails and refunds after its window |
 | Controller owner | `createPool(…)` with any parameters | can't make graduation use a pool it created: graduation only uses a candidate with no pool and creates that pool itself (unconditional). It can't block graduation within one block, because it is subject to the same one-block limit as anyone. Across blocks that holds only if section 5.5's ordering property does (unproven; a deployment gate). If not, the effect is liveness only: the launch refunds (T21) |
 
 ## 8. Launch-token page and swap policy
@@ -861,7 +861,7 @@ and what VinuSwap-Frontend shows for it and for its pool. **F-LOCKS'**
 ([#132](https://github.com/VinuChain/VinuSwap-Frontend/issues/132)) rules for
 verified, unknown, blacklisted and nonexistent tokens outside the launchpad
 **don't change**, including when a launch read fails (see "Failure"
-below).
+below). The one exception is the swap ticket's storage exception there.
 
 **Today** (VinuSwap-Frontend `main` at `c6ec884`; the same lines are
 unchanged at `e905229`):
@@ -929,7 +929,14 @@ anything else. It never serves a factory the registry doesn't list:
 
 - factory not in the registry's factory list → **404**;
 - a launch ID with no sale (`saleOf(launchId)` is zero) → **404**;
-- the registry read fails → **503 `no-store`**.
+- the registry read fails: the factory list is append-only, so a factory
+  found in the `@vinu/registry` list compiled into the build, or in the
+  policy route's last good snapshot, is still listed. The page is served
+  (`no-store`) with `commit` withheld until a fresh registry read
+  succeeds; `graduate()`, `claim()` and `refund()` stay offered, because
+  they send no new funds. A graduated launch shows "status couldn't be
+  checked" in place of the label and no swap link. If the factory is in
+  neither list → **503 `no-store`**.
 
 The commit flow repeats the factory check against a fresh registry read
 right before it asks the wallet to sign. It sends WVC only to
@@ -1013,7 +1020,7 @@ first. It's a permanent record (section 4.4).
 - **The `launchOf` read fails, or the registry lists no factory.** Then
   nobody can tell whether the token is a launch token. The token page, the
   pool page and the swap ticket give exactly F-LOCKS' output, with nothing
-  launch-specific. F-LOCKS decides from the registry alone, whatever the
+  launch-specific (the ticket's storage exception below aside). F-LOCKS decides from the registry alone, whatever the
   token's launch history: a registry-verified token gets its verified page
   when a whitelisted pool contains it, and F-LOCKS' 404 when none does,
   a blacklisted token its blacklisted behaviour, and any other token its
@@ -1032,20 +1039,23 @@ first. It's a permanent record (section 4.4).
   `launch-known:207:<factory, lowercase>:<token, lowercase>`, with the
   `launchId`. So it survives reloads and lasts until the tab closes. Only
   positive results are stored, so the stored value can only add the launch
-  checks, never remove them. The token stays a launch token. If
-  `sessionStorage` is unavailable (it can throw `SecurityError`), the ticket
-  keeps positive results in memory. After a reload it then can't know
-  what it saw before, so for an unverified token it fetches no quote until
-  a `launchOf` read on every listed factory succeeds. This is the only
-  case in which the ticket's behaviour for a token outside the launchpad
-  can differ from F-LOCKS', and it happens only while those reads fail. A later `launchOf` failure then
-  follows "A launch token's own reads fail" below, never F-LOCKS' output.
+  checks, never remove them. The token stays a launch token. A later
+  `launchOf` failure then follows "A launch token's own reads fail" below,
+  never F-LOCKS' output.
+- **Storage exception.** Whenever `sessionStorage` is unavailable (it can
+  throw `SecurityError`), including on the first load, the ticket keeps
+  positive results in memory only. It can't tell a reload from a first
+  load, so on every load, for an unverified token, it fetches no quote
+  until a `launchOf` read on every listed factory succeeds. This is the
+  only case in which the ticket's behaviour for a token outside the
+  launchpad can differ from F-LOCKS', and only while those reads fail.
 - **Several listed factories.** A launch returned by any factory decides.
   If none returns one and at least one read failed, the first case above
   applies. Only when every listed factory answers "no launch" is the token
   not a launch token.
 
-  Neither rule changes F-LOCKS for a token outside the launchpad.
+  Neither rule changes F-LOCKS for a token outside the launchpad; only the
+  storage exception does, as described.
 - **A launch token's own reads fail.** That covers `launchOf` succeeding
   while a `LaunchSale`, vault, `LaunchVesting` (when `T > 0`) or unreleased
   `positions()` read fails. Then:
@@ -1062,6 +1072,11 @@ first. It's a permanent record (section 4.4).
     `Cache-Control: no-store`. If F-LOCKS' scan doesn't yet contain the
     token or the pool (for example, the whitelist cache lags or is
     degraded), that page returns **503 `no-store`**, never a 404.
+  - **The launch pool itself can't be read.** Which pool is the launch
+    pool comes from `LaunchSale.pool()`, one of these reads. If `launchOf`
+    is positive and `pool()` can't be read, `/pools/<pool>` returns
+    **503 `no-store`** for any non-whitelisted pool that contains the
+    launch token.
   - **Swap ticket:** shows no quote for an unverified launch token. A
     verified launch token selects normally.
 - **Policy on the server pages.** For a known launch token (precedence
@@ -1121,13 +1136,16 @@ audited contracts, not from the indexer.
      is served with `Cache-Control: no-cache, max-age=0, must-revalidate`
      and an `Expires` in 1980 (checked 2026-12-24). The raw-file host
      isn't usable for this: it answered a `no-cache` request from its
-     cache with `max-age=300`. `readAt` is the time the route sent this
-     request.
+     cache with `max-age=300`. The ref request bypasses every cache,
+     including the framework's own fetch cache (`cache: 'no-store'`), and a
+     response carrying a non-zero `Age` counts as a failed read. `readAt` is
+     the time the route sent this request.
   2. It reads both lists at that commit SHA. Content at a fixed SHA can't
-     go stale, so this read doesn't affect `readAt`. The SHA is the
-     revision identifier. If the registry read fails, the route may serve
-  its last good snapshot only with that snapshot's own `readAt`, never a
-  new one.
+     go stale, so this read doesn't affect `readAt`, and an `Age` on it is
+     harmless. The SHA is the revision identifier.
+
+  If either step fails, the route may serve its last good snapshot only
+  with that snapshot's own `readAt`, never a new one.
 
   The ticket adds the time since its own request. It measures that with
   two browser clocks and takes the larger: `performance.now()`, which
@@ -1210,7 +1228,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Two cases (section 8, "Failure"). `launchOf` succeeds and a launch read then fails: an unverified launch token's pages return 503 `no-store`, and a verified one's token page drops the launch section. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
+| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks; with storage denied it withholds a quote for an unverified token until `launchOf` succeeds | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -1317,12 +1335,17 @@ F-LAUNCH (FE#147) tests section 8:
   `no-store`, not a 404, for a fixture where the scan succeeds and contains
   no pool with the token (for example, the whitelist cache predates the
   verification);
+- a non-whitelisted pool containing a launch token whose `pool()` read
+  fails: 503 `no-store`;
 - a positive `launchOf` kept after a later failure, including after a
-  reload; with `sessionStorage` denied, a reload followed by a failing
-  `launchOf` fetches no quote for an unverified token, and several factories
+  reload; with `sessionStorage` denied, a failing `launchOf` fetches no
+  quote for an unverified token on a first load and after a reload, and several factories
   where one read fails and another returns a launch, or returns none;
 - the sale page's checks: an unlisted factory and an unknown launch ID get
-  404, a failed registry read gets 503, and every sale state gets its HTTP
+  404; with the registry down, a factory in the compiled-in or last good
+  list gets 200 `no-store` with `commit` withheld (a graduated launch
+  showing `claim()`, "status couldn't be checked" and no swap link), and a
+  factory in neither gets 503; and every sale state gets its HTTP
   status, Cache-Control and action, including a blacklisted token after
   graduation, which keeps `claim()` and gets no swap link;
 - the fee-manager disclosure, using T6's two launches on opposite sides of
@@ -1331,13 +1354,14 @@ F-LAUNCH (FE#147) tests section 8:
   OverridableFeeManager and the unrecognised-manager warning for the other;
 - the server pages' policy read: a blacklist change across a page-cache
   expiry shows on the regenerated page; a regeneration from a snapshot
-  just under 60 s old stays within the 420 s bound; a failed or stale read gives 503
-  `no-store` for a launch token, and a token outside the launchpad keeps
-  F-LOCKS' output;
+  just under 60 s old stays within the 420 s bound; a failed or stale read
+  gives 503 `no-store` on a launch token's token page and launch pool page
+  (the sale page follows the sale-page test above), and a token outside the
+  launchpad keeps F-LOCKS' output;
 - the policy route: `no-store`, and no quote or signature when the read
   fails or the age above is over 60 s. That includes a fresh HTTP response
-  carrying an old `readAt`, an upstream 200 with an `Age` that makes the
-  data too old, a response delayed in transit, a quote held until the
+  carrying an old `readAt`, a ref-advertisement response with a non-zero
+  `Age` (a failed read), a response delayed in transit, a quote held until the
   policy expires before signing, a device sleep between quote and signing
   during which the blacklist changes (a fresh read is required and blocks
   the swap), a clock set back, and a degraded response that still lists a
@@ -1386,9 +1410,9 @@ F-LAUNCH (FE#147) tests section 8:
 - **F-LOCKS (VinuSwap-Frontend#132)**: nothing changes. Section 8 leaves
   F-LOCKS' page output unchanged for every token outside the launchpad, and
   for any token whose `launchOf` read fails. The swap ticket differs only
-  when the browser denies `sessionStorage` and a `launchOf` read fails
-  after a reload: it then withholds a quote for an unverified token until
-  the read succeeds (section 8, "Failure").
+  when the browser denies `sessionStorage` and a `launchOf` read fails, on
+  any load: it then withholds a quote for an unverified token until the
+  read succeeds (section 8, "Failure", storage exception).
 - **F-LAUNCH (VinuSwap-Frontend#147)**: section 8's table, the sale page
   and its factory check, the launch pool page, the `no-store` policy route
   with the runtime blacklist, and the swap ticket's checks,
