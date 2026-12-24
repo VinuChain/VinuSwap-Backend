@@ -1261,10 +1261,13 @@ audited contracts, not from the indexer.
       failed policy read, but its factories still count for eligibility.
 
     What each action needs:
-    - `commit` on the sale page: `source: read` and `age ≤ 60 s`;
+    - `commit` on the sale page: `source: read`, `age ≤ 60 s` and
+      `elapsed ≤ stateValidFor` (below), both checked immediately before
+      the wallet prompt with the same two-clock `elapsed` as the ticket;
     - the swap ticket's quote and signature for a launch token:
-      `age ≤ 60 s`, from either source. A `fallback` snapshot under 60 s
-      old holds data read under 60 s ago, the same bound as a `read`;
+      `age ≤ 60 s`, from either source, and `elapsed ≤ stateValidFor`. A
+      `fallback` snapshot under 60 s old holds data read under 60 s ago,
+      the same bound as a `read`;
     - the token page, the launch pool page, and a graduated sale page's
       label and swap link ("Policy on the server pages"): `age ≤ 60 s`,
       from either source, where the server measures age as its own time
@@ -1346,19 +1349,22 @@ audited contracts, not from the indexer.
   instance stores is ignored; `commit` is withheld and every snapshot
   ages out at 60 s. The instance records the mark on the recovery-state
   record (a conditional, majority-acknowledged update on the same
-  generation) together with an immutable cutoff, its detection time, and
+  generation and no existing mark; an instance whose write loses adopts
+  the stored cutoff) together with an immutable cutoff, its detection
+  time, and
   every instance that reads it stops accepting refreshes in that
-  generation too and ignores any stored snapshot of that generation whose
-  `readAt` is later than the cutoff. If publishing the mark fails, the
-  instance retries at every refresh and every recovery-state re-read;
-  if it still isn't published 60 s after detection, the route raises an
-  operator alert, because other instances can keep accepting refreshes
-  until it is. Once an instance has the mark, whether it detected the rewrite or
+  generation too and ignores any snapshot of that generation, stored or
+  in its own memory, whose `readAt` is later than the cutoff. If publishing the mark fails, the
+  instance emits an alert event to the frontend's error monitoring at
+  once, within the same invocation, because a request-driven function
+  can be frozen or retired before any later retry, and retries the
+  write at every refresh and recovery-state re-read it still runs. The
+  retries are best effort; the alert is the guarantee, and other
+  instances can keep accepting refreshes until the mark is published. Once an instance has the mark, whether it detected the rewrite or
   read the mark, it serves current-generation snapshots, its own or the
   stored one, only as `fallback`, never reused as `read`, with each
   revision's `readAt` frozen at the value it first saw after the mark.
-  A failed mark write is retried at the next refresh, and a re-read that
-  shows no mark in the same generation doesn't clear a local one. Only a
+  A re-read that shows no mark in the same generation doesn't clear a local one. Only a
   new generation clears the mark. Confirmed recovery
   (below) ends the abandoned policy everywhere: once an instance reads
   the new generation, it stops serving the abandoned snapshot. Recovery is an operator step, started only after the rewrite is
@@ -1396,21 +1402,34 @@ audited contracts, not from the indexer.
   request that finds the cached state 8 s old or more starts a re-read
   in the background, independently of the refresh backoff and of any
   GitHub wait (the state lives in MongoDB), and a failed re-read may be
-  retried on the next request. A refresh whose recovery-state re-read
-  fails is a failed read: it isn't served as `read` and doesn't renew
-  `readAt`. A cached recovery state is valid for 15 s after its last
-  successful read. A request that finds it expired awaits one re-read
+  retried on the next request. Each instance shares one in-flight
+  re-read between the background trigger, refreshes and awaiting
+  requests, and keeps the function alive until it settles (`waitUntil`
+  or `after()`, as for the writes below). A refresh whose recovery-state
+  re-read fails is a failed read: it isn't served as `read` and doesn't
+  renew `readAt`. A cached recovery state is valid for 15 s from the time
+  its re-read was sent, not when the reply arrived, because a
+  linearizable read reflects only writes completed before it started;
+  with overlapping re-reads the latest send time wins, so a reply that
+  arrives late (for example after the function was frozen) never
+  extends validity past 15 s from when it was sent. `stateValidFor` is
+  measured from the same send time and computed when the response is
+  chosen, not when the request arrived: if a refresh crosses the expiry
+  and none is left, the instance awaits one re-read as above or answers
+  factory-only, never a snapshot with no validity left. A request that finds it expired awaits one re-read
   (with the 1 s store timeout) before answering, and only if that fails
   does the instance serve no snapshot at all, only factory-only
-  responses, until a re-read succeeds. A store read that succeeds and
-  finds no record means generation 0 with an empty fence and no mark
-  only when the instance knows no generation above 0 and no stored
-  snapshot carries one (the first deployment); otherwise a missing
-  record (for example after a database restore) is a failed read, and
-  an instance never accepts a generation lower than one it already
-  knows. Both are different from a failed store read. The first write
-  creates the recovery-state record with generation 0, conditional on
-  no record existing. Each refresh is bound to its own recovery-state
+  responses, until a re-read succeeds. The recovery-state record is
+  provisioned explicitly, with generation 0, an empty fence and no mark,
+  as a release step of F-LAUNCH's policy route before policy reads are
+  enabled (section 12, F-LAUNCH). At runtime a missing record
+  is always a failed read, never generation 0, because a cold instance
+  can't tell a first deployment from a record lost after recovery (for
+  example a database restore with an abandoned generation-0 snapshot
+  still present). An instance never accepts a generation lower than one
+  it already knows. A database restore must include the record; if it
+  doesn't, the operator recreates it with the fence and a generation
+  above every one stored, using the same atomic update as recovery. Each refresh is bound to its own recovery-state
   read: its registry read is accepted, served and written only after that
   read succeeds (in either completion order), and only with that read's
   generation and fence, so a cold instance's first refresh can be
@@ -1419,7 +1438,10 @@ audited contracts, not from the indexer.
   in-memory snapshot, floor and mark. A snapshot is served, or used in
   a floor comparison, only when its generation equals the generation of
   the instance's current recovery state; one from a newer generation
-  waits for a re-read. Recovery-state reads use MongoDB's
+  waits for a re-read. The recovery state is one document with a fixed
+  `_id`, always read by `_id`, because MongoDB's linearizable guarantee
+  applies only to a filter that uniquely identifies a single document.
+  Recovery-state reads use MongoDB's
   `linearizable` read concern on the primary, with `maxTimeMS` within
   the 1 s store timeout, and recovery-state writes use `w: "majority"`:
   a linearizable read reflects every majority-acknowledged write that
@@ -1435,10 +1457,13 @@ audited contracts, not from the indexer.
   flight), also during a rate-limit wait
   or a MongoDB outage, a disclosed bound. The cost is availability: a
   MongoDB outage longer than about 16 s (15 s validity plus one 1 s
-  re-read) puts every instance on factory-only responses, which withholds
-  `commit` and launch-token quotes, returns 503 for launch token and
-  launch pool pages, and shows graduated sale pages without their label
-  and swap link. An instance that has never
+  re-read) puts every instance on factory-only responses. That withholds
+  `commit` and launch-token quotes, and pages generated or regenerated
+  then for a known launch token return 503 (token and launch pool
+  pages) or show a graduated sale page without its label and swap link,
+  unless the compiled-in blacklist already decides the token. Pages
+  already cached can still be served for up to 360 s (`s-maxage=60` plus
+  300 s stale), as in "Cache lifetime". An instance that has never
   read the recovery state (a cold instance with the store down)
   treats every registry read as a failed policy read: it answers with a
   factory-only response carrying that read's factory list, so
@@ -1531,7 +1556,8 @@ audited contracts, not from the indexer.
   (so the 1 s skew allowance still applies). When its own background
   write loses to a newer stored revision, it drops its own read, adopts
   the stored one as `fallback` (so `commit` is withheld) and starts a
-  refresh on the next request instead of reusing it for 15 s. So an instance never serves an older blacklist
+  refresh on the next eligible request (after any rate-limit wait)
+  instead of reusing it for 15 s. So an instance never serves an older blacklist
   after a newer one, even if the store becomes unreachable again. A cold instance
   that can reach neither the store nor the registry has neither, so only
   the compiled-in list applies (T17). Past 60 s the snapshot never passes the policy age check, but its factory
@@ -1656,7 +1682,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy usable until an instance detects the rewrite (a `diverged` result) or the operator recovers, and an instance can serve it for up to about 19 s after recovery, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, launch token and launch pool pages return 503, and graduated sale pages lose their label and swap link (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
+| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy usable until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once), and an instance can serve it for up to about 19 s after recovery, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token; already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -1813,7 +1839,7 @@ F-LAUNCH (FE#147) tests section 8:
   a token of a factory only in one of them as a launch token and
   withholds its quote and signature;
 - N concurrent requests to one instance of the policy route cause one
-  upstream ref read; a read is reused for at most 15 s with its original
+  upstream ref read and at most one in-flight recovery-state re-read; a read is reused for at most 15 s with its original
   `readAt`; after a failed refresh the route retries at least 5 s later,
   doubling up to 10 s; with a first refresh failing by 19 s, recovery
   right after and a request every 5 s, quotes aren't interrupted and
@@ -1844,10 +1870,11 @@ F-LAUNCH (FE#147) tests section 8:
   1 s; a successful registry read with the recovery-state re-read hanging: the
   response is `fallback` with the held snapshot's original `readAt` (or
   factory-only), and `readAt` isn't renewed;
-- the first deployment: the store answers with no record, the instance
-  uses generation 0 with an empty fence, serves `source: read`, and its
-  first snapshot write creates the record; a second instance's
-  concurrent first write fails the no-record condition and re-reads;
+- the first deployment: with the provisioned generation-0 record, the
+  first refresh serves `source: read` and writes the first snapshot;
+  without the record (not provisioned, or lost in a restore with an
+  abandoned generation-0 snapshot present), every instance treats the
+  missing record as a failed read and serves factory-only;
 - a hanging store with the registry also failing: the instance serves
   its own snapshot in memory as `fallback` if it has one, while its
   cached recovery state is under 15 s old, then factory-only; with no
@@ -1909,9 +1936,12 @@ F-LAUNCH (FE#147) tests section 8:
   generation clears the mark; a lagging read of a fenced SHA never sets
   it; after recovery, a fenced SHA is refused as a new read, in memory,
   in the store and on write;
-- a refresh that started before recovery and finishes after it: its
-  response may be served once, its write carries the old generation and
-  is ignored, and the instance stops serving the abandoned snapshot at
+- a refresh that started before recovery and finishes after it: if its
+  own recovery-state read observed the new generation, it applies the
+  new fence (a fenced SHA fails) and writes with the new generation; if
+  that read observed the old generation before recovery, its response
+  may be served once, its write carries the old generation and is
+  ignored, and the instance stops serving the abandoned snapshot at
   its next recovery-state re-read, within about 19 s of recovery, also
   during a one-minute rate-limit wait; a warm instance that loses
   MongoDB just before recovery, with a lagging replica returning
@@ -1978,6 +2008,31 @@ F-LAUNCH (FE#147) tests section 8:
 - the first request after an idle period with MongoDB unreachable: it
   awaits one re-read, which fails, and gets a factory-only response;
 - an unknown launch ID under a factory only in the stored union: 404;
+- `commit` with a `source: read` response received just before a
+  registry recovery, then slow `saleOf` and state reads: the wallet
+  prompt doesn't open once `elapsed` passes `stateValidFor`;
+- a recovery-state re-read frozen between send and reply, with recovery
+  in between: on thaw, validity counts from the send time and expires
+  15 s after it; an earlier-sent read finishing after a later one
+  doesn't extend validity;
+- a missing recovery-state record, whatever the snapshot read shows: a
+  failed read, never generation 0; the operator recreates the record
+  with the fence and a higher generation;
+- a second warm instance with a 3-second-old cached state when another
+  instance publishes the mark: it can still serve `read` until its next
+  re-read, and stops within about 19 s; with publication failing, it
+  continues, and the detecting instance has emitted the alert in the
+  same invocation, also when it is retired with no further request;
+- a warm peer that renewed its own snapshot between detection and
+  publication: once it reads the mark, that snapshot (`readAt` after the
+  cutoff) isn't served;
+- a refresh that crosses the recovery-state expiry: the response isn't a
+  snapshot with no validity left; it awaits one re-read or is
+  factory-only;
+- background recovery-state re-reads finish after the response
+  (`waitUntil`/`after()`);
+- two instances detecting the same rewrite: the second mark write fails
+  its no-mark condition and adopts the stored cutoff;
 - a factory-only response for a launch token already on the compiled-in
   blacklist: the blacklisted behaviour on the ticket and every page, not
   503 or "status couldn't be checked";
@@ -2116,8 +2171,12 @@ F-LAUNCH (FE#147) tests section 8:
   usable until the route detects the rewrite (a `diverged` result) or
   the operator recovers (confirms the rewrite, fences the removed commits
   and increments the generation in one update, and redeploys), a
-  disclosed limitation. After detection, `commit` is withheld at once,
-  but held snapshots still allow launch-token quotes and signing until
+  disclosed limitation. After detection, `commit` is withheld at once on
+  the detecting instance, and on others once they read the published
+  mark, within about 19 s of publication (their cached state's 15 s
+  validity plus a 4 s refresh in flight); while publication fails,
+  others can continue, and the detecting instance has raised an alert. Held snapshots still allow launch-token quotes and
+  signing until
   they age out at 60 s. After recovery, an instance can serve the old
   generation for up to about 19 s (section 8, "Policy source and
   freshness").
@@ -2130,7 +2189,9 @@ F-LAUNCH (FE#147) tests section 8:
   and its factory check, the launch pool page, the `no-store` policy route
   with the runtime blacklist, verified list and factory list, its
   durable shared store (the existing MongoDB, with the atomic writes in
-  section 8, "Policy source and freshness"), a server-side GitHub token
+  section 8, "Policy source and freshness"), the recovery-state record
+  provisioned with generation 0 before policy reads are enabled, alert
+  routing for mark-publication failures, a server-side GitHub token
   for the ancestry check, and the swap
   ticket's checks,
   and section 7's disclosed powers on the launch pages.
