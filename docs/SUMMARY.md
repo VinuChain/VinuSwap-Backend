@@ -41,6 +41,7 @@
 * [TieredDiscount](reference/fees/tiered-discount.md)
 * [OverridableFeeManager](reference/fees/overridable-fee-manager.md)
 * [Controller](reference/fees/controller.md)
+* [Widget Referral Fee (spec)](specs/widget-referral-fee.md)
 
 ## Libraries
 
