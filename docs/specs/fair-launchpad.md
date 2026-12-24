@@ -955,7 +955,8 @@ anything else. It never serves a factory the registry doesn't list:
 - the registry read fails: the factory list is append-only, so a factory
   in the union above (the list compiled into the build, or the policy
   route's last good snapshot, of any age) is still listed. The page is served
-  (`no-store`) with `commit` withheld until a fresh registry read
+  (`no-store`) with `commit` withheld until a policy response with
+  `source: read` (a fresh registry read)
   succeeds; `graduate()`, `claim()` and `refund()` stay offered, because
   they send no new funds. A graduated launch shows "status couldn't be
   checked" in place of the label and no swap link, unless the compiled-in
@@ -1071,9 +1072,10 @@ first. It's a permanent record (section 4.4).
   `launch-known:207:<factory, lowercase>:<token, lowercase>`, with the
   `launchId`. So it survives reloads and lasts until the tab closes. Only
   positive results are stored, so the stored value can only add the launch
-  checks, never remove them. The token stays a launch token. A later
-  `launchOf` failure then follows "A launch token's own reads fail" below,
-  never F-LOCKS' output.
+  checks, never remove them. The token stays a launch token, whatever the
+  current factory list says and even while the policy route is
+  unreachable. A later `launchOf` failure then follows "A launch token's
+  own reads fail" below, never F-LOCKS' output.
 - **Storage unavailable.** Whenever `sessionStorage` is unavailable (it
   can throw `SecurityError` on read or write), including on the first load,
   the ticket keeps positive results and the acknowledgements
@@ -1171,7 +1173,11 @@ audited contracts, not from the indexer.
     snapshot;
   - returns the verified list, the blacklist and the `LaunchFactory` list
     from **one read of one registry revision**, with that revision's
-    identifier, `readAt` and `servedAt`, both server time.
+    identifier, `readAt` and `servedAt` (both server time), and `source`:
+    `read` when this response comes from a successful read (fresh, or
+    reused within 15 s), or `fallback` when the latest refresh failed and
+    this is the last good snapshot. `commit` on the sale page needs
+    `source: read`. The swap ticket needs `age ≤ 60 s` either way.
 
   `readAt` must bound the data's real age, not just the route's last
   fetch. The route does it in two steps:
@@ -1202,8 +1208,12 @@ audited contracts, not from the indexer.
   on some browsers, and `Date.now()`, which keeps counting through sleep:
   `elapsed = max(perf at use − perf at request, Date at use − Date at request)`
   and `age = (servedAt − readAt) + elapsed`. It checks `age ≤ 60 s` before
-  every quote request and again right before it asks the wallet to sign. If
-  the age is over 60 s, it fetches the policy again. It also discards the
+  every quote request. Right before it asks the wallet to sign, it always
+  fetches a new policy response, without reusing the quote's, checks its
+  age, and reruns the factory list and launch lookup. A factory listed
+  less than 15 s before signing can still be missed, within the route's
+  reuse window. Whenever the age is over 60 s, it fetches the policy
+  again. It also discards the
   policy, so a fresh read is needed before signing, when:
   - the page becomes visible again or is resumed or restored
     (`visibilitychange`, `resume`, `pageshow` from the back-forward cache);
@@ -1402,6 +1412,14 @@ F-LAUNCH (FE#147) tests section 8:
 - a factory only in the policy route's last good snapshot, more than 60 s
   into a registry outage: its tokens stay launch tokens, and its sale page
   is served with `commit` withheld;
+- a factory added between quote and signing while the quote's policy
+  response is still under 60 s old: the fresh response fetched before
+  signing recognises it (when listed at least 15 s before);
+- the policy route unreachable after the ticket stored a positive: the
+  token stays a launch token, and its quote and signature are withheld as
+  for any failed policy read;
+- a failed refresh served with a fallback snapshot under 60 s old:
+  `source: fallback`, so the sale page withholds `commit`;
 - a factory added to the registry after a tab opened: the ticket treats its
   tokens as launch tokens from its next policy check, including a token
   first selected as an ordinary one, which drops its quote and asks for the
