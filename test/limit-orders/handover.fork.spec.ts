@@ -6,7 +6,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { expect } from 'chai'
-import { ethers } from 'hardhat'
+import { ethers, network } from 'hardhat'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { FORK_ENABLED, LIVE, forkLatest, impersonate, now, unfork } from './shared/fork'
@@ -15,6 +15,7 @@ import {
   codeChecks, preDeployComparison, runtimeMatches, safeTxHash, stateChecks,
 } from '../../scripts/limit-orders/handover-lib'
 import { runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
+import { StrictReader, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
 
 const describeFork = FORK_ENABLED ? describe : describe.skip
 
@@ -27,6 +28,8 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   let owners: SignerWithAddress[]
   let tmp: string
   let chainId: number // the fork's local chain id, passed explicitly: the CLI itself refuses anything but 207
+  // The validator's reads go through the same strict reader the CLI uses, here over the in-process fork.
+  const rd = new StrictReader(eip1193Transport(network.provider))
 
   beforeEach(async () => {
     await forkLatest()
@@ -45,12 +48,12 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
 
   // §9.3 steps 1-3 as #45 runs them.
   async function stepsOneToThree() {
-    const cmp = await preDeployComparison(ethers.provider, deployer.address)
+    const cmp = await preDeployComparison(rd, deployer.address)
     expect(cmp.constructorArgs).to.deep.equal([LIVE.ROUTER, LIVE.WVC, LIVE.FACTORY, EXPECTED.deployer])
     const d = await deploy(deployer)
-    const post = await postDeployReads(ethers.provider, d.address, deployer.address)
+    const post = await postDeployReads(rd, d.address, deployer.address)
     expect(post.problems).to.deep.equal([])
-    const n = await nominate(deployer, d.address)
+    const n = await nominate(deployer, d.address, rd)
     const settlement = await ethers.getContractAt('LimitOrderSettlement', d.address)
     const r = await ethers.provider.getTransactionReceipt(n.txHash)
     const started = r.logs.filter((x) => x.topics[0] === settlement.interface.getEventTopic('OwnershipTransferStarted'))
@@ -62,7 +65,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
 
   // A Safe transaction executed the way the 2-of-3 signs it: owner 1 approves the hash, owner 2 executes.
   async function safeExec(tx: SafeTxFile, beforeExecute?: () => Promise<void>) {
-    const hash = await safeTxHash(ethers.provider, tx)
+    const hash = await safeTxHash(rd, tx)
     await (await safe.connect(owners[0]).approveHash(hash)).wait()
     expect(await safe.approvedHashes(owners[0].address, hash)).to.equal(1)
     if (beforeExecute) await beforeExecute()
@@ -84,26 +87,26 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const { d, settlement } = await stepsOneToThree()
 
     // Immutables recovered from the runtime code are the step-1 constructor arguments.
-    const rt = await runtimeMatches(ethers.provider, d.address)
+    const rt = await runtimeMatches(rd, d.address, await rd.block())
     expect(rt.ok).to.equal(true)
     const words = Object.values(rt.immutables).map((w) => utils.hexDataSlice(w, 12).toLowerCase())
     for (const a of [LIVE.ROUTER, LIVE.WVC, LIVE.FACTORY]) expect(words).to.include(a.toLowerCase())
 
     // Step 4: generate the Safe file from the committed template, then validate it as #45 would.
     const out = path.join(tmp, 'accept.json')
-    const gen = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out })
+    const gen = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, out })
     expect(gen.problems).to.deep.equal([])
     expect(gen.ok).to.equal(true)
     expect(gen.callOk).to.equal(true) // eth_call of acceptOwnership() from VinuSafe
     const file: SafeTxFile = JSON.parse(fs.readFileSync(out, 'utf8'))
     expect(file).to.include({ to: d.address, value: '0', data: SELECTORS.acceptOwnership, operation: 0, nonce: (await safe.nonce()).toString() })
-    const again = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
+    const again = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
     expect(again.ok).to.equal(true)
 
     // Pre-accept check (T8) immediately before owner 2 executes, then the acceptance itself.
     let preAccept: any
     const r = await safeExec(file, async () => {
-      preAccept = await stateChecks(ethers.provider, d.address, d.txHash, 'pre-accept')
+      preAccept = await stateChecks(rd, d.address, d.txHash, 'pre-accept')
       expect(preAccept.problems).to.deep.equal([])
     })
     const transferred = r.logs.filter((x: any) => x.address === d.address && x.topics[0] === settlement.interface.getEventTopic('OwnershipTransferred'))
@@ -112,11 +115,11 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     expect([ev.previousOwner, ev.newOwner]).to.deep.equal([EXPECTED.deployer, EXPECTED.vinuSafe])
 
     // Post-acceptance reads through the acceptance block.
-    const post = await stateChecks(ethers.provider, d.address, d.txHash, 'post-accept', r.blockNumber)
+    const post = await stateChecks(rd, d.address, d.txHash, 'post-accept', r.blockNumber)
     expect(post.problems).to.deep.equal([])
-    expect((await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, phase: 'post-accept' })).ok).to.equal(true)
+    expect((await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, phase: 'post-accept' })).ok).to.equal(true)
     // The pre-accept run repeated after acceptance (LO_PHASE forgotten) stops, naming the ownership it found.
-    const forgot = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
+    const forgot = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
     expect(forgot.ok).to.equal(false)
     expect(forgot.problems).to.include.members(['owner() != Deployer EOA', 'pendingOwner() != VinuSafe'])
 
@@ -137,7 +140,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   it('aborts before acceptance when the deployer unpaused and re-paused: the validator fails and the Safe never executes', async () => {
     const { d, settlement } = await stepsOneToThree()
     const out = path.join(tmp, 'accept.json')
-    expect((await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out })).ok).to.equal(true)
+    expect((await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, out })).ok).to.equal(true)
 
     // A compromised deployer toggles pause; the reads look clean again, only the log betrays it.
     const nonce = await safe.nonce()
@@ -146,7 +149,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     expect(await settlement.paused()).to.equal(true)
     expect(await settlement.nextOrderId()).to.equal(1)
 
-    const check = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
+    const check = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
     expect(check.ok).to.equal(false)
     expect(check.problems).to.deep.equal(['1 Unpaused/OrderPlaced log(s) since the deploy block'])
 
@@ -156,25 +159,26 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   })
 
   it('rejects a reverting acceptance, an altered or unhashed file, a wrong owner, a forged or wrong deploy transaction, a wrong address and a contract that is not the artifact', async () => {
-    // Before nomination the validator stops on the missing nomination and the acceptance that reverts, and writes no
-    // file.
+    // Before nomination the validator stops on the acceptance that reverts and the missing nomination (both the read and
+    // its log), and writes no file.
     const d = await deploy(deployer)
-    const early = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out: path.join(tmp, 'early.json') })
+    const early = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, out: path.join(tmp, 'early.json') })
     expect(early.ok).to.equal(false)
     expect(early.callOk).to.equal(false)
-    expect(early.problems[0]).to.equal('pendingOwner() != VinuSafe')
-    expect(early.problems[1]).to.match(/^eth_call of acceptOwnership\(\) from VinuSafe failed /)
-    expect(early.problems).to.have.length(2)
+    expect(early.problems).to.have.length(3)
+    expect(early.problems[0]).to.match(/^eth_call of acceptOwnership\(\) from VinuSafe failed /)
+    expect(early.problems[1]).to.equal('pendingOwner() != VinuSafe')
+    expect(early.problems[2]).to.match(/^no OwnershipTransferStarted\(Deployer EOA, VinuSafe\) log since the deploy block/)
     expect(fs.existsSync(path.join(tmp, 'early.json')), 'a failed file is never written').to.equal(false)
 
-    const n = await nominate(deployer, d.address)
+    const n = await nominate(deployer, d.address, rd)
     const out = path.join(tmp, 'accept.json')
-    const gen = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out })
+    const gen = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, out })
     expect(gen.ok).to.equal(true)
     const altered: [string, Partial<SafeTxFile>, RegExp][] = [
       ['to', { to: LIVE.WVC }, /^to: /],
       ['data', { data: SELECTORS.unpause }, /^data: /],
-      ['operation', { operation: 1 }, /operation != 0/],
+      ['operation', { operation: 1 }, /^operation 1 != 0 \(CALL\)$/],
       ['safeTxHash', { safeTxHash: utils.hexZeroPad('0x01', 32) }, /^safeTxHash 0x/],
       ['no safeTxHash', { safeTxHash: undefined }, /safeTxHash missing/],
       ['chainId', { chainId: chainId + 1 }, /^chainId /],
@@ -182,7 +186,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     for (const [label, change, re] of altered) {
       const f = path.join(tmp, `${label}.json`)
       fs.writeFileSync(f, JSON.stringify({ ...gen.tx!, ...change }))
-      const r = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: f })
+      const r = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: f })
       expect(r.ok, label).to.equal(false)
       expect(r.problems.some((p) => re.test(p)), `${label}: ${r.problems}`).to.equal(true)
     }
@@ -191,7 +195,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const [other] = await ethers.getSigners()
     const o = await deploy(other)
     await (await (await ethers.getContractAt('LimitOrderSettlement', o.address)).connect(other).transferOwnership(EXPECTED.vinuSafe)).wait()
-    const wrongOwner = await runSafeAcceptance(ethers.provider, { chainId, settlement: o.address, deployTx: o.txHash })
+    const wrongOwner = await runSafeAcceptance(rd, { chainId, settlement: o.address, deployTx: o.txHash })
     expect(wrongOwner.ok).to.equal(false)
     expect(wrongOwner.problems).to.include('owner() != Deployer EOA')
     expect(wrongOwner.problems).to.include(`deploy transaction sent by ${other.address}, not the Deployer EOA`)
@@ -203,23 +207,25 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const init = '0x61' + utils.hexDataLength(runtime).toString(16).padStart(4, '0') + '8061000d600039' + '6000f3' + runtime.slice(2)
     const fr = await (await deployer.sendTransaction({ data: init })).wait()
     expect(await ethers.provider.getCode(fr.contractAddress)).to.equal(runtime)
-    expect(await codeChecks(ethers.provider, fr.contractAddress), 'the runtime check alone passes').to.deep.equal([])
-    const forged = await stateChecks(ethers.provider, fr.contractAddress, fr.transactionHash, 'pre-accept')
+    expect(await codeChecks(rd, fr.contractAddress, await rd.block()), 'the runtime check alone passes').to.deep.equal([])
+    const forged = await stateChecks(rd, fr.contractAddress, fr.transactionHash, 'pre-accept')
     expect(forged.problems).to.include('deploy transaction input != audited creation code + expected constructor arguments')
     expect(forged.problems.join('; ')).to.match(/DEPLOY_BLOCK\(\) \d+ != the deploy transaction's block \d+/)
+    // Nor did the audited constructor's OwnershipTransferred(0, Deployer EOA) log appear.
+    expect(forged.problems).to.include('no OwnershipTransferred(0, Deployer EOA) log in the deploy block: the log scan is incomplete or the constructor did not run')
 
     // The right settlement with the wrong transaction (here the nomination).
-    const wrongTx = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: n.txHash })
+    const wrongTx = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: n.txHash })
     expect(wrongTx.ok).to.equal(false)
     expect(wrongTx.problems).to.include('deploy transaction is not a contract creation')
 
     // Another contract's address with this deployment's transaction: nothing links the two.
-    const notIt = await runSafeAcceptance(ethers.provider, { chainId, settlement: LIVE.ROUTER, deployTx: d.txHash })
+    const notIt = await runSafeAcceptance(rd, { chainId, settlement: LIVE.ROUTER, deployTx: d.txHash })
     expect(notIt.ok).to.equal(false)
     expect(notIt.problems).to.include.members([`deploy transaction created ${d.address}, not ${LIVE.ROUTER}`, 'runtime code differs from the artifact'])
     // Code that is not the artifact at an address its own creation made, from the Deployer EOA.
     const junk = await (await deployer.sendTransaction({ data: '0x600160005360016000f3' })).wait()
-    const junkCheck = await runSafeAcceptance(ethers.provider, { chainId, settlement: junk.contractAddress, deployTx: junk.transactionHash })
+    const junkCheck = await runSafeAcceptance(rd, { chainId, settlement: junk.contractAddress, deployTx: junk.transactionHash })
     expect(junkCheck.ok).to.equal(false)
     expect(junkCheck.problems).to.include('runtime code differs from the artifact')
   })
@@ -227,21 +233,21 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   it('aborts before acceptance on a stale Safe nonce: the file must be regenerated', async () => {
     const { d } = await stepsOneToThree()
     const out = path.join(tmp, 'accept.json')
-    const gen = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out })
+    const gen = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, out })
     expect(gen.ok).to.equal(true)
     // Another Safe transaction executes first (a no-op self-call with value 0).
     await safeExec({ ...gen.tx!, to: EXPECTED.vinuSafe, data: '0x', safeTxHash: undefined })
-    const stale = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
+    const stale = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
     expect(stale.ok).to.equal(false)
     expect(stale.problems).to.have.length(1)
     expect(stale.problems[0]).to.match(/^nonce \d+ != VinuSafe\.nonce\(\) \d+: regenerate the file$/)
-    expect((await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out })).ok).to.equal(true)
+    expect((await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, out })).ok).to.equal(true)
   })
 
   it('catches a state change injected between the pre-accept check and acceptance, then recovers: Safe pause, owner cancels, abandon', async () => {
     const { d, settlement } = await stepsOneToThree()
     const out = path.join(tmp, 'accept.json')
-    const gen = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out })
+    const gen = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, out })
     expect(gen.ok).to.equal(true)
 
     // The compromised deployer acts after the pre-accept check passes, before owner 2's execution is mined: it
@@ -250,7 +256,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const amountIn = utils.parseEther('1')
     const fee = utils.parseEther('0.01')
     const r = await safeExec(gen.tx!, async () => {
-      const pre = await stateChecks(ethers.provider, d.address, d.txHash, 'pre-accept')
+      const pre = await stateChecks(rd, d.address, d.txHash, 'pre-accept')
       expect(pre.problems).to.deep.equal([])
       await (await settlement.connect(deployer).unpause()).wait()
       await (
@@ -266,11 +272,11 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
 
     // The acceptance went through, but the post-acceptance check over deploy block..acceptance block catches it.
     expect(await settlement.owner()).to.equal(EXPECTED.vinuSafe)
-    const post = await stateChecks(ethers.provider, d.address, d.txHash, 'post-accept', r.blockNumber)
+    const post = await stateChecks(rd, d.address, d.txHash, 'post-accept', r.blockNumber)
     expect(post.problems).to.include('paused() != true')
     expect(post.problems).to.include('nextOrderId() == 2, expected 1')
     expect(post.problems.join('; ')).to.match(/2 Unpaused\/OrderPlaced log\(s\)/)
-    const cli = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, phase: 'post-accept' })
+    const cli = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, phase: 'post-accept' })
     expect(cli.ok).to.equal(false)
 
     // Recovery: the Safe executes pause() and it is verified...
@@ -291,12 +297,12 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
 
   it('catches an unpause alone injected before acceptance (no order placed)', async () => {
     const { d, settlement } = await stepsOneToThree()
-    const gen = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out: path.join(tmp, 'accept.json') })
+    const gen = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, out: path.join(tmp, 'accept.json') })
     const r = await safeExec(gen.tx!, async () => {
-      expect((await stateChecks(ethers.provider, d.address, d.txHash, 'pre-accept')).problems).to.deep.equal([])
+      expect((await stateChecks(rd, d.address, d.txHash, 'pre-accept')).problems).to.deep.equal([])
       await (await settlement.connect(deployer).unpause()).wait()
     })
-    const post = await stateChecks(ethers.provider, d.address, d.txHash, 'post-accept', r.blockNumber)
+    const post = await stateChecks(rd, d.address, d.txHash, 'post-accept', r.blockNumber)
     expect(post.problems).to.include('paused() != true')
     expect(post.problems).to.not.include('nextOrderId() == 2, expected 1')
     await safeExec(plainSafeTx(gen.tx!, SELECTORS.pause, await safe.nonce()))

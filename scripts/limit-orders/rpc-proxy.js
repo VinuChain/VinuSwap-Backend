@@ -16,9 +16,9 @@ const UPSTREAM = new URL(process.env.LO_UPSTREAM_RPC || 'https://rpc.vinuchain.o
 const PORT = Number(process.argv[2] || 8547)
 const MAX_TRIES = 12
 const CONCURRENCY = Math.max(1, Number(process.env.LO_UPSTREAM_CONCURRENCY) || 2)
-// Every retry delay, a server's Retry-After included, is capped here. LO_PROXY_MAX_DELAY_MS lowers it for the proxy's
-// own test (test/limit-orders/rpc-proxy.spec.ts).
-const MAX_DELAY_MS = Math.max(1, Number(process.env.LO_PROXY_MAX_DELAY_MS) || 15_000)
+// Every retry delay, a server's Retry-After included, is capped at 15 s. LO_PROXY_MAX_DELAY_MS can only lower the cap,
+// for the proxy's own test (test/limit-orders/rpc-proxy.spec.ts).
+const MAX_DELAY_MS = Math.min(15_000, Math.max(1, Number(process.env.LO_PROXY_MAX_DELAY_MS) || 15_000))
 // What a Hardhat fork, ethers' StaticJsonRpcProvider and the parity script read. Nothing here can change chain state.
 const ALLOWED = new Set([
   'eth_blockNumber', 'eth_chainId', 'net_version', 'web3_clientVersion', 'eth_gasPrice', 'eth_feeHistory', 'eth_maxPriorityFeePerGas',
@@ -149,7 +149,7 @@ http
   })
   // Only the upstream's scheme and host: its path or query can hold credentials.
   .listen(PORT, '127.0.0.1', function () {
-    console.log(`fork RPC proxy on http://127.0.0.1:${this.address().port} -> ${UPSTREAM.protocol}//${UPSTREAM.host}`)
+    console.log(`fork RPC proxy on http://127.0.0.1:${this.address().port} -> ${UPSTREAM.protocol}//${UPSTREAM.host} (retry delay cap ${MAX_DELAY_MS} ms)`)
   })
 
 setInterval(() => console.log(`[proxy] ${new Date().toISOString()} ${JSON.stringify({ ...stats, cached: cache.size })}`), 30_000).unref()

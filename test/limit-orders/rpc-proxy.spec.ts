@@ -72,6 +72,24 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
     expect(out.map((o: any) => o.result)).to.deep.equal(Array(6).fill('0xcf'))
   })
 
+  it('never lets LO_PROXY_MAX_DELAY_MS raise the 15 s retry delay cap', async () => {
+    const start = (env: string) =>
+      new Promise<string>((resolve, reject) => {
+        const p = spawn(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/rpc-proxy.js'), '0'], { env: { ...process.env, LO_UPSTREAM_RPC: 'http://127.0.0.1:9', LO_PROXY_MAX_DELAY_MS: env } })
+        p.stdout!.on('data', (d) => {
+          const m = String(d).match(/retry delay cap (\d+) ms/)
+          if (m) {
+            p.kill()
+            resolve(m[1])
+          }
+        })
+        p.on('exit', (code) => reject(new Error(`proxy exited ${code}`)))
+      })
+    expect(await start('999999')).to.equal('15000')
+    expect(await start('')).to.equal('15000')
+    expect(await start('300')).to.equal('300')
+  })
+
   it('caps a server-directed Retry-After at the proxy maximum', async () => {
     let first = true
     handler = (body, res) => {
@@ -115,6 +133,9 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
     mined = true
     expect((await call('eth_getTransactionByHash', [tx])).result).to.deep.include({ blockNumber: '0x10' })
     expect((await call('eth_getBlockByNumber', ['0x10', false])).result).to.deep.equal({ number: '0x10' })
+    // A transaction that is found is looked up again too: every lookup reaches the node.
+    expect((await call('eth_getTransactionByHash', [tx])).result).to.deep.include({ blockNumber: '0x10' })
+    expect(seen.filter((m) => m === 'eth_getTransactionByHash')).to.have.length(3)
     // A pinned state read is cached: the second answer comes from the proxy.
     const storage = ['0x' + '33'.repeat(20), '0x0', '0x10']
     await call('eth_getStorageAt', storage)
