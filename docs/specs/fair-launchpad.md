@@ -1435,7 +1435,10 @@ audited contracts, not from the indexer.
   from a 404 alone:
   1. first, the operator pauses publication to the Lists repository's
      `main` until the hold is released after the update below, with
-     the ref freeze (below), and reads the record's
+     the ref freeze (below); once the freeze is verified it logs a
+     reserved entry with the new generation (one above the highest the
+     recovery log, below, shows as ever issued) and the freeze's
+     ruleset ID and version, and reads the record's
      generation and mark. If the record has no mark (a plain reset
      compares `behind` and sets none, and a detection's mark write can
      fail), the operator first publishes one on the current generation,
@@ -1446,8 +1449,7 @@ audited contracts, not from the indexer.
      gate fallback below runs instead. The operator then reconciles every ref change since the
      activity checkpoint (below), not only this rewrite's, so a removal
      nobody noticed (an unseen `A → C → A`) is fenced too, then writes
-     the new generation (one above the highest the recovery log, below,
-     shows as ever issued, or the gate's when the gate fallback ran),
+     to that entry (or to the gate's, when the gate fallback ran)
      the full cumulative fence, including every
      commit about to be fenced, each newly fenced commit's factory list,
      the starting floor and the last activity entry reconciled to the
@@ -1657,7 +1659,8 @@ audited contracts, not from the indexer.
      its registry read, so classification is kept and policy fails
      closed;
   2. the operator logs the restore's intent (the backup, the target
-     cluster and the time), starts the restore job, logs the job's ID
+     cluster, the time and, where the provider offers one, the
+     idempotency key the submission will carry), starts the restore job, logs the job's ID
      once the provider returns it, and the job restores the database.
      If a resume finds step 2 not logged complete, the operator checks
      with the backup provider, outside the restored database: with an
@@ -1671,7 +1674,8 @@ audited contracts, not from the indexer.
      submission is logged, or the provider's support confirms that the
      submission didn't and can't create a job; or the resubmission
      carries the same provider-enforced idempotency key as the first,
-     where the provider offers one. Empty lookups, however many and
+     taken from the logged intent and only within the provider's
+     documented validity period for that key. Empty lookups, however many and
      however late, are never that confirmation, because the submission
      may still be in flight before acceptance or its job not yet
      listed. Before restore
@@ -1726,8 +1730,10 @@ audited contracts, not from the indexer.
   missing) follows the same procedure, skipping step 2, because an
   unrecovered mark is lost with it.
 
-  Each log entry has a state: reserved (the generation, and any fence
-  inherited from an earlier entry, logged before the gate build),
+  Each log entry has a state: reserved (the generation, the ref
+  freeze's ruleset ID and version, and any fence inherited from an
+  earlier entry, logged before the gate build in a restore and before
+  reconciliation in an ordinary recovery),
   provisional (a fence and floor from restore step 1's evidence,
   complete or not, until restore step 3 finalizes them, or an ordinary
   recovery's from incomplete evidence; incomplete evidence is marked
@@ -1735,7 +1741,9 @@ audited contracts, not from the indexer.
   published or about to be). Every entry also holds the ref freeze's
   ruleset ID and the version logged before reconciliation (and any
   newer version restore step 3 logs), and, once releasing the hold
-  passes step (d), the release confirmation. A finalized entry also records the last
+  passes step (d), the release confirmation with step (d)'s activity
+  cursor and the disable intent, and then the release audit's
+  completion. A finalized entry also records the last
   activity entry it reconciled (its ID and `after` SHA); generation 0
   records the last activity entry its provisioning reconciliation
   covered. An entry is finalized only when the activity record it used
@@ -1765,9 +1773,8 @@ audited contracts, not from the indexer.
   already shows the logged generation with the logged fence and floor,
   `G` was published: the operator doesn't write the
   record again (a repeated upsert could clear a mark set since in `G`),
-  only releases the hold ("Releasing the hold", below), from its step
-  (a) if the record still holds the logged hold mark and from its step
-  (c) otherwise. Otherwise (the record is missing or older, or the database
+  only releases the hold ("Releasing the hold", below), from the step
+  that procedure gives for a resume. Otherwise (the record is missing or older, or the database
   was restored since) the operator can't
   rule out that `G` was published and then lost, which would make a `G`
   snapshot stored meanwhile eligible again, and the database may have
@@ -1803,8 +1810,8 @@ audited contracts, not from the indexer.
   2. otherwise, if the record already shows the logged generation,
      fence and floor, the operator doesn't rewrite the generation, fence
      or floor. It releases the hold ("Releasing the hold", below), from
-     its step (a) if the record still holds the logged hold mark and from
-     its step (c) otherwise (closing incidents is idempotent), and
+     the step that procedure gives for a resume (closing incidents is
+     idempotent), and
      finishes its step 3 (the redeploy with that generation as the
      build's minimum);
   3. otherwise the operator logs a strictly higher generation and
@@ -1825,19 +1832,43 @@ audited contracts, not from the indexer.
   have write access to it, because GitHub returns `bypass_actors` "only
   ... if the user making the API request has write access to the
   ruleset". The freeze counts as verified only if that response has
-  `enforcement` `active`, `conditions.ref_name.include` covering
-  `refs/heads/main`, rules of type `update`, `non_fast_forward` and
-  `deletion`, and a `bypass_actors` array that is present and empty; a
+  `target` `branch`, `enforcement` `active`,
+  `conditions.ref_name.include` covering `refs/heads/main` and no
+  `conditions.ref_name.exclude` pattern matching it (GitHub: "The
+  condition will not pass if any of these patterns match"), rules of
+  type `update`, `non_fast_forward` and `deletion`, and a
+  `bypass_actors` array that is present and empty; a
   missing field, a bypass actor, or a history version that changes
   between the reads before and after this check fails verification,
-  and the operator fixes the ruleset and verifies again. It also reads
-  the version it is about to log (`GET
-  /repos/{owner}/{repo}/rulesets/{ruleset_id}/history/{version_id}`)
-  and checks the same fields in that version's state, so a bypass added
-  before the version was captured can't become the baseline. Only then
-  does it start reconciling, so a push already in flight when the
-  freeze was enabled has either landed (and the reconciliation sees it)
-  or been rejected. It logs the
+  and the operator fixes the ruleset and verifies again. Because the
+  history's latest version is the same before and after the full read,
+  that read shows the logged version's own state, so a bypass added
+  before the version was captured fails verification instead of
+  becoming the baseline. The operator also reads that version (`GET
+  /repos/{owner}/{repo}/rulesets/{ruleset_id}/history/{version_id}`);
+  GitHub documents its `state` only as an object, so it is compared
+  with the full read where it carries the same fields, as a second
+  check. The binding to the logged ruleset ID comes from this read by
+  ID: GitHub's branch-rules response doesn't document which ruleset
+  each rule comes from, so it only corroborates that the rules are
+  active on `main`. Other rulesets on `main` can't remove the freeze's
+  rules, because GitHub aggregates the rules of every ruleset targeting
+  a branch and "the most restrictive version of the rule applies". GitHub
+  doesn't document whether a bypass granted in another ruleset exempts
+  its holder from the freeze's rules, so verification also lists the
+  repository's rulesets (`GET /repos/{owner}/{repo}/rulesets`), reads
+  every other active one targeting `main` by ID with write access, and
+  fails if any of them lists a bypass actor. Only then
+  does it start reconciling. GitHub documents who may push under the
+  rule, not when an update already in progress at activation finishes,
+  so the procedure doesn't assume one is rejected: a push in flight
+  when the freeze was enabled may still land, and the activity record
+  lists it, so the reconciliation or a later activity and tip re-read
+  (at the latest step (a) of releasing the hold) catches it and
+  reconciles it like any other ref change after the checkpoint. A
+  release-step rehearsal before policy reads are enabled holds an
+  update across freeze activation and confirms it is either rejected or
+  listed by the next activity read. It logs the
   ruleset's ID and latest version (from its history
   API, `GET /repos/{owner}/{repo}/rulesets/{ruleset_id}/history`) in
   the recovery log entry before reconciliation starts, and keeps it in
@@ -1865,7 +1896,9 @@ audited contracts, not from the indexer.
   both no-write resumes end the same way, with the ref freeze still in
   place. The operator:
   a. re-reads the activity API and `main`'s tip, and re-checks the ref
-     freeze. A ref change after the logged checkpoint, or a change to
+     freeze; after a restore it also lists the target's restore jobs and
+     resolves every outstanding submission (restore step 2) before going
+     on. A ref change after the logged checkpoint, or a change to
      the freeze, starts another recovery with a higher generation; a
      failed re-read is retried. Either way the hold mark and the pause
      stay;
@@ -1890,25 +1923,43 @@ audited contracts, not from the indexer.
      a failed re-read now finds no hold in force, so the operator
      starts another recovery, whose step 1 publishes a mark first (or
      runs the gate fallback), and publication stays paused;
-  e. only then logs the release confirmed for that generation, closes
-     the reconciled incidents and resumes publication to `main` by
-     disabling the freeze's ruleset, then reads the ruleset's history
-     and the activity API: the first version after the logged one must
-     be a single change to enforcement `disabled` (the operator logs that
-     version when it reads it), and the activity record must show no ref
-     change between step (d)'s read and that version's time. Otherwise someone edited the freeze
-     in that interval, and the operator handles it like step (d)'s
-     findings: it starts another recovery (which re-enables the freeze
-     in its step 1), and reconciles every ref change since the
-     checkpoint.
+  e. only then logs the release confirmed for that generation, step
+     (d)'s activity cursor (the last activity entry it read, with its ID
+     and time) and the disable intent (its time and the operator's
+     GitHub actor ID),
+     closes the reconciled incidents and resumes publication to `main`
+     by disabling the freeze's ruleset, then reads the ruleset's history
+     and the activity API. The history entries carry `actor` (`id`,
+     `type`) and `updated_at`; the first version after the logged one
+     must be the operator's own (its `actor.id` the logged one, its
+     `updated_at` not before the intent) and a change to enforcement
+     `disabled` (the operator logs that version), and the activity
+     record must show no ref change between step (d)'s read and that
+     version's time. If the first version is anyone else's, or the
+     ruleset was already disabled when the operator went to disable it,
+     or a ref change precedes the operator's disable, someone edited the
+     freeze in that interval, and the operator handles it like step
+     (d)'s findings: it starts another recovery (which re-enables the
+     freeze in its step 1), and reconciles every ref change since the
+     checkpoint. A failed history or activity read here is retried, not
+     taken as an edit, and if the activity around the disable can't be
+     ordered reliably against it (for example an entry with the same
+     time), the operator starts another recovery. Once these checks
+     pass, it logs the release audit complete.
 
-  A resume that finds the release logged confirmed for the generation
-  the record shows, with no mark in the record, skips steps (a) to
-  (d): it finishes step (e) (each part is idempotent) and, after an
-  ordinary recovery, its step 3 redeploy, because pushes and a disabled
-  freeze after the confirmation are legitimate. Otherwise a resume that
-  finds the hold already cleared (an interruption between steps b and
-  e) starts at step c.
+  After a restore, a resume first lists the target's restore jobs
+  since the first intent, before choosing where to start: a job
+  pending or its outcome uncertain re-establishes the gate (as in
+  restore step 2) if the hold isn't in force, and is resolved before
+  anything else. A resume starts at one of three steps. If the record holds the
+  logged hold mark, at step (a). If the release is logged confirmed for
+  the generation the record shows and the record has no mark, at step
+  (e): it finishes step (e) (each part is idempotent), rerunning its
+  history and activity checks from the logged cursor unless the release
+  audit is logged complete, and, after an ordinary recovery, its step 3
+  redeploy, because pushes after the operator's own disable are
+  legitimate. Otherwise (an interruption
+  between steps b and e before the confirmation), at step (c).
 
   Each refresh is bound to its own recovery-state
   read: its registry read is accepted, served and written only after that
@@ -2731,18 +2782,34 @@ F-LAUNCH (FE#147) tests section 8:
   was lost or restored (the resume rules run, publication paused);
   the clear's acknowledgement lost after it succeeded (the read finds
   no mark and the release continues); a crash before the clear (the
-  resume starts at step a) and after it (the resume starts at step c);
+  resume starts at step a) and after it, before the release is logged
+  confirmed (the resume starts at step c); a crash after the
+  confirmation and the disable but before step (e)'s checks: the resume
+  reruns them from the logged cursor; a resume after a restore with a
+  restore job pending and the hold already cleared: the provider check
+  comes first and re-establishes the gate;
 - the ref freeze: the ruleset exists, disabled, before policy reads
-  are enabled; a recovery enables it and confirms it through the
+  are enabled; a ruleset with `target` other than `branch`, or with an
+  `exclude` pattern matching `refs/heads/main`, fails verification; a
+  second, active ruleset on `main` with its own bypass actor fails
+  verification; one without bypass actors leaves the freeze verified; a recovery enables it and confirms it through the
   branch-rules API and the exact ruleset read with write access; a
   pre-existing bypass actor (in the current ruleset or in the logged
   version's state), a missing `bypass_actors` field (read without write
   access), a missing rule type and a version change during
-  verification each fail verification; a push in flight when the freeze
-  is enabled either lands before reconciliation starts (and is
-  reconciled) or is rejected; a freeze edited after step (d) and before
+  verification each fail verification; another ruleset supplying the
+  three rules visible through the branch-rules API while the logged
+  ruleset lacks one fails verification (the logged ruleset is read by
+  ID); a push in flight when the freeze is enabled either is rejected or
+  lands at any point after activation, and the reconciliation or a
+  later activity and tip re-read catches and reconciles it; a freeze edited after step (d) and before
   the operator's disable at step (e): the history check after the
-  disable finds the extra version and starts another recovery; a push or reset of `main` attempted during the
+  disable finds the extra version and starts another recovery; another
+  actor disables the freeze and resets `main` before the operator's
+  disable, with and without re-enabling it: the first version after the
+  logged one isn't the operator's (or the ruleset is already disabled),
+  so another recovery starts; a failed history read at step (e) is
+  retried and starts nothing; a push or reset of `main` attempted during the
   procedure, including after the final re-read, is rejected; the
   ruleset disabled or edited during the procedure: at ordinary
   recovery's pre-update re-read and at steps (a) and (d) of releasing
@@ -2787,7 +2854,9 @@ F-LAUNCH (FE#147) tests section 8:
   restore jobs for that target, logs its ID and doesn't start a second
   restore; with that job still running, the resume waits for it to
   finish before step 3; with it failed, the resume logs a new intent
-  and starts one new restore; with the provider's lookup failing or the
+  and starts one new restore; a resume after the idempotency key's
+  documented validity period has passed: the key isn't reused, and
+  only the provider's confirmation permits a resubmission; with the provider's lookup failing or the
   job's state unknown, the gate build stays, nothing is published and
   no second restore starts until the provider confirms the outcome;
   with no job found for that target since the intent, the resume
