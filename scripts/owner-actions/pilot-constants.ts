@@ -2,7 +2,7 @@
 // The tier tables are pinned literals, not derived from live state: regenerating
 // after a table change must never turn the new table into the new baseline.
 import { ethers } from 'ethers'
-import { ABI, ADDR, codeHash, getLogs, mapLimit, must, provider, simulate } from './lib'
+import { ABI, ADDR, codeHash, getLogs, mapLimit, must, pinnedHead, provider, simulate } from './lib'
 
 // Chosen from the 90-day survey (discount-pilot.md, "Pilot pools"). VINU/VIR 0.3%
 // (0xd93f…7a2A) was the first choice until its only position was withdrawn at block
@@ -83,9 +83,9 @@ const largest = async (list: string[]) => {
     return best
 }
 
-/** Every address that ever sent or received VINU (Transfer logs over the whole chain), EOAs only. */
+/** Every address that ever sent or received VINU (Transfer logs up to the pinned block, or the head), EOAs only. */
 export async function vinuHolderScan(): Promise<string[]> {
-    const head = await provider.getBlockNumber()
+    const head = pinnedHead() ?? (await provider.getBlockNumber())
     const logs = await getLogs({ address: ADDR.VINU, topics: [ethers.utils.id('Transfer(address,address,uint256)')] }, 0, head)
     const all = [...new Set(logs.flatMap(l => [l.topics[1], l.topics[2]]).map(t => ethers.utils.getAddress(ethers.utils.hexDataSlice(t, 12))))]
     const eoa = await mapLimit(all, 8, async a => ((await codeHash(a)).size === 0 && a !== ethers.constants.AddressZero ? a : null))
@@ -105,6 +105,10 @@ export async function fundVinu(holder: string, amount: bigint) {
     return ov(balanceSlot)
 }
 
+/** The holder pin from the environment ('' = none). A PILOT_HOLDER that is set, even to '', decides alone:
+ *  the HOLDER alias counts only while PILOT_HOLDER is unset, so a printed PILOT_HOLDER='' clears both. */
+export const holderPin = () => (process.env.PILOT_HOLDER !== undefined ? process.env.PILOT_HOLDER : process.env.HOLDER ?? '').trim()
+
 /**
  * The VINU holder whose eth_calls show the discount, for `tiers` (the table the evidence is for).
  * PILOT_HOLDER if set. Otherwise the largest live balance among `traders` (the survey's
@@ -118,10 +122,6 @@ export async function fundVinu(holder: string, amount: bigint) {
  * discount keys on tx.origin, which a contract never is. With no trader at all and no discount to
  * show, the largest EOA of the scan is used. Balances are always read live.
  */
-/** The holder pin from the environment ('' = none). A PILOT_HOLDER that is set, even to '', decides alone:
- *  the HOLDER alias counts only while PILOT_HOLDER is unset, so a printed PILOT_HOLDER='' clears both. */
-export const holderPin = () => (process.env.PILOT_HOLDER !== undefined ? process.env.PILOT_HOLDER : process.env.HOLDER ?? '').trim()
-
 export async function pickHolder(traders: string[], tiers: Tier[] | null, need: boolean): Promise<Holder> {
     const reaches = (v: bigint) => !!tiers && discountFor(v, tiers) > 0
     const fallback = async (note: string, requested?: string): Promise<Holder> => {

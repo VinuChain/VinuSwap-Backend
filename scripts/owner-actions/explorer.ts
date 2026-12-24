@@ -7,7 +7,8 @@
 // contract that reproduces exactly is not fully verified.
 import { writeJson } from './lib'
 
-const API = process.env.EXPLORER_API || 'https://mainnet.vinuexplorer.org/api/v2'
+// pinned, no environment override: a shell variable cannot decide which explorer's status is recorded
+const API = 'https://mainnet.vinuexplorer.org/api/v2'
 const results = require('../../docs/owner-actions/verification/results.json').results
 
 async function main() {

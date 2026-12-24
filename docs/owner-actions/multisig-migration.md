@@ -4,7 +4,7 @@ Owner decision: move all contract ownership off the single deployer EOA
 `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` onto a Safe multisig, at minimum cost.
 
 All reads were live on `https://rpc.vinuchain.org` (chain 207) at block
-15,716,193 (2026-12-24 03:12 UTC; survey at 15,710,768, 2026-12-23). Data: [`migration-inventory.json`](migration-inventory.json).
+15,717,484 (2026-12-24 06:24 UTC; survey at 15,710,768, 2026-12-23). Data: [`migration-inventory.json`](migration-inventory.json).
 Transactions: [`safe-tx-batch.json`](safe-tx-batch.json) and [`vinusafe/`](vinusafe/).
 Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`
 (`PILOT_INTENT=ownership` for only the canary and the EOA steps, which needs no
@@ -234,8 +234,12 @@ is refused.
 
 1. The EOA sends `eoaTransactions.steps[0]` from `safe-tx-batch.json`: `to`
    TieredDiscount #2 `0xE86FA507cb7E4E16DA7377baf70845D0016F65E3`, data
-   `transferOwnership(target)`. For `0xA529…B93a` that data is
-   `0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a`.
+   `transferOwnership(target)`, where the target is the Safe the regenerated
+   `safe-tx-batch.json` names (`targetSafe.address`). For `0xA529…B93a` that
+   data is
+   `0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a`;
+   for another Safe it is `0xf2fde38b`, then the target address left-padded
+   with zeros to 32 bytes, and `audit.ts` checks every step against it.
 2. Verify `owner()` returns the target, and run `check.ts ownership progress`.
 3. **The Safe proves control.** In the VinuSafe UI:
    - Connect to the target Safe and check the address the UI shows against the
@@ -246,7 +250,18 @@ is refused.
      nonce and the transaction hash listed for that file in
      `safe-tx-batch.json` (`safeTransactions[].nonce` / `.safeTxHash`). If either
      differs, stop and regenerate.
-   - Signer 1 runs "Sign On-Chain" (`approveHash`), then signer 2 runs "Execute".
+   - Owners who have not approved run "Sign On-Chain" (`approveHash`) one after
+     another until threshold − 1 approvals exist (one for the approved 2-of-3
+     Safe, two for a 3-of-5; the file's "Approvals at generation" row in
+     `PACKET.md` says how many are still needed).
+   - Right before "Execute", run the file's "Check before it executes" command
+     from `PACKET.md`, and stop if it fails: `check.ts td2` (TieredDiscount #2
+     is owned by the Safe and still holds table A with the VINU token, the state
+     the file was built from), and for `01` also
+     `PILOT_TD2_UNREFERENCED=yes check.ts pools` (nothing routes through
+     TieredDiscount #2 when its table changes).
+   - Then an owner who has not approved runs "Execute" (the threshold-th
+     signature; an owner who already approved sees no Execute button).
 4. Verify the execution, not just the absence of an error:
    - the receipt has `ExecutionSuccess(safeTxHash, 0)` from the Safe, with the
      listed `safeTxHash`, and no `ExecutionFailure`;
@@ -266,14 +281,17 @@ is refused.
      pinned-table update the Safe executed (for example an A restore), and
      refuses to generate ON files if TieredDiscount #2 does not hold the table of
      the last one (someone else changed it). A stop does not read the table's
-     history at all (it reads only what OFF needs). If anything already routes
-     through TieredDiscount #2 before the canary (a pool's feeManager or an OFM
-     override), it generates only the table-A no-op, because table B would
-     change those fees. An OFM default other than NoDiscount aborts generation,
+     history at all (it reads only what OFF needs). If an approved pilot pool's
+     override already routes through TieredDiscount #2 before the canary, it
+     generates only the table-A no-op, because table B would change that fee;
+     any state `check.ts pools` refuses (a legacy pool's feeManager or OFM
+     override, another pool's OFM override) aborts generation, because that
+     check is a gate of every packet (the three scripts share its rules,
+     `plan-constants.ts` `poolGate`). An OFM default other than NoDiscount aborts generation,
      before or after the canary, because every gate requires NoDiscount and OFF
      falls back to that default, so it would not restore the undiscounted fee. After the table-A
      canary, `PILOT_INTENT=start` emits only `01b` (table B), since table A
-     discounts none of the surveyed traders; with anything routing through
+     discounts none of the surveyed traders; with a pilot pool routing through
      TieredDiscount #2 it emits neither, and warns. ON files are generated only
      while table B is live, in their own regeneration: a file runs at a fixed
      nonce after whatever takes the earlier nonces, so an ON file queued behind
@@ -293,12 +311,13 @@ is refused.
 **Steps 2–5: live contracts, in this order.** Do not start step 2 until
 `check.ts canary` passes.
 
-For each step, the EOA sends the same `transferOwnership(0xA529…B93a)` data to
-the contract, then verifies `owner()`:
+For each step, the EOA sends the same `transferOwnership(target)` data as step 1
+(the target Safe of the regenerated packet) to the contract, then verifies that
+`owner()` returns that Safe:
 
 | Step | Contract | After this step |
 |---|---|---|
-| 2 | OFM `0xA157…374c` | The Safe can run the pilot toggles. Run the canary's "Check after it executes" command from `PACKET.md` (`pilot off B`, or `off A`; with `PILOT_ROUTING_ONLY=yes` in an ownership packet): default still NoDiscount, pilot overrides `0x0`. Then `check.ts pools`: every pool of the nine pinned factories, enumerated live; the current-factory pools route through the OFM with override `0x0`, and no legacy pool references TieredDiscount #2 or carries an OFM override. |
+| 2 | OFM `0xA157…374c` | The Safe can run the pilot toggles. Run the canary's "Check after it executes" command from `PACKET.md` (`pilot off B`, or `off A`; with `PILOT_ROUTING_ONLY=yes` in an ownership packet): default still NoDiscount, pilot overrides `0x0`. Then `PILOT_TD2_UNREFERENCED=no check.ts pools` (`PACKET.md` Part 1 prints both): every pool of the nine pinned factories, enumerated live; the current-factory pools route through the OFM with override `0x0`, and no legacy pool references TieredDiscount #2 or carries an OFM override. |
 | 3 | TieredDiscount #1 `0x5881…579E` | |
 | 4 | Controller `0x47fF…5528` | Also verify factory `0xd74d…3EEe` `owner()` is still the Controller. |
 | 5 | Legacy Controller `0x4bC4…4E76` | Also verify both legacy factories are still owned by it. |
@@ -345,7 +364,7 @@ succeeds (`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction`
 shown in `PACKET.md`). It measures at the Safe's live nonce with no nonce
 override: an overridden slot is priced as already written (EIP-2200), which
 made the earlier figures about 2,800 gas too low for files after the first.
-Measured at block 15,716,193: 105,200 for the table-B canary and 90,800 for the
+Measured at block 15,717,484: 105,200 for the table-B canary and 90,800 for the
 A no-op; `PACKET.md` prints a "gas limit to use" per file, the minimum plus 20%:
 127,000 and 109,000. ON files are generated only once table B is live and are
 measured then; the `a9c33a7` reference (which still carried them) measured

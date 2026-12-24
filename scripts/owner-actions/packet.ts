@@ -39,8 +39,8 @@ const sh = (cmd: string, extra: Env = {}) => [...Object.entries({ ...ENV, ...wit
 /**
  * The same command for PowerShell. The recorded environment stays set for the session (it is the
  * packet's selection); per-command variables (`extra`, such as PILOT_INTENT or PILOT_ROUTING_ONLY) are
- * cleared right after the command (or set back to the recorded value), so they never leak into a later check. With `stop`, a failed
- * command throws and ends the sequence.
+ * cleared in a `finally` (or set back to the recorded value), so they never leak into a later check, even
+ * when the command cannot start. With `stop`, a failed command throws and ends the sequence.
  */
 const pwsh = (cmd: string, extra0: Env = {}, stop = false) => {
     const extra = withGate(cmd, extra0)
@@ -49,9 +49,11 @@ const pwsh = (cmd: string, extra0: Env = {}, stop = false) => {
     const extras = Object.keys(extra).filter(k => !(k in ENV))
     const restored = Object.keys(extra).filter(k => k in ENV && extra[k] !== ENV[k])
     if (!extras.length && !restored.length && !stop) return parts.join(' ')
-    const tail = [stop || extras.length || restored.length ? '$rc=$LASTEXITCODE' : '', ...extras.map(k => `$env:${k}=$null`), ...restored.map(k => `$env:${k}=${q(ENV[k])}`), stop ? `if ($rc -ne 0) { throw '${cmd.split(' ')[0]} failed: stop here' }` : ''].filter(Boolean)
-    // a command that cannot even start sets no exit code: reset it so $rc is $null (non-zero), never the previous 0
-    return `$global:LASTEXITCODE=$null; ${parts.join(' ')}; ${tail.join('; ')}`
+    // a command that cannot even start sets no exit code: reset it so the test sees $null (non-zero), never the previous 0
+    const body = `$global:LASTEXITCODE=$null; ${parts.join(' ')}${stop ? `; if ($LASTEXITCODE -ne 0) { throw '${cmd.split(' ')[0]} failed: stop here' }` : ''}`
+    const cleanup = [...extras.map(k => `$env:${k}=$null`), ...restored.map(k => `$env:${k}=${q(ENV[k])}`)]
+    // the finally runs whether the command fails, throws or cannot start, so a per-command variable never stays set
+    return cleanup.length ? `try { ${body} } finally { ${cleanup.join('; ')} }` : body
 }
 
 function decode(data: string) {
@@ -94,7 +96,9 @@ function pilotCheck(table: string, on: Record<string, boolean>): [string, Env] {
     const pin: Env = ENV.PILOT_HOLDER ? {} : h && h.source !== 'fork-funded' && batch.state.intent === 'start' ? { PILOT_HOLDER: h.address } : { PILOT_HOLDER: '', HOLDER: '' }
     // the mode and the pool scope are always explicit, so a PILOT_ROUTING_ONLY or PILOT_POOLS left in the
     // shell cannot weaken a full-mode gate or narrow it (check.ts accepts only yes, no or unset)
-    let stopping: Env = { ...pin, PILOT_ROUTING_ONLY: batch.state.intent === 'start' ? 'no' : 'yes' }
+    // PILOT_ACTIVATE is printed empty (withActivate sets it where a gate activates pools), so one left in the shell
+    // cannot turn an ordinary check into an activation check
+    let stopping: Env = { ...pin, PILOT_ROUTING_ONLY: batch.state.intent === 'start' ? 'no' : 'yes', PILOT_ACTIVATE: '' }
     // a stop gates only the pools it can switch: a pool with a foreign override (warned at generation)
     // gets no OFF file, and expecting 0x0 for it would block the other pool's OFF
     const foreign: string[] = batch.state.intent === 'stop' ? batch.state.foreignOverrides ?? [] : []
@@ -177,11 +181,16 @@ export function render(): string {
     }
     const withActivate = ([c, e]: [string, Env], pools: string[]): [string, Env] => (pools.length ? [c, { ...e, PILOT_ACTIVATE: pools.join(',') }] : [c, e])
     const strictPools: [string, Env] = ['check.ts pools', { PILOT_TD2_UNREFERENCED: 'yes' }]
+    // the ordinary pools check prints the strict switch off, so one left in the shell cannot fail a running pilot pool
+    const plainPools: [string, Env] = ['check.ts pools', { PILOT_TD2_UNREFERENCED: 'no' }]
+    // every updateInfo file (01, 01alt, 01b) was built for table A with the VINU token, owned by the Safe
+    const isUpdateInfo = (t: any) => /\/(01-canary-|01alt-canary-|01b-)/.test(t.file)
+    const td2Check: [string, Env] = ['check.ts td2', {}]
     const activating = batch.safeTransactions.map(onPoolOf).filter((p: string | null): p is string => !!p)
     // a stop's only gate is routing: ownership, canary and pool-wide checks can fail for reasons OFF does not depend on
     const checks: [string, Env][] = STOP
         ? (Object.keys(st.pilotOn).some(p => !(st.foreignOverrides ?? []).includes(p)) ? [pilotCheck('any', st.pilotOn)] : [])
-        : [[`check.ts ownership ${ownershipCheck}`, {}], ...(st.canary.done ? [['check.ts canary', {}] as [string, Env]] : []), batch.safeTransactions.some(isTableB) ? strictPools : ['check.ts pools', {}], withActivate(pilotCheck(st.tieredDiscount2Table ?? 'any', st.pilotOn), activating)]
+        : [[`check.ts ownership ${ownershipCheck}`, {}], ...(st.canary.done ? [['check.ts canary', {}] as [string, Env]] : []), batch.safeTransactions.some(isTableB) ? strictPools : plainPools, withActivate(pilotCheck(st.tieredDiscount2Table ?? 'any', st.pilotOn), activating)]
     L.push(`Before signing anything, regenerate and check (all read-only). ${Object.keys(ENV).length ? `The commands carry the environment this packet was generated with (${Object.keys(ENV).map(k => `\`${k}\``).join(', ')}); without it they would regenerate for a different Safe or pool selection, and \`migration.ts\` refuses that unless \`CONFIRM_SELECTION_CHANGE=yes\`.` : 'It was generated with no selection environment (the approved Safe and both pilot pools).'}`)
     L.push('')
     // The gates belong to the state this packet was generated from. Regenerating rewrites the batch, so the
@@ -207,7 +216,7 @@ export function render(): string {
     L.push('```')
     L.push('')
     if (checks.length) {
-        L.push(`2. Open the regenerated \`PACKET.md\` and run its gates (this block, from the regenerated copy). The first command confirms \`safe-tx-batch.json\` is exactly the batch this packet was rendered from (SHA-256 of its JSON; generated at block ${Number(batch.generatedAtBlock).toLocaleString('en-US')}), so gates from any other packet stop at once. Every gate states its target Safe, mode and pool scope, so variables left in the shell cannot change it.`)
+        L.push(`2. Open the regenerated \`PACKET.md\` and run its gates (this block, from the regenerated copy). The first command confirms \`safe-tx-batch.json\` is exactly the batch this packet was rendered from (SHA-256 of its JSON; generated at block ${Number(batch.generatedAtBlock).toLocaleString('en-US')}), so gates from any other packet stop at once. Every gate states every variable \`check.ts\` reads (target Safe, mode, pool scope, holder, activation, strict pools), so variables left in the shell cannot change what it checks.`)
         L.push('')
         L.push('```bash')
         L.push([guard, ...checks.map(([c, e]) => sh(c, e))].join(' && \\\n  '))
@@ -223,7 +232,7 @@ export function render(): string {
         L.push('')
     }
     if (STOP) {
-        L.push(`Informational only, not gates for a stop (they can fail for reasons OFF does not depend on): ${both(['check.ts ownership progress', {}])}, and ${both(['check.ts pools', {}])}.`)
+        L.push(`Informational only, not gates for a stop (they can fail for reasons OFF does not depend on): ${both(['check.ts ownership progress', {}])}, and ${both(plainPools)}.`)
         L.push('')
         const foreign: string[] = st.foreignOverrides ?? []
         if (foreign.length) {
@@ -290,7 +299,7 @@ export function render(): string {
             const after = st.canary.done
                 ? both(pilotCheck(st.tieredDiscount2Table ?? 'any', st.pilotOn))
                 : canaryTxs.length ? canaryTxs.map((t: any) => `${both(pilotCheck(t.stateAfter.table, t.stateAfter.on))} (if \`${t.file.split('/')[1].split('-')[0]}\` was executed)`).join(', or ') : `the "Check after it executes" command of the canary file that was executed`
-            L.push(`4. Right after step 2 (it moves the OverridableFeeManager to the Safe), also run ${both(['check.ts pools', {}])} and the pilot check ${after}.`)
+            L.push(`4. Right after step 2 (it moves the OverridableFeeManager to the Safe), also run ${both(plainPools)} and the pilot check ${after}.`)
         }
         L.push(`${pending.some((x: any) => x.step === 2) ? 5 : 4}. After step ${steps.length}, run ${both(['check.ts ownership post', {}])}.`)
     }
@@ -324,7 +333,7 @@ export function render(): string {
             L.push(`| Approvals at generation | ${ex.existingApprovals.length ? ex.existingApprovals.map((a: string) => `\`${short(a)}\``).join(', ') : 'none'}; "Sign On-Chain" still needed from ${ex.approvalsStillNeeded} owner${ex.approvalsStillNeeded === 1 ? '' : 's'}${ex.approvalsStillNeeded ? ` (simulated: ${ex.approvers.map((a: string) => `\`${short(a)}\``).join(', ')}, ${ok(ex.approveHash.every((a: any) => a.ok))})` : ''} |`)
             L.push(`| execTransaction | from an owner who has not approved (simulated: \`${short(ex.executor)}\`; executable from the VinuSafe UI: ${ok(ex.uiExecutable)}): ${ok(ex.execTransaction.ok)}; with no approvals it reverts with \`GS025\`: ${ok(ex.withoutApprovalRevertsGS025)} |`)
             L.push(`| Gas | measured minimum ${gas(ex.execTransaction.minGasLimit)} (at nonce ${ex.execTransaction.measuredAtNonce}); **gas limit to use: ${gas(ex.execTransaction.gasLimitToUse)}** |`)
-            if (isTableB(t)) L.push(`| Check before it executes | ${both(strictPools)} (nothing may route through TieredDiscount #2 when its table changes) |`)
+            if (isUpdateInfo(t)) L.push(`| Check before it executes | ${both(td2Check)}${isTableB(t) ? `<br>then ${both(strictPools)}` : ''} (TieredDiscount #2 is owned by the Safe and still holds table A with the VINU token, the state this file was built from${isTableB(t) ? '; nothing may route through it when its table changes' : ''}) |`)
             const onPool = onPoolOf(t)
             if (onPool) L.push(`| Check before it executes | ${both(withActivate(pilotCheck(beforeOf(t).table, beforeOf(t).on), [onPool]))} (the pool still has liquidity, the holder qualifies, and the quotes with the pilot switched on show the discount) |`)
             L.push(`| Check after it executes | ${both(pilotCheck(t.stateAfter.table, t.stateAfter.on))} |`)

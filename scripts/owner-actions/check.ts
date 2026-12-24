@@ -9,6 +9,7 @@
 //   PILOT_EXPECT=<pool>:on,<pool>:off \
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pilot mixed B  # pools in different states
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts canary          # the Safe executed the canary (before step 2)
+//   npx ts-node --transpile-only scripts/owner-actions/check.ts td2             # right before a TieredDiscount #2 updateInfo file executes
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts pools           # every pool of the nine pinned factories, fail-closed
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts ownership pre       # before step 1: all EOA
 //   npx ts-node --transpile-only scripts/owner-actions/check.ts ownership progress  # mid-migration: SAFE… then EOA…
@@ -19,7 +20,10 @@
 // have liquidity. PILOT_ACTIVATE=<pool,...> (the gate before ON files) names selected pools expected off
 // that are about to be switched on: each must have liquidity, the holder must qualify under table B
 // (or the fork-funded fallback is reported as such), and quotes with the pilot switched on by state
-// override must answer and show the discount; it needs table B and full mode.
+// override must show the discount: the holder's pilot-on output exceeds its pilot-off output, and the
+// holder-versus-non-holder comparison follows their expected fees; it needs table B and full mode.
+// PILOT_ACTIVATE='' (what every other printed pilot check carries) activates nothing.
+// Every pilot check reads all state at one block (the head when it starts).
 // PILOT_ROUTING_ONLY=yes (every pilot check a stop or ownership packet prints)
 // requires only what routes each swap: each pool's override, the OFM default (NoDiscount), the
 // OFM fee of each pool expected off (the undiscounted fee), and the table when it is A or B. With
@@ -30,6 +34,9 @@
 // PILOT_ROUTING_ONLY=no (what a start packet prints) or unset is full mode; anything else is refused.
 // `pools` with PILOT_TD2_UNREFERENCED=yes (the gate before a table-B updateInfo file) also refuses an
 // approved pilot pool on TieredDiscount #2: nothing may route through it when its table changes.
+// PILOT_TD2_UNREFERENCED=no (what every other printed pools check carries) or unset allows them.
+// `td2` (the check right before every updateInfo file executes) requires TieredDiscount #2 to be owned by
+// the target Safe and to hold exactly table A with the VINU token: what the generated file was built from.
 //
 // Optional env: PILOT_HOLDER=<EOA holding VINU>, or PILOT_HOLDER='' for no pin (HOLDER is an alias used
 // only while PILOT_HOLDER is unset) (default: pilot-constants.ts pickHolder: the largest
@@ -37,9 +44,9 @@
 // largest EOA from the full VINU Transfer scan; if none does, the fork-funded fallback),
 // PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD trio of safe-constants.ts.
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, must, provider, simulate } from './lib'
-import { APPROVED_PILOT_POOLS, discountFor, expectedFee, Holder, holderPin, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
-import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, MIGRATION_ORDER, tableUpdates, tieredTable } from './plan-constants'
+import { ABI, ADDR, assertChain, must, pinReadsAt, provider, simulate } from './lib'
+import { discountFor, expectedFee, Holder, holderPin, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
+import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, MIGRATION_ORDER, poolGate, tableUpdates, tieredTable } from './plan-constants'
 import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
 
 const NON_HOLDER = '0x1111111111111111111111111111111111111111'
@@ -83,7 +90,10 @@ async function soft(routing: boolean, what: string, fn: (c: (ok: boolean, msg: s
 
 async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const want = expectedStates(mode)
-    if (process.env.PILOT_STOPPING) throw new Error('PILOT_STOPPING was renamed: use PILOT_ROUTING_ONLY=yes')
+    // one block for every read of this check (the quotes with and without the pilot are compared)
+    const at = await provider.getBlockNumber()
+    pinReadsAt(at)
+    console.log(`pilot check: every read at block ${at}`)
     const routing = process.env.PILOT_ROUTING_ONLY === 'yes'
     if (process.env.PILOT_ROUTING_ONLY && !['yes', 'no'].includes(process.env.PILOT_ROUTING_ONLY)) throw new Error('PILOT_ROUTING_ONLY must be yes, no or unset')
     const activate = (process.env.PILOT_ACTIVATE || '').split(',').filter(a => a.trim()).map(a => ethers.utils.getAddress(a.trim()))
@@ -185,15 +195,24 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
             const qN = await quote(NON_HOLDER, t1, t0, fee, amountIn)
             c(qH !== null && qN !== null, `quoter answers for 100 token1 -> token0 (holder ${qH ?? 'reverted'}, non-holder ${qN ?? 'reverted'})`)
             if (qH === null || qN === null) return
-            const discounted = expectOn && wantHolder < wantNon
-            c(discounted ? qH.gt(qN) : expectOn && wantHolder > wantNon ? qH.lt(qN) : qH.eq(qN), `quoter 100 token1 -> token0: holder ${qH} vs non-holder ${qN} (${discounted ? 'holder must get more' : expectOn && wantHolder > wantNon ? 'non-holder has the larger discount: holder must get less' : 'must be equal'})`)
+            // holder vs non-holder: the one with the smaller expected fee gets more out (equal fees, equal outputs)
+            const compare = (x: ethers.BigNumber, y: ethers.BigNumber, wx: number, wy: number) => (wx < wy ? x.gt(y) : wx > wy ? x.lt(y) : x.eq(y))
+            const rule = (wx: number, wy: number) => (wx < wy ? 'holder must get more' : wx > wy ? 'non-holder has the larger discount: holder must get less' : 'must be equal')
+            const wH = expectOn ? wantHolder : fee
+            const wN = expectOn ? wantNon : fee
+            c(compare(qH, qN, wH, wN), `quoter 100 token1 -> token0: holder ${qH} vs non-holder ${qN} (${rule(wH, wN)})`)
             if (activating) {
-                // the same quotes with this pool's override set to TieredDiscount #2 (state override): what ON will do
+                // the same quotes with this pool's override set to TieredDiscount #2 (state override, same block): what ON will do
                 const on = overrideTo(pool, PILOT_DISCOUNT)
                 const pH = await quote(h.address, t1, t0, fee, amountIn, mergeOverrides(h.funding ?? {}, on))
                 const pN = await quote(NON_HOLDER, t1, t0, fee, amountIn, on)
                 c(pH !== null && pN !== null, `with the pilot switched on (state override): quoter answers (holder ${pH ?? 'reverted'}, non-holder ${pN ?? 'reverted'})`)
-                if (pH !== null && pN !== null) c(wantHolder < wantNon ? pH.gt(pN) : pH.eq(pN), `with the pilot switched on: holder ${pH} vs non-holder ${pN} (${wantHolder < wantNon ? 'holder must get more' : 'must be equal'})`)
+                if (pH === null || pN === null) return
+                // the discount itself: the qualifying holder gets more out with the pilot on than with it off
+                c(wantHolder < fee && pH.gt(qH), `with the pilot switched on the holder gets more: ${pH} vs ${qH} with it off (expected fee ${wantHolder} < ${fee})`)
+                // each account's output follows its own expected fee: more when discounted, unchanged otherwise
+                c(wantNon < fee ? pN.gt(qN) : pN.eq(qN), `with the pilot switched on the non-holder gets ${pN} vs ${qN} with it off (${wantNon < fee ? `discounted to ${wantNon}: must get more` : 'no discount: must be equal'})`)
+                c(compare(pH, pN, wantHolder, wantNon), `with the pilot switched on: holder ${pH} vs non-holder ${pN} (${rule(wantHolder, wantNon)})`)
             }
         })
     }
@@ -214,6 +233,22 @@ async function canary() {
 }
 
 /**
+ * Right before a TieredDiscount #2 updateInfo file (01, 01alt, 01b) executes: the Safe owns TieredDiscount #2,
+ * and it still holds exactly table A with the VINU token, the state every such file was generated and
+ * audited from. The deployer can change the table or token until ownership step 1 without moving the
+ * Safe nonce, so a table-A "no-op" could otherwise overwrite fees nobody checked.
+ */
+async function td2() {
+    const owner = await must(PILOT_DISCOUNT, ABI.tiered, 'owner')
+    check(owner === SAFE.address, `TieredDiscount #2 owner() is the target Safe ${SAFE.address} (live: ${owner})`)
+    const t = await tieredTable(PILOT_DISCOUNT)
+    const live = whichTable(t.thresholds, t.discounts)
+    check(live === 'A', `TieredDiscount #2 holds exactly table A (live: ${live ?? 'neither A nor B'})`)
+    const token = await must(PILOT_DISCOUNT, ABI.tiered, 'token')
+    check(token === ADDR.VINU, `TieredDiscount #2 token() is VINU (live: ${token})`)
+}
+
+/**
  * Every pool of the nine pinned factories (plan-constants FACTORY_CONTROLLERS), enumerated live from
  * their PoolCreated logs, not from a file. A current-factory pool must route through the OFM with
  * override 0x0, except an approved pilot pool (selected or not: stopping one pool leaves the other
@@ -224,36 +259,19 @@ async function canary() {
  * failed read aborts with exit 1 (fail-closed).
  */
 async function pools() {
-    check((await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')) === ADDR.noDiscount, 'OFM.defaultFeeManager() is NoDiscount')
-    check((await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory])) === ADDR.ofm, 'Controller.defaultFeeManager(current factory) is the OFM')
-    const head = await provider.getBlockNumber()
-    const all = await factoryPoolList(head)
-    const current = all.filter(p => p.factory === ADDR.factory)
-    const legacy = all.filter(p => p.factory !== ADDR.factory)
-    check(current.length > 0, `${current.length} current-factory pools and ${legacy.length} legacy-factory pools found from PoolCreated logs up to block ${head} (${FACTORY_CONTROLLERS.length} factories)`)
     if (process.env.PILOT_TD2_UNREFERENCED && !['yes', 'no'].includes(process.env.PILOT_TD2_UNREFERENCED)) throw new Error('PILOT_TD2_UNREFERENCED must be yes, no or unset')
     const strict = process.env.PILOT_TD2_UNREFERENCED === 'yes'
     if (strict) console.log('PILOT_TD2_UNREFERENCED=yes: no pool may route through TieredDiscount #2, approved pilot pools included (a table change would move their fees)')
-    let poolFailures = 0
-    const poolCheck = (ok: boolean, msg: string) => { if (!ok) poolFailures++; check(ok, msg) }
-    let on = 0
-    for (const { pool, feeManager: fm } of current) {
-        const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
-        const pilot = APPROVED_PILOT_POOLS.includes(pool)
-        const okOverride = ov === ZERO || (pilot && ov === PILOT_DISCOUNT && !strict)
-        if (ov === PILOT_DISCOUNT && pilot) { on++; console.log(`     pilot ON: ${pool}${PILOT_POOLS.includes(pool) ? '' : ' (approved, not in this PILOT_POOLS selection)'}`) }
-        if (fm !== ADDR.ofm || !okOverride) poolCheck(false, `pool ${pool}: feeManager ${fm}, override ${ov}${pilot ? ' (pilot pool)' : ''}`)
-    }
-    const managers: Record<string, number> = {}
-    for (const { pool, factory, feeManager: fm } of legacy) {
-        managers[fm] = (managers[fm] ?? 0) + 1
-        if (fm === PILOT_DISCOUNT) poolCheck(false, `legacy pool ${pool} (factory ${factory}): feeManager is TieredDiscount #2`)
-        // every legacy pool's OFM override must be 0x0 (inert unless its immutable feeManager is the OFM, but never expected)
-        const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
-        if (ov !== ZERO) poolCheck(false, `legacy pool ${pool} (factory ${factory}) has OFM override ${ov}${fm === ADDR.ofm ? ' and routes through the OFM' : ' (its feeManager is not the OFM)'}`)
-    }
-    console.log(`     legacy pools by feeManager: ${Object.entries(managers).map(([m, n]) => `${m} ×${n}`).join(', ') || 'none'}`)
-    check(poolFailures === 0, `every one of the ${current.length} current-factory pools routes through the OFM with override 0x0${on ? `, except ${on} pilot pool(s) on TieredDiscount #2` : ''}; none of the ${legacy.length} legacy pools references TieredDiscount #2 or has an OFM override`)
+    const head = await provider.getBlockNumber()
+    // the same rules migration.ts and audit.ts apply (plan-constants poolGate)
+    const g = await poolGate(await factoryPoolList(head), strict)
+    check(g.ofmDefault === ADDR.noDiscount, `OFM.defaultFeeManager() is NoDiscount (live: ${g.ofmDefault})`)
+    check(g.controllerDefault === ADDR.ofm, `Controller.defaultFeeManager(current factory) is the OFM (live: ${g.controllerDefault})`)
+    check(g.current > 0, `${g.current} current-factory pools and ${g.legacy} legacy-factory pools found from PoolCreated logs up to block ${head} (${FACTORY_CONTROLLERS.length} factories)`)
+    for (const p of g.pilotOn) console.log(`     pilot ON: ${p}${PILOT_POOLS.includes(p) ? '' : ' (approved, not in this PILOT_POOLS selection)'}`)
+    for (const why of g.poolProblems) check(false, why)
+    console.log(`     legacy pools by feeManager: ${Object.entries(g.managers).map(([m, n]) => `${m} ×${n}`).join(', ') || 'none'}`)
+    check(g.poolProblems.length === 0, `every one of the ${g.current} current-factory pools routes through the OFM with override 0x0${g.pilotOn.length && !strict ? `, except ${g.pilotOn.length} pilot pool(s) on TieredDiscount #2` : ''}; none of the ${g.legacy} legacy pools references TieredDiscount #2 or has an OFM override`)
 }
 
 async function ownership(expect: 'pre' | 'progress' | 'post') {
@@ -295,8 +313,9 @@ async function main() {
     if (mode === 'pilot' && (a === 'on' || a === 'off' || a === 'mixed') && (b === 'A' || b === 'B' || b === 'any')) await pilot(a, b)
     else if (mode === 'ownership' && (a === 'pre' || a === 'progress' || a === 'post')) await ownership(a)
     else if (mode === 'canary') await canary()
+    else if (mode === 'td2') await td2()
     else if (mode === 'pools') await pools()
-    else throw new Error('usage: check.ts pilot on|off|mixed A|B|any   |   check.ts canary   |   check.ts pools   |   check.ts ownership pre|progress|post')
+    else throw new Error('usage: check.ts pilot on|off|mixed A|B|any   |   check.ts canary   |   check.ts td2   |   check.ts pools   |   check.ts ownership pre|progress|post')
     if (failed) process.exit(1)
 }
 

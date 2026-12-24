@@ -70,7 +70,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, mapLimit, must, NOT_OWNER, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { APPROVED_PILOT_POOLS, FALLBACK_HOLDER, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable, ZERO } from './pilot-constants'
-import { executedSafeTxHashes, expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, ROLE, runEnv, tableUpdates, td2References, tieredTable } from './plan-constants'
+import { executedSafeTxHashes, expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, factoryPoolList, poolGate, ROLE, runEnv, tableUpdates, td2References, tieredTable } from './plan-constants'
 import { simulateSafeExec, targetSafe, verifySafe } from './safe-constants'
 import { render as renderPacket } from './packet'
 
@@ -327,7 +327,7 @@ async function auditSafeFiles(head: number) {
         if (shown.threshold !== safeLive.threshold || !same(members(shown.owners), members(safeLive.owners))) fail(`safe-tx-batch.json shows the Safe as ${shown.threshold}-of-${shown.owners?.length} (${(shown.owners ?? []).join(', ')}), live ${safeLive.threshold}-of-${safeLive.owners.length} (${safeLive.owners.join(', ')})`)
         if (shown.nonceAtGeneration !== nonce) fail(`safe-tx-batch.json shows Safe nonce ${shown.nonceAtGeneration} at generation, live ${nonce}: regenerate with migration.ts`)
     }
-    if (!same(batch.state.env ?? {}, runEnv())) fail(`safe-tx-batch.json records the command environment ${JSON.stringify(batch.state.env ?? {})}, but this run's selection is ${JSON.stringify(runEnv())}: the packet's commands would check a different selection; regenerate with migration.ts`)
+    if (!same(batch.state.env ?? {}, runEnv(intent))) fail(`safe-tx-batch.json records the command environment ${JSON.stringify(batch.state.env ?? {})}, but this run's selection is ${JSON.stringify(runEnv(intent))}: the packet's commands would check a different selection; regenerate with migration.ts`)
     const pools: string[] = batch.state.pilotPools
     if (JSON.stringify(pools) !== JSON.stringify(PILOT_POOLS)) fail(`safe-tx-batch.json was generated for pilot pools ${pools.join(',')}, this run selects ${PILOT_POOLS.join(',')}`)
     if (pools.some(p => !APPROVED_PILOT_POOLS.includes(p))) fail(`safe-tx-batch.json selects a pool that is not approved: ${pools.join(',')}`)
@@ -364,7 +364,14 @@ async function auditSafeFiles(head: number) {
     // fee-economics gates, read live
     const setsB = (a: any) => a && (a.kind === 'canary' || a.kind === 'table') && a.table === 'B'
     // every start/ownership batch: the required file set below depends on what routes through TieredDiscount #2
-    const td2Refs = intent !== 'stop' ? await td2References(head, undefined, ofmDefault) : []
+    const allPools = intent !== 'stop' ? await factoryPoolList(head) : []
+    const td2Refs = intent !== 'stop' ? await td2References(head, allPools, ofmDefault) : []
+    // check.ts pools (a gate of every start/ownership packet) with the same rules (plan-constants poolGate); the OFM default fails above
+    if (intent !== 'stop') {
+        const gate = await poolGate(allPools, false)
+        if (gate.controllerDefault !== ADDR.ofm) fail(`Controller.defaultFeeManager(current factory) is ${gate.controllerDefault}, not the OFM: check.ts pools, a gate of this packet, would fail`)
+        for (const why of gate.poolProblems) fail(`${why}: check.ts pools, a gate of this packet, would fail`)
+    }
     // TieredDiscount #2 is read only when a file depends on it (updateInfo, ON); a stop's OFF never does
     const writesInfo = (a: any) => a && (a.kind === 'canary' || a.kind === 'table')
     // TieredDiscount #2 (table and token) is read for every start/ownership batch (its gates print the
@@ -395,7 +402,7 @@ async function auditSafeFiles(head: number) {
             holderWant = h?.address ? { address: h.address, source: h.source, requested: h.requested !== undefined ? h.requested : h.source === 'PILOT_HOLDER' ? h.address : null } : 'missing from discount-pilot.json'
         }
         // migration.ts's pin rule: a PILOT_HOLDER in this run's environment must be the pin pilot.ts ran with, or its holder
-        const pinNow = runEnv().PILOT_HOLDER
+        const pinNow = runEnv(intent).PILOT_HOLDER
         if (intent === 'start' && pinNow && typeof holderWant === 'object' && pinNow !== holderWant.requested && pinNow !== holderWant.address) fail(`PILOT_HOLDER is ${pinNow}, but discount-pilot.json was generated for ${holderWant.address}${holderWant.requested ? ` (PILOT_HOLDER ${holderWant.requested})` : ' (no PILOT_HOLDER)'}: the packet's full-mode checks would pin a holder the evidence does not use; re-run pilot.ts with the same PILOT_HOLDER`)
         if (!same(batch.state.evidenceHolder ?? null, holderWant)) fail(`safe-tx-batch.json records evidence holder ${JSON.stringify(batch.state.evidenceHolder ?? null)}, but discount-pilot.json gives ${JSON.stringify(holderWant)}: the packet's checks would pin the wrong holder; regenerate with migration.ts`)
         if (foreignLive.length) fail(`pilot pools ${foreignLive.map(p => `${p} (override ${liveOverride[p]})`).join(', ')} carry a foreign override (neither 0x0 nor TieredDiscount #2): a ${intent} batch assumes none; investigate, or regenerate with PILOT_INTENT=stop`)
@@ -452,7 +459,8 @@ async function auditSafeFiles(head: number) {
             if (want.kind === 'on' && liveOverride[want.pool!] !== ZERO) fail(`${t.file}: ON for ${want.pool}, which is not off now (override ${liveOverride[want.pool!]})`)
             if (want.kind === 'off' && intent === 'stop' && liveOverride[want.pool!] !== PILOT_DISCOUNT) fail(`${t.file}: stop OFF for ${want.pool}, which is not on now (override ${liveOverride[want.pool!]})`)
             if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, 0x0)`)
-            if ((want.kind === 'on' || want.kind === 'off') && ofmDefault !== ADDR.noDiscount) fail(`${t.file}: OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount: an override cleared by OFF falls back to it, so the pilot cannot be switched off (setDefaultFeeManager(${ADDR.noDiscount}) first)`)
+            // start and ownership batches fail once on the default above; a stop checks it per OFF file
+            if (want.kind === 'off' && intent === 'stop' && ofmDefault !== ADDR.noDiscount) fail(`${t.file}: OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount: an override cleared by OFF falls back to it, so the pilot cannot be switched off (setDefaultFeeManager(${ADDR.noDiscount}) first)`)
             // every updateInfo file is generated from table A with the VINU token: 01alt is a no-op, 01 and 01b set table B, only then
             if ((writesInfo(want) || want.kind === 'on') && liveToken !== ADDR.VINU) fail(`${t.file}: TieredDiscount #2 token() is ${liveToken}, not VINU: ${want.kind === 'on' ? 'ON would discount on the wrong token' : 'this updateInfo would change it'}`)
             if (!same(t.stateAfter, expectedAfter[t.file])) fail(`${t.file}: records stateAfter ${JSON.stringify(t.stateAfter)}, but the state after it is ${JSON.stringify(expectedAfter[t.file])} (derived from live state): its "Check after it executes" would assert the wrong state`)

@@ -23,6 +23,8 @@ const READ_METHODS = new Set([
 const BLOCK_TAG_INDEX: Record<string, number> = { eth_call: 1, eth_getBalance: 1, eth_getCode: 1, eth_getTransactionCount: 1, eth_getStorageAt: 2 }
 let pinnedBlock: string | null = null
 export function pinReadsAt(block: number) { pinnedBlock = ethers.utils.hexValue(block) }
+/** The block pinReadsAt set, or null: log scans bound themselves to it, so a pinned run never reads past it. */
+export const pinnedHead = (): number | null => (pinnedBlock === null ? null : parseInt(pinnedBlock, 16))
 
 class ReadOnlyProvider extends ethers.providers.StaticJsonRpcProvider {
     async send(method: string, params: Array<any>): Promise<any> {

@@ -35,7 +35,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
-import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, ROLE, runEnv, tableUpdates, td2References } from './plan-constants'
+import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableUpdates, td2References } from './plan-constants'
 import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 // the survey snapshot is read only by main(): a stop (stopMain) needs no survey
@@ -77,7 +77,7 @@ const sim = async (from: string, to: string, data: string, ov: any = {}) => {
 }
 // The selection this run generates for, recorded so packet.ts can print commands that reproduce it
 // (plan-constants runEnv, which audit.ts checks the recorded copy against).
-const RUN_ENV: Record<string, string> = runEnv()
+const RUN_ENV: Record<string, string> = runEnv(INTENT)
 
 // keccak256 of the file's canonical (compact) JSON, so line-ending conversion on checkout doesn't matter
 const fileKeccak = (tx: any) => ethers.utils.keccak256(ethers.utils.toUtf8Bytes(JSON.stringify(tx)))
@@ -316,6 +316,11 @@ async function main() {
     // OFF clears an override back to the OFM default, so the pilot works only while the default is NoDiscount.
     // Every printed gate (check.ts pilot and pools) requires the NoDiscount default too, so no packet is generated without it.
     if (ofmDefault !== ADDR.noDiscount) drift(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: clearing an override would fall back to it, so the pilot's OFF would not restore the undiscounted fee, and every gate of the packet would fail. The OFM's owner must first set it back with setDefaultFeeManager(${ADDR.noDiscount}), a transaction outside this packet`)
+    // check.ts pools is a gate of every start/ownership packet: generate nothing in a state it refuses (the same rules,
+    // plan-constants poolGate), or every packet would be unusable. The OFM default is reported above.
+    const gate = await poolGate(factoryPools.flatMap(f => f.pools.map(p => ({ factory: f.factory, pool: p.pool, feeManager: p.feeManager }))), false)
+    const gateProblems = [...(gate.controllerDefault !== ADDR.ofm ? [`Controller.defaultFeeManager(current factory) is ${gate.controllerDefault}, not the OFM`] : []), ...gate.poolProblems]
+    if (gateProblems.length) drift(`check.ts pools, a gate of every packet, would fail: ${gateProblems.join('; ')}. Fix that state (a transaction outside this packet) first`)
     if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const tiersArg = (t: Tier[]) => [
         { name: '_token', type: 'address', value: ADDR.VINU },
@@ -393,10 +398,6 @@ async function main() {
         if (!fromSafe.ok || !refusedNotOwner(fromStranger, STRANGER) || !exec.ok) throw new Error(`${file}: Safe-side simulation failed (fromSafe ${JSON.stringify(fromSafe)}, stranger ${JSON.stringify(fromStranger)}, exec ${JSON.stringify(exec)})`)
         safeTransactions.push({ file: `vinusafe/${file}.json`, fileKeccak: fileKeccak(tx), nonce: tx.nonce, safeTxHash: exec.safeTxHash, to: tx.to, functionName: tx.functionName, data: tx.data, stateAfter: stateAfter[file], simulated: { innerCallFromSafe: fromSafe, innerCallFromUnrelatedAddressRefusedNotOwner: refusedNotOwner(fromStranger, STRANGER), approveAndExecute: exec } })
     }
-    // every file was simulated at the nonce verified above: it must not have moved during the run
-    const nonceAfter = Number(await must(SAFE.address, ABI.safe, 'nonce'))
-    if (nonceAfter !== safeLive.nonce) throw new Error(`the Safe nonce moved from ${safeLive.nonce} to ${nonceAfter} during generation: run migration.ts again`)
-
     // Real cost of a Safe transaction on this Safe: gasUsed of its past approveHash / execTransaction txs.
     const pastGas: Record<string, number[]> = { approveHash: [], executionSuccess: [] }
     for (const [k, topic] of Object.entries(safeEvents)) {
@@ -435,6 +436,11 @@ async function main() {
         evidenceHolder = { address: h.address, source: h.source, requested }
         if (h.source === 'fork-funded') warnings.push(`no live holder qualifies under table B: the pilot evidence uses the fork-funded fallback ${h.address} (state-override funding, diagnostic only). The ON files are still generated; whether to activate is BE#19's decision`)
     }
+
+    // every file was simulated at the nonce verified above: the last read before writing, so a nonce that moved
+    // at any point of the run (simulations, receipts, balances) leaves nothing on disk
+    const nonceAfter = Number(await must(SAFE.address, ABI.safe, 'nonce'))
+    if (nonceAfter !== safeLive.nonce) throw new Error(`the Safe nonce moved from ${safeLive.nonce} to ${nonceAfter} during generation: run migration.ts again`)
 
     // ---- every read done and validated: write (only the files this generator owns) ----
     writeSafeFiles(files)

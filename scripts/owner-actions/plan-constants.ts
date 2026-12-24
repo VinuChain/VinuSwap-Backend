@@ -10,8 +10,10 @@ import { APPROVED_SAFE, executedSafeTxHashes, safeTxHashLocal, targetSafe } from
  * The selection environment of this run (normalized: checksummed, comma-separated, no spaces, the
  * effective holder whichever variable set it). migration.ts records it in safe-tx-batch.json so
  * packet.ts prints commands that reproduce it; audit.ts requires the recorded one to equal it.
+ * The holder belongs to a start only (its full-mode checks show a discount): ownership and stop
+ * packets read no holder, so a PILOT_HOLDER or HOLDER left in the shell is neither read nor recorded.
  */
-export function runEnv(): Record<string, string> {
+export function runEnv(intent: string): Record<string, string> {
     const SAFE = targetSafe()
     const env: Record<string, string> = {}
     if (process.env.TARGET_SAFE && SAFE.address !== APPROVED_SAFE.address) {
@@ -20,7 +22,7 @@ export function runEnv(): Record<string, string> {
         env.EXPECT_THRESHOLD = String(SAFE.threshold)
     }
     if (process.env.PILOT_POOLS) env.PILOT_POOLS = PILOT_POOLS.join(',')
-    const holderEnv = holderPin()
+    const holderEnv = intent === 'start' ? holderPin() : ''
     if (holderEnv) env.PILOT_HOLDER = ethers.utils.getAddress(holderEnv)
     return env
 }
@@ -237,4 +239,37 @@ export async function td2References(head: number, pools?: { pool: string; feeMan
         else if (p.feeManager === ADDR.ofm && (await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [p.pool])) === PILOT_DISCOUNT) refs.push(`${p.pool} (OFM override)`)
     }
     return refs
+}
+
+/**
+ * What `check.ts pools` requires, shared so migration.ts and audit.ts refuse exactly what the gate refuses:
+ * the OFM default is NoDiscount; the Controller's default for the current factory is the OFM; every
+ * current-factory pool routes through the OFM with override 0x0, except an approved pilot pool (selected
+ * or not), which may be on TieredDiscount #2 unless `strict`; and no legacy-factory pool has TieredDiscount #2
+ * as its (immutable) feeManager or carries any OFM override. `all` is every pool of the nine pinned factories
+ * (factoryPoolList). Any failed read throws (fail-closed).
+ */
+export async function poolGate(all: { factory: string; pool: string; feeManager: string }[], strict: boolean) {
+    const ofmDefault: string = await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')
+    const controllerDefault: string = await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory])
+    const current = all.filter(p => p.factory === ADDR.factory)
+    const legacy = all.filter(p => p.factory !== ADDR.factory)
+    const poolProblems: string[] = []
+    const pilotOn: string[] = []
+    for (const { pool, feeManager: fm } of current) {
+        const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
+        const pilot = APPROVED_PILOT_POOLS.includes(pool)
+        if (ov === PILOT_DISCOUNT && pilot) pilotOn.push(pool)
+        const okOverride = ov === ZERO || (pilot && ov === PILOT_DISCOUNT && !strict)
+        if (fm !== ADDR.ofm || !okOverride) poolProblems.push(`pool ${pool}: feeManager ${fm}, override ${ov}${pilot ? ' (pilot pool)' : ''}`)
+    }
+    const managers: Record<string, number> = {}
+    for (const { pool, factory, feeManager: fm } of legacy) {
+        managers[fm] = (managers[fm] ?? 0) + 1
+        if (fm === PILOT_DISCOUNT) poolProblems.push(`legacy pool ${pool} (factory ${factory}): feeManager is TieredDiscount #2`)
+        // every legacy pool's OFM override must be 0x0 (inert unless its immutable feeManager is the OFM, but never expected)
+        const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
+        if (ov !== ZERO) poolProblems.push(`legacy pool ${pool} (factory ${factory}) has OFM override ${ov}${fm === ADDR.ofm ? ' and routes through the OFM' : ' (its feeManager is not the OFM)'}`)
+    }
+    return { ofmDefault, controllerDefault, current: current.length, legacy: legacy.length, poolProblems, pilotOn, managers }
 }

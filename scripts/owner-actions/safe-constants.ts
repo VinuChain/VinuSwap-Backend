@@ -132,8 +132,8 @@ export async function executedSafeTxHashes(safe: string, fromBlock: number, toBl
  * increment would come out ~2,800 gas cheaper than in the real transaction. gasLimitToUse is the
  * minimum plus 20%, rounded up to 1,000. (Every file is measured against the state it will meet:
  * the Safe files touch distinct slots, and OFF files are generated only while their pool is on.)
+ * `liveNonce` is the Safe nonce the caller verified (gas is measured at it); the caller re-checks it once at the end.
  */
-/** `liveNonce`: the Safe nonce the caller verified (gas is measured at it); the caller re-checks it once at the end. */
 export async function simulateSafeExec(safe: SafeSpec, to: string, data: string, nonce: number, targetOwnerSlot0: boolean, liveNonce: number) {
     const hash = await safeTxHash(safe.address, to, data, nonce)
     const hashLocal = safeTxHashLocal(safe.address, to, data, nonce)
