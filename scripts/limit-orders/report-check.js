@@ -42,6 +42,7 @@ function payoutProblems(payout) {
   for (const [k, v] of Object.entries(payout)) {
     if (!v || !isInt(v.gasLimit) || !isInt(v.settlementSpare)) problems.push(`payout: case "${k}" lacks an integer gasLimit and settlementSpare`)
     else if (v.settlementSpare < MIN_SPARE) problems.push(`payout: case "${k}" keeps ${v.settlementSpare} gas, below the ${MIN_SPARE} that §5.9 requires`)
+    else if (v.settlementSpare >= v.gasLimit) problems.push(`payout: case "${k}" keeps ${v.settlementSpare} gas of a ${v.gasLimit} limit`)
   }
   return problems
 }
@@ -94,6 +95,9 @@ function gasProblems(report) {
       if (u) problems.push(u)
     }
     if (ints.length) continue
+    // Physical bounds: the fill passed at est, so it executed at most est; a keeper never sends more than the cap.
+    if (f.x < 1 || f.x > f.est) problems.push(`gas fills: "${f.name}" executed ${f.x} gas, outside 1..est (${f.est})`)
+    if (f.est > MAX_FILL_GAS) problems.push(`gas fills: "${f.name}" est ${f.est} is above the ${MAX_FILL_GAS} cap, so no keeper limit passes`)
     if (f.L !== keeperLimit(f.est)) problems.push(`gas fills: "${f.name}" L ${f.L} is not min(ceil(1.25 × ${f.est}), ${MAX_FILL_GAS})`)
     if (f.capped !== (f.L === MAX_FILL_GAS)) problems.push(`gas fills: "${f.name}" capped flag does not match L`)
     if (f.charged !== chargedGas(f.x, f.L)) problems.push(`gas fills: "${f.name}" charged ${f.charged} is not x + floor((L − x) / 10)`)
@@ -102,6 +106,7 @@ function gasProblems(report) {
   }
   for (const o of report.others) {
     for (const k of ['est', 'x']) if (!isInt(o[k])) problems.push(`gas others: "${o.name}" lacks an integer ${k}`)
+    if (isInt(o.est) && isInt(o.x) && (o.x < 1 || o.x > o.est)) problems.push(`gas others: "${o.name}" executed ${o.x} gas, outside 1..est (${o.est})`)
     const u = upstreamProblem('gas others', o, false)
     if (u) problems.push(u)
   }

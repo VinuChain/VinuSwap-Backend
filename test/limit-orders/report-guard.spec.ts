@@ -118,6 +118,24 @@ describe('Gas report evidence guard', () => {
     const k = Object.keys(low)[0]
     low[k].settlementSpare = 9_999
     expect(renderer.problems(fills, low, parity)).to.deep.equal([`payout: case "${k}" keeps 9999 gas, below the 10000 that §5.9 requires`])
+    const exact = clone(payout)
+    exact[k].settlementSpare = 10_000
+    expect(renderer.problems(fills, exact, parity), 'exactly 10,000 meets §5.9').to.deep.equal([])
+    const whole = clone(payout)
+    whole[k].settlementSpare = whole[k].gasLimit
+    expect(renderer.problems(fills, whole, parity)).to.deep.equal([`payout: case "${k}" keeps ${whole[k].gasLimit} gas of a ${whole[k].gasLimit} limit`])
+    // Physical bounds, on rows whose other identities still hold: x above est, est above the cap, an informational x above its est.
+    const over = clone(fills)
+    const f0 = over.fills[0]
+    Object.assign(f0, { x: f0.est + 1, xAtEst: f0.est + 1, slack: -1, charged: reportCheck.chargedGas(f0.est + 1, f0.L) })
+    expect(renderer.problems(over, payout, parity)).to.deep.equal([`gas fills: "${f0.name}" executed ${f0.est + 1} gas, outside 1..est (${f0.est})`])
+    const huge = clone(fills)
+    const f1 = huge.fills[1]
+    Object.assign(f1, { est: 1_000_001, L: 1_000_000, capped: true, slack: 1_000_001 - f1.x, charged: reportCheck.chargedGas(f1.x, 1_000_000) })
+    expect(renderer.problems(huge, payout, parity)).to.deep.equal([`gas fills: "${f1.name}" est 1000001 is above the 1000000 cap, so no keeper limit passes`])
+    const other = clone(fills)
+    other.others[0].x = other.others[0].est + 1
+    expect(renderer.problems(other, payout, parity)).to.deep.equal([`gas others: "${other.others[0].name}" executed ${other.others[0].x} gas, outside 1..est (${other.others[0].est})`])
     const drift = clone(fills)
     drift.fills[0].xAtEst += 1
     expect(renderer.problems(drift, payout, parity)).to.deep.equal([`gas fills: "${drift.fills[0].name}" executed ${drift.fills[0].xAtEst} gas at est but ${drift.fills[0].x} at L`])
