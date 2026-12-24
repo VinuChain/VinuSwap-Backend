@@ -1,11 +1,14 @@
 // Handover artefacts that need no fork (spec §9.3): the committed standard-JSON verification input reproduces the
-// artifact's bytecode under solc 0.8.26, and the Safe acceptance template has the fields step 4 requires.
+// artifact's bytecode under solc 0.8.26, the Safe acceptance template has the fields step 4 requires, and the
+// acceptance simulation tells a revert (abandon) from an RPC failure (run again).
 // The fork rehearsal of the whole handover is handover.fork.spec.ts.
 import fs from 'fs'
 import { expect } from 'chai'
-import { artifacts } from 'hardhat'
+import { artifacts, ethers } from 'hardhat'
+import { utils } from 'ethers'
 import { OUT, standardInput } from '../../scripts/limit-orders/verify-input'
-import { TEMPLATE_PATH, SELECTORS, EXPECTED } from '../../scripts/limit-orders/handover-lib'
+import { TEMPLATE_PATH, SELECTORS, EXPECTED, simulateAcceptance } from '../../scripts/limit-orders/handover-lib'
+import { deployStack } from './shared/fixture'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const solc = require('solc')
@@ -43,5 +46,35 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(t.gasToken).to.equal('0x0000000000000000000000000000000000000000')
     expect(t.refundReceiver).to.equal('0x0000000000000000000000000000000000000000')
     expect(t.nonceRule).to.match(/VinuSafe\.nonce\(\)/)
+  })
+
+  it('the acceptance simulation reports a revert as a state problem and a transport failure as an RPC problem', async () => {
+    const s = await deployStack()
+    const at = s.settlement.address
+    // A real revert on this network: VinuSafe is not the pending owner yet.
+    const reverted = await simulateAcceptance(ethers.provider, at)
+    expect(reverted.callOk).to.equal(false)
+    expect(reverted.stateProblem).to.match(/reverts: /)
+    expect(reverted.rpcProblem).to.equal(undefined)
+    // A real success once VinuSafe is nominated.
+    await (await s.settlement.connect(s.owner).transferOwnership(EXPECTED.vinuSafe)).wait()
+    expect(await simulateAcceptance(ethers.provider, at)).to.deep.equal({ callOk: true })
+    // A node's JSON-RPC revert (geth style) and non-empty return data are state problems too.
+    const geth = Object.assign(new Error('execution reverted'), { code: 3, data: '0x118cdaa7' })
+    expect((await simulateAcceptance({ send: async () => Promise.reject(geth) }, at)).stateProblem).to.match(/reverts: execution reverted/)
+    expect((await simulateAcceptance({ send: async () => '0x01' }, at)).stateProblem).to.match(/returned 0x01, expected 0x/)
+    // Transport failures as ethers v5's fetchJson raises them prove nothing about the deployment: run again.
+    const web = new utils.Logger('web/5.8.0')
+    const requestBody = JSON.stringify({ method: 'eth_call', params: [{ to: at, data: SELECTORS.acceptOwnership }, 'latest'], id: 1, jsonrpc: '2.0' })
+    const failures = [
+      web.makeError('bad response', utils.Logger.errors.SERVER_ERROR, { status: 429, body: '{"error":"too many requests"}', requestBody, requestMethod: 'POST', url: 'https://rpc.example' }),
+      web.makeError('timeout', utils.Logger.errors.TIMEOUT, { requestBody, requestMethod: 'POST', timeout: 120000, url: 'https://rpc.example' }),
+    ]
+    for (const e of failures) {
+      const r = await simulateAcceptance({ send: async () => Promise.reject(e) }, at)
+      expect(r.callOk).to.equal(false)
+      expect(r.stateProblem, (e as any).code).to.equal(undefined)
+      expect(r.rpcProblem).to.match(new RegExp(`could not run \\(${(e as any).code}\\)`))
+    }
   })
 })

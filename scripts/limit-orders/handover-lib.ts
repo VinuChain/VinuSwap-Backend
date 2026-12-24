@@ -133,6 +133,33 @@ export async function codeChecks(provider: providers.Provider, address: string):
   return problems
 }
 
+/// The creation transaction's input #45 sends (§9.3 step 2): the artifact's creation code followed by the ABI-encoded
+/// EXPECTED constructor arguments, initialOwner the Deployer EOA.
+export async function creationData(): Promise<string> {
+  const art = await artifacts.readArtifact('LimitOrderSettlement')
+  const args = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'address'], [EXPECTED.router, EXPECTED.wvc, EXPECTED.factory, EXPECTED.deployer])
+  return utils.hexConcat([art.bytecode, args])
+}
+
+/// The deployment itself: `deployTx` is a plain creation transaction from the Deployer EOA whose input is
+/// creationData(), it succeeded, and it created `settlement`. The runtime check alone does not prove this: custom
+/// creation code can install the audited runtime with chosen immutables (DEPLOY_BLOCK among them) and pre-set storage,
+/// such as token approvals, without running the audited constructor. Returns the problems and the creation block.
+export async function deployTxChecks(provider: providers.Provider, settlement: string, deployTx: string): Promise<{ problems: string[]; block?: number }> {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(deployTx ?? '')) return { problems: ['deploy transaction hash missing or malformed'] }
+  const [tx, receipt] = await Promise.all([provider.getTransaction(deployTx), provider.getTransactionReceipt(deployTx)])
+  if (!tx || !receipt) return { problems: [`deploy transaction ${deployTx} not found`] }
+  const problems: string[] = []
+  if (tx.to) problems.push('deploy transaction is not a contract creation')
+  if (utils.getAddress(tx.from) !== EXPECTED.deployer) problems.push(`deploy transaction sent by ${tx.from}, not the Deployer EOA`)
+  if (tx.data.toLowerCase() !== (await creationData()).toLowerCase()) problems.push('deploy transaction input != audited creation code + expected constructor arguments')
+  if (receipt.status !== 1) problems.push('deploy transaction reverted')
+  if (!receipt.contractAddress || utils.getAddress(receipt.contractAddress) !== utils.getAddress(settlement)) {
+    problems.push(`deploy transaction created ${receipt.contractAddress}, not ${settlement}`)
+  }
+  return { problems, block: receipt.blockNumber }
+}
+
 /// §9.3 step 2 reads.
 export async function postDeployReads(provider: providers.Provider, address: string, deployer: string) {
   const code = await codeChecks(provider, address)
@@ -216,16 +243,20 @@ async function scanLogs(provider: providers.Provider, address: string, topics: s
   return out
 }
 
-/// The §9.3 step 4 state checks: the code is the audited artifact with the expected wiring (codeChecks); before
-/// acceptance owner = Deployer EOA and pendingOwner = VinuSafe, after it owner = VinuSafe and pendingOwner = 0; in both,
-/// paused, nextOrderId == 1 and no Unpaused or OrderPlaced log from the deploy block through `toBlock` (latest by default).
-export async function stateChecks(provider: providers.Provider, settlement: string, phase: 'pre-accept' | 'post-accept', toBlock?: number) {
+/// The §9.3 step 4 state checks: the code is the audited artifact with the expected wiring (codeChecks); `deployTx`,
+/// the hash deploy.ts prints, created it from the audited creation code in the block DEPLOY_BLOCK() reports
+/// (deployTxChecks); before acceptance owner = Deployer EOA and pendingOwner = VinuSafe, after it owner = VinuSafe and
+/// pendingOwner = 0; in both, paused, nextOrderId == 1 and no Unpaused or OrderPlaced log from the deploy block through
+/// `toBlock` (latest by default).
+export async function stateChecks(provider: providers.Provider, settlement: string, deployTx: string, phase: 'pre-accept' | 'post-accept', toBlock?: number) {
   const code = await codeChecks(provider, settlement)
   if (code.length) return { reads: { codeMatches: false }, problems: code }
+  const created = await deployTxChecks(provider, settlement, deployTx)
   const c = await settlementAt(settlement, provider)
   const latest = toBlock ?? (await provider.getBlockNumber())
   const deployBlock = (await c.DEPLOY_BLOCK()).toNumber()
-  const logs = await scanLogs(provider, settlement, [c.interface.getEventTopic('Unpaused'), c.interface.getEventTopic('OrderPlaced')], deployBlock, latest)
+  const from = Math.min(deployBlock, created.block ?? deployBlock) // the earlier of the two if they disagree
+  const logs = await scanLogs(provider, settlement, [c.interface.getEventTopic('Unpaused'), c.interface.getEventTopic('OrderPlaced')], from, latest)
   const reads = {
     block: latest,
     owner: await c.owner({ blockTag: latest }),
@@ -234,8 +265,10 @@ export async function stateChecks(provider: providers.Provider, settlement: stri
     nextOrderId: (await c.nextOrderId({ blockTag: latest })).toNumber(),
     unpausedOrPlacedLogs: logs.length,
     deployBlock,
+    deployTx,
   }
-  const problems: string[] = []
+  const problems: string[] = [...created.problems]
+  if (created.block !== undefined && created.block !== deployBlock) problems.push(`DEPLOY_BLOCK() ${deployBlock} != the deploy transaction's block ${created.block}`)
   if (phase === 'pre-accept') {
     if (utils.getAddress(reads.owner) !== EXPECTED.deployer) problems.push('owner() != Deployer EOA')
     if (utils.getAddress(reads.pendingOwner) !== EXPECTED.vinuSafe) problems.push('pendingOwner() != VinuSafe')
@@ -252,8 +285,9 @@ export async function stateChecks(provider: providers.Provider, settlement: stri
 /// Validates a Safe acceptance file against a deployed settlement (§9.3 step 4, the ticket's acceptance criterion):
 /// every field, the nonce rule, the safeTxHash, the pre-accept state checks, and an eth_call of the call from the Safe.
 /// `fileProblems` mean the file is wrong or stale: regenerate it. `stateProblems` mean the deployment is not in the
-/// state §9.3 requires: abandon it.
-export async function validateSafeTx(provider: providers.JsonRpcProvider, tx: SafeTxFile, settlement: string, opts: { chainId?: number } = {}) {
+/// state §9.3 requires: abandon it. `rpcProblems` mean a check could not run (a timeout, a rate limit): nothing was
+/// decided, so validation fails and must be run again.
+export async function validateSafeTx(provider: providers.JsonRpcProvider, tx: SafeTxFile, settlement: string, opts: { chainId?: number; deployTx: string }) {
   const fileProblems: string[] = []
   const expectChain = opts.chainId ?? CHAIN_ID
   if (tx.chainId !== expectChain) fileProblems.push(`chainId ${tx.chainId} != ${expectChain}`)
@@ -275,20 +309,30 @@ export async function validateSafeTx(provider: providers.JsonRpcProvider, tx: Sa
   if (!tx.safeTxHash) fileProblems.push('safeTxHash missing')
   else if (tx.safeTxHash.toLowerCase() !== hash.toLowerCase()) fileProblems.push(`safeTxHash ${tx.safeTxHash} != ${hash}`)
 
-  const state = await stateChecks(provider, settlement, 'pre-accept')
+  const state = await stateChecks(provider, settlement, opts.deployTx, 'pre-accept')
   const stateProblems = [...state.problems]
-  // The acceptance itself, from the Safe, against the settlement (not the file's `to`). A raw eth_call: ethers v5's
-  // provider.call() returns revert data instead of throwing, so success means no error and exactly empty return data.
-  let callOk = false
+  const sim = await simulateAcceptance(provider, settlement)
+  if (sim.stateProblem) stateProblems.push(sim.stateProblem)
+  const rpcProblems = sim.rpcProblem ? [sim.rpcProblem] : []
+  const problems = [...fileProblems, ...stateProblems, ...rpcProblems]
+  return { ok: problems.length === 0, problems, fileProblems, stateProblems, rpcProblems, safeTxHash: hash, safeNonce: nonce, callOk: sim.callOk, state: state.reads }
+}
+
+/// The acceptance itself, from the Safe, against the settlement: a raw eth_call, because ethers v5's provider.call()
+/// returns revert data instead of throwing. It passes only on no error and exactly empty return data. A revert or
+/// return data is a state problem; any other failure (a timeout, HTTP 429, a node error) proves nothing about the
+/// deployment and is an RPC problem: the check must be run again.
+export async function simulateAcceptance(provider: { send(method: string, params: unknown[]): Promise<any> }, settlement: string) {
+  const what = 'eth_call of acceptOwnership() from VinuSafe'
   try {
     const ret: string = await provider.send('eth_call', [{ from: EXPECTED.vinuSafe, to: settlement, data: SELECTORS.acceptOwnership, value: '0x0' }, 'latest'])
-    callOk = ret === '0x'
-    if (!callOk) stateProblems.push(`eth_call of acceptOwnership() from VinuSafe returned ${ret.slice(0, 74)}, expected 0x`)
+    if (ret === '0x') return { callOk: true }
+    return { callOk: false, stateProblem: `${what} returned ${String(ret).slice(0, 74)}, expected 0x` }
   } catch (e: any) {
-    stateProblems.push(`eth_call of acceptOwnership() from VinuSafe reverts: ${String(e?.message ?? e).slice(0, 120)}`)
+    const text = [e?.message, e?.error?.message, e?.reason].filter(Boolean).join(' ')
+    if (/revert/i.test(text)) return { callOk: false, stateProblem: `${what} reverts: ${text.slice(0, 120)}` }
+    return { callOk: false, rpcProblem: `${what} could not run (${String(e?.code ?? 'error')}): ${text.slice(0, 120)}` }
   }
-  const problems = [...fileProblems, ...stateProblems]
-  return { ok: problems.length === 0, problems, fileProblems, stateProblems, safeTxHash: hash, safeNonce: nonce, callOk, state: state.reads }
 }
 
 /// Signatures for a Safe transaction whose hash every listed owner approved with approveHash, or that one of them

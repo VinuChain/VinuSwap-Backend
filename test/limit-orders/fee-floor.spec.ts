@@ -66,10 +66,9 @@ describe('LimitOrderSettlement keeper fee floor for expensive tokens (§8.1)', f
     expect(need.fee).to.be.gte(cost)
     expect(baselineFee, 'the baseline alone would have paid below cost').to.be.lt(cost)
     expect((await ethers.provider.getBalance(s.keeper.address)).sub(before)).to.equal(need.fee.sub(r.gasUsed.mul(GAS_PRICE)))
-    expect(need.fee.sub(r.gasUsed.mul(GAS_PRICE))).to.be.gte(0)
   })
 
-  it('drops a fill whose estimate exceeds MAX_FILL_GAS, and a fill whose real use outgrows the capped L reverts and settles nothing', async () => {
+  it('reverts a fill whose real use outgrows the capped L, settling nothing, once its estimate is above MAX_FILL_GAS', async () => {
     const { s, exp, order } = await expensiveStack(125_000)
     const fee = utils.parseEther('1')
     const { id, tx } = await order(fee)
@@ -79,7 +78,7 @@ describe('LimitOrderSettlement keeper fee floor for expensive tokens (§8.1)', f
     // The token gets dearer between the keeper's estimate and its transaction: the fill now needs more than L.
     await exp.setBurn(200_000)
     const est = await lowestPassingGas(tx, 3_000_000)
-    expect(est, 'the §8.1 rule drops this candidate: est > MAX_FILL_GAS').to.be.gt(MAX_FILL_GAS)
+    expect(est, 'est > MAX_FILL_GAS: §8.1 has the keeper drop it (keeper selection is #29); sent anyway at L').to.be.gt(MAX_FILL_GAS)
 
     const orderBefore = await s.settlement.getOrder(id)
     const escrowed = await s.settlement.escrowedToken(s.tokenA.address)

@@ -1,13 +1,16 @@
 // Generates and validates VinuSafe's acceptOwnership() transaction for a deployed LimitOrderSettlement (spec §9.3
 // step 4). Read-only: it signs and sends nothing.
 //
-//   LO_SETTLEMENT=0x... npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu
+//   LO_SETTLEMENT=0x... LO_DEPLOY_TX=0x... npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu
 //       fills docs/limit-orders/handover/accept-ownership.template.json with `to` = LO_SETTLEMENT and the current
 //       VinuSafe nonce, validates it, and only if it passes writes it to LO_SAFE_TX_OUT (default
 //       docs/limit-orders/handover/accept-ownership.<address>.json).
-//   LO_SETTLEMENT=0x... LO_SAFE_TX=<file> npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu
+//   LO_SETTLEMENT=0x... LO_DEPLOY_TX=0x... LO_SAFE_TX=<file> npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu
 //       validates an existing file only. Run it again immediately before the owners sign, and again after execution
 //       with LO_PHASE=post-accept for the post-acceptance checks.
+//
+// LO_DEPLOY_TX is the deployment's transaction hash, which deploy.ts prints: every phase checks that this transaction
+// created the settlement from the audited creation code (handover-lib's deployTxChecks).
 //
 // It refuses any network whose chain id is not 207. Exit code 1 on any failed check.
 import fs from 'fs'
@@ -18,6 +21,7 @@ import { CHAIN_ID, SafeTxFile, TEMPLATE_PATH as TEMPLATE, buildSafeTx, stateChec
 
 export interface RunOptions {
   settlement: string
+  deployTx: string // the deployment's transaction hash, from deploy.ts
   safeTx?: string // validate this file instead of generating one
   out?: string // where to write a generated file
   phase?: 'pre-accept' | 'post-accept'
@@ -29,6 +33,7 @@ export interface RunResult {
   problems: string[]
   fileProblems?: string[] // the file is wrong or stale: regenerate it
   stateProblems?: string[] // the deployment is not in the §9.3 state: abandon it
+  rpcProblems?: string[] // a check could not run (timeout, rate limit): nothing was decided, run it again
   file?: string // the Safe transaction file validated, or written after it passed
   tx?: SafeTxFile
   safeTxHash?: string
@@ -44,7 +49,7 @@ export async function runSafeAcceptance(provider: providers.JsonRpcProvider, opt
   const chainId = opts.chainId ?? CHAIN_ID
 
   if (opts.phase === 'post-accept') {
-    const post = await stateChecks(provider, settlement, 'post-accept')
+    const post = await stateChecks(provider, settlement, opts.deployTx, 'post-accept')
     return { ok: post.problems.length === 0, problems: post.problems, stateProblems: post.problems, state: post.reads }
   }
 
@@ -57,7 +62,7 @@ export async function runSafeAcceptance(provider: providers.JsonRpcProvider, opt
     const template: SafeTxFile = JSON.parse(fs.readFileSync(TEMPLATE, 'utf8'))
     tx = await buildSafeTx(provider, template, settlement, chainId)
   }
-  const result = await validateSafeTx(provider, tx, settlement, { chainId })
+  const result = await validateSafeTx(provider, tx, settlement, { chainId, deployTx: opts.deployTx })
   if (!opts.safeTx && result.ok) {
     // Written only once it passes, so signers never see a file that failed validation.
     file = opts.out || path.join(path.dirname(TEMPLATE), `accept-ownership.${ethers.utils.getAddress(settlement)}.json`)
@@ -66,19 +71,24 @@ export async function runSafeAcceptance(provider: providers.JsonRpcProvider, opt
   return { ...result, file, tx }
 }
 
+const RETRY = 'A CHECK COULD NOT RUN (an RPC call failed): nothing was decided. Do not sign or publish. Run it again, and act only on a run that completes.'
+
 async function main() {
   const { chainId } = await ethers.provider.getNetwork()
   if (chainId !== CHAIN_ID) throw new Error(`connected to chain ${chainId}; this script runs against chain ${CHAIN_ID} only`)
   const post = process.env.LO_PHASE === 'post-accept'
   const result = await runSafeAcceptance(ethers.provider, {
     settlement: process.env.LO_SETTLEMENT as string,
+    deployTx: process.env.LO_DEPLOY_TX as string,
     safeTx: process.env.LO_SAFE_TX,
     out: process.env.LO_SAFE_TX_OUT,
     phase: post ? 'post-accept' : 'pre-accept',
   })
   console.log(JSON.stringify(result, null, 2))
   if (!result.ok) {
-    if (post) {
+    if (result.rpcProblems?.length) {
+      console.error(RETRY)
+    } else if (post) {
       console.error('POST-ACCEPTANCE CHECK FAILED: do not publish. Pause from the Safe if unpaused, let owners cancel any order (§9.4), and abandon this deployment (§9.3 step 4).')
     } else if (result.stateProblems?.length) {
       console.error('PRE-ACCEPT CHECK FAILED: do not execute. Abandon this deployment and restart from §9.3 step 1.')
@@ -92,6 +102,7 @@ async function main() {
 if (require.main === module) {
   main().catch((e) => {
     console.error(e)
+    console.error(`THE CHECK DID NOT COMPLETE. ${RETRY}`)
     process.exitCode = 1
   })
 }

@@ -16,7 +16,7 @@ This follows spec §8.1 and the correction on #27.
 - **`x`** is the executed gas: the limit minus the gas left when execution ends, before any refund or penalty. It is taken from `debug_traceTransaction`, never from the receipt's `gasUsed`.
 - **`charged`** is `x + floor((L − x) / 10)`.
 - **`FILL_GAS(h)`** is `1.1 × max(charged)` over the real-token plain fills with `h` hops, rounded up to the next 1,000. `L` is computed with the 1,000,000 cap; a row at the cap checks the formula and is not part of the baseline (§8.1).
-- **`PAYOUT_SLACK`** is `est − x` in executed gas, minimised over the real-token fills. The keeper estimates `x = est − PAYOUT_SLACK`, so the smallest slack never understates `x`.
+- **`PAYOUT_SLACK`** is `est − x` in executed gas, minimised over the real-token fills. The keeper estimates `x = est − PAYOUT_SLACK`, so the smallest measured slack never understates `x` for the measured fills.
 
 ## Plain fills
 

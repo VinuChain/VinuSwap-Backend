@@ -43,7 +43,7 @@ async function main() {
 
   const n = await nominate(signer, d.address)
   console.log(`step 3: nominated ${EXPECTED.vinuSafe} in ${n.txHash} (block ${n.block})`)
-  console.log(`next: npx hardhat run scripts/limit-orders/safe-acceptance.ts --network ${network.name} with LO_SETTLEMENT=${d.address}`)
+  console.log(`next: npx hardhat run scripts/limit-orders/safe-acceptance.ts --network ${network.name} with LO_SETTLEMENT=${d.address} LO_DEPLOY_TX=${d.txHash}`)
 }
 
 main().catch((e) => {

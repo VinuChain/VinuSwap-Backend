@@ -6,7 +6,7 @@
 // limit min(ceil(1.25 est), 1,000,000), the fill is mined at L, and x = the executed gas from the trace (the limit
 // minus the gas left when execution ends, before refunds; never the receipt's gasUsed). charged = x + floor((L-x)/10).
 // The fill is also mined at est to prove est passes, and PAYOUT_SLACK = the smallest est - x (so the keeper's
-// x = est - PAYOUT_SLACK never understates the executed gas).
+// x = est - PAYOUT_SLACK never understates the executed gas of the measured fills).
 import fs from 'fs'
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'

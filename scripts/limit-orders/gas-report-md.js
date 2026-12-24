@@ -37,7 +37,7 @@ p('- **`L`** is the keeper\'s limit, `min(ceil(1.25 × est), 1,000,000)`. Each f
 p('- **`x`** is the executed gas: the limit minus the gas left when execution ends, before any refund or penalty. It is taken from `debug_traceTransaction`, never from the receipt\'s `gasUsed`.')
 p('- **`charged`** is `x + floor((L − x) / 10)`.')
 p('- **`FILL_GAS(h)`** is `1.1 × max(charged)` over the real-token plain fills with `h` hops, rounded up to the next 1,000. `L` is computed with the 1,000,000 cap; a row at the cap checks the formula and is not part of the baseline (§8.1).')
-p('- **`PAYOUT_SLACK`** is `est − x` in executed gas, minimised over the real-token fills. The keeper estimates `x = est − PAYOUT_SLACK`, so the smallest slack never understates `x`.')
+p('- **`PAYOUT_SLACK`** is `est − x` in executed gas, minimised over the real-token fills. The keeper estimates `x = est − PAYOUT_SLACK`, so the smallest measured slack never understates `x` for the measured fills.')
 p()
 p('## Plain fills')
 p()
