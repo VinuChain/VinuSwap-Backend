@@ -49,12 +49,12 @@ All on-chain reads were taken from `https://rpc.vinuchain.org` (chain 207) on 20
 3. **The fee code is upstream Uniswap code.** `PeripheryPaymentsWithFee.sol` and `PeripheryPayments.sol` are source-identical to `@uniswap/v3-periphery` 1.4.4 (`scripts/check_periphery_purity.js` passes, and a `diff` of the fee file against the package is empty). `SwapRouter.sol` itself has no upstream counterpart in that package; the purity check pins its sha256, and it inherits the payments code unchanged. The repo's own router tests already cover both fee functions (`test/periphery/SwapRouter.spec.ts`, `*WithFee`).
 4. **The router is source-verified.** The explorer API (`https://mainnet.vinuexplorer.org/api/v2/smart-contracts/0x48f450475a8b501A7480C1Fd02935a7327F713Ad`) returns `is_fully_verified: true`, with `PeripheryPaymentsWithFee.sol` among its sources. The deployment record's older line that no contract is verified is stale, and its correction is tracked in [VinuSwap-Backend#66](https://github.com/VinuChain/VinuSwap-Backend/issues/66).
 5. **Nobody can change or pause it.** The router has no owner, pause or upgrade function: the selectors for `owner()`, `transferOwnership(address)`, `pause()` and `upgradeTo(address)` are absent from its code. The fee rule can't change after the widget ships.
-6. **Fork simulation.** All 17 checks passed, with a 50-bip fee and a passive payee (an address with no code). The runs used local Hardhat forks of chain 207 forked from mainnet blocks 15716595 (cases A to C) and 15716580 (cases D to I). The public RPC prunes old state within about 100 seconds, so the cases ran as two short runs, each on a fresh fork.
-   - **A. Native VC in, USDT out, exact input,** with `refundETH` appended. The gross output (87911 raw USDT) equals both the quoter's quote and the same swap without a referral, so the pool fee and price are unchanged. The fee was `floor(gross × 50 / 10000)` = 439, and the trader received 87472, above the net minimum. The router kept no USDT, WVC or VC, and the receipt holds `Transfer(router → payee, 439)`.
+6. **Fork simulation.** All 19 checks passed, with a 50-bip fee, a passive payee (an address with no code), and the step order this spec requires (fee step last). The runs used local Hardhat forks of chain 207 forked from mainnet blocks 15716695 (cases A to C) and 15716708 (cases D to I). The public RPC prunes old state within about 100 seconds, so the cases ran as two short runs, each on a fresh fork.
+   - **A. Native VC in, USDT out, exact input,** with `refundETH` before the fee step. The gross output (87911 raw USDT) equals the quoter's quote, the simulated swap's return value and the same swap without a referral, so the pool fee and price are unchanged. The fee was `floor(gross × 50 / 10000)` = 439, and the trader received 87472, above the net minimum. The router kept no USDT, WVC or VC, and the receipt holds `Transfer(router → payee, 439)`.
    - **A2.** The gross-minimum formula below, applied to the net the trader received, gives exactly the gross delivered. It is the smallest sufficient gross.
    - **B. USDT in, native VC out,** through `unwrapWETH9WithFee`. The payee's fee equals `floor(wad × feeBips / 10000)`, where `wad` comes from the WVC `Withdrawal(src = router)` event, and `feeBips` and the payee are decoded from the transaction's `multicall` input. The router keeps nothing.
-   - **C. Exact output.** For a net 10000 raw USDT, the formula asks the pool for a gross of 10050. The trader got exactly 10000 and the payee 50. The VC spent was at most the quoter-derived `amountInMaximum`, and `refundETH` left no VC in the router.
-   - **D. Multi-hop exact input,** WVC → VINU → VIN. The gross equals the quote and the fee is `floor(gross × 50 / 10000)`. The router keeps no VIN, no intermediate VINU, and no WVC or VC.
+   - **C. Exact output.** For a net 10000 raw USDT, the formula asks the pool for a gross of 10050. The simulated swap's return value is its input in VC, and it equals the quoter's input. The trader got exactly 10000 and the payee 50. The VC spent equalled the quoted input, below `amountInMaximum`, and `refundETH` left no VC in the router.
+   - **D. Multi-hop exact input,** WVC → VINU → VIN, with the intermediate VINU swept to the trader before the fee step. The gross equals the quote and the fee is `floor(gross × 50 / 10000)`. The router keeps no VIN, no intermediate VINU, and no WVC or VC.
    - **E. Zero fee.** There is no fee step, the payee is untouched, and the router is clean.
    - **F.** A fee of 101 bips fails the simulation, and the sent swap reverts with no funds moved.
    - **G.** A fee step whose `amountMinimum` is above the gross balance reverts.
@@ -143,28 +143,42 @@ At quote time it also refuses a `feeRecipient` that equals either token of the s
 
 **Transaction shape.** Every widget swap is one call to the SwapRouter's `multicall`, sent by the trader's own wallet (bring-your-own, per ADR 0002).
 
+The swap's final recipient, for all four swap methods:
+
+- **The trader** when the fee is 0 and the output is an ERC-20 token.
+- **The router** otherwise: whenever the fee is above 0, and for native VC output at any fee, because the router must unwrap the WVC.
+
+Step order inside the `multicall`:
+
+1. The swap.
+2. For multi-hop exact input, a `sweepToken(token, 0, trader)` for each intermediate token.
+3. For native VC input, `refundETH()`.
+4. The fee step, or plain `unwrapWETH9(netMin, trader)` for zero-fee native output.
+
+The fee step always comes last, after every balance that belongs to the trader has been returned. The fee step pays the payee, and a payee contract can re-enter the router (for example through `refundETH` or `sweepToken`, which pay whoever calls them). Run last, it finds nothing left to take.
+
 The fee step:
 
 - **Fee above 0, ERC-20 output:** `[swap with recipient = router, sweepTokenWithFee(tokenOut, grossMin, trader, feeBips, feeRecipient)]`.
 - **Fee above 0, native VC output:** `[swap with tokenOut = WVC and recipient = router, unwrapWETH9WithFee(grossMin, trader, feeBips, feeRecipient)]`.
-- **Fee of 0:** no fee step. The swap pays the trader directly, or the native output path uses plain `unwrapWETH9`. The router reverts on `feeBips` = 0, so the widget must never send it.
+- **Fee of 0:** no fee step. For ERC-20 output the swap pays the trader directly, and for native output plain `unwrapWETH9` pays the trader. The router reverts on `feeBips` = 0, so the widget must never send it.
 
 The swap step:
 
-- **Single hop** (`exactInputSingle`, `exactOutputSingle`): `recipient` is the router and `sqrtPriceLimitX96` is 0. With a limit of 0, an exact-input swap spends the whole input unless the pool runs out of liquidity, and `exactOutputSingle` reverts unless it delivers the full amount.
-- **Multi-hop exact input** (`exactInput`): the path runs from `tokenIn` to `tokenOut`. The router holds each intermediate output between hops and pays the last hop's output to `recipient`, the router. The widget appends `sweepToken(token, 0, trader)` for each intermediate token, so a hop that runs out of liquidity can't leave the trader's tokens in the router. Fork case D shows nothing is left after a full fill.
-- **Multi-hop exact output** (`exactOutput`): the path is reversed, from `tokenOut` to `tokenIn`. The output swap runs first and pays `recipient`, the router, and each earlier hop is paid inside nested callbacks.
+- **Single hop** (`exactInputSingle`, `exactOutputSingle`): `recipient` is the final recipient above, and `sqrtPriceLimitX96` is 0. With a limit of 0, an exact-input swap spends the whole input unless the pool runs out of liquidity, and `exactOutputSingle` reverts unless it delivers the full amount.
+- **Multi-hop exact input** (`exactInput`): the path runs from `tokenIn` to `tokenOut`. The router holds each intermediate output between hops and pays the last hop's output to `recipient`. The intermediate sweeps (step 2) mean a hop that runs out of liquidity can't leave the trader's tokens in the router. Fork case D shows nothing is left after a full fill.
+- **Multi-hop exact output** (`exactOutput`): the path is reversed, from `tokenOut` to `tokenIn`. The output swap runs first and pays `recipient`, and each earlier hop is paid inside nested callbacks.
 
 Native VC input:
 
 - `msg.value` is the exact input amount, or `amountInMaximum` for exact output.
-- Every native-input swap appends `refundETH()`. The router wraps only the VC a swap actually uses, and any unspent VC left in it could be taken by anyone's `refundETH`.
+- Every native-input swap includes `refundETH()` (step 3). The router wraps only the VC a swap actually uses, and any unspent VC left in it could be taken by anyone's `refundETH`.
 
 **Minimums are gross.** The router checks the swap's `amountOutMinimum` and the fee step's `amountMinimum` against the gross output, before the fee. For a net amount `n`, the smallest sufficient gross is:
 
 `grossFor(n) = 0` when `n = 0`, and otherwise `grossFor(n) = floor((n − 1) × 10000 / (10000 − feeBips)) + 1`.
 
-This is the smallest gross for which `gross − floor(gross × feeBips / 10000) ≥ n`. It was checked against a brute-force search over 360,000 cases and against fork case A2. The widget sets both minimums to `grossFor(netMin)`, where `netMin` is the net minimum it displays. A rounded-up formula would also be safe, but it can reject fills that meet the trader's minimum.
+This is the smallest gross for which `gross − floor(gross × feeBips / 10000) ≥ n`. It was checked against a brute-force search over 360,000 cases and against fork case A2. The widget sets both minimums to `grossFor(netMin)`, where `netMin` is the net minimum it displays. A rounded-up formula would also be safe, but it can reject fills that meet the trader's minimum. The protection doesn't depend on the router starting empty: the fee step charges the router's whole balance, and `balance − floor(balance × feeBips / 10000)` never decreases as the balance grows, so a pre-existing balance can only raise the trader's net.
 
 **Exact output.** For a requested net amount `want`:
 
@@ -174,8 +188,9 @@ This is the smallest gross for which `gross − floor(gross × feeBips / 10000) 
 
 **Fee amount.**
 
-- For exact output, the fee is exact: `floor(grossFor(want) × feeBips / 10000)`.
-- For exact input, the gross can move within slippage, so the fee shown is an estimate, `floor(quotedGross × feeBips / 10000)`, marked "≈".
+- The fee is charged on the router's whole balance of the output token when the fee step runs: the swap's gross output plus any balance the router already held (normally none).
+- For exact output, the gross is fixed, so the fee is `floor((grossFor(want) + existing) × feeBips / 10000)`, where `existing` is that pre-existing balance, read during simulation. It is exact for the simulated state.
+- For exact input, the gross can move within slippage, so the fee shown is an estimate, `floor((quotedGross + existing) × feeBips / 10000)`, marked "≈".
 - What the trader signs is guaranteed: the rate, the payee and the net minimum.
 - When the fee rounds to 0, nothing is transferred, and the widget shows 0.
 
@@ -188,11 +203,16 @@ This is the smallest gross for which `gross − floor(gross × feeBips / 10000) 
 
 The rate it shows is the rate after the fee. The rows are present whenever `feeBips` is above 0, and the integrator can't hide them through configuration.
 
+**Quotes and simulation from the trader's address.** The quoter executes `pool.swap`, and a `tx.origin`-keyed fee manager prices that swap for whoever `tx.origin` is. So every quoter call, initial and refreshed, is an `eth_call` from the trader's address. An anonymous quote would disagree with the trader's simulation once the discount pilot is on.
+
 **Simulation.** Before asking the wallet to sign, the widget runs `eth_call` on the exact transaction it will send, from the trader's address, with the same value.
 
 - The simulation succeeds only if its result decodes as `multicall`'s `bytes[]`. Some client libraries hand back a revert's empty data (`0x`) as if it were a result: ethers v5 against Hardhat does, which is why fork case F decodes.
 - On failure, the widget shows the decoded reason and does not open the wallet. This catches a payee that can't receive native VC, slippage beyond the minimum, a fee above the cap, and a missing allowance.
-- The widget compares the simulated swap output with the quote it displayed, using the swap step's return value in the `multicall` results. It also reads the router's balance of the output token (WVC for native output), because the fee step splits the router's whole balance and any pre-existing balance raises both shares.
+- The widget compares the swap step's return value, from the `multicall` results, with the matching quoted figure:
+  - an exact-input method returns its output, so the widget compares it with the quoted gross output;
+  - an exact-output method returns its input (`amountIn`), so the widget compares it with the quoted input. Its output is the signed `amountOut`.
+- It also reads the router's balance of the output token (WVC for native output) before the swap, because the fee step splits the router's whole balance and any pre-existing balance raises both shares (see **Fee amount**).
 - If the simulated figures differ from the displayed ones, or the quote is a stale quote, the widget refreshes the figures and asks the trader to confirm again.
 
 **`tx.origin` and the VINU discount.** The trader's EOA sends the transaction, so `tx.origin` is the trader. Any `tx.origin`-keyed fee manager (TieredDiscount, if the pilot enables it) prices the pool fee exactly as on VinuSwap's own swap route. The referral fee is computed by the router on the output and is never discounted.
@@ -218,16 +238,18 @@ So the official widget's guarantee is on chain, and the display is the disclosur
 ## Testing Decisions
 
 - **Seam.** Test at the widget's public boundary: configuration in, the signed `multicall` and on-chain balances out. Don't test internal helpers.
-- **Fork tests.** F-WIDGET's tests run against a local fork of chain 207, as its brief already requires, and assert balance deltas and receipts, not calldata strings. The cases are evidence cases A to H above, with a passive payee. Case I is a property of the router, not of the widget, and needs no widget test.
+- **Successful widget swaps (fork).** F-WIDGET's tests run against a local fork of chain 207, as its brief already requires, and assert balance deltas and receipts, not calldata strings. The cases mirror evidence cases A to E (exact input and exact output, single and multi-hop, native in and out, zero fee), with a passive payee.
 
   The pass conditions are:
-  - the payee's delta equals `floor(gross × feeBips / 10000)`;
+  - the payee's delta equals `floor(gross × feeBips / 10000)`, with the router starting empty;
   - the trader's delta is at least the displayed net minimum, or exactly the requested amount for exact output;
   - the router's balance of every touched token, intermediates included, and of VC, is 0 afterwards;
-  - the gross output equals the quote and the same swap without a referral, from a snapshot;
+  - for exact input, the gross output equals the quote and the same swap without a referral, from a snapshot;
+  - for exact output, the input spent equals the quoter's input for the same gross target, and the referral-free control asks for that same gross;
   - for native output, the fee recomputed from the receipt and the decoded input equals the payee's delta.
-- **Configuration tests.** Each invalid `feeBips` and `feeRecipient` listed above is refused, with an error naming the field.
-- **Simulation test.** A transaction that reverts with empty data is treated as a failed simulation (case F).
+- **Configuration rejection (unit).** Each invalid `feeBips` and `feeRecipient` listed above, including a fee above 100 and the router as payee, is refused before any transaction is built, with an error naming the field.
+- **Simulation (unit or fork).** A transaction that reverts with empty data counts as a failed simulation, and the wallet does not open. A simulated figure that differs from the displayed one forces a refresh.
+- **Router behaviour (this spec's evidence, not widget tests).** Cases F to I show what the router itself does with a fee above the cap, a gross minimum above the balance, the router as payee, and arbitrary calldata. The widget never builds those transactions, so its suite doesn't repeat them.
 - **Display test.** The fee row's amount equals the amount the fork swap pays the payee for the quoted gross output, and the rows render before the swap button enables.
 - **Prior art.** The fork simulation behind evidence item 6 is recorded in this spec's PR, script included. In this repo, the `*WithFee` cases in `test/periphery/SwapRouter.spec.ts` build the same `multicall` (swap to the router, then the fee step) against a local deployment.
 
@@ -244,4 +266,4 @@ So the official widget's guarantee is on chain, and the display is the disclosur
 ## Further Notes
 
 - **Follow-on tickets: none.** The mechanism needs neither a contract nor an off-chain service. Its implementation is F-WIDGET (VinuSwap-Frontend#149), and the mainnet check is VinuSwap-Frontend#166, both already on the map. This decision confirms the retirement of VinuSwap-Backend#35, the fee-contract audit and deploy ticket.
-- **Whole-balance sweep.** `sweepTokenWithFee` and `unwrapWETH9WithFee` send the router's whole balance of the token, so a donation sitting in the router would be split the same way. The widget's simulation accounts for that (see **Simulation**). A swap in one `multicall` leaves nothing behind, as fork cases A to E show.
+- **Whole-balance sweep.** `sweepTokenWithFee` and `unwrapWETH9WithFee` send the router's whole balance of the token, so a donation sitting in the router would be split the same way. The widget's fee figure accounts for that (see **Fee amount**), and the trader's minimum still holds (see **Minimums are gross**). A swap in one `multicall` leaves nothing behind, as fork cases A to E show.
