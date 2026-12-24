@@ -412,6 +412,8 @@ unbounded loops.
   `release()` reverts. If the launch fails, `start()` is never called, and
   no token ever exists.
 - **Schedule.** `vested(t)` is:
+  - `0` before `start()` (while no token is stored), so a launch that
+    hasn't graduated, or has failed, reports nothing vested;
   - `0` while `t < startTime + cliff`;
   - `amount · min(t − startTime, duration) / duration` (rounded down) from
     the cliff onwards.
@@ -495,8 +497,11 @@ these follow from the table:
   2^121: inside TickMath's `[MIN_SQRT_RATIO, MAX_SQRT_RATIO)`, and every
   `mulDiv` in section 5.3 is far below 2^256.
 - **Liquidity range.** A full-range position at `P` holding `x` launch
-  tokens and `y` WVC has liquidity of about `√(x·y)`. That is at most
-  `√(S·H)`, about 8.2 · 10^29, far below the spacing-200 per-tick cap
+  tokens and `y` WVC has liquidity `√(x·y) / √((1 − a)(1 − b))`, where
+  `a` and `b` are the ratios of the lower bound's `sqrtPriceX96` to `P`'s
+  and of `P`'s to the upper bound's. Ticks ±887,200 are about 2^32 and
+  2^160, so across the price range above `a, b < 2^−39` and the liquidity
+  is below `√(S·H) / (1 − 2^−38)`, still about 8.2 · 10^29, far below the spacing-200 per-tick cap
   `maxLiquidityPerTick` (about 3.8 · 10^34). At the other extreme, take
   the smallest LP quote (0.1 WVC: `R = softCap` = 0.2 WVC at `lpQuoteBps`
   5,000) together with the highest price (2,500, which in fact needs
@@ -855,7 +860,7 @@ the check is never recorded.
 |---|---|---|---|
 | 0 | anyone | Preflight reads. **VinuSafe:** `VERSION() == "1.4.1"`, `getThreshold() == 2`, `getOwners()` equal to the three owners recorded in the rehearsal, singleton (storage slot 0) equal to the one in section 3, `getModulesPaginated(0x1, 10)` empty, and the guard slot zero. **VinuSwap:** `VinuSwapFactory.owner() == controller`, `Controller.defaultFeeManager(factory) != 0`, `Controller.defaultTickSpacing(factory, 10000) == 200`, `NPM.factory() == factory`, `NPM.WETH9() == WVC`. **Chain:** from `vc_getRules`, `MaxBlockGas` < 5 × 200 × the runtime size of a live VinuSwap pool (22,158 bytes today, so 22,158,000; section 5.5), with a fresh-pair `eth_estimateGas` of `createStandardPool(…, 10000, …)` as corroboration; and `MaxEventGas − EventGas − (MaxParents − MaxFreeParents) × ParentGas − MaxExtraData × ExtraDataGas − (BlockVotesBaseGas + 64 × BlockVoteGas + EpochVoteGas)` > 9,000,000 (9,944,672 today); and `MaxBlockGas ≥ MaxEventGas` (20,500,000 ≥ 10,028,000 today), so an event that carries a 9,000,000 transaction always fits in a block. **Ordering property:** the audit (#33) has established section 5.5's ordering property, or the reviewed amendment that makes liveness conditional is merged; the step records a link to that result | all hold, or stop |
 | 1 | deployer | Deploy `LaunchFactory(controller, factory, npm, wvc, pendingOwner_ = VinuSafe)` from the audited commit | `owner() == 0`, `pendingOwner() == VinuSafe`, `paused() == true`, `vault() != 0`; runtime bytecode matches the audited build (immutables accounted for) |
-| 2a | anyone | Run the acceptance-file validation script. It doesn't trust the file: it rebuilds the transaction from independent inputs, with `to` = the `LaunchFactory` address from step 1's deployment receipt, `value` 0, operation `CALL`, all gas and refund fields 0, and `data` = exactly `0x79ba5097` (`acceptOwnership()`, no arguments). It computes VinuSafe's `getTransactionHash(…)` at the **current** `nonce()`, and rejects the file if its `to`, `data`, operation or hash differ in any way. Each signing owner checks that hash on their signer's screen. Then an `eth_call` of `acceptOwnership()` **from VinuSafe** must succeed | passes, or stop |
+| 2a | anyone | Run the acceptance-file validation script. It doesn't trust the file: it rebuilds the transaction from independent inputs, with `to` = the `LaunchFactory` address from step 1's deployment receipt, `value` 0, operation `CALL`, all gas and refund fields 0, and `data` = exactly `0x79ba5097` (`acceptOwnership()`, no arguments). It computes VinuSafe's `getTransactionHash(…)` at the **current** `nonce()`, and rejects the file if any transaction field it supplies (`to`, `value`, `data`, `operation`, `safeTxGas`, `baseGas`, `gasPrice`, `gasToken`, `refundReceiver`, `nonce`) differs from the rebuilt transaction, if a field is missing, or if its hash differs from the rebuilt hash or from the hash recomputed from the file's own fields. Each signing owner checks that hash on their signer's screen. Then an `eth_call` of `acceptOwnership()` **from VinuSafe** must succeed | passes, or stop |
 | 2b | VinuSafe | Execute `acceptOwnership()` from the acceptance file, as its own Safe transaction: owner 1 `approveHash`, owner 2 executes | receipt has `ExecutionSuccess`; `owner() == VinuSafe`; `pendingOwner() == 0`; `paused() == true`; no `LaunchCreated` event exists |
 | 3a | anyone | Run the unpause-file validation script: the same independent rebuild and check, with `data` = exactly `0x3f4ba83a` (`unpause()`), at the new nonce. Then an `eth_call` of `unpause()` from VinuSafe must succeed. This is only possible after step 2b. Repeat step 0's VinuSwap and chain reads | passes, or stop |
 | 3b | VinuSafe | Execute `unpause()` from the unpause file, as a second, separate Safe transaction (no MultiSend batching) | receipt has `ExecutionSuccess`; `paused() == false` |
@@ -863,11 +868,13 @@ the check is never recorded.
 | 4 | agents | Source verification (#50) and registry entry (Lists#119), only for a factory already recorded in step 3c | as those tickets define |
 
 BE#32 delivers both Safe transaction files and their validation scripts.
-Each file is parameterised by the deployed address. It gives `to`, the
-calldata, the nonce rule and the expected Safe transaction hash. The
-scripts' tests include a tampered file (another `to`, other calldata, or a
-`DELEGATECALL`) whose hash was recomputed to match, and the script must
-reject it. The
+Each file is parameterised by the deployed address. It gives every Safe
+transaction field (`to`, `value`, the calldata, `operation`, `safeTxGas`,
+`baseGas`, `gasPrice`, `gasToken`, `refundReceiver`), the nonce rule and
+the expected Safe transaction hash. The scripts' tests tamper with each of
+those fields and the nonce in turn, once with the file's hash left
+unchanged and once with it recomputed to match, and the script must reject
+every one. The
 rehearsal runs exactly this sequence on a chain-207 fork: it impersonates
 the real owners and executes the two Safe transactions through
 `approveHash` and `execTransaction`. That exercises the Safe's signature,
@@ -1309,7 +1316,7 @@ Actors:
 | T5 | The launch pool is created early: at a bad price, with edge ticks filled to `maxLiquidityPerTick`, with many tiny ticks, or with liquidity just above `P` | Graduation only uses a candidate with no pool, and creates it itself at `P` (safety, unconditional). The candidates depend on the previous block's hash, and one block can take at most four of the five (liveness, given the ordering property, section 5.5) | **synthetic fork tests**, both token orders, with the fork's block gas limit raised so the setup fits: pools created for candidates 0–3 (by `createStandardPool` and by the owner's `createPool`), then graduation picks candidate 4 and mints at exactly `P`; all five taken makes `graduate()` revert, and a later block succeeds. **Production-limit checks**: the live pool runtime × 200 × 5 > `MaxBlockGas`, and `graduate()`'s measured gas limit fits beside at most three pool creations in a 20,500,000 block |
 | T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot values when it runs, and reverts otherwise; refunds if they're still changed when the window closes (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work after the window; each default changed and then restored within the window, then graduation succeeds; two launches created on opposite sides of a fee-manager change, where only the later one can graduate, then the original manager restored within the earlier launch's window, after which the earlier one graduates too |
 | T7 | Standard pools are switched off, so graduation can't happen | Fail and refund after `endTime + 7 days` | defaults zeroed, then `Failed`, then `refund()` returns every commitment |
-| T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | every public function, called by the owner, can't move funds; the pause leaves existing launches working |
+| T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | ownership grants no extra authority over funds: in equivalent states, every public function called by the owner has the same effect on funds as when called by an unrelated address, including permissionless graduation, fee collection and release, which pay only their prescribed recipients; the pause leaves existing launches working |
 | T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values, including the factory owner's `setFeeProtocol` and `collectProtocol` powers on graduated launch pools; a BE#32 fork test where, after `transferFactoryOwnership`, the new owner sets the protocol fee and collects accrued protocol fees to an address it chooses, while the Launch LP's liquidity and already-accrued LP fees stay untouched, and later swaps credit LPs the fee minus the protocol share |
 | T10 | The vault's NFT is approved or `permit`ted away | The vault never approves anyone and has no ERC-1271 | `permit` for a vault-held NFT, with any signature, is rejected (it reverts: either inside the missing `isValidSignature` call or on `Unauthorized`) and `getApproved(tokenId)` stays zero; the vault has no approve path |
 | T11 | Someone impersonates a verified token, before or after graduation | ASCII-only names; on the sale page and the token page, an "unverified" label, `noindex`, no sitemap entry, the collision warning, and a warning acknowledged before the first commit or quote | F-LAUNCH SSR, sale-page and selection tests (section 8) |
@@ -1391,8 +1398,9 @@ threat T1–T16 and T21 above. At minimum:
   collection at `release` pays the rest there),
   while release to a distinct beneficiary succeeds and moves the NFT out
   of the vault;
-- vesting: the schedule at the cliff, at the middle and at the end, and
-  `start(token)` callable only by the launch's sale;
+- vesting: the schedule at the cliff, at the middle and at the end;
+  `vested(now) == 0` and `release()` reverting before graduation and after
+  a failed sale; and `start(token)` callable only by the launch's sale;
 - ownership: the constructor leaves `owner() == 0` and
   `pendingOwner() == VinuSafe`; the deployer can't unpause; two-step
   transfers; a mistaken but reachable pending owner can accept and
@@ -1422,9 +1430,13 @@ threat T1–T16 and T21 above. At minimum:
     buyers who haven't claimed are at most `token.balanceOf(LaunchSale)`,
     and `Σ tokens claimed + Σ tokens owed ≤ sold`;
   - WVC solvency: `Σ refunds + Σ charged == Σ commits`, and graduation pays
-    out exactly `R ≤ Σ charged` (LP quote, proceeds, and the WVC the mint
-    didn't take), so every buyer can always claim or refund, in every
-    reachable state.
+    out exactly `R ≤ Σ charged`: with `D` the decrease in the sale's WVC
+    balance across the `mint` call (`D ≤ Q`), `D` goes to the pool and the
+    proceeds `R − Q` plus the WVC not taken `Q − D` go to
+    `proceedsRecipient`, so `D + (R − Q) + (Q − D) == R`; checked with
+    ordinary rounding and with NPM holding enough native balance to pay the
+    whole mint (`D = 0`). So every buyer can always claim or refund, in
+    every reachable state.
 
 F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
 
