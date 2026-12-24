@@ -10,8 +10,11 @@ signed or sent, and no key is used.
 Save the script below as `reads.js` in this repository's root, then run
 `node reads.js` (it uses this repo's ethers v5). It reads at `latest`.
 `rpc.vinuchain.org` isn't an archive node, so a replay at an older block
-returns `missing trie node`. Every value is configuration that only an owner
-transaction can change, so a re-run at `latest` is the check. Simulated
+returns `missing trie node`. The values the spec relies on are configuration
+that only an owner transaction can change, so a re-run at `latest` is the
+check. Lines marked `[mutable]` are sampled ordinary state that user activity
+or Safe transactions change (the Safe's nonce, a position, NPM's NFT supply,
+the latest block hash). They show that the read works, not a fixed value. Simulated
 calls (`createStandardPool`, `createPool`, `lock`) run from a fresh random
 address, so their results don't depend on any account.
 
@@ -75,7 +78,8 @@ let BLOCK;
   console.log('OFM.owner', await call(A.ofm, 'owner'));
   console.log('Controller.defaultFeeManager(factory)', await call(A.controller, 'defaultFeeManager', [A.factory]));
   for (const f of [100, 500, 2500, 3000, 5000, 10000]) console.log('defaultTickSpacing', f, await call(A.controller, 'defaultTickSpacing', [A.factory, f]));
-  console.log('NPM.factory', await call(A.npm, 'factory'), 'NPM.WETH9', await call(A.npm, 'WETH9'), 'NPM.totalSupply', await call(A.npm, 'totalSupply'));
+  console.log('NPM.factory', await call(A.npm, 'factory'), 'NPM.WETH9', await call(A.npm, 'WETH9'));
+  console.log('[mutable] NPM.totalSupply', await call(A.npm, 'totalSupply'));
   console.log('Safe VERSION', await call(A.safe, 'VERSION'), 'threshold', await call(A.safe, 'getThreshold'), 'owners', await call(A.safe, 'getOwners'));
   console.log('[mutable] Safe nonce', await call(A.safe, 'nonce'));
   console.log('Safe code size', ((await p.getCode(A.safe, BLOCK)).length - 2) / 2);
@@ -133,7 +137,9 @@ let BLOCK;
 
 This is the first run, before the script gained the last block of reads
 (gas rules, pool size and gas, Safe internals, `blockhash`), the corrected
-11-field `positions()` decoding and block pinning. Revert reasons and
+11-field `positions()` decoding and block pinning, and before it labelled
+`NPM.totalSupply` `[mutable]`: here it's printed on the `NPM.factory` line,
+but it changes as positions are minted and burned. Revert reasons and
 `positions(1)` were decoded by hand from its raw output.
 
 ```text
@@ -171,7 +177,9 @@ Controller.pendingOwner REVERT (no reason string)
 
 ## Re-run at block 15,716,879 (2026-12-24 04:56:02 UTC)
 
-Every configuration value from the first run is unchanged. Lines marked
+This run used the previous version of the script, which printed
+`NPM.totalSupply` on the `NPM.factory` line without the `[mutable]` label.
+It is ordinary state. Every configuration value from the first run is unchanged. Lines marked
 `[mutable]` are ordinary state (the Safe's nonce, a position, the latest
 block hash), not configuration. `vc_getRules` takes an epoch, not a block,
 so it reads the current epoch's rules (`[current epoch]`). Every other call
@@ -223,6 +231,58 @@ Safe guard slot 0x00000000000000000000000000000000000000000000000000000000000000
 Safe fallback handler 0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850
 Safe modules []
 [mutable] blockhash(number-1) via eth_call 0x0000218c000004aee85d455dc7307c64450712edb29982c301755d67ce46ff09
+```
+
+## Re-run at block 15,716,985 (2026-12-24 05:11:53 UTC)
+
+This run used the script above. Every configuration value is the same as at
+block 15,716,879. Only `[mutable]` lines, the random token addresses and
+the gas estimates differ.
+
+```text
+block 15716985 ts 1798089113 2026-12-24T05:11:53.000Z chainId 207
+Controller.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
+Factory.owner 0x47fF80713b1d66DdA47237AB374F3080E2075528
+OFM.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
+Controller.defaultFeeManager(factory) 0xA15770c5692646667c195446996e1fE9D210374c
+defaultTickSpacing 100 0
+defaultTickSpacing 500 10
+defaultTickSpacing 2500 0
+defaultTickSpacing 3000 60
+defaultTickSpacing 5000 0
+defaultTickSpacing 10000 200
+NPM.factory 0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe NPM.WETH9 0xEd8c5530a0A086a12f57275728128a60DFf04230
+[mutable] NPM.totalSupply 33
+Safe VERSION 1.4.1 threshold 2 owners 0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279,0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE,0x864bDC3E088dcC201262F0102af61FbdAbB1A511
+[mutable] Safe nonce 22
+Safe code size 171
+Controller has createStandardPool(address,address,address,uint24,uint160) true
+Controller has createPool(address,address,address,uint24,int24,address,uint160) true
+Controller has setDefaultFeeManager(address,address) true
+Controller has setDefaultTickSpacing(address,uint24,int24) true
+Controller has transferFactoryOwnership(address,address) true
+Controller has renounceOwnership() true
+Controller has transferOwnership(address) true
+NPM has lock(uint256,uint256,uint256) true
+eth_call createStandardPool(new,new,3000) from random 0x22D66ff4398bfeA239e0B9431D5136eA734C3063
+eth_call createStandardPool(new,new,2500) from random REVERT "Tick spacing not set"
+eth_call createPool from random (owner-only) REVERT "Ownable: caller is not the owner"
+getPool(VINU,WVC,10000) 0x5174703D6Ae67c044459bC41E55019A03b52B9cC
+eth_call createStandardPool(VINU,WVC,10000) again REVERT (no reason string)
+[mutable] NPM.ownerOf(1) 0x12BD0b15D5010De455DCe7944265Fe1D35a84023 positions(1) 11 fields; liquidity 4676108860058 ; lockedUntil 0
+eth_call lock(1, now+1d) from random REVERT "Not approved"
+Controller.pendingOwner REVERT (no reason string)
+[current epoch] vc_getRules MaxBlockGas 20500000 MaxEventGas 10028000
+estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
+estimateGas createStandardPool(new,new,10000) from random 4681936 (an estimate; corroboration only)
+estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
+VINU/WVC pool runtime bytes 22158 | code deposit gas 4431600 | x5 22158000 > MaxBlockGas: true
+effective tx gas-limit cap 9980000
+Safe singleton (slot 0) 0x4C8E030234284C3A857cFA413b0D793aB8844429
+Safe guard slot 0x0000000000000000000000000000000000000000000000000000000000000000
+Safe fallback handler 0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850
+Safe modules []
+[mutable] blockhash(number-1) via eth_call 0x0000218c00000876873262a8f10ec875ed2cf8c200e74caafa430f57e7dd6a84
 ```
 
 On VinuChain a block hash is the ID of the block's Atropos event. Its first

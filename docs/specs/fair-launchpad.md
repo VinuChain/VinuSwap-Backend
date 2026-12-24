@@ -105,9 +105,12 @@ otherwise, against the contracts in
 The script and its output are in
 [`fair-launchpad-evidence.md`](fair-launchpad-evidence.md).
 `rpc.vinuchain.org` isn't an archive node: replaying a call at block
-15,716,285 now returns `missing trie node`. Every value here is
-configuration that only an owner transaction can change, so re-run the
-script at `latest`. The evidence file records a re-run.
+15,716,285 now returns `missing trie node`. The values this spec relies on
+are configuration that only an owner transaction can change, so re-run the
+script at `latest`. The script marks sampled ordinary state, such as the
+Safe's nonce, a position and NPM's NFT supply, `[mutable]`: user activity
+or Safe transactions change it, and it only shows that the read works. The
+evidence file records two re-runs.
 
 | Fact | Live value | Source |
 |---|---|---|
@@ -562,7 +565,12 @@ orders and include:
   | smallest raise, large supply | 10^33 | 5,000 | 666666666666666666666666666666667 | 0 | 10^18, raised = `softCap` = 2 · 10^17 |
 
   At `lpQuoteBps` 5,000 the largest valid `S` is
-  `floor((2 · totalSupply + 1) / 3)`, which gives `T = 0`.
+  `floor((2 · totalSupply + 1) / 3)`. With
+  `T = totalSupply − S − floor(S / 2)`, that gives `T = 0` when
+  `totalSupply mod 3` is 0 or 1, as for both supplies in the table (10^24
+  and 10^33 are ≡ 1 mod 3). When `totalSupply ≡ 2 mod 3`, for example
+  1,000,001 · 10^18, the smallest `T` is 1 token-wei, and one more unit of
+  `S` makes `T` negative. The bounds tests cover all three residues.
 
 It also runs at least one fork launch with the launch token in each order.
 
@@ -637,7 +645,7 @@ the graduation window closes, so funds can never be stuck.
 | Being first in the sale gives no advantage | Fixed price `P` with pro-rata fills when oversubscribed (section 5.2) |
 | The rules are public before anyone buys | `startTime` ≥ creation + 1 hour, and every parameter is immutable from `createLaunch` |
 | No secondary market before graduation | The token doesn't exist until graduation. Buyers hold claims, not tokens, so nobody can sell, transfer or LP it early |
-| Nobody can create or seed the pool early | Nobody can know the token's address before graduation's block, and one block can't hold enough pool creations to block it (section 5.5) |
+| Nobody can create or seed the pool early | Graduation only uses a candidate with no pool and creates that pool itself, so the Launch LP always goes into a new, empty pool (unconditional). Blocking graduation would need a pool at every candidate: one block can't hold enough pool creations, and doing it across blocks needs the ordering property to fail, which is a deployment gate (section 5.5) |
 | No thin-liquidity window at launch | Graduation deploys the token, creates the pool, mints the Launch LP and locks it in one transaction |
 | The pool opens at exactly the sale price | The pool is always new, created at `P` with only the Launch LP in it (section 5.3) |
 | No hidden trading rules | The token has no taxes, limits or blacklist (section 4.1) |
@@ -691,18 +699,29 @@ make that impossible within one block:
   - Block `N` holds the transactions of the events its Atropos confirms,
     and those are its ancestors. So a pool created from block `N`'s hash
     can't be in block `N`.
-  - It can't be in an earlier block either, as long as no earlier block's
-    Atropos is created after block `N`'s Atropos. VinuChain's consensus
-    (Lachesis, [lachesis-base](https://github.com/VinuChain/lachesis-base))
-    elects Atropoi frame by frame under its more-than-two-thirds-honest
-    assumption, which this design relies on. The audit confirms this
-    ordering property against lachesis-base (section 12).
+  - It can't be in an earlier block either **if** no earlier block's
+    Atropos is created after block `N`'s Atropos. Call this the
+    **ordering property**. It is an assumption, not yet proven.
+    VinuChain's consensus (Lachesis,
+    [lachesis-base](https://github.com/VinuChain/lachesis-base)) elects
+    Atropoi frame by frame. That fixes the order in which blocks are
+    decided, but not the order in which the elected events were created:
+    an event's frame comes from its self-parent and the quorum of roots it
+    observes ([`abft/event_processing.go:151–185`](https://github.com/VinuChain/lachesis-base/blob/v0.1.6-elemont/abft/event_processing.go#L151-L185),
+    v0.1.6-elemont), so a validator can create a lower-frame root after a
+    higher-frame root exists.
+  - **Deployment gate.** Before deployment, the audit (section 12) must
+    establish the ordering property against lachesis-base v0.1.6-elemont,
+    or show exactly when it fails. If it can't be established, this spec is
+    amended in a reviewed change before deployment. The amendment states
+    that liveness is conditional, and the sale page discloses it. Safety
+    and the refund guarantee don't depend on the property.
   - Events are gossiped before they're elected, so someone can see a
     *likely* Atropos ID early. That doesn't change the argument: it lets
     them act only in a later block.
 
-  So a pool for a candidate can only come from the **same block** as the
-  graduation.
+  So, given the ordering property, a pool for a candidate can only come
+  from the **same block** as the graduation.
 - **One block can't take all five.** A block holds at most 20,500,000 gas.
   The node counts every transaction's gas *limit* against that, and it
   drops events past the limit (section 3). Each pool costs at least
@@ -720,7 +739,7 @@ make that impossible within one block:
 retry in a later block, with five new candidates. Each retry is independent,
 so an attacker would need to win every block until the window closes. That
 needs either a change to the chain's rules (section 6's preflight checks
-them before deployment), or a break of the consensus assumption above.
+them before deployment), or a failure of the ordering property above.
 Either way, the outcome is liveness only: after `endTime + 7 days` the
 launch is `Failed`, and every buyer refunds in full. Pausing the factory
 doesn't help sales already running; they graduate or refund as above
@@ -953,7 +972,9 @@ first. It's a permanent record (section 4.4).
 - **Not released, lock running:** the vault still holds the NFT, and it
   can't be burned while there. So read `NPM.positions(tokenId)`: liquidity,
   and `lockedUntil` as the 11th field. Show the amount and `unlockTime`, or
-  "permanent". If this read fails, that's an RPC failure (503 below), never
+  "permanent". If this read fails, it follows "A launch token's own reads
+  fail" under "Failure" below (503 for an unverified launch token; the
+  verified page without the launch section for a verified one), never
   "no lock".
 - **Expired, not released** (a timed lock with `now ≥ unlockTime`): the
   vault still holds the NFT, so read `NPM.positions(tokenId)` and show the
@@ -1034,7 +1055,9 @@ audited contracts, not from the indexer.
   - returns the verified list and the blacklist, with `readAt` (the time of
     the registry read behind them) and `servedAt`, both server time.
 
-  The ticket accepts a response only if `servedAt − readAt ≤ 60 s`. The route
+  If the registry read fails, the route may serve its last good snapshot
+  only with that snapshot's own `readAt`, never a new one. The ticket
+  accepts a response only if `servedAt − readAt ≤ 60 s`. The route
   isn't cached anywhere, so `servedAt` is the time of the ticket's own
   request, give or take the round trip. Both times come from the server, so
   the browser's clock doesn't matter.
@@ -1091,7 +1114,7 @@ Actors:
 | T2 | The team dumps its allocation | `T` ≤ 20%; nothing before a cliff of ≥ 90 days; linear accrual over a total duration of ≥ 365 days, with the cliff shorter than the duration; no revoke and no owner (section 4.5) | `release()` reverts before `start()`; nothing releasable before the cliff; `vested(t)` matches section 4.5's formula at the cliff, the middle and the end; supply invariants hold |
 | T3 | The token is minted, taxed, paused or blacklisted later | `LaunchToken` has no owner and no such code | the token's ABI has no privileged functions; transfers are exact |
 | T4 | A sniper buys before others at a lower price | Fixed price, pro-rata fills | allocations are the same whatever the commit order |
-| T5 | The launch pool is created early: at a bad price, with edge ticks filled to `maxLiquidityPerTick`, with many tiny ticks, or with liquidity just above `P` | Graduation only uses a candidate with no pool, and creates it itself at `P` (safety, unconditional). The candidates depend on the previous block's hash, and one block can take at most four of the five (liveness) (section 5.5) | **synthetic fork tests**, both token orders, with the fork's block gas limit raised so the setup fits: pools created for candidates 0–3 (by `createStandardPool` and by the owner's `createPool`), then graduation picks candidate 4 and mints at exactly `P`; all five taken makes `graduate()` revert, and a later block succeeds. **Production-limit checks**: the live pool runtime × 200 × 5 > `MaxBlockGas`, and `graduate()`'s measured gas limit fits beside at most three pool creations in a 20,500,000 block |
+| T5 | The launch pool is created early: at a bad price, with edge ticks filled to `maxLiquidityPerTick`, with many tiny ticks, or with liquidity just above `P` | Graduation only uses a candidate with no pool, and creates it itself at `P` (safety, unconditional). The candidates depend on the previous block's hash, and one block can take at most four of the five (liveness, given the ordering property, section 5.5) | **synthetic fork tests**, both token orders, with the fork's block gas limit raised so the setup fits: pools created for candidates 0–3 (by `createStandardPool` and by the owner's `createPool`), then graduation picks candidate 4 and mints at exactly `P`; all five taken makes `graduate()` revert, and a later block succeeds. **Production-limit checks**: the live pool runtime × 200 × 5 > `MaxBlockGas`, and `graduate()`'s measured gas limit fits beside at most three pool creations in a 20,500,000 block |
 | T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot unchanged, then reverts; refunds after the window (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work |
 | T7 | Standard pools are switched off, so graduation can't happen | Fail and refund after `endTime + 7 days` | defaults zeroed, then `Failed`, then `refund()` returns every commitment |
 | T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | every public function, called by the owner, can't move funds; the pause leaves existing launches working |
@@ -1100,15 +1123,15 @@ Actors:
 | T11 | Someone impersonates a verified token, before or after graduation | ASCII-only names; on the sale page and the token page, an "unverified" label, `noindex`, no sitemap entry, the collision warning, and a warning acknowledged before the first commit or quote | F-LAUNCH SSR, sale-page and selection tests (section 8) |
 | T12 | Reentrancy through a token or a callback | Plain ERC-20, WVC only, `nonReentrant`, CEI; `LaunchSale` has no pool callback | reentrancy attempts through `commit`, `claim` and `refund` revert; calling a pool-callback selector on `LaunchSale` reverts |
 | T13 | Donations or a forced balance skew the accounting | Internal accounting only | sending tokens or WVC to the sale doesn't change graduation or claims |
-| T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R` or what graduation spends; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
+| T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
 | T17 | The token page reads fail and the page shows no warning | Two cases (section 8, "Failure"). `launchOf` succeeds and a launch read then fails: an unverified launch token's pages return 503 `no-store`, and a verified one's token page drops the launch section. `launchOf` itself fails: F-LOCKS' output, which never shows the token as verified. That case is a residual risk, disclosed: the server page shows the token as unknown, without the launch section. The swap ticket keeps a positive `launchOf` for the tab's life, so one failed read there can't drop the launch checks | F-LAUNCH SSR tests with a failing `launchOf` and with a failing launch read; a ticket test where `launchOf` fails after a positive result |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
-| T21 | The chain's rules change after deployment so that one block can hold five pool creations, or the consensus assumption in section 5.5 breaks | Section 6's preflight checks the rules before deployment, and the audit confirms the ordering property. If either fails later, an attacker who takes all five candidates in every block until the window closes can stop a launch from graduating. Buyers then refund in full. The owner pauses new launches until a factory with more candidates is deployed, and running sales graduate or refund | a test of repeated failed graduations through `endTime + 7 days`, then `Failed` and full refunds; BE#49 re-runs step 0's chain reads; residual, disclosed |
-| T22 | A validator or block producer reorders transactions to take every candidate | One block can't hold five pool creations, whoever orders it (T5) | covered by T5 |
+| T21 | The chain's rules change after deployment so that one block can hold five pool creations, or the ordering property in section 5.5 doesn't hold | Section 6's preflight checks the rules before deployment. The ordering property is an unproven assumption, and its audit is a deployment gate (section 5.5). If either fails, an attacker who takes all five candidates in every block until the window closes can stop a launch from graduating. Buyers then refund in full. The owner pauses new launches until a factory with more candidates is deployed, and running sales graduate or refund | a test of repeated failed graduations through `endTime + 7 days`, then `Failed` and full refunds; BE#49 re-runs step 0's chain reads; residual, disclosed |
+| T22 | A validator or block producer reorders transactions to take every candidate | One block can't hold five pool creations, whoever orders it (T5). Taking candidates across blocks needs the ordering property to fail (T21) | covered by T5 and T21 |
 
 ## 10. Test obligations handed to LP-CONTRACT (#32)
 
@@ -1117,8 +1140,9 @@ threat T1–T16 and T21 above. At minimum:
 
 - bounds: each bound in section 5.1 is accepted at its limit and rejected
   just beyond it, using limits that are jointly feasible with the other
-  bounds. `S` has no bound of its own: test the `T` bound at `T = 0` and
-  `T = 20%` (accepted), and at the nearest `S` values that push `T` below 0
+  bounds. `S` has no bound of its own: test the `T` bound at its smallest
+  value (`T = 0`, or 1 token-wei when `totalSupply ≡ 2 mod 3`, with a
+  supply of each residue mod 3) and at `T = 20%` (accepted), and at the nearest `S` values that push `T` below 0
   or above 20% (rejected, without underflow), at `lpQuoteBps` 5,000 and
   10,000. The timed lock is accepted at 10 years and rejected one second
   beyond. A commit below 0.001 WVC is rejected;
@@ -1191,7 +1215,11 @@ F-LAUNCH (FE#147) tests section 8:
   status, Cache-Control and action, including a blacklisted token after
   graduation, which keeps `claim()` and gets no swap link;
 - the policy route: `no-store`, and no quote or signature when the read
-  fails or `servedAt − readAt > 60 s`;
+  fails or `servedAt − readAt > 60 s`. That includes a fresh HTTP response
+  carrying an old `readAt`, and a degraded response that still lists a
+  token as verified after the registry dropped it;
+- a `launchOf` or policy read that fails between the quote and the
+  signature: nothing is submitted for an unverified launch token;
 - the swap ticket's checks before quoting and before signing, including
   verified-to-unverified changes and a blacklist update seen by an open
   tab.
@@ -1217,8 +1245,10 @@ F-LAUNCH (FE#147) tests section 8:
   section 10, the deploy script, and the section 6 rehearsal and acceptance
   file.
 - **Audit (#33, #48)**: the threat model in section 9 is the audit's scope
-  statement. It also confirms the consensus ordering property that section
-  5.5's liveness argument relies on, against lachesis-base.
+  statement. It also establishes, or refutes, section 5.5's ordering
+  property against lachesis-base v0.1.6-elemont. This is a deployment
+  gate: without it, the spec is amended to make liveness conditional
+  before deployment.
 - **Deploy (#49)**: section 6, steps 0–4.
 - **Registry (Lists#119)**: list the `LaunchFactory` addresses as an
   append-only list, plus each factory's `LaunchLpVault`. The frontend's
@@ -1270,7 +1300,7 @@ quote appears on its page.
   - Whether the LP is locked depends on the strategy and the recipient. The
     default `positionRecipient` can withdraw at once.
 - **VinuSwap, read live:** the read-only `eth_call` script and its output
-  (block 15,716,285, plus a re-run at block 15,716,879) are in
+  (block 15,716,285, plus re-runs at blocks 15,716,879 and 15,716,985) are in
   [`fair-launchpad-evidence.md`](fair-launchpad-evidence.md), and section 3
   lists every value. `rpc.vinuchain.org` prunes history, so a replay at the
   original block needs an archive node. Source
