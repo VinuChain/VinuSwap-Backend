@@ -346,8 +346,11 @@ So `LaunchSale` implements no pool callback (`uniswapV3SwapCallback`,
   change in the sale's own WVC balance across the `mint` call (a change
   within one call, which a donation can't skew). It then sets both NPM
   approvals back to zero. The WVC not taken, `Q` minus that change, goes to
-  `proceedsRecipient` with the proceeds (section 5.3, step 6). Tokens are
-  handled the same way.
+  `proceedsRecipient` with the proceeds (section 5.3, step 6). Launch
+  tokens get the same approval reset. NPM always pulls them from the sale
+  (`PeripheryPayments.sol:52–67`), so the tokens the mint took are the
+  amount it returns, and the LP allocation it didn't take is burned to the
+  dead address (section 5.3, step 6), not paid out.
 
 Buyer payouts, token claims and WVC refunds, are pull-based (the contract
 never sends native VC). Graduation itself makes a fixed number of transfers:
@@ -379,6 +382,8 @@ unbounded loops.
     (zero when `T = 0`), read from the factory's registry at
     `register`;
   - `feeRecipient`;
+  - `lpBeneficiary` (zero for a permanent lock), the launch's immutable
+    beneficiary, copied at `register`;
   - `unlockTime` (`type(uint256).max` means permanent);
   - `liquidityAtLock`;
   - `released` and `releasedAt`.
@@ -412,7 +417,7 @@ unbounded loops.
      `collect` with the maximum amounts), so the NFT's new holder doesn't
      inherit fees that belong to the fee recipient;
   2. sets `released = true` and `releasedAt = block.timestamp`;
-  3. sends the NFT to the launch's `lpBeneficiary` with `transferFrom`, not
+  3. sends the NFT to the record's `lpBeneficiary` with `transferFrom`, not
      `safeTransferFrom`, so a contract beneficiary without
      `onERC721Received` can't make release revert forever. After release the beneficiary may withdraw and burn the
   position, after which NPM's `positions(tokenId)` reverts
@@ -459,7 +464,7 @@ constants: changing a bound needs a new factory, and no owner can change it.
 | `saleTokens` (`S`) | tokens sold in the sale | > 0; no separate floor, because the `T` bound below confines it (see the note after this table) |
 | `hardCap` (`H`) | WVC raised if fully subscribed | 1 WVC to 10^9 WVC; sets the sale price `P = H / S` |
 | `softCap` | minimum raise for success | 20%–100% of `H` |
-| `lpQuoteBps` | share of the raise paired into the Launch LP | 5,000–10,000 (50–100%) |
+| `lpQuoteBps` | target share of the raise budgeted for the Launch LP (the LP quote `Q = R · lpQuoteBps / 10⁴`, rounded down; the pool receives `Q` less a small full-range remainder; section 5.3, steps 1 and 6) | 5,000–10,000 (50–100%) |
 | `teamTokens` (`T`) | vested team allocation | derived: `T = totalSupply − S − S·lpQuoteBps/10⁴`; must be 0–20% of `totalSupply` |
 | `teamBeneficiary`, `cliff`, `vestingDuration` | vesting | when `T > 0`: beneficiary non-zero, not the `LaunchLpVault` (the vault can't move ERC-20s) and not the launch's own sale or vesting (section 4.2, `createLaunch` step 4), `cliff` ≥ 90 days, `vestingDuration` ≥ 365 days and ≤ 4 years, `cliff < vestingDuration` |
 | `startTime`, `endTime` | commit window | `startTime` ≥ creation + 1 hour and ≤ creation + 30 days; `endTime − startTime` from 1 to 14 days |
@@ -723,7 +728,8 @@ at `endTime`, section 5.2), so funds can never be stuck.
    Burning by transfer leaves `totalSupply()` unchanged, so F-LAUNCH shows
    the dead address's balance as "burned".
 
-   The WVC the mint didn't take (measured as section 4.3 says) goes to
+   The WVC the mint didn't take, `Q − D`, where `D` is the decrease in the
+   sale's WVC balance across the `mint` call (section 4.3), goes to
    `proceedsRecipient`, along with the proceeds `R − Q`. The pool is new and
    at exactly `P`, so this remainder is only the full-range edge effect plus
    rounding: less than `Q · 2⁻³¹` plus 2 wei. The one exception is NPM
@@ -752,11 +758,13 @@ at `endTime`, section 5.2), so funds can never be stuck.
 | The pool opens at exactly the sale price | The pool is always new, created at `P` with only the Launch LP in it (section 5.3) |
 | No hidden trading rules | The token has no taxes, limits or blacklist (section 4.1) |
 
-**Residual risk.** The first trades after graduation are an ordinary AMM
-race, the same as after a LaunchLab migration or a CCA pool seeding. The spec
-limits it: the pool opens at exactly `P`, with 50–100% of the raise as locked
-full-range liquidity. F-LAUNCH shows how oversubscribed the sale was before
-the pool opens.
+**Residual risk.** The first trades after graduation are an ordinary AMM race,
+the same as after a LaunchLab migration or a CCA pool seeding. The spec limits
+it: the pool opens at exactly `P`, with locked full-range liquidity from an LP
+quote whose target is 50–100% of the raise (`lpQuoteBps`), subject to section
+5.3's rounding and funding rules (steps 1 and 6), so the pool can receive a
+few wei less than that share. F-LAUNCH shows how oversubscribed the sale was
+before the pool opens.
 
 ### 5.5 Why graduation always gets a fresh pool, and what it takes to block it
 
@@ -974,7 +982,7 @@ reviewed change to this spec describes it.
 | Controller owner, or any of the Controller's share accounts | `collectProtocolFees(pool, …)` (`Controller.sol:210–262`) | moves the protocol fee already accrued (only after `setFeeProtocol`) to the Controller's fixed share accounts. It can't touch the Launch LP's liquidity or its LP fees |
 | Controller owner | `setDefaultTickSpacing(factory, 10000, x)` or `setDefaultFeeManager(factory, y)`, to **any** value that differs from the launch's snapshot (zero included) | the effect is per launch, at the moment `graduate()` runs (section 5.3, step 0). A tick spacing other than 200 blocks every launch that hasn't graduated. A fee-manager change blocks each launch whose snapshot differs from the new default. A launch created after the change snapshots the new, non-zero manager, so it can graduate while earlier launches can't. If the owner restores a launch's snapshot values within its window, that launch can graduate again. If not, it fails and refunds after its window (section 5.2) |
 | Controller owner | `transferFactoryOwnership` | detaches the factory, so `createStandardPool` reverts. That blocks every launch that hasn't graduated, whatever its snapshot, and makes `createLaunch` revert (section 4.2, step 2). Pools check the factory's current owner (`onlyFactoryOwner`, `VinuSwapPool.sol:116–119, 801, 812–816`), so the new owner also gains `setFeeProtocol` (10–25% of swap fees) and `collectProtocol`, which pays accrued protocol fees to any recipient it chooses, on every graduated launch pool. The Launch LP's liquidity and its already-accrued LP fees stay out of reach. Later swaps credit LPs the swap fee minus the protocol share (`VinuSwapPool.sol:691–700`). A blocked launch can graduate again only if the factory's new owner hands ownership back to the Controller within its window. If not, it fails and refunds after its window |
-| Controller owner | `createPool(…)` with any parameters | can't make graduation use a pool it created: graduation only uses a candidate with no pool and creates that pool itself (unconditional). It can't block graduation within one block, because it is subject to the same one-block limit as anyone. Across blocks that holds only if section 5.5's ordering property does (unproven; a deployment gate). If not, the effect is liveness only: the launch refunds (T21). This covers only taking candidates: the owner's configuration powers in the rows above can block graduation regardless |
+| Controller owner | `createPool(…)` with any parameters | can't make graduation use a pool it created: graduation only uses a candidate with no pool and creates that pool itself (unconditional). Given the checked gas bound, it can't take all five of a block's candidates within that block, because it is subject to the same one-block limit as anyone. That pools it creates in earlier blocks can't take a later attempt's candidates holds only if section 5.5's ordering property does (unproven; a deployment gate). If it fails, the effect is liveness only: if no attempt succeeds by `endTime + 7 days`, the launch fails and buyers refund (T21). This covers only taking candidates: the owner's configuration powers in the rows above can block graduation regardless |
 
 ## 8. Launch-token page and swap policy
 
@@ -1117,23 +1125,27 @@ policy: the verified list, the blacklist and the `LaunchFactory` list
 | Failed | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | `refund()`, for a buyer with an unsettled commitment; gone once they have refunded |
 | Graduated | 200 | `noindex`, excluded | `no-store` | the token's precedence rule: rule 4's verified label, rule 2's blacklisted label, or rule 5's "Unverified launch token" | `claim()`, for a buyer with something to claim. A link to the token page and the swap, except when the token is blacklisted. `claim()` stays reachable for a blacklisted token |
 
-Before `commit` is offered, the page shows: the label **"Unverified
-launch"** (a launch has no token address before graduation, so it can't be
-verified); a collision warning if the planned symbol matches a verified
-registry symbol; the sale rules (price, hard and soft cap, window, amount
-raised and oversubscription ratio); the share of the raise paired into the
-Launch LP (`lpQuoteBps`), with the LP quote `Q` and the base proceeds
-`R − Q` both if the sale fills and if it raises only `softCap`, and a note
-that `proceedsRecipient` also receives any WVC the mint doesn't take
-(`Q − D`, section 5.3, step 6), so it receives `R − D` in all; the planned
-Launch LP lock (permanent, or the timed duration and `lpBeneficiary`) and
-vesting (amount, cliff, duration); the team's share of the supply that isn't
-burned, both if the sale fills and if it raises only `softCap` (section
-5.1); and the inherited
-powers (section 7), including that a change to the Controller's defaults
-blocks graduation while it lasts, and makes the launch fail and refund if it
-lasts until the graduation window closes. The buyer acknowledges a
-pre-commit warning before the first `commit`, stored under
+Before `commit` is offered, the page shows: the label **"Unverified launch"**
+(a launch has no token address before graduation, so it can't be verified); a
+collision warning if the planned symbol matches a verified registry symbol;
+the sale rules (price, hard and soft cap, window, amount raised and
+oversubscription ratio); the target share of the raise budgeted for the Launch
+LP (`lpQuoteBps`), with the LP quote budget `Q` (rounded down) and the base
+proceeds `R − Q` both if the sale fills and if it raises only `softCap`; a
+note that the pool receives at most `Q`, short of it by under `Q · 2⁻³¹` plus
+2 wei, while the sale itself pays `D`, which is less when NPM funds part of
+the mint from its own balance; and a note that `proceedsRecipient` also
+receives the WVC the sale didn't pay into the mint (`Q − D`, section 5.3, step
+6), so it receives `R − D` in all; the planned Launch LP lock (permanent, or
+the timed duration and `lpBeneficiary`) and vesting (amount, cliff, duration);
+the team's share of the supply that isn't burned, both if the sale fills and
+if it raises only `softCap` (section 5.1); and the inherited powers (section
+7), including that graduation of this launch reverts while the Controller's
+default tick spacing for fee 10000 isn't 200, while its default fee manager
+differs from this launch's snapshot, or while the VinuSwapFactory isn't owned
+by the Controller, and that if no graduation has succeeded by
+`endTime + 7 days`, the launch fails and buyers refund. The buyer acknowledges
+a pre-commit warning before the first `commit`, stored under
 `launch-sale-ack:207:<factory, lowercase>:<launchId>`.
 
 ### 8.5 Launch pool page and lock display
@@ -1574,22 +1586,22 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
 - P7: each factory-check outcome (404 after a successful read, 503 after a
   failed one, 404 for an unknown launch ID, 200 `no-store` with `commit`
   withheld), each sale-state row, the pre-commit acknowledgement, a failed
-  sale read (503, no commit button), a state or factory change between
-  page load and the wallet prompt (nothing sent; WVC only ever to
-  `saleOf(launchId)`), and two otherwise comparable launches at
-  `lpQuoteBps` 5,000 and 10,000 each showing their own share, LP quote and
+  sale read (503, no commit button), a state or factory change between page
+  load and the wallet prompt (nothing sent; WVC only ever to
+  `saleOf(launchId)`), and two otherwise comparable launches at `lpQuoteBps`
+  5,000 and 10,000 each showing their own target share, LP quote budget and
   base proceeds at both caps before the acknowledgement, with the note that
-  the WVC the mint doesn't take (`Q − D`) also goes to `proceedsRecipient`
-  (at 10,000 bps the base proceeds are zero); in `Failed`, the refund
-  action disappears once the buyer has refunded, and in `Graduated`, the
-  claim action once they have claimed, including with a failed registry
-  read.
+  the WVC the mint doesn't take (`Q − D`) also goes to `proceedsRecipient` (at
+  10,000 bps the base proceeds are zero); in `Failed`, the refund action
+  disappears once the buyer has refunded, and in `Graduated`, the claim action
+  once they have claimed, including with a failed registry read.
 - P8: the token page's pool link returns 200 for an eligible launch pool; a
   launch pool on the pool-address blacklist returns 404, with both tokens
   verified and with a launch read failing, and gets no link and no route; a
   second pool of the launch token follows F-LOCKS.
 - P9: every lock display state, including a released position whose NFT was
-  burned (no `positions()` read).
+  burned (no `positions()` read); the expired and released states show the
+  record's `lpBeneficiary`, also after the NFT is burned.
 - P10: a failing `launchOf` for a registry-verified, a blacklisted and an
   unknown token, each getting exactly F-LOCKS' output; a previously verified
   launch token, since blacklisted or de-verified, with no stored positive
