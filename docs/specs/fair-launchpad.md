@@ -1601,7 +1601,7 @@ audited contracts, not from the indexer.
   record is in place:
   1. before restoring, and before anything else, the operator logs a
      new generation `G` (one above the highest the log shows as ever
-     issued) and deploys a gate build whose minimum
+     issued), takes the promotion interlock (below) and deploys a gate build whose minimum
      generation is `G` and whose compiled-in factory list also holds
      every `LaunchFactory` in the deployment record (below), without
      waiting for any evidence, and removes
@@ -1709,7 +1709,14 @@ audited contracts, not from the indexer.
      below gives (with its disclosed interval) (a strictly
      higher generation reserved, the gate build deployed with it as the
      minimum, earlier deployments removed, the 20 s drain), then waits,
-     and the restore procedure resumes with that generation. While the outcome is
+     and the restore procedure resumes with that generation, whatever
+     the job's outcome (it may fail or leave the database unchanged):
+     once a re-gate has reserved or deployed a generation above the
+     record's, the no-write branch below and the release resume are
+     unavailable, because instances reject the record's generation as
+     below the deployed minimum, and the operator always finishes restore
+     step 3 at the higher generation (publishing it with the hold)
+     before releasing the hold. While the outcome is
      uncertain (the lookup fails, or a job's state is unknown), the gate
      or restore build the gate record names stays in place, nothing is published and the operator
      retries the lookup. It never starts a second restore while one is
@@ -1735,7 +1742,11 @@ audited contracts, not from the indexer.
      union, and only once that merge has succeeded (the union and the
      recovery state are separate documents, and MongoDB makes a write
      atomic only within one document), in one upsert (a plain update
-     matches nothing when the record is missing), sets generation `G`,
+     matches nothing when the record is missing), conditional on the
+     record being missing or holding a generation below `G` (so a
+     delayed `G` write after a crash and a restart at `G + 1` can't
+     overwrite the newer record; on a conflict the operator re-reads and
+     follows the resume rules), sets generation `G`,
      the logged final fence, the logged starting floor and, in place of
      any mark restored with the backup, the operator's hold mark (logged
      before the upsert, with a cutoff of the upsert's time, together
@@ -1846,7 +1857,12 @@ audited contracts, not from the indexer.
   boundary is therefore the hold mark's arrival at each instance, not
   the moment the job is found: until then an instance can still serve
   the published generation's policy, the same policy that was in force
-  before the job was found. A job that completes while the gate is
+  before the job was found, and after it the hold stops refreshes and
+  withholds `commit` but snapshots the instance already held are still
+  served as `fallback` until each is 60 s old (and, at the ticket,
+  while `elapsed ≤ stateValidFor`), so quotes and signatures under that
+  published policy stay possible for up to about 19 s plus 60 s after
+  the mark is written. A job that completes while the gate is
   being established leaves a restored record that is either below the
   deployed build's minimum (instances discard their state and answer
   factory-only at their next read) or, from a backup taken after that
@@ -1856,8 +1872,8 @@ audited contracts, not from the indexer.
   gate is established without it and the same interval runs until the
   drain. The gate counts as in force only if "gate live and drained" is logged
   for the generation that is the deployed build's minimum (never
-  inherited from an earlier generation) and that generation may not
-  have been published: no publication intent is logged for it in the
+  inherited from an earlier generation) and that generation must have
+  no publication intent logged in the
   recovery log (outside the target database; the operator logs the
   intent before the upsert, and once logged it permanently disqualifies
   that generation's gate record, whatever the record later shows) and
@@ -1883,18 +1899,41 @@ audited contracts, not from the indexer.
   submitted job can still complete; the hold mark lives in the target
   database and a completing job can roll it back, so it only ever
   bridges until such a gate is drained. The
-  record stops counting once that generation is published or any
+  record stops counting once that generation's publication intent is
+  logged or any
   deployment other than the logged one (the gate build, or the restore
   build it carried over to) becomes the current production deployment.
   Restore step 2 doesn't submit a restore job until the carry-over is
   logged and, immediately before the provider call, the full gate
   predicate is re-checked (the logged deployment is the current
   production deployment, every other deployment gone, no publication
-  intent logged); a promotion in between voids the record and step 2
-  re-establishes the gate first. The gate deployment then stays current
+  intent logged, and the record missing or below that minimum); a
+  promotion or a record at or above the minimum in between voids the
+  record, the operator
+  logs the restore intent already written as "not submitted" (which
+  settles it, so a crash while re-gating doesn't leave an intent with
+  no job ID to block later restores), re-establishes the gate first,
+  and logs a new intent for the later submission. The gate deployment then stays current
   until every submission is settled (no other deployment is promoted
   meanwhile), so the gate is in force, bound to the deployment that is
-  current, whenever a job can be pending. A
+  current, whenever a job can be pending. The promotion interlock
+  keeps it current: before the gate build the operator turns off the
+  frontend project's "Auto-assign Custom Production Domains" setting
+  (Vercel: "Future deployments from the production branch now wait for
+  manual promotion"), logs that, and tells the frontend maintainers
+  that nobody promotes a deployment until the operator logs the
+  interlock released, which happens only at step (e) of releasing the
+  hold, after every restore submission is settled and the generation
+  is published. Vercel documents no lock against a manual promotion by
+  someone with promotion rights (owners, members, developers, project
+  administrators), so while any submission is pending or uncertain the
+  operator re-reads the current production deployment at least once a
+  minute and immediately before step 3; a deployment other than the
+  logged one voids the gate record, and the operator publishes the
+  hold mark if absent and re-gates at once (the interval from such a
+  manual promotion to that re-gate is disclosed in T17). The rehearsal
+  before policy reads are enabled checks that the setting holds
+  production deployments in the Staged state. A
   gate build promoted without it has its unfinished steps finished
   first. A job that changed the database
   counts as a restore since. Then it re-reads the record to choose the
@@ -1902,7 +1941,9 @@ audited contracts, not from the indexer.
   was finalized (which is logged before the upsert, together with
   `G`'s publication intent) and the record
   already shows the logged generation with the logged fence and floor,
-  `G` was published: the operator doesn't write the
+  `G` was published: unless a re-gate has since reserved or deployed a
+  higher generation (then restore step 3 runs at that generation, as
+  restore step 2 gives), the operator doesn't write the
   record again (a repeated upsert could clear a mark set since in `G`),
   only releases the hold ("Releasing the hold", below), from the step
   that procedure gives for a resume. Otherwise (the record is missing or older, or the database
@@ -2043,11 +2084,21 @@ audited contracts, not from the indexer.
   it runs both re-reads itself, and "re-enable complete" is logged for
   such a workflow only after both re-reads find it enabled, so a
   recovery superseded between the successful retry and the second
-  re-read passes it on. Because GitHub gives no bound on when a
+  re-read passes it on. Step (e)'s re-enable of such a workflow is
+  logged per workflow (intent before the call, then its outcome),
+  apart from the audit's completion; a resume that finds a re-enable
+  intent or result logged for it and the workflow now disabled logs it
+  ambiguous instead of enabling it again, because the delayed request
+  may have landed after the re-enable. Because GitHub gives no bound on when a
   request that timed out can still land, the release record lists
   every workflow that ever had an unresolved attempt, and the operator
   re-reads its state again 24 hours after the audit, telling the Lists
-  maintainers and logging it ambiguous if it is found disabled; one
+  maintainers and logging it ambiguous if it is found disabled (it
+  first checks the log for a maintainer disposition, which ends the
+  check, and for any newer disable intent for that workflow:
+  if a later recovery owns the disable, the check is deferred to that
+  recovery's release and its step (e) re-enables it normally, so its
+  deliberate disable isn't mistaken for the delayed request); one
   that lands later still is a disclosed availability residual (T17); disabled is ambiguous, because GitHub's workflow state
   doesn't say who disabled it, so the workflow is logged as ambiguous,
   not added to the automatic re-enable list, and step (e) lists it in
@@ -2057,7 +2108,12 @@ audited contracts, not from the indexer.
   cost, never a re-enable of someone's deliberate disable); an
   ambiguous workflow stays ambiguous, carried with its original prior
   state by every later entry, until the operator logs the maintainers'
-  answer and the resulting re-enable or deliberate leave-off; a new entry also inherits the workflow IDs and
+  answer and the resulting re-enable or deliberate leave-off; a
+  deliberate leave-off is a terminal disposition, logged under every
+  originating recovery ID that holds the workflow: it settles that
+  workflow's obligation there (it counts toward "re-enable complete"
+  without the enabled re-reads), is never inherited for automatic
+  re-enable, and later checks don't reopen it; a new entry also inherits the workflow IDs and
   original prior states from every earlier recovery ID whose re-enable
   isn't logged complete, with or without a generation entry, so a
   superseded recovery's workflows aren't lost, and step (a)
@@ -2162,7 +2218,9 @@ audited contracts, not from the indexer.
      GitHub actor ID),
      closes the reconciled incidents and resumes publication to `main`
      by disabling the freeze's ruleset and re-enabling the logged
-     workflows, then reads the ruleset's history
+     workflows (after a restore it also releases the promotion
+     interlock: turns "Auto-assign Custom Production Domains" back on,
+     logs it and tells the frontend maintainers), then reads the ruleset's history
      and the activity API. The history entries carry `actor` (`id`,
      `type`) and `updated_at`; the first version after the logged one
      must be the operator's own (its `actor.id` the logged one, its
@@ -2212,7 +2270,10 @@ audited contracts, not from the indexer.
   whenever the gate (in force only as defined
   above: "gate live and drained" logged for the deployed build's own
   minimum generation, still unpublished) isn't in force, whether or not
-  the hold is, and is resolved before anything else. A resume starts at one of three steps. If the record holds the
+  the hold is, and is resolved before anything else; once such a
+  re-gate has reserved or deployed a generation above the record's,
+  the release doesn't resume at all: restore step 3 runs at that
+  generation first (restore step 2). Otherwise a resume starts at one of three steps. If the record holds the
   logged hold mark, at step (a). If the release is logged confirmed for
   the generation the record shows and the record has no mark, at step
   (e): it finishes step (e) (each part is idempotent), rerunning its
@@ -2498,7 +2559,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible until each snapshot is 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it costs availability (factory-only responses); every legitimate factory stays classified through the deployment record, and only a factory that a removed registry commit listed in breach of the recorded-factories rule (Lists#119) can lose launch classification when the store can't be read and GitHub's activity record doesn't reach back; its tokens get F-LOCKS' flow with its import warning. A ref change made by lifting the recovery's ref freeze, or a push already in flight when the freeze was enabled that lands after the writer-quiescence check (section 8, "The ref freeze"), can be served from the hold's clearance until the operator's checks start another recovery and instances read its mark (a change listed at once is caught by step (d) or by the check right after the disable; one listed late, even timestamped before the checkpoint, is caught by the second activity read, at least 10 minutes after the disable, within the 24-hour lookback window), within about 19 s of its publication, or, if that mark write is rejected, until the gate fallback is in place and drained. A ref change during the release that GitHub's activity API lists only after the release audit's second read (at least 10 minutes after the operator's disable) can be served until the next recovery, which reconciles it if it is listed within its 24-hour lookback; one listed later than that, after a later checkpoint has passed it, can be missed for good. When a resumed restore or step (a) of releasing the hold finds a restore job pending after the generation was published (with the hold cleared or still in force), instances can keep serving that published generation's policy until each reads the operator's hold mark (about 19 s, none when the hold is still in force), and, if the job completes before the gate build is drained or the hold-mark write is rejected, a record restored from a backup taken after that publication can be served without the hold until the drain; a record restored from an earlier backup is below the build's minimum and gives factory-only responses from each instance's next recovery-state read. An unacknowledged workflow-disable request that lands even after the release audit's last workflow re-read can leave publishing through that workflow off after the audit completed, an availability cost only (no policy is served from it), caught by the 24-hour follow-up check the release record schedules. After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
+| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible until each snapshot is 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it costs availability (factory-only responses); every legitimate factory stays classified through the deployment record, and only a factory that a removed registry commit listed in breach of the recorded-factories rule (Lists#119) can lose launch classification when the store can't be read and GitHub's activity record doesn't reach back; its tokens get F-LOCKS' flow with its import warning. A ref change made by lifting the recovery's ref freeze, or a push already in flight when the freeze was enabled that lands after the writer-quiescence check (section 8, "The ref freeze"), can be served from the hold's clearance until the operator's checks start another recovery and instances read its mark (a change listed at once is caught by step (d) or by the check right after the disable; one listed late, even timestamped before the checkpoint, is caught by the second activity read, at least 10 minutes after the disable, within the 24-hour lookback window), within about 19 s of its publication, or, if that mark write is rejected, until the gate fallback is in place and drained. A ref change during the release that GitHub's activity API lists only after the release audit's second read (at least 10 minutes after the operator's disable) can be served until the next recovery, which reconciles it if it is listed within its 24-hour lookback; one listed later than that, after a later checkpoint has passed it, can be missed for good. When a resumed restore or step (a) of releasing the hold finds a restore job pending after the generation was published (with the hold cleared or still in force), instances can keep serving that published generation's policy until each reads the operator's hold mark (about 19 s, none when the hold is still in force) and then from `fallback` snapshots until each is 60 s old (and at the ticket while `elapsed ≤ stateValidFor`), and a production deployment someone promotes by hand during a restore, despite the promotion interlock, can serve whatever the record supports until the operator's once-a-minute check finds it and the re-gate drains; and, if the job completes before the gate build is drained or the hold-mark write is rejected, a record restored from a backup taken after that publication can be served without the hold until the drain; a record restored from an earlier backup is below the build's minimum and gives factory-only responses from each instance's next recovery-state read. An unacknowledged workflow-disable request that lands even after the release audit's last workflow re-read can leave publishing through that workflow off after the audit completed, an availability cost only (no policy is served from it), caught by the 24-hour follow-up check the release record schedules if it lands before that check; one landing after the follow-up can stay unnoticed until someone sees publishing stopped. After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -3186,7 +3247,32 @@ F-LAUNCH (FE#147) tests section 8:
   same superseded between the successful retry and step (e); a delayed
   disable landing after the audit's last re-read: the 24-hour
   follow-up check finds it disabled, tells the maintainers and logs it
-  ambiguous; a second
+  ambiguous; the 24-hour check falling while another recovery has its
+  own logged disable for that workflow: the check waits for that
+  recovery's step (e) and then runs; a maintainer-confirmed deliberate
+  leave-off for a workflow whose disable was confirmed: it is logged
+  under every originating recovery ID, a later recovery doesn't
+  re-enable it, and the 24-hour check doesn't reopen it; a production promotion attempted
+  after the pre-submission check and another while a restore job is
+  running: with the interlock the production-branch deployment stays
+  Staged; a manual promotion is found by the once-a-minute check, the
+  hold is published if absent and the gate re-established; a delayed
+  `G` upsert landing after a restart has written `G + 1`: the condition
+  fails, nothing is overwritten and the operator re-reads; a crash after step (e) re-enabled
+  a workflow marked "earlier attempt unresolved" but before either
+  re-read, with the delayed disable landing before the resume: the
+  resume finds the logged re-enable and the workflow disabled, logs it
+  ambiguous and doesn't enable it again; a record at or above the
+  minimum found by the pre-submission check: no job is submitted and
+  the gate is re-established first; a job pending at step (a), a
+  re-gate at `G + 1`, and the job failing (or leaving the database
+  unchanged): the no-write branch and the release resume aren't used,
+  restore step 3 publishes `G + 1` with the hold, and policy reads
+  resume after the release; a pre-submission check that fails after
+  the intent was logged, then a crash while re-gating: the intent is
+  logged "not submitted", the resume doesn't wait for provider
+  confirmation of a job that was never sent, and a new intent precedes
+  the submission; a second
   crash right after the hold-mark write and before the gate is
   established, with the job pending: the next resume finds the hold
   but no gate, re-gates before waiting without writing the hold again,
