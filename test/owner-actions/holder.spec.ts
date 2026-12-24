@@ -218,29 +218,42 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             expect(fs.existsSync(path.join(tmpDocs(), 'discount-pilot.json'))).to.equal(false)
         })
         it("packet.ts pins the holder pilot.ts generated in every printed pilot check of a start packet, and pins none for the fork-funded fallback", () => {
-            /** A minimal synthetic start batch (ownership done, canary done, table B, pilot off) with the holder migration.ts records from discount-pilot.json. */
+            /** A minimal synthetic start batch (ownership done, canary done, table B, pilot on: the fake chain's state) with the holder migration.ts records from discount-pilot.json. */
             const render = (h: any) => {
                 const batch = {
                     chainId: 207, generatedAtBlock: 1000,
                     targetSafe: { address: ADDR.payee, threshold: 2, owners: [at(1), at(2), at(3)], nonceAtGeneration: 5 },
                     eoaTransactions: { steps: [{ step: 1, to: TD2, contract: 'TieredDiscount #2', data: '0xf2fde38b', pending: false, ownerAtGeneration: 'SAFE' }] },
                     safeTransactions: [],
-                    state: { intent: 'start', env: {}, ownership: { eoa: 0, safe: 1 }, canary: { done: true, table: 'B', nonce: 4 }, tieredDiscount2Table: 'B', pilotOn: { [P1]: false, [P2]: false }, evidenceHolder: { address: h.address, source: h.source, requested: h.requested }, warnings: [] },
+                    state: { intent: 'start', env: {}, ownership: { eoa: 0, safe: 1 }, canary: { done: true, table: 'B', nonce: 4 }, tieredDiscount2Table: 'B', pilotOn: { [P1]: true, [P2]: true }, evidenceHolder: { address: h.address, source: h.source, requested: h.requested }, warnings: [] },
                 }
                 fs.writeFileSync(path.join(tmpDocs(), 'safe-tx-batch.json'), JSON.stringify(batch))
                 fs.writeFileSync(path.join(tmpDocs(), 'migration-inventory.json'), JSON.stringify({ inventory: [] }))
                 for (const k of Object.keys(require.cache)) if (k.startsWith(tmpOA())) delete require.cache[k]
                 const md: string = require(path.join(tmpOA(), 'packet.ts')).render()
-                return md.split('`').filter(span => span.includes('owner-actions/check.ts pilot '))
+                // the pilot check itself, out of each code block or span that prints one (a gate block chains several commands)
+                return md.split('`').flatMap(span => span.split(/ && \\\n|\n/).filter(c => c.includes('owner-actions/check.ts pilot ')))
             }
-            expect(run('pilot.ts', [], ONLY_QUIET, [LOW, RICH]).code).to.equal(0)
-            const live = render(generated().holder)
-            expect(live.length).to.equal(2) // the gate, in POSIX and PowerShell form
-            for (const cmd of live) expect(cmd, cmd).to.contain(`PILOT_HOLDER='${QUIET}'`)
-            expect(run('pilot.ts', [], NOBODY, [LOW, RICH]).code).to.equal(0)
-            const forked = render(generated().holder)
-            expect(forked.length).to.equal(2)
-            for (const cmd of forked) expect(cmd, cmd).to.match(/PILOT_HOLDER='';? .*HOLDER='';? /)
+            /** Runs the printed POSIX gate (its inline variables and check.ts arguments) against `balances`. */
+            const runPrinted = (cmd: string, balances: Record<string, string>) => {
+                const [vars, args] = cmd.split('npx ts-node --transpile-only scripts/owner-actions/check.ts ')
+                const env = Object.fromEntries([...vars.matchAll(/(\w+)='([^']*)'/g)].map(m => [m[1], m[2]]))
+                return { env, ...run('check.ts', args.trim().split(' '), balances, [LOW, RICH], env) }
+            }
+            for (const [balances, holder, pin] of [[ONLY_QUIET, `${QUIET} (PILOT_HOLDER)`, QUIET], [NOBODY, `${FALLBACK_HOLDER} (fork-funded)`, '']] as [any, string, string][]) {
+                expect(run('pilot.ts', [], balances, [LOW, RICH]).code).to.equal(0)
+                const cmds = render(generated().holder)
+                expect(cmds.length).to.equal(2) // the gate, in POSIX and PowerShell form
+                for (const cmd of cmds) {
+                    expect(cmd, cmd).to.contain('check.ts pilot on B')
+                    expect(cmd, cmd).to.match(pin ? new RegExp(`PILOT_HOLDER='${pin}'`) : /PILOT_HOLDER='';? .*HOLDER='';? /)
+                }
+                // the printed gate itself, run against that chain, uses the same holder and passes
+                const r = runPrinted(cmds.find(c => !c.includes('$env:'))!, balances)
+                expect(r.env.PILOT_HOLDER, r.out).to.equal(pin)
+                expect([r.code, r.fails], r.out).to.deep.equal([0, []])
+                expect(r.out).to.contain(`holder ${holder}`)
+            }
         })
     })
 
