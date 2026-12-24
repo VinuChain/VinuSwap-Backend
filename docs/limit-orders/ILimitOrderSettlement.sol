@@ -2,10 +2,14 @@
 pragma solidity ^0.8.24;
 
 /// @title ILimitOrderSettlement
-/// @notice Normative external interface of the VinuSwap limit-order settlement contract specified in
-///         docs/limit-orders/limit-order-settlement.md (L-SPEC, VinuChain/VinuSwap-Backend#26).
-///         The implementation (VinuChain/VinuSwap-Backend#27) must expose exactly these functions, events
-///         and errors. A change here is a spec change: edit the spec first.
+/// @notice Normative trading interface of the VinuSwap limit-order settlement contract specified in
+///         docs/limit-orders/limit-order-settlement.md (L-SPEC, VinuChain/VinuSwap-Backend#26). Together with
+///         ILimitOrderSettlementAdmin below it is the contract's complete external ABI: the implementation
+///         (VinuChain/VinuSwap-Backend#27) must expose every function and event of both and no other external
+///         function. Errors: every error declared here, plus those inherited from OpenZeppelin 5.x (for example
+///         OwnableUnauthorizedAccount, OwnableInvalidOwner, EnforcedPause, ExpectedPause,
+///         ReentrancyGuardReentrantCall, SafeERC20FailedOperation). A change here is a spec change: edit the
+///         spec first.
 /// @dev Orders live on chain. A trader escrows `amountIn` of `tokenIn` plus a keeper fee in VC with
 ///      `placeOrder`. Anyone may `fill` an open order through the immutable VinuSwap SwapRouter, provided the
 ///      recipient receives at least the order's pro-rata minimum net proceeds. The owner may cancel at any
@@ -90,8 +94,7 @@ interface ILimitOrderSettlement {
     /// @notice Emitted when a VC payout could not be delivered as VC and was delivered as WVC instead.
     event NativePayoutWrapped(address indexed to, uint256 amount);
 
-    // Ownable2Step and Pausable events (OpenZeppelin): OwnershipTransferStarted, OwnershipTransferred,
-    // Paused, Unpaused.
+    // Ownership and pause events are declared in ILimitOrderSettlementAdmin.
 
     // ----------------------------------------------------------------------------------------------- errors
 
@@ -157,15 +160,43 @@ interface ILimitOrderSettlement {
 
     function FACTORY() external view returns (address);
 
+    /// @notice block.number at construction. Consumers start their log scans here (spec §7.2).
+    function DEPLOY_BLOCK() external view returns (uint256);
+
     function MAX_LIFETIME() external view returns (uint256);
 
     function MAX_HOPS() external view returns (uint256);
 
-    // ----------------------------------------------------------------------------------------------- admin
-    // owner(), pendingOwner(), transferOwnership(address), acceptOwnership() come from Ownable2Step;
-    // paused() from Pausable. renounceOwnership() reverts with RenounceDisabled.
+}
 
+/// @title ILimitOrderSettlementAdmin
+/// @notice Ownership and pause surface, as provided by OpenZeppelin 5.x Ownable2Step and Pausable plus the two
+///         owner-only wrappers. Declared separately because the implementation inherits these members from
+///         OpenZeppelin; #27 tests that the compiled ABI contains all of them (spec §11).
+interface ILimitOrderSettlementAdmin {
+    event OwnershipTransferStarted(address indexed previousOwner, address indexed newOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
+    event Paused(address account);
+    event Unpaused(address account);
+
+    function owner() external view returns (address);
+
+    function pendingOwner() external view returns (address);
+
+    /// @notice Owner only. Nominates newOwner; takes effect only on acceptOwnership().
+    function transferOwnership(address newOwner) external;
+
+    /// @notice Pending owner only.
+    function acceptOwnership() external;
+
+    /// @notice Always reverts with ILimitOrderSettlement.RenounceDisabled.
+    function renounceOwnership() external;
+
+    function paused() external view returns (bool);
+
+    /// @notice Owner only. Blocks placeOrder and fill; never cancelOrder.
     function pause() external;
 
+    /// @notice Owner only.
     function unpause() external;
 }
