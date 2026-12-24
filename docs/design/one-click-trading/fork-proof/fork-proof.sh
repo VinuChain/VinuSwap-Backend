@@ -18,6 +18,7 @@
 # Nothing is ever sent to a live network.
 #
 # Usage: docs/design/one-click-trading/fork-proof/fork-proof.sh [output.json]
+#        (default output: docs/design/one-click-trading/fork-run.json, the file the design links)
 # Env:   FORK_URL (default https://rpc.vinuchain.org; only its host is written to the output),
 #        FORK_BLOCK (default: the fork RPC's head block when the script starts; the public RPC
 #        keeps only about 15-20 blocks of state, so an older block fails with "missing trie node"),
@@ -27,7 +28,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUT="${1:-$HERE/fork-run.json}"
+OUT="${1:-$HERE/../fork-run.json}"
 FORK_URL="${FORK_URL:-https://rpc.vinuchain.org}"
 PORT="${PORT:-18546}"
 RPC="http://127.0.0.1:$PORT"
