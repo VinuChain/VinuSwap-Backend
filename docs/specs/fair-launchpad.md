@@ -1759,7 +1759,14 @@ audited contracts, not from the indexer.
   provisional entry or from when an entry was written, so a ref change
   that lands after a re-read but before the entry is finalized is
   reconciled by the next recovery, and retries and provisional entries
-  never move the checkpoint. The restore also logs each step's
+  never move the checkpoint. Because GitHub doesn't document how soon a
+  ref change is listed, a late entry can be timestamped before a later
+  checkpoint: each finalized entry also logs the IDs of the activity
+  entries it reconciled, and each recovery reads the activity from at
+  least 24 hours before its checkpoint's time and reconciles every entry
+  that no logged set contains. An entry GitHub lists more than 24 hours
+  late, after a later checkpoint has passed it, can be missed for good,
+  a disclosed residual (T17). The restore also logs each step's
   completion under a restore operation ID, shared by every generation
   reserved during that restore, so a higher generation reserved on a
   resume inherits the completions already logged: gate live and drained, union copied (or skipped because
@@ -1767,11 +1774,16 @@ audited contracts, not from the indexer.
   live,
   database restored (or skipped, for a lost record).
 
-  An interrupted restore resumes from the log. The operator first lists
-  the target's restore jobs since the first intent and resolves every
-  outstanding one, re-establishing the gate first if the hold isn't in
-  force (restore step 2); a job that changed the database counts as a
-  restore since. Only then does it read the record. If the database hasn't been restored since `G`'s entry
+  An interrupted restore resumes from the log. The operator first reads
+  the record only to see whether the hold mark is in force, then, if a
+  restore intent is logged, lists the target's restore jobs since the
+  first intent and resolves every outstanding one (with no intent
+  logged, such as a crash right after the reservation or a lost record
+  that skips step 2, there is nothing to look up); it re-establishes the gate first (restore step 2)
+  only when neither the logged gate build (the latest production
+  deployment) nor the hold is in force. A job that changed the database
+  counts as a restore since. Then it re-reads the record to choose the
+  branch. If the database hasn't been restored since `G`'s entry
   was finalized (which is logged before the upsert) and the record
   already shows the logged generation with the logged fence and floor,
   `G` was published: the operator doesn't write the
@@ -1831,7 +1843,7 @@ audited contracts, not from the indexer.
   bypass list, and blocks force pushes and deletion. The operator
   confirms it is active with GitHub's branch-rules API (`GET
   /repos/{owner}/{repo}/rules/branches/main`, which returns only active
-  rules), and reads the exact ruleset (`GET
+  rules; every page is collected before attribution is checked), and reads the exact ruleset (`GET
   /repos/{owner}/{repo}/rulesets/{ruleset_id}`) with credentials that
   have write access to it, because GitHub returns `bypass_actors` "only
   ... if the user making the API request has write access to the
@@ -1883,25 +1895,32 @@ audited contracts, not from the indexer.
   it like any other ref change after the checkpoint; one landing after
   step (a) is caught only at step (d) or (e), after the hold is
   cleared, and can be served meanwhile (the residual below). To make
-  that unlikely, the operator also quiesces the writers before step (b)
-  of releasing the hold: every workflow that pushes to `main` is
-  disabled for the freeze and has no run queued or in progress (GitHub
-  Actions API), no pull request to `main` is in a merge queue, and the
-  activity record shows no entry after the freeze's activation for at
-  least 10 minutes; until then the hold stays. GitHub provides no drain
+  that unlikely, the operator also quiesces the writers with the
+  freeze: it logs each workflow that pushes to `main` with its prior
+  state, disables those that were enabled and logs their IDs (not ones
+  already disabled), and step (a)
+  of releasing the hold ends with the quiescence check (below). Step
+  (e) re-enables the logged workflows after the freeze is disabled,
+  with GitHub's separate "Enable a workflow" operation, idempotently and
+  also on a resume, and only those this recovery disabled. GitHub provides no drain
   for an update already accepted before activation, so one outstanding
   longer than that is the disclosed residual, and one landing after
   the operator's disable is still reconciled by the next recovery,
   whose evidence starts at the logged checkpoint. A
-  release-step rehearsal before policy reads are enabled holds an
-  update across freeze activation and confirms it is either rejected or
-  listed by the next activity read. It logs the
+  release-step rehearsal before policy reads are enabled runs the full
+  freeze verification on the real Lists repository with the operator's
+  credentials (including `ruleset_id` on all three rules and a readable,
+  empty `bypass_actors` on every other active ruleset targeting `main`),
+  and holds an update across freeze activation and confirms it is
+  either rejected or listed by the next activity read. It logs the
   ruleset's ID and latest version (from its history
   API, `GET /repos/{owner}/{repo}/rulesets/{ruleset_id}/history`) in
   the recovery log entry before reconciliation starts, and keeps it in
   place until the procedure resumes publication. Every activity re-read
-  in the procedure also re-checks the ruleset the same way against the
-  logged version: a ruleset that fails verification (including a bypass
+  in the procedure before the operator's disable at step (e) also
+  re-checks the ruleset the same way against the logged version (step
+  (e)'s audit reads after the disable use its disable verification
+  instead): a ruleset that fails verification (including a bypass
   actor), or a history version newer than the one logged, is handled
   like a ref change after the checkpoint. At
   restore step 3's re-read before the upsert, the operator re-enables
@@ -1914,11 +1933,13 @@ audited contracts, not from the indexer.
   in its history, so the checks catch it, but a ref change landed that
   way, or a push in flight at activation that lands late, between the
   hold's clearance and the operator's own disable at step (e) below can
-  be served until step (d) or step (e)'s history
-  check starts another recovery and instances read its mark, within
-  about 19 s of its publication, or, if that mark write is rejected,
-  until the gate fallback is in place and drained: a disclosed residual
-  (T17).
+  be served until step (d) or one of step (e)'s checks, the last of
+  them the second activity read at least 10 minutes after the disable,
+  starts another recovery and instances read its mark, within about
+  19 s of its publication, or, if that mark write is rejected, until
+  the gate fallback is in place and drained; a change listed only after
+  that second read can be served until the next recovery: a disclosed
+  residual (T17).
 
   Releasing the hold. Ordinary recovery's step 1, restore step 3 and
   both no-write resumes end the same way, with the ref freeze still in
@@ -1926,7 +1947,16 @@ audited contracts, not from the indexer.
   a. re-reads the activity API and `main`'s tip, and re-checks the ref
      freeze; after a restore it also lists the target's restore jobs and
      resolves every outstanding submission (restore step 2) before going
-     on. A ref change after the logged checkpoint, or a change to
+     on. It ends with the quiescence check: every run of every workflow
+     that pushes to `main`, whether this recovery disabled it or not,
+     has status `completed` (GitHub Actions API; a run that is queued,
+     in progress, waiting, pending or requested keeps the hold), no pull request to
+     `main` is in a merge queue, and at least 10 minutes have passed
+     since the later of the freeze's activation and the last activity
+     entry (a change already reconciled restarts the 10 minutes, it
+     doesn't block for good); until then the hold stays, and after the
+     wait the operator repeats step (a)'s activity, tip and freeze
+     checks before step (b). A ref change after the logged checkpoint, or a change to
      the freeze, starts another recovery with a higher generation; a
      failed re-read is retried. Either way the hold mark and the pause
      stay;
@@ -1952,17 +1982,22 @@ audited contracts, not from the indexer.
      starts another recovery, whose step 1 publishes a mark first (or
      runs the gate fallback), and publication stays paused;
   e. only then logs the release confirmed for that generation, step
-     (d)'s activity cursor (the last activity entry it read, with its ID
-     and time) and the disable intent (its time and the operator's
+     (d)'s activity cursor (the IDs of every activity entry its read
+     returned since the checkpoint, and the last one's time) and the disable intent (its time and the operator's
      GitHub actor ID),
      closes the reconciled incidents and resumes publication to `main`
-     by disabling the freeze's ruleset, then reads the ruleset's history
+     by disabling the freeze's ruleset and re-enabling the logged
+     workflows, then reads the ruleset's history
      and the activity API. The history entries carry `actor` (`id`,
      `type`) and `updated_at`; the first version after the logged one
      must be the operator's own (its `actor.id` the logged one, its
      `updated_at` not before the intent), and the activity record must
-     show no ref change between step (d)'s read and that version's
-     time. That version is shown to be the disable by a bracketed read:
+     show no entry, timestamped up to that version's time, that step
+     (d)'s read didn't already contain (compared by entry ID against the
+     logged cursor's entry set, whatever the timestamp), so an entry for
+     an earlier `A → C → A` that GitHub lists late, even one timestamped
+     before step (d)'s read, also starts another recovery.
+     That version is shown to be the disable by a bracketed read:
      it is the history's latest version before and after a full read of
      the ruleset by ID that shows `enforcement` `disabled` with the other
      freeze fields unchanged (the operator logs it); if a later version
@@ -1980,7 +2015,7 @@ audited contracts, not from the indexer.
      time), the operator starts another recovery. Both reads must be
      complete: the history is read page by page back to the logged
      version, which must appear, and the activity page by page from now
-     back to the logged cursor entry, which must appear; a read that
+     back to the checkpoint entry, which must appear; a read that
      doesn't reach its anchor is retried, and the operator starts
      another recovery if the anchor can't be reached. GitHub doesn't
      document how soon a ref change appears in the activity API, so the
@@ -1990,17 +2025,21 @@ audited contracts, not from the indexer.
      the next recovery from the logged checkpoint, a disclosed residual
      (T17).
 
-  After a restore, a resume first lists the target's restore jobs
-  since the first intent, before choosing where to start: a job
+  After a restore with a restore intent logged, a resume first lists
+  the target's restore jobs since the first intent, before choosing
+  where to start: a job
   pending or its outcome uncertain re-establishes the gate (as in
-  restore step 2) if the hold isn't in force, and is resolved before
-  anything else. A resume starts at one of three steps. If the record holds the
+  restore step 2) only when neither the logged gate build nor the hold
+  is in force, and is resolved before anything else. A resume starts at one of three steps. If the record holds the
   logged hold mark, at step (a). If the release is logged confirmed for
   the generation the record shows and the record has no mark, at step
   (e): it finishes step (e) (each part is idempotent), rerunning its
   history and activity checks from the logged cursor unless the release
   audit is logged complete, always against the logged cursor and the
-  logged freeze version. Before any write, the resume reads the
+  logged freeze version. When the audit is logged complete, the resume
+  skips the history check and goes straight to any remaining step (e)
+  work (closing incidents, re-enabling the logged workflows) and the
+  redeploy. Otherwise, before any write, the resume reads the
   ruleset's history: if the first version after the logged one is the
   logged actor's, not before the logged intent, and the bracketed read
   shows it as the disable, it doesn't disable again and runs the
@@ -2276,7 +2315,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible until each snapshot is 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it costs availability (factory-only responses); every legitimate factory stays classified through the deployment record, and only a factory that a removed registry commit listed in breach of the recorded-factories rule (Lists#119) can lose launch classification when the store can't be read and GitHub's activity record doesn't reach back; its tokens get F-LOCKS' flow with its import warning. A ref change made by lifting the recovery's ref freeze, or a push already in flight when the freeze was enabled that lands after the writer-quiescence check (section 8, "The ref freeze"), can be served from the hold's clearance until the operator's checks, the last of them right after it disables the freeze, start another recovery and instances read its mark, within about 19 s of its publication, or, if that mark write is rejected, until the gate fallback is in place and drained. A ref change during the release that GitHub's activity API lists only after the release audit's second read (at least 10 minutes after the operator's disable) is reconciled at the next recovery. After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
+| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible until each snapshot is 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it costs availability (factory-only responses); every legitimate factory stays classified through the deployment record, and only a factory that a removed registry commit listed in breach of the recorded-factories rule (Lists#119) can lose launch classification when the store can't be read and GitHub's activity record doesn't reach back; its tokens get F-LOCKS' flow with its import warning. A ref change made by lifting the recovery's ref freeze, or a push already in flight when the freeze was enabled that lands after the writer-quiescence check (section 8, "The ref freeze"), can be served from the hold's clearance until the operator's checks start another recovery and instances read its mark (a change listed at once is caught by step (d) or by the check right after the disable; one listed late is caught by the second activity read, at least 10 minutes after the disable), within about 19 s of its publication, or, if that mark write is rejected, until the gate fallback is in place and drained. A ref change during the release that GitHub's activity API lists only after the release audit's second read (at least 10 minutes after the operator's disable) can be served until the next recovery, which reconciles it if it is listed within its 24-hour lookback; one listed later than that, after a later checkpoint has passed it, can be missed for good. After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -2882,9 +2921,29 @@ F-LAUNCH (FE#147) tests section 8:
   and reconciliation within step 3, keeping `G` and merging the union
   before the upsert; a resume after a crash compares against the
   ruleset version logged in the entry;
-- writer quiescence before the clear: a publishing workflow run queued
-  or in progress, a pull request in a merge queue, or an activity entry
-  less than 10 minutes after the freeze's activation keeps the hold;
+- writer quiescence at the end of step (a): a run of a workflow that
+  pushes to `main` in any status other than `completed` (including one
+  of a workflow disabled before the freeze), a pull request in a merge
+  queue, or less than
+  10 minutes since the later of the freeze's activation and the last
+  activity entry keeps the hold; the disabled workflows are logged
+  (not ones already disabled) and re-enabled at step (e), also on a
+  resume, and a workflow disabled before the freeze stays disabled;
+- a late listing across recoveries: an `A → C → A` that GitHub lists
+  only after a second recovery reconciled `A → B → A` and moved the
+  checkpoint past it, within 24 hours: the next recovery's lookback
+  finds it outside every logged set and fences `C`; step (e)'s audit
+  reads after the disable don't treat the disabled ruleset as a freeze
+  change; every page of the branch-rules response is collected; a
+  restore resume with no intent logged skips the provider lookup;
+- the release audit with a delayed listing: an entry for an earlier
+  `A → C → A` that GitHub lists only during the second activity read,
+  timestamped before step (d)'s read, including an excursion after the
+  hold cleared that returned to the same tip before step (d), starts
+  another recovery, because step (d)'s logged entry set doesn't contain
+  it; a change
+  already reconciled before step (a) restarts the quiescence wait
+  rather than blocking it;
 - the release audit: a history read that doesn't reach the logged
   version, or an activity read that doesn't reach the logged cursor, is
   retried and, if the anchor stays unreachable, starts another
@@ -3131,8 +3190,9 @@ F-LAUNCH (FE#147) tests section 8:
   publication to `main` pauses until the operator's procedure says it
   resumes, through a ruleset on `main` with "Restrict updates", an
   empty bypass list and force pushes and deletion blocked, which the
-  operator confirms and whose history it checks (section 8, "The ref
-  freeze"). The ruleset exists, disabled, before policy reads are
+  operator confirms and whose history it checks, with every workflow
+  that pushes to `main` disabled until the procedure re-enables it
+  (section 8, "The ref freeze"). The ruleset exists, disabled, before policy reads are
   enabled, so a recovery only enables it.
   After a rewrite, a lagging replica can keep the abandoned policy
   usable until the route detects the rewrite (a `diverged` result) or
@@ -3176,10 +3236,13 @@ F-LAUNCH (FE#147) tests section 8:
   already reads the record holding the first factory), an operator alert channel for detected rewrites (none exists at FE
   e905229; a delivered test alert, through the channel and through the
   forwarded function log, is a release step before policy reads are
-  enabled), the ref-freeze rehearsal (section 8, "The ref freeze": an
-  update held across freeze activation is rejected or listed by the
-  next activity read; its recorded result is a condition for enabling
-  policy reads), the build's minimum generation, the recovery log with each
+  enabled), the ref-freeze rehearsal (section 8, "The ref freeze": the
+  full freeze verification passes on the real Lists repository with the
+  operator's credentials, including `ruleset_id` on all three rules and
+  a readable, empty `bypass_actors` on every other active ruleset
+  targeting `main`, and an update held across freeze activation is
+  rejected or listed by the next activity read; its recorded result is
+  a condition for enabling policy reads), the build's minimum generation, the recovery log with each
   generation's fence and starting floor, fenced commits' factory lists
   and open rewrite incidents, and the restore procedure, a
   server-side GitHub token
