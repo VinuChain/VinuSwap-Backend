@@ -1,0 +1,2 @@
+# Keep the fork-proof script LF so bash runs it on checkouts with core.autocrlf=true.
+*.sh text eol=lf
