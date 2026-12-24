@@ -67,7 +67,7 @@ every claim below are in [section 13](#13-sources-and-evidence).
 | | Raydium LaunchLab [R] | PancakeSwap CAKE.PAD [C] | Uniswap CCA + Liquidity Launcher [U] | **VinuSwap fair launchpad (this spec)** |
 |---|---|---|---|---|
 | Who can launch | anyone, or third-party platforms with their own fees | curated: projects pass Pancake's due diligence | anyone (permissionless) | anyone, while the factory is unpaused |
-| Sale mechanism | constant-product bonding curve; buyers can buy **and sell** on it | one fixed price per event; overflow (pro-rata) commitments, no individual cap | continuous clearing auction: bids spread over blocks, one clearing price per block | **fixed price, overflow pro-rata**, no individual cap (section 5.2) |
+| Sale mechanism | bonding curve (three shapes supported; only constant-product configs exist today); buyers can buy **and sell** on it | one fixed price per event; overflow (pro-rata) commitments, no individual cap | continuous clearing auction: bids spread over blocks, one clearing price per block | **fixed price, overflow pro-rata**, no individual cap (section 5.2) |
 | Does being first help? | yes: the curve price rises with each buy | no: pro-rata at one price | little: same price per block, supply released over time | **no**: one price, pro-rata |
 | Below target | stays on the curve with no pool, and no refund | the sale still proceeds | `exitBid` refunds everything | **refund all** below `softCap`, or if not graduated within 7 days |
 | Pool after the sale | migration to CPMM, signed by a permissioned migration wallet | "seeded and listed on Pancake as soon as the event ends" (who seeds it and whether it's locked: not documented) | anyone can `migrate` into a v4 pool at the clearing price | **permissionless atomic graduation** into a VinuSwap v3 pool at `P` (sections 5.3, 5.5) |
@@ -150,20 +150,28 @@ proxies and no upgrade paths.
 |---|---|---|---|
 | `LaunchFactory` | one | **VinuSafe**, two-step (section 6) | nothing (the registry of launches) |
 | `LaunchSale` | one per launch, deployed by the factory | none | the launch token's whole supply until graduation; the WVC buyers commit |
-| `LaunchToken` | one per launch, deployed by the factory | none | — |
+| `LaunchToken` | one per launch, deployed by the factory | none | — (the supply is minted to the factory and moved to the sale in the same transaction) |
 | `LaunchLpVault` | one, deployed by the factory's constructor | none | every Launch LP NFT |
 | `LaunchVesting` | one per launch that has a team allocation | none | the team allocation |
 
-`LP-CONTRACT` may merge `LaunchSale` into the factory, as per-launch
-storage, or deploy it as a clone. It may not add an owner or an admin role
-to any contract other than `LaunchFactory`, and may not add a privileged
-function beyond those in section 7.
+There is one architecture. The factory deploys each launch's `LaunchToken`,
+`LaunchSale` and (when `T > 0`) `LaunchVesting` with plain `new` (CREATE):
+no clones, no proxies, and no per-launch storage inside the factory.
+`LP-CONTRACT` may not:
+
+- add an owner or an admin role to any contract other than `LaunchFactory`;
+- add a privileged function beyond those in section 7.
+
+Every runtime must fit EIP-170 (24,576 bytes), checked by the CI's
+`hardhat size-contracts` step. If one doesn't fit, `LP-CONTRACT` stops and
+amends this spec in a reviewed change before splitting anything.
 
 ### 4.1 `LaunchToken`
 
 - OpenZeppelin `ERC20` (3.4, the repo's version), 18 decimals. Its whole
-  fixed supply is minted once, in the constructor, to the launch's
-  `LaunchSale`.
+  fixed supply is minted once, in the constructor, to the factory, which
+  hands it to the launch's `LaunchSale` in the same `createLaunch`
+  transaction (section 4.2).
 - No owner, no `mint`, no pause, no blacklist, no transfer fee or tax, and no
   transfer hooks. Trading limits and taxes in a token are themselves rug
   vectors, so v1's anti-sniper rules live in the sale (section 5), not in the
@@ -177,10 +185,15 @@ function beyond those in section 7.
 ### 4.2 `LaunchFactory`
 
 - `createLaunch(params)`: permissionless while not paused. It checks every
-  bound in section 5.1, deploys the `LaunchToken` (minting its supply to the
-  new `LaunchSale`), the `LaunchSale` and, when the team allocation is
-  non-zero, the `LaunchVesting`. Then it records the launch and emits
-  `LaunchCreated(launchId, token, sale, creator, params)`.
+  bound in section 5.1, then, in this order, all in one transaction:
+  1. deploys the `LaunchToken`, minting its whole supply to the factory;
+  2. deploys the `LaunchVesting` if `T > 0`;
+  3. deploys the `LaunchSale`, passing it the token and vesting addresses;
+  4. records the launch (`token → sale`);
+  5. transfers the whole supply to the `LaunchSale`;
+  6. emits `LaunchCreated(launchId, token, sale, vesting, creator, params)`.
+
+  The factory never holds tokens after this call returns.
 - `launchOf(token) → (launchId, sale)` is non-zero only for tokens this
   factory deployed. `isLaunchToken(token)` is the same check as a bool. Both
   are the on-chain source of truth for "is this a launch token" (section 8).
@@ -195,10 +208,24 @@ function beyond those in section 7.
 This contract runs the state machine in section 5.2, holds the commitments,
 and does graduation, claims and refunds. It keeps its own internal
 accounting and never reads its own `balanceOf`, so tokens or WVC that someone
-sends it directly don't change any outcome. Every state-changing function is
-`nonReentrant` and follows checks-effects-interactions. Payouts are pull-based
-and paid in WVC (the contract never sends native VC), so there are no
-unbounded loops.
+sends it directly don't change any outcome.
+
+Every external state-changing entry point (`commit`, `graduate`, `claim`,
+`refund`) is `nonReentrant` and follows checks-effects-interactions. The one
+exception is `uniswapV3SwapCallback`. The pool calls it synchronously in the
+middle of `graduate()`'s reconciliation swap (section 5.5), so it can't carry
+the same OpenZeppelin `nonReentrant` guard. Instead it is guarded by two
+checks:
+
+- a `graduating` flag, which `graduate()` sets just before the swap and
+  clears just after;
+- `msg.sender == pool`, the launch's pool, recorded before the swap.
+
+It pays only the exact positive delta the pool reports, in the token being
+sold.
+
+Payouts are pull-based and paid in WVC (the contract never sends native VC),
+so there are no unbounded loops.
 
 ### 4.4 `LaunchLpVault`
 
@@ -215,29 +242,55 @@ unbounded loops.
   The vault's `onERC721Received` reverts, so it refuses NFTs sent with
   `safeTransferFrom`. An NFT pushed in with a plain `transferFrom` is
   unregistered, and the vault can't move it.
-- For each registered `tokenId` it stores the launch, `feeRecipient` and
-  `unlockTime` (`type(uint256).max` means permanent).
+- For each registered `tokenId` it keeps a permanent record. It is never
+  deleted, so pages can show lock history after the NFT has left the vault.
+  The record holds:
+  - the launch;
+  - `feeRecipient`;
+  - `unlockTime` (`type(uint256).max` means permanent);
+  - `liquidityAtLock`;
+  - `released` and `releasedAt`.
+
+  `recordOf(tokenId)` returns it, and `lpTokenIdOf(launch)` maps a launch to
+  its position.
 - `register` calls `NPM.lock(tokenId, unlockTime, deadline)` as the NFT's
   owner, so the lock is enforced by NPM itself, not only by the vault's
   code.
-- `collectFees(tokenId)` is permissionless. It calls `NPM.collect` with the
-  maximum amounts and sends them straight to `feeRecipient`.
+- `collectFees(tokenId)` is permissionless while the position isn't
+  released. It calls `NPM.collect` with the maximum amounts and sends them
+  straight to `feeRecipient`.
 - `setFeeRecipient(tokenId, newRecipient)` can only be called by the current
   `feeRecipient`, and the new value must be non-zero.
-- `release(tokenId)` works only for a timed lock, only when
-  `block.timestamp >= unlockTime`, and sends the NFT to the launch's
-  `lpBeneficiary`. A permanent lock has no release path.
+- `release(tokenId)` works only for a timed lock, only once, and only when
+  `block.timestamp >= unlockTime`. It sets `released = true` and
+  `releasedAt = block.timestamp`, then sends the NFT to the launch's
+  `lpBeneficiary`. After release the beneficiary may withdraw and burn the
+  position, after which NPM's `positions(tokenId)` reverts
+  `Invalid token ID`. That is why the vault's record is the history. A
+  permanent lock has no release path.
 - It never calls `approve` or `setApprovalForAll`, never implements ERC-1271
   `isValidSignature`, and has no other function that moves an NFT.
 
 ### 4.5 `LaunchVesting`
 
-- The beneficiary and schedule are immutable. There's no revoke and no owner.
-- Vesting starts at the graduation timestamp. Nothing is releasable before
-  `start + cliff`. After that, the vested amount grows linearly until
-  `start + duration`. `release()` is permissionless and pays the
-  beneficiary.
-- If the launch fails, nothing reaches the vesting contract (section 5.2).
+- `createLaunch` deploys it before the sale exists. Its immutables are
+  `token`, `factory`, `beneficiary`, `cliff`, `duration` and `amount`
+  (`= T`). It has no revoke and no owner.
+- **Start.** `start()` can only be called by the launch's own sale
+  (`msg.sender == factory.launchOf(token).sale`), only once, and only
+  during `graduate()`, after `LaunchSale` has transferred exactly `amount`
+  to it. It sets `startTime = block.timestamp`. Before `start()`, `release()`
+  reverts. If the launch fails, `start()` is never called and the contract
+  never receives tokens.
+- **Schedule.** `vested(t)` is:
+  - `0` while `t < startTime + cliff`;
+  - `amount · min(t − startTime, duration) / duration` (rounded down) from
+    the cliff onwards.
+
+  So at the cliff the linearly accrued amount unlocks at once, and the rest
+  vests linearly until `startTime + duration`.
+- `release()` is permissionless and pays `vested(now) − released` to
+  `beneficiary`.
 
 ## 5. Launch rules
 
@@ -255,7 +308,7 @@ constants: changing a bound needs a new factory, and no owner can change it.
 | `softCap` | minimum raise for success | 20%–100% of `H` |
 | `lpQuoteBps` | share of the raise paired into the Launch LP | 5,000–10,000 (50–100%) |
 | `teamTokens` (`T`) | vested team allocation | derived: `T = totalSupply − S − S·lpQuoteBps/10⁴`; must be 0–20% of `totalSupply` |
-| `teamBeneficiary`, `cliff`, `vestingDuration` | vesting | when `T > 0`: beneficiary non-zero, `cliff` ≥ 90 days, `vestingDuration` ≥ 365 days and ≤ 4 years, `cliff ≤ vestingDuration` |
+| `teamBeneficiary`, `cliff`, `vestingDuration` | vesting | when `T > 0`: beneficiary non-zero, `cliff` ≥ 90 days, `vestingDuration` ≥ 365 days and ≤ 4 years, `cliff < vestingDuration` |
 | `startTime`, `endTime` | commit window | `startTime` ≥ creation + 1 hour and ≤ creation + 30 days; `endTime − startTime` from 1 to 14 days |
 | `lpLock` | `PERMANENT` (default) or `TIMED(lockDuration)` | timed: `lockDuration` ≥ 365 days |
 | `lpBeneficiary` | receives a timed Launch LP NFT on release | non-zero when timed |
@@ -266,9 +319,10 @@ Fixed in v1: the quote token is **WVC**, the pool fee is **10,000 (1%)**,
 the Launch LP is **full range**, and the graduation window is **7 days**
 after `endTime`.
 
-A full-range position is `[−887200, 887200]`: the tick limits rounded to
-tick spacing 200. Using one full-range position, like Raydium and Uniswap v2,
-means the liquidity never goes out of range.
+A full-range position is `[−887200, 887200]`. That's the widest range
+usable at tick spacing 200: TickMath allows ±887272, rounded inward to a
+multiple of 200. It goes out of range only at prices beyond those ticks,
+which are extremes far outside any realistic launch price.
 
 The derived `teamTokens` keeps the books exact. If the sale fills, the Launch
 LP pairs `S·lpQuoteBps/10⁴` tokens with `H·lpQuoteBps/10⁴` WVC at exactly
@@ -322,6 +376,31 @@ token is never tradeable.
 
 ### 5.3 Graduation
 
+**Token order and price encoding.** A VinuSwap pool sorts its two tokens by
+address (`Controller.sol:135`, `VinuSwapFactory.sol:36`). Its `slot0` price
+is `token1` per `token0` in raw units, and NPM's `mint` takes amounts in that
+order. The launch token is `token0` when `token < WVC`, and `token1`
+otherwise. Throughout this spec, prices are the **launch-token price** (WVC
+per launch token). Every pool-level value is derived from that, as follows,
+using an integer square root that rounds down:
+
+| | Launch token is `token0` (`token < WVC`) | Launch token is `token1` (`token > WVC`) |
+|---|---|---|
+| `sqrtPriceX96(P)` at sale price `P = H / S` | `sqrt((H << 192) / S)` | `sqrt((S << 192) / H)` |
+| Launch-token price below `P` means | pool `sqrtPriceX96` < target | pool `sqrtPriceX96` > target |
+| Buying launch token (WVC in) | `zeroForOne = false` | `zeroForOne = true` |
+| Selling launch token (WVC out) | `zeroForOne = true` | `zeroForOne = false` |
+| `mint` amounts `(amount0, amount1)` | `(launch tokens, WVC)` | `(WVC, launch tokens)` |
+
+"At `P`" means the pool's `sqrtPriceX96` equals the target in the first
+row exactly. "≥ `P`" compares launch-token prices: in `sqrtPriceX96`
+terms, that's `≥` the target when the launch token is `token0`, and `≤` the
+target when it's `token1`. Creation rejects any parameters whose target
+lies outside `[MIN_SQRT_RATIO, MAX_SQRT_RATIO)`, for whichever order the
+token address takes. The token address is known by then, because the
+factory deploys it first. `LP-CONTRACT` tests both orders: at least one
+fork launch of each.
+
 `graduate()` runs in one transaction. If any step fails, the whole call
 reverts, and the launch becomes `Failed` once the graduation window closes.
 So funds can never be stuck.
@@ -339,8 +418,9 @@ So funds can never be stuck.
      `pool.feeManager() == Controller.defaultFeeManager(factory)`. If either
      check fails, revert (the owner could have created the pool with
      different parameters). Otherwise, reconcile its price (section 5.5).
-3. **Mint.** Approve NPM for exactly the amounts needed, then
-   `mint(token, WVC, 10000, −887200, 887200, …, recipient = LaunchLpVault)`.
+3. **Mint.** Approve NPM for exactly the amounts needed, then call
+   `mint(token0, token1, 10000, −887200, 887200, amount0, amount1, …, recipient = LaunchLpVault)`.
+   The tokens and amounts are in address order (see the table above).
    Graduation reads the pool price in the same transaction, so the minimum
    amounts are exact, not a slippage tolerance. They are the
    `LiquidityAmounts.getAmountsForLiquidity` result at the pool's current
@@ -363,7 +443,8 @@ So funds can never be stuck.
 
    Any WVC the mint didn't take, including any reconciliation proceeds,
    goes to `proceedsRecipient`, along with the proceeds.
-6. **Vesting.** Transfer `T` to `LaunchVesting`, with start = now.
+6. **Vesting.** If `T > 0`, transfer `T` to `LaunchVesting`, then call its
+   `start()` (section 4.5).
 7. **Finish.** Record the `tokenId`, the pool and the graduation time, and
    emit `Graduated(launchId, pool, tokenId, liquidity, unlockTime, sqrtPriceX96)`.
    Claims open in the same block.
@@ -392,15 +473,18 @@ launch token exists. Before graduation, nobody but `LaunchSale` holds the
 launch token. So any liquidity in such a pool can only be one-sided WVC,
 sitting at prices **below** the pool's current price (a range below the
 current price holds only the quote side). Graduation makes the pool's price
-equal `P` before minting:
+equal `P` before minting. Prices and swap directions here are in
+launch-token terms; section 5.3's table maps them to `zeroForOne` and
+`sqrtPriceX96` for each token order.
 
-- **Pool price < `P`.** Swap WVC for the launch token, with
-  `sqrtPriceLimitX96 = sqrtPriceX96(P)` and a 1-wei exact input. Above the
-  current price there's no launch-token liquidity, so the price moves to `P`
-  for zero or dust cost. If any launch token comes out, the invariant was
-  broken: revert.
-- **Pool price > `P`.** Swap the launch token for WVC, with the limit at
-  `P`, spending at most **10% of `L`** (the reconcile budget). Across empty
+- **Launch-token price < `P`.** Buy the launch token with WVC (a 1-wei
+  exact input), with `sqrtPriceLimitX96` set to the target. On the
+  expensive side of the current price there's no launch-token liquidity, so
+  the price moves to `P` for zero or dust cost. If any launch token comes
+  out, the invariant was broken: revert.
+- **Launch-token price > `P`.** Sell the launch token for WVC, with the
+  limit at the target, spending at most **10% of `L`** (the reconcile
+  budget). Across empty
   ticks the price moves for free. Any WVC liquidity it crosses buys launch
   tokens at prices **≥ `P`**: no cheaper than the sale. The WVC it receives
   is added to the LP quote.
@@ -417,8 +501,8 @@ equal `P` before minting:
   Controller owner can create such a pool (`createPool` is owner-only). If
   it's never fixed, the launch fails after the window and refunds open.
 
-The swap callback (`uniswapV3SwapCallback`) must check
-`msg.sender == pool` and pay only during graduation.
+The swap callback (`uniswapV3SwapCallback`) is guarded as section 4.3 says:
+it pays only while `graduating` is set, and only to `msg.sender == pool`.
 
 ## 6. Custody model and deploy-and-handover sequence
 
@@ -454,12 +538,16 @@ deployer key never runs a live launchpad.
 | 0 | anyone | Preflight reads: VinuSafe `VERSION() == "1.4.1"`, `getThreshold() == 2`, `getOwners()` equal to the three owners recorded in the rehearsal; `Controller.defaultFeeManager(factory) != 0`; `Controller.defaultTickSpacing(factory, 10000) == 200`; `NPM.factory() == factory`; `NPM.WETH9() == WVC` | all hold, or stop |
 | 1 | deployer | Deploy `LaunchFactory(controller, factory, npm, wvc, initialOwner = deployer)` from the audited commit | `owner() == deployer`, `pendingOwner() == 0`, `paused() == true`, `vault() != 0`; runtime bytecode matches the audited build (immutables accounted for) |
 | 2 | deployer | `transferOwnership(VinuSafe)` | `pendingOwner() == VinuSafe`, `owner() == deployer` |
-| 3 | VinuSafe | `acceptOwnership()` from the acceptance file: owner 1 `approveHash`, owner 2 executes | receipt has `ExecutionSuccess`; `owner() == VinuSafe`; `pendingOwner() == 0` |
-| 4 | VinuSafe | `unpause()` (a separate Safe transaction, or batched with step 3 through MultiSend) | `paused() == false` |
+| 3a | anyone | Run the acceptance-file validation script against the deployed address: an `eth_call` of `acceptOwnership()` **from VinuSafe** must succeed | passes, or stop |
+| 3b | VinuSafe | Execute `acceptOwnership()` from the acceptance file, as its own Safe transaction: owner 1 `approveHash`, owner 2 executes | receipt has `ExecutionSuccess`; `owner() == VinuSafe`; `pendingOwner() == 0` |
+| 4a | anyone | Run the unpause-file validation script: an `eth_call` of `unpause()` from VinuSafe must succeed. This is only possible after step 3b | passes, or stop |
+| 4b | VinuSafe | Execute `unpause()` from the unpause file, as a second, separate Safe transaction (no MultiSend batching) | receipt has `ExecutionSuccess`; `paused() == false` |
 | 5 | agents | Source verification (#50) and registry entry (Lists#119) | as those tickets define |
 
-The acceptance file and its validation script (an `eth_call` from the Safe
-against the deployed address) are BE#32's deliverables.
+BE#32 delivers both Safe transaction files and their validation scripts.
+Each file is parameterised by the deployed address and gives `to`, the
+calldata and the nonce rule. The rehearsal runs exactly this sequence, with
+two Safe transactions, and BE#49 repeats it.
 
 ## 7. Privileged functions
 
@@ -469,10 +557,16 @@ against the deployed address) are BE#32's deliverables.
 | `LaunchFactory` | `acceptOwnership()` | `pendingOwner` | completes the transfer | no |
 | `LaunchFactory` | `renounceOwnership()` | nobody (always reverts) | — | — |
 | `LaunchFactory` | `pause()` / `unpause()` | owner | stops or allows **new** `createLaunch` only | no; commits, graduation, claims, refunds, fee collection and vesting all ignore the pause |
-| `LaunchLpVault` | `setFeeRecipient(tokenId, addr)` | that position's current `feeRecipient` | redirects that position's fees | only that position's fees |
-| `LaunchLpVault` | `release(tokenId)` | anyone, timed locks only, after `unlockTime` | sends the NFT to the fixed `lpBeneficiary` | after expiry, to the beneficiary only |
+| `LaunchLpVault` | `register(tokenId, …)` | a `LaunchSale` the factory deployed, once per launch, during its `graduate()` | records and locks that launch's position (section 4.4) | no; it can only lock |
+| `LaunchLpVault` | `setFeeRecipient(tokenId, addr)` | that position's current `feeRecipient`, while not released | redirects that position's fees | only that position's fees |
+| `LaunchLpVault` | `release(tokenId)` | anyone, timed locks only, once, after `unlockTime` | sends the NFT to the fixed `lpBeneficiary` | after expiry, to the beneficiary only |
+| `LaunchSale` | `uniswapV3SwapCallback(…)` | only the launch's pool, only while `graduating` is set | pays the pool's exact delta during reconciliation (sections 4.3, 5.5) | only the reconcile budget, to the pool |
+| `LaunchVesting` | `start()` | only the launch's own `LaunchSale`, once, during `graduate()` | sets `startTime` (section 4.5) | no |
 
-Nothing else is privileged. No role can change a launch's parameters, move
+Permissionless functions that pay only fixed recipients (`collectFees`,
+vesting `release`) and the buyer-facing calls (`commit`, `graduate`,
+`claim`, `refund`) are listed in sections 4–5. None of them takes a
+recipient argument. Nothing else is privileged. No role can change a launch's parameters, move
 committed WVC, take launch tokens, move a Launch LP NFT before its unlock,
 change vesting, or upgrade code.
 
@@ -517,28 +611,48 @@ launch is `Graduated`**. It then gets the page, its pool comes from the
 launch record (not the whitelist), and the launch status comes from
 `LaunchSale` reads.
 
-**Precedence**, highest first, evaluated on every request:
+**Precedence.** Evaluated on every request, highest first. The first rule
+that matches decides.
 
 1. **Nonexistent**: not an address, or no code → 404 (F-LOCKS).
-2. **Blacklisted**: in the registry blacklist. F-LOCKS' blacklisted
-   behaviour wins over every launch status, with nothing launch-specific
-   added.
-3. **Verified**: listed in the registry as verified. The F-LOCKS verified
-   page, with a "Launched on VinuSwap" section that shows the lock, vesting
-   and sale rules.
-4. **Launch: graduated, unverified**: see the table below.
-5. **Launch: not graduated** (Created, Open, Ended, Failed): no token page.
-6. **Otherwise**: F-LOCKS' unknown or whitelisted rules, unchanged.
+2. **Blacklisted**: in the registry blacklist → F-LOCKS' blacklisted
+   behaviour, whether or not it's a launch token, with nothing
+   launch-specific added.
+3. **Not a launch token**: `launchOf(token)` returns no launch → F-LOCKS'
+   verified, unknown and whitelisted rules, **unchanged**, with no launch
+   section.
+4. **Launch token, not graduated** (Created, Open, Ended or Failed) → no
+   token page (404). This holds even if the registry lists the token as
+   verified: graduation is the gate.
+5. **Launch token, graduated, verified in the registry** → the F-LOCKS
+   verified page, plus a "Launched on VinuSwap" section with the lock,
+   vesting and sale rules.
+6. **Launch token, graduated, unverified** → see the table below.
 
-| Status | HTTP | `robots` | Sitemap | Cache-Control | Page content | Swap selection |
+| Status (precedence rule) | HTTP | `robots` | Sitemap | Cache-Control | Page content | Swap selection (picker and import) |
 |---|---|---|---|---|---|---|
-| Launch, graduated, unverified | 200 | `noindex` | excluded | today's token-page value | The symbol, labelled **"Unverified launch token"** next to the address. The launch status. The Launch LP lock: amount, and `unlockTime` or "permanent", read from `positions(tokenId)` (11th field) and the vault. Team vesting: amount, cliff, end and released so far. The sale rules: price, raised, oversubscription ratio, start and end. The pool link. Inherited powers (section 7). A **collision warning** if the symbol matches a verified registry symbol ("This is not the verified USDT"). JSON-LD and meta as on the verified page | Not in the default list. Reachable by the page's swap link or by import-by-address. Before the **first quote**, the launch status and a pre-buy warning (lock, vesting and sale rules), which the trader acknowledges as with today's import warning |
-| Launch, not graduated | 404 | — | excluded | today's 404 behaviour | none (the launch page `/launch/…` belongs to F-LAUNCH) | Never offered, and import-by-address shows "not tradeable yet" |
-| Launch, failed | 404 | — | excluded | today's 404 behaviour | none | Never offered, and import-by-address shows "launch failed" |
-| Launch, verified | as F-LOCKS verified | as F-LOCKS | as F-LOCKS | as F-LOCKS | F-LOCKS verified page plus the launch section | Normal selection |
-| Launch, blacklisted | as F-LOCKS blacklisted | `noindex` | excluded | as F-LOCKS | F-LOCKS blacklisted page only | F-LOCKS blacklisted behaviour |
+| Launch, graduated, unverified (6) | 200 | `noindex` | excluded | today's token-page value | The symbol, labelled **"Unverified launch token"**, next to the address. The launch status. The Launch LP lock (below). Team vesting: amount, cliff, end and released so far. The sale rules: price, raised, oversubscription ratio, start and end. The pool link. Inherited powers (section 7). A **collision warning** if the symbol matches a verified registry symbol ("This is not the verified USDT"). JSON-LD and meta as on the verified page | Not in the default token list, and not found by name or symbol search. It appears in the picker only when the trader pastes its exact address (import-by-address), or when it arrives preselected through the token page's swap link. Either way, before the **first quote is requested**, the picker or ticket shows the launch status and a pre-buy warning (lock, vesting and sale rules, plus any collision warning). No quote is fetched until the trader acknowledges it. The acknowledgement persists the same way as F-LOCKS' import warning |
+| Launch, not graduated (4) | 404 | — | excluded | today's 404 behaviour | none (the launch page `/launch/…` belongs to F-LAUNCH) | Never offered. Pasting its address shows "not tradeable yet" (or "launch failed" when Failed), and no quote |
+| Launch, graduated, verified (5) | as F-LOCKS verified | as F-LOCKS | as F-LOCKS | as F-LOCKS | F-LOCKS verified page plus the launch section | Normal selection, as F-LOCKS verified |
+| Blacklisted, launch or not (2) | as F-LOCKS blacklisted | `noindex` | excluded | as F-LOCKS | F-LOCKS blacklisted page only | F-LOCKS blacklisted behaviour |
+| Not a launch token (3) | F-LOCKS, unchanged | F-LOCKS | F-LOCKS | F-LOCKS | F-LOCKS | F-LOCKS, including today's import warning |
 
-**Failure is fail-closed.** If the `launchOf` or `LaunchSale` read fails,
+**Launch LP lock display.** Read `LaunchLpVault.recordOf(lpTokenIdOf(launch))`
+first. It's a permanent record (section 4.4).
+
+- **Not released:** the vault still holds the NFT, and it can't be burned
+  while there. So read `NPM.positions(tokenId)`: liquidity, and
+  `lockedUntil` as the 11th field. Show the amount and `unlockTime`, or
+  "permanent". If this read fails, that's an RPC failure (503 below), never
+  "no lock".
+- **Released:** don't read `positions()`. The beneficiary may have burned
+  the NFT, and then it reverts `Invalid token ID`. Instead, show from the
+  record: "Lock ended `<unlockTime>`; LP released to `<lpBeneficiary>` on
+  `<releasedAt>`". Add a warning that the launch liquidity is no longer
+  locked.
+
+**Failure is fail-closed.** If the `launchOf`, `LaunchSale`, vault or
+(unreleased) `positions()` read fails,
 the page returns **503 `no-store`**, the same as today's pool-scan failure.
 It must not return a 404, which a crawler could cache, or a page without its
 warning. A status change, such as verifying or blacklisting a token, takes
@@ -546,9 +660,8 @@ effect within the page's cache lifetime (`s-maxage=60`, stale for up to
 300 s).
 
 **Swap route.** The pre-buy warning reads live from the audited contracts,
-not from the indexer. It blocks the quote until the trader acknowledges it,
-and it is shown again for each new token (as today's import warning). A
-token outside the launchpad keeps today's import warning, unchanged.
+not from the indexer. A token outside the launchpad keeps today's import
+warning, unchanged.
 
 ## 9. Threat model
 
@@ -574,7 +687,7 @@ Actors:
 | # | Threat | Mitigation | Test that proves it (BE#32 unless noted) |
 |---|---|---|---|
 | T1 | The creator withdraws the LP (rug pull) | The NFT sits in an ownerless vault, under an NPM-enforced `lock`: permanent by default, ≥ 365 days if timed | `decreaseLiquidity` reverts `Locked` up to `unlockTime`; there is no vault path to move the NFT early; a permanent lock has no `release` |
-| T2 | The team dumps its allocation | `T` ≤ 20%, a cliff ≥ 90 days, linear vesting ≥ 365 days, no revoke and no owner | nothing releasable before the cliff; linear schedule after it; supply invariants hold |
+| T2 | The team dumps its allocation | `T` ≤ 20%; nothing before a cliff of ≥ 90 days; linear accrual over a total duration of ≥ 365 days, with the cliff shorter than the duration; no revoke and no owner (section 4.5) | `release()` reverts before `start()`; nothing releasable before the cliff; `vested(t)` matches section 4.5's formula at the cliff, the middle and the end; supply invariants hold |
 | T3 | The token is minted, taxed, paused or blacklisted later | `LaunchToken` has no owner and no such code | the token's ABI has no privileged functions; transfers are exact |
 | T4 | A sniper buys before others at a lower price | Fixed price, pro-rata fills | allocations are the same whatever the commit order |
 | T5 | A pool is pre-created at a bad price, or with WVC-only liquidity | Reconciliation (section 5.5); the pool opens at ≥ `P` | fork tests: no pool, a pool below `P`, a pool above `P` with and without crossed liquidity, and the budget running out |
@@ -582,7 +695,7 @@ Actors:
 | T7 | Standard pools are switched off, so graduation can't happen | Fail and refund after `endTime + 7 days` | defaults zeroed, then `Failed`, then `refund()` returns every commitment |
 | T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | every public function, called by the owner, can't move funds; the pause leaves existing launches working |
 | T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values |
-| T10 | The vault's NFT is approved or `permit`ted away | The vault never approves anyone and has no ERC-1271 | `permit` with any signature reverts `Unauthorized`; the vault has no approve path |
+| T10 | The vault's NFT is approved or `permit`ted away | The vault never approves anyone and has no ERC-1271 | `permit` for a vault-held NFT, with any signature, is rejected (it reverts: either inside the missing `isValidSignature` call or on `Unauthorized`) and `getApproved(tokenId)` stays zero; the vault has no approve path |
 | T11 | Someone impersonates a verified token | ASCII-only names, an "unverified" label, `noindex`, no sitemap entry, the collision warning, and the pre-buy warning | F-LAUNCH SSR and selection tests (section 8) |
 | T12 | Reentrancy through a token or a callback | Plain ERC-20, WVC only, `nonReentrant`, CEI, and a swap callback restricted to the pool and to graduation | a reentrancy attempt through the callback reverts |
 | T13 | Donations or a forced balance skew the accounting | Internal accounting only | sending tokens or WVC to the sale doesn't change graduation or claims |
@@ -599,15 +712,20 @@ Actors:
 `LP-CONTRACT` must have a test for every rule in sections 4–7 and every
 threat T1–T16 above. At minimum:
 
-- bounds: each bound in section 5.1, rejected at and beyond its limit;
+- bounds: each bound in section 5.1 is accepted at its (inclusive) limit
+  and rejected just beyond it;
 - state machine: every call in every state;
 - oversubscribed, exactly full, between the soft and hard caps, and below the
   soft cap;
 - all of section 5.5's cases on a chain-207 fork (`anvil --fork-url
   https://rpc.vinuchain.org`), against the live Controller, factory and NPM;
-- that `createLaunch` works against the live Controller's bytecode. It
+- that `graduate()`, where pool creation happens, works against the live
+  Controller's bytecode. That bytecode
   [doesn't match HEAD](../OWNERSHIP.md#source-vs-deployed-bytecode), so the
-  fork test is what proves `createStandardPool` behaves as section 3 says;
+  fork graduation test is what proves `createStandardPool` behaves as
+  section 3 says;
+- both token orders (the launch token as `token0` and as `token1`), each
+  with every case in section 5.5;
 - the Launch LP's `lockedUntil`, read back through the 11-field `positions()`;
 - the vault: no approve, no ERC-1271, fee collection, `setFeeRecipient`, and
   `release` only for a timed lock after it expires;
@@ -628,9 +746,9 @@ threat T1–T16 above. At minimum:
 | Decision | Alternatives considered | Why |
 |---|---|---|
 | A fixed-price sale with pro-rata overflow (CakePad-style) | A bonding curve (LaunchLab); a continuous clearing auction (Uniswap CCA) | A fixed price makes being first worthless, which is the core of anti-sniper. A bonding curve rewards the first buyer by design. CCA discovers the price but needs much more contract logic, and it is built around Uniswap v4 pool seeding, which a v3 fork doesn't have. A fixed price is the smallest audit surface that meets the goal. Price discovery happens in the pool after graduation |
-| Buyers hold claims, not tokens, until graduation | Transferable tokens during the sale | It's what makes pre-graduation sniping, early LP and the pool attack in section 5.5 impossible, without any trading code in the token |
+| Buyers hold claims, not tokens, until graduation | Transferable tokens during the sale | It makes pre-graduation trading and launch-token LP impossible, and limits section 5.5's pool attack to one-sided WVC liquidity, without any trading code in the token |
 | Locked LP in an ownerless vault, permanent by default | The creator holds a time-locked NFT | A creator-held NFT can be withdrawn the moment its lock expires. The vault keeps fee income (like Raydium's "Burn & Earn") without custody |
-| WVC only, fee 1%, full range | Any quote token, any fee, a concentrated range | Avoids token-specific risks (fee-on-transfer and the like). 10000/200 is enabled live, and full range can't go out of range |
+| WVC only, fee 1%, full range | Any quote token, any fee, a concentrated range | Avoids token-specific risks (fee-on-transfer and the like). 10000/200 is enabled live, and the widest usable range (±887200) is out of range only at extreme prices |
 | No protocol launch fee in v1 | A capped fee set by the owner | Fewer privileged functions. The plan adds charges only where a design names one |
 | No per-wallet caps or allowlists | Caps per address | Caps are trivially bypassed with more addresses, and pro-rata already makes the fills fair |
 | No off-chain metadata URI | A logo and description from IPFS | It avoids hosting phishing links and images under VinuSwap's name. F-LAUNCH shows only on-chain facts |
@@ -652,97 +770,48 @@ threat T1–T16 above. At minimum:
 
 ## 13. Sources and evidence
 
-All web sources were read on 2026-12-24. Every quote below was checked
-against the fetched page or file.
+All web sources were read on 2026-12-24. The PR body records the exact
+quotes behind each comparison cell in section 2, and the check that each
+quote appears on its page.
 
-**[R] Raydium LaunchLab** (docs.raydium.io):
-
-- [products/launchlab/overview](https://docs.raydium.io/products/launchlab/overview):
-  - "On this curve, buys raise the price and sells lower it."
-  - "A launch graduates when `quote_vault.balance ≥ graduation_threshold`."
-  - "All new launches are CPMM-only."
-  - "the migration wallet stored on `GlobalConfig` signs `MigrateToCpswap`"
-  - "`burn_scale` is burned permanently and has no Fee Key."
-- [reference/fee-comparison](https://docs.raydium.io/reference/fee-comparison):
-  "10% of initial LP tokens are locked for the platform Fee Key, 90% are
-  burned".
-- [products/launchlab/vesting](https://docs.raydium.io/products/launchlab/vesting):
-  - "Vesting is **optional** on a LaunchLab launch."
-  - "an aborted launch … leaves locked tokens unreachable in the vault"
-- [products/launchlab/global-config](https://docs.raydium.io/products/launchlab/global-config):
-  "`max_lock_rate` — … default `300_000` (30%)".
-- [user-flows/creating-a-launchlab-token](https://docs.raydium.io/user-flows/creating-a-launchlab-token):
-  "LaunchLab does not create a CPMM pool for the token" (target missed).
-- [security/admin-and-multisig](https://docs.raydium.io/security/admin-and-multisig):
-  - "Squads multisig (3/4)"
-  - "**24-hour timelock** on any transaction"
-  - "Raydium has not set any program's upgrade authority to null."
-- [reference/program-addresses](https://docs.raydium.io/reference/program-addresses):
-  "source not publicly available".
-
-**[C] PancakeSwap CAKE.PAD** (docs.pancake.xyz; docs.pancakeswap.finance
-redirects there):
-
-- [earn/cakepad](https://docs.pancake.xyz/earn/cakepad):
-  - "No individual cap — users can commit any amount of $CAKE"
-  - "No staking, no lock-ups. Just commit CAKE"
-  - "Each **CAKE.PAD event** has its **own smart contract**"
-  - "Tax is only deducted from participants' excess committed funds"
-- [earn/cakepad/cakepad-guide](https://docs.pancake.xyz/earn/cakepad/cakepad-guide):
-  - "Allocation each user gets is proportional to their committed CAKE"
-  - "Small commits may get 0"
-  - "All unused $CAKE will be refunded to participants"
-- [earn/cakepad/faq-users](https://docs.pancake.xyz/earn/cakepad/faq-users):
-  - "The sale proceeds normally" (undersubscribed)
-  - "Current CAKE.PAD event launches are conducted **without any lockup**"
-  - "seeded and listed on Pancake as soon as the CAKE.PAD event ends"
-- [faq-partners](https://docs.pancake.xyz/earn/cakepad/faq-partners):
-  projects must "Pass Pancake's due diligence review".
-- [blog: cakepad-leverup](https://blog.pancake.xyz/articles/cakepad-leverup):
-  "Token Price: $0.01 USD (equivalent in CAKE)". This is the only source
-  for one fixed price per event.
-
-**[U] Uniswap CCA and Liquidity Launcher:**
-
-- Repos read:
-  [Uniswap/continuous-clearing-auction](https://github.com/Uniswap/continuous-clearing-auction)
-  at `ce78b4d`, and
-  [Uniswap/liquidity-launcher](https://github.com/Uniswap/liquidity-launcher)
-  at `bf2481b`.
-- CCA `README.md`:
-  - "generalizes the uniform-price auction into continuous time"
-  - "v2.1.0 is the latest version of CCA and is the recommended version for
-    production use"
-  - "audited by Spearbit, OpenZeppelin, and ABDK Consulting"
-- CCA `docs/TechnicalDocumentation.md`:
-  - "If the auction never graduates, bidders can refund their full bid amount
-    via `exitBid`"
-  - "A `positionRecipient` who will withdraw the liquidity position
-    immediately after the pool is created" (listed as a bidder risk)
-- Liquidity Launcher `docs/TechnicalReference.md`:
-  - "later migrates the raised funds plus reserved tokens into a v4 pool at
-    the auction's clearing price"
-  - "From `migrationBlock` onward, anyone can call `migrate(initializer)`"
-  - FeeSplitter "locks it permanently" (InstantLaunchStrategy)
-- [blog.uniswap.org/continuous-clearing-auctions](https://blog.uniswap.org/continuous-clearing-auctions):
-  - "Each bid is automatically spread across the remaining blocks of the
-    auction"
-  - "Everyone who fills in that block pays the same price."
-- [developers.uniswap.org/contracts/liquidity-launchpad/CCA](https://developers.uniswap.org/contracts/liquidity-launchpad/CCA):
-  - "One-shot auctions enable demand reduction and last-minute sniping"
-  - "Sniping and last-minute gaming become ineffective"
-
-**VinuSwap, read live:**
-
-- The read-only `eth_call` script and its output (block 15,716,285) are in
-  the PR. Section 3 lists every value.
-- Source lines are cited at this repo's `main` (`11931b8`), and the frontend
-  at VinuSwap-Frontend `main` (`c6ec884`).
-
-**Not confirmed in a primary source.** These are recorded as such, and no
-design decision depends on them:
-
-- Raydium's on-chain `GlobalConfig` values. The docs say 24 SOL in one
-  place and 30 SOL in another.
-- Whether Raydium has an anti-sniper feature (none documented).
-- Who seeds CAKE.PAD's post-sale liquidity, and whether it's locked.
+- **[R] Raydium LaunchLab** (docs.raydium.io):
+  [overview](https://docs.raydium.io/products/launchlab/overview),
+  [bonding-curve](https://docs.raydium.io/products/launchlab/bonding-curve),
+  [curve-rules](https://docs.raydium.io/products/launchlab/curve-rules),
+  [vesting](https://docs.raydium.io/products/launchlab/vesting),
+  [global-config](https://docs.raydium.io/products/launchlab/global-config),
+  [fee-comparison](https://docs.raydium.io/reference/fee-comparison),
+  [creating a LaunchLab token](https://docs.raydium.io/user-flows/creating-a-launchlab-token),
+  [admin and multisig](https://docs.raydium.io/security/admin-and-multisig),
+  [program addresses](https://docs.raydium.io/reference/program-addresses).
+  - LaunchLab supports constant-product, linear and fixed-price curves, but
+    only constant-product configs exist today.
+  - The LP split (90% burned, 10% locked) is Raydium's own platform
+    config. Third-party platforms configure their own.
+- **[C] PancakeSwap CAKE.PAD** (docs.pancake.xyz; docs.pancakeswap.finance
+  redirects there): [earn/cakepad](https://docs.pancake.xyz/earn/cakepad),
+  [guide](https://docs.pancake.xyz/earn/cakepad/cakepad-guide),
+  [user FAQ](https://docs.pancake.xyz/earn/cakepad/faq-users),
+  [partner FAQ](https://docs.pancake.xyz/earn/cakepad/faq-partners),
+  [example event](https://blog.pancake.xyz/articles/cakepad-leverup).
+  - "Fixed price per event" comes only from the example event, not the
+    general docs.
+- **[U] Uniswap CCA and Liquidity Launcher**:
+  - [Uniswap/continuous-clearing-auction](https://github.com/Uniswap/continuous-clearing-auction)
+    at `ce78b4d` (`README.md`, `docs/TechnicalDocumentation.md`);
+  - [Uniswap/liquidity-launcher](https://github.com/Uniswap/liquidity-launcher)
+    at `bf2481b` (`docs/TechnicalReference.md`);
+  - [CCA blog post](https://blog.uniswap.org/continuous-clearing-auctions);
+  - [developer docs](https://developers.uniswap.org/contracts/liquidity-launchpad/CCA).
+  - Whether the LP is locked depends on the strategy and the recipient. The
+    default `positionRecipient` can withdraw at once.
+- **VinuSwap, read live:** the read-only `eth_call` script and its output
+  (block 15,716,285) are in the PR, and section 3 lists every value. Source
+  lines are cited at this repo's `main` (`11931b8`), and the frontend at
+  VinuSwap-Frontend `main` (`c6ec884`).
+- **Not confirmed in a primary source.** No design decision depends on
+  these:
+  - Raydium's on-chain `GlobalConfig` values (the docs give 24 SOL in one
+    place and 30 SOL in another);
+  - whether Raydium has an anti-sniper feature (none documented);
+  - who seeds CAKE.PAD's post-sale liquidity, and whether it's locked.
