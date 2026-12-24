@@ -1,0 +1,124 @@
+// The read-only fork proxy (scripts/limit-orders/rpc-proxy.js) against a scripted local upstream: dropped responses
+// release their upstream slot, Retry-After is capped, only read methods are forwarded, and nothing that can change
+// is served from its cache. No network access: the upstream is an http server on 127.0.0.1.
+import http from 'http'
+import path from 'path'
+import { AddressInfo } from 'net'
+import { ChildProcess, spawn } from 'child_process'
+import { expect } from 'chai'
+
+type Handler = (body: any, res: http.ServerResponse) => void
+
+describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
+  this.timeout(60_000)
+  let handler: Handler
+  let upstream: http.Server
+  let proxy: ChildProcess
+  let url: string
+  const seen: string[] = []
+
+  before(async () => {
+    upstream = http.createServer((req, res) => {
+      let raw = ''
+      req.on('data', (c) => (raw += c))
+      req.on('end', () => {
+        const body = JSON.parse(raw)
+        seen.push(body.method)
+        handler(body, res)
+      })
+    })
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', () => r()))
+    const upstreamUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
+    proxy = spawn(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/rpc-proxy.js'), '0'], {
+      env: { ...process.env, LO_UPSTREAM_RPC: upstreamUrl, LO_UPSTREAM_CONCURRENCY: '2', LO_PROXY_MAX_DELAY_MS: '300' },
+    })
+    url = await new Promise<string>((resolve, reject) => {
+      proxy.stdout!.on('data', (d) => {
+        const m = String(d).match(/fork RPC proxy on (http:\/\/127\.0\.0\.1:\d+)/)
+        if (m) resolve(m[1])
+      })
+      proxy.on('exit', (code) => reject(new Error(`proxy exited ${code}`)))
+    })
+  })
+
+  after(() => {
+    proxy?.kill()
+    upstream?.close()
+  })
+
+  beforeEach(() => (seen.length = 0))
+
+  const answer = (res: http.ServerResponse, id: unknown, result: unknown) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ jsonrpc: '2.0', id, result }))
+  }
+  const call = async (method: string, params: unknown[] = [], id = 1) =>
+    (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) })).json()
+
+  it('releases the upstream slot when a response drops mid-body, more times than the concurrency', async () => {
+    let drops = 0
+    handler = (body, res) => {
+      if (drops < 5) {
+        drops++
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': '1000' })
+        res.write('{"jsonrpc":"2.0","id":')
+        setTimeout(() => res.socket!.destroy(), 20)
+        return
+      }
+      answer(res, body.id, '0xcf')
+    }
+    const out = await Promise.all([1, 2, 3, 4, 5, 6].map((id) => call('eth_chainId', [], id)))
+    expect(drops).to.equal(5)
+    expect(out.map((o: any) => o.result)).to.deep.equal(Array(6).fill('0xcf'))
+  })
+
+  it('caps a server-directed Retry-After at the proxy maximum', async () => {
+    let first = true
+    handler = (body, res) => {
+      if (first) {
+        first = false
+        res.writeHead(429, { 'retry-after': '120' })
+        return res.end('slow down')
+      }
+      answer(res, body.id, '0x1')
+    }
+    const t0 = Date.now()
+    expect((await call('eth_blockNumber')).result).to.equal('0x1')
+    expect(Date.now() - t0).to.be.lessThan(5_000) // 300 ms cap here, against the server's 120 s
+  })
+
+  it('forwards only read methods', async () => {
+    handler = (body, res) => answer(res, body.id, '0x')
+    for (const m of ['eth_sendRawTransaction', 'eth_sendTransaction', 'personal_sign', 'debug_setHead', 'miner_start']) {
+      expect((await call(m, ['0x00'])).error, m).to.deep.include({ code: -32601 })
+    }
+    expect(seen).to.deep.equal([])
+  })
+
+  it('never serves eth_call, transaction lookups or null results from its cache', async () => {
+    let mined = false
+    let calls = 0
+    handler = (body, res) => {
+      if (body.method === 'eth_call') return answer(res, body.id, `0x0${++calls}`)
+      if (body.method === 'eth_getTransactionByHash') return answer(res, body.id, mined ? { hash: body.params[0], blockNumber: '0x10' } : null)
+      if (body.method === 'eth_getBlockByNumber') return answer(res, body.id, mined ? { number: body.params[0] } : null)
+      answer(res, body.id, '0x2a')
+    }
+    // eth_call pinned to a block: both probes reach the node.
+    const pinned = [{ to: '0x' + '11'.repeat(20), data: '0x', gas: '0x5208' }, '0x10']
+    expect((await call('eth_call', pinned)).result).to.equal('0x01')
+    expect((await call('eth_call', pinned)).result).to.equal('0x02')
+    // A transaction or block not there yet is looked up again once it is.
+    const tx = '0x' + '22'.repeat(32)
+    expect((await call('eth_getTransactionByHash', [tx])).result).to.equal(null)
+    expect((await call('eth_getBlockByNumber', ['0x10', false])).result).to.equal(null)
+    mined = true
+    expect((await call('eth_getTransactionByHash', [tx])).result).to.deep.include({ blockNumber: '0x10' })
+    expect((await call('eth_getBlockByNumber', ['0x10', false])).result).to.deep.equal({ number: '0x10' })
+    // A pinned state read is cached: the second answer comes from the proxy.
+    const storage = ['0x' + '33'.repeat(20), '0x0', '0x10']
+    await call('eth_getStorageAt', storage)
+    await call('eth_getStorageAt', storage)
+    expect(seen.filter((m) => m === 'eth_getStorageAt')).to.have.length(1)
+  })
+})

@@ -115,6 +115,10 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const post = await stateChecks(ethers.provider, d.address, d.txHash, 'post-accept', r.blockNumber)
     expect(post.problems).to.deep.equal([])
     expect((await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, phase: 'post-accept' })).ok).to.equal(true)
+    // The pre-accept run repeated after acceptance (LO_PHASE forgotten) is told to switch phase, not to abandon.
+    const forgot = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
+    expect(forgot.stateProblems).to.deep.equal([])
+    expect(forgot.inputProblems!.join('; ')).to.match(/LO_PHASE=post-accept/)
 
     // Ownership and role reads: the Safe owns it, the deployer has no power left, renounce stays disabled.
     expect(await settlement.owner()).to.equal(EXPECTED.vinuSafe)
@@ -153,12 +157,14 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   })
 
   it('rejects a reverting acceptance, an altered or unhashed file, a wrong owner, a forged or wrong deploy transaction, a wrong address and a contract that is not the artifact', async () => {
-    // Before nomination acceptOwnership() reverts for the Safe: the raw eth_call must report it.
+    // Before nomination the validator says step 3 has not run (an input problem, not "abandon"), does not simulate an
+    // acceptance that must revert, and writes no file.
     const d = await deploy(deployer)
     const early = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out: path.join(tmp, 'early.json') })
     expect(early.ok).to.equal(false)
     expect(early.callOk).to.equal(false)
-    expect(early.stateProblems).to.include('pendingOwner() != VinuSafe')
+    expect(early.stateProblems).to.deep.equal([])
+    expect(early.inputProblems!.join('; ')).to.match(/step 3 \(nominate VinuSafe\) has not executed/)
     expect(fs.existsSync(path.join(tmp, 'early.json')), 'a failed file is never written').to.equal(false)
 
     const n = await nominate(deployer, d.address)

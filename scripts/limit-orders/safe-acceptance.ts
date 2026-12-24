@@ -93,7 +93,7 @@ const CHECK_INPUT = 'AN INPUT DOES NOT MATCH THIS DEPLOYMENT (see the input prob
 async function main() {
   const { chainId } = await ethers.provider.getNetwork()
   if (chainId !== CHAIN_ID) throw new Error(`connected to chain ${chainId}; this script runs against chain ${CHAIN_ID} only`)
-  const phase = process.env.LO_PHASE || 'pre-accept'
+  const phase = process.env.LO_PHASE ?? 'pre-accept' // only an unset LO_PHASE means the default; an empty one is refused
   if (phase !== 'pre-accept' && phase !== 'post-accept') throw new Error(`LO_PHASE=${phase}: set pre-accept (the default) or post-accept`)
   const post = phase === 'post-accept'
   const result = await runSafeAcceptance(ethers.provider, {

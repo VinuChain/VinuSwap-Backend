@@ -16,14 +16,18 @@ const hexValue = (tx: Tx) => (tx.value ? utils.hexValue(tx.value) : undefined)
 // gas" for exhaustion; a geth-style node answers -32000 or 3 with an execution message. Anything else (a Hardhat or
 // ethers transport error, the fork proxy's -32603 "upstream ..." error, missing fork state) decides nothing about the
 // gas limit, so a gas search must stop rather than count it as a failure.
-const EXECUTION = /^(VM Exception while processing transaction|Transaction reverted|Transaction ran out of gas|reverted\b|revert\b|invalid opcode|execution reverted|out of gas|gas required exceeds allowance|intrinsic gas too low|contract creation code storage out of gas|stack (underflow|overflow))/i
+// A node's coded answer (-32000 or 3) counts only with an execution message; the in-process network's VM wording
+// counts only on an error with no code (a SolidityError), so a gateway's coded "revert: ..." never moves a bound.
+const NODE_EXECUTION = /^(execution reverted|out of gas|gas required exceeds allowance|intrinsic gas too low|contract creation code storage out of gas|invalid opcode|stack (underflow|overflow)|Transaction ran out of gas)/i
+const LOCAL_VM = /^(VM Exception while processing transaction|Transaction reverted|reverted\b|revert\b|invalid opcode)/i
 export function isExecutionFailure(e: any): boolean {
   // ethers v5's fetchJson wraps a node's JSON-RPC error answer as SERVER_ERROR "processing response error" with the
   // answer in `error`; a transport failure (an HTTP status, a timeout) carries no such numeric answer.
   if (e?.code === 'SERVER_ERROR' && typeof e?.error?.code === 'number') e = e.error
   if (!e || e._isHardhatError === true || typeof e.code === 'string') return false
-  if (e.code !== undefined && e.code !== -32000 && e.code !== 3) return false
-  return EXECUTION.test(String(e.message ?? ''))
+  const msg = String(e.message ?? '')
+  if (e.code === undefined) return LOCAL_VM.test(msg)
+  return (e.code === -32000 || e.code === 3) && NODE_EXECUTION.test(msg)
 }
 
 // One gas-search probe: true if `send` returns byte data, false if the call failed at this limit, and it throws on

@@ -1,7 +1,9 @@
 // Local JSON-RPC proxy for the chain-207 fork suites: retries rate limits and transient failures with backoff, and
-// caches responses that name an explicit block number (immutable once that block exists).
+// caches the state reads a fork makes at an explicit block (immutable once that block exists). eth_call is never
+// cached, so every gas-search probe (scripts/limit-orders/evm-parity.ts) reaches the node; neither are transaction
+// lookups or null results, which change once a block or transaction appears.
 //
-//   node scripts/limit-orders/rpc-proxy.js [port=8547]
+//   node scripts/limit-orders/rpc-proxy.js [port=8547]   (port 0 picks a free one; the start line names it)
 //   VINUSWAP_RPC_URL=http://127.0.0.1:8547 LO_FORK=1 npx hardhat test test/limit-orders/<suite>.fork.spec.ts
 //
 // Read-only by construction: it forwards only the read methods in ALLOWED and refuses every other method, so what it
@@ -15,7 +17,9 @@ const UPSTREAM = new URL(process.env.LO_UPSTREAM_RPC || 'https://rpc.vinuchain.o
 const PORT = Number(process.argv[2] || 8547)
 const MAX_TRIES = 12
 const CONCURRENCY = Math.max(1, Number(process.env.LO_UPSTREAM_CONCURRENCY) || 2)
-const MAX_DELAY_MS = 15_000 // every retry delay, a server's Retry-After included, is capped here
+// Every retry delay, a server's Retry-After included, is capped here. LO_PROXY_MAX_DELAY_MS lowers it for the proxy's
+// own test (test/limit-orders/rpc-proxy.spec.ts).
+const MAX_DELAY_MS = Math.max(1, Number(process.env.LO_PROXY_MAX_DELAY_MS) || 15_000)
 // What a Hardhat fork, ethers' StaticJsonRpcProvider and the parity script read. Nothing here can change chain state.
 const ALLOWED = new Set([
   'eth_blockNumber', 'eth_chainId', 'net_version', 'web3_clientVersion', 'eth_gasPrice', 'eth_feeHistory', 'eth_maxPriorityFeePerGas',
@@ -28,7 +32,8 @@ const stats = { requests: 0, cacheHits: 0, retries: 0, refused: 0, failures: 0, 
 const isHexBlock = (v) => typeof v === 'string' && /^0x[0-9a-f]+$/i.test(v) && v.length <= 18
 const isBlockObj = (v) => v && typeof v === 'object' && (isHexBlock(v.blockNumber) || typeof v.blockHash === 'string')
 
-// A request is cacheable when its result cannot change: it pins a block by number or hash.
+// A request is cacheable when its result cannot change: it pins a block by number or hash. eth_call and
+// eth_getTransactionByHash are not: see the header.
 function cacheable(req) {
   const p = req.params || []
   switch (req.method) {
@@ -36,15 +41,14 @@ function cacheable(req) {
     case 'net_version':
       return true
     case 'eth_getBlockByNumber':
+      return isHexBlock(p[0])
     case 'eth_getBlockByHash':
-    case 'eth_getTransactionByHash':
-      return req.method !== 'eth_getBlockByNumber' || isHexBlock(p[0])
+      return true
     case 'eth_getStorageAt':
       return isHexBlock(p[2]) || isBlockObj(p[2])
     case 'eth_getBalance':
     case 'eth_getCode':
     case 'eth_getTransactionCount':
-    case 'eth_call':
       return isHexBlock(p[1]) || isBlockObj(p[1])
     case 'eth_getLogs':
       return p[0] && isHexBlock(p[0].fromBlock) && isHexBlock(p[0].toBlock)
@@ -132,7 +136,8 @@ async function handle(single) {
   }
   const out = JSON.parse(await forward(single))
   // Errors are never cached: a missing trie node means the block left the RPC's state window, and the caller forks afresh.
-  if (key && out && out.error === undefined && 'result' in out) cache.set(key, out.result)
+  // A null result (a block or object the node does not have yet) is never cached either.
+  if (key && out && out.error === undefined && out.result !== null && out.result !== undefined) cache.set(key, out.result)
   return { ...out, id: single.id }
 }
 
@@ -153,6 +158,8 @@ http
     })
   })
   // Only the upstream's scheme and host: its path or query can hold credentials.
-  .listen(PORT, '127.0.0.1', () => console.log(`fork RPC proxy on http://127.0.0.1:${PORT} -> ${UPSTREAM.protocol}//${UPSTREAM.host}`))
+  .listen(PORT, '127.0.0.1', function () {
+    console.log(`fork RPC proxy on http://127.0.0.1:${this.address().port} -> ${UPSTREAM.protocol}//${UPSTREAM.host}`)
+  })
 
 setInterval(() => console.log(`[proxy] ${new Date().toISOString()} ${JSON.stringify({ ...stats, cached: cache.size })}`), 30_000).unref()

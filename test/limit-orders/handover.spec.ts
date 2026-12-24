@@ -173,7 +173,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
       getCode: async () => ((counts.getCode = (counts.getCode ?? 0) + 1), v('code')),
       getBlockNumber: async () => v('blockNumber'),
       getLogs: async (f: any) => v('logs', f),
-      send: async () => v('acceptance'),
+      send: async (_m: string, params: unknown[]) => ((counts.simulations = (counts.simulations ?? 0) + 1), (provider.lastSend = params), v('acceptance')),
       call: async (t: any) => {
         if (utils.getAddress(t.to) === EXPECTED.vinuSafe) {
           const f = safeI.getFunction(t.data.slice(0, 10))
@@ -203,13 +203,21 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const c = await stateChecks(chunks, AT, TX, 'post-accept')
     expect(c.stateProblems).to.deep.equal(['paused() != true', '1 Unpaused/OrderPlaced log(s) since the deploy block'])
     expect(c.rpcProblems).to.have.length(1)
-    // A getter that fails after a decided problem keeps it.
+    // A getter that fails after a decided problem keeps it: DEPLOY_BLOCK then owner(), ROUTER() then WVC(), and an
+    // owner that is neither role then pendingOwner() (post-accept, through the CLI: pause and abandon).
     const lateGetter = await stateChecks(await chain({ DEPLOY_BLOCK: 99, owner: () => { throw timeout() } }), AT, TX, 'pre-accept')
     expect(lateGetter.stateProblems).to.deep.equal(["DEPLOY_BLOCK() 99 != the deploy transaction's block 100"])
     expect(lateGetter.rpcProblems).to.have.length(1)
+    const wiring = await stateChecks(await chain({ ROUTER: EXPECTED.wvc, WVC: () => { throw timeout() } }), AT, TX, 'pre-accept')
+    expect(wiring).to.deep.include({ stateProblems: ['ROUTER()'] })
+    expect(wiring.rpcProblems).to.have.length(1)
+    const stranger = await runSafeAcceptance(await chain({ owner: EXPECTED.router, pendingOwner: () => { throw timeout() } }), { settlement: AT, deployTx: TX, phase: 'post-accept' })
+    expect(stranger.stateProblems).to.deep.equal(['owner() != VinuSafe'])
+    expect(advice(stranger, true)).to.match(/^POST-ACCEPTANCE CHECK FAILED/)
   })
 
   it('the state checks link the address to its creation before judging its code, and name the phase', async () => {
+    const art = await artifacts.readArtifact('LimitOrderSettlement')
     // A wrong LO_SETTLEMENT: the creation made another address, so the code there proves nothing and is not read.
     const other = await chain({ receipt: { contractAddress: EXPECTED.router, status: 1, blockNumber: 100 } })
     const wrong = await stateChecks(other, AT, TX, 'pre-accept')
@@ -221,6 +229,11 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const v = await validateSafeTx(revertsThere, file, AT, { deployTx: TX })
     expect(v).to.deep.include({ stateProblems: [], callOk: false })
     expect(advice(v, false)).to.match(/^AN INPUT DOES NOT MATCH/)
+    // The code is read once: a second, lagging answer cannot turn into "runtime code differs".
+    let codeReads = 0
+    const lagging = await chain({ code: () => (codeReads++ === 0 ? art.deployedBytecode : '0x') })
+    expect((await stateChecks(lagging, AT, TX, 'pre-accept')).problems).to.deep.equal([])
+    expect(lagging.counts.getCode).to.equal(1)
     // No code yet after a good creation: the node is behind. After a reverted creation: a state problem.
     const behind = await stateChecks(await chain({ code: '0x' }), AT, TX, 'pre-accept')
     expect(behind.stateProblems).to.deep.equal([])
@@ -238,6 +251,23 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(notYet.stateProblems).to.deep.equal([])
     expect(notYet.inputProblems.join('; ')).to.match(/has not executed/)
     expect(advice({ ok: false, problems: ['x'], inputProblems: notYet.inputProblems }, true)).to.match(/LO_PHASE/)
+    const notNominated = await stateChecks(await chain({ pendingOwner: ethers.constants.AddressZero }), AT, TX, 'pre-accept')
+    expect(notNominated.stateProblems).to.deep.equal([])
+    expect(notNominated.inputProblems.join('; ')).to.match(/step 3 \(nominate VinuSafe\) has not executed/)
+    // Through the whole validator: after a clean acceptance, or before the nomination, the acceptance reverts, so it
+    // is not simulated and the advice is to check the inputs, never to abandon.
+    const reverting = () => { throw new ProviderError('execution reverted', -32000) }
+    for (const over of [{ owner: EXPECTED.vinuSafe, pendingOwner: ethers.constants.AddressZero }, { pendingOwner: ethers.constants.AddressZero }]) {
+      const p = await chain({ ...over, acceptance: reverting })
+      const r = await validateSafeTx(p, file, AT, { deployTx: TX })
+      expect(r).to.deep.include({ stateProblems: [], callOk: false })
+      expect(p.counts.simulations ?? 0).to.equal(0)
+      expect(advice(r, false)).to.match(/^AN INPUT DOES NOT MATCH/)
+    }
+    // When it does run, it runs at the block the state was read at.
+    const clean = await chain()
+    expect((await validateSafeTx(clean, file, AT, { deployTx: TX })).ok).to.equal(true)
+    expect(clean.lastSend[1]).to.equal(utils.hexValue(150))
   })
 
   it('validation fails with a regenerate-file problem when the Safe nonce moves while the checks run', async () => {
@@ -250,5 +280,12 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(r.ok).to.equal(false)
     expect(r.fileProblems).to.deep.equal(['VinuSafe.nonce() moved from 5 to 6 during validation: regenerate the file'])
     expect(advice(r, false)).to.match(/^THE SAFE FILE IS WRONG OR STALE/)
+    // A field ethers cannot encode is a file problem found before any request, not an RPC failure.
+    for (const bad of [{ nonce: undefined }, { nonce: 'invalid' }, { data: '0x7' }]) {
+      const v = await validateSafeTx(await chain(), { ...file, ...bad }, AT, { deployTx: TX })
+      expect(v.rpcProblems, JSON.stringify(bad)).to.deep.equal([])
+      expect(v.fileProblems.join('; ')).to.match(/is not (a decimal integer string|hex byte data)/)
+      expect(advice(v, false)).to.match(/^THE SAFE FILE IS WRONG OR STALE/)
+    }
   })
 })

@@ -294,6 +294,8 @@ describe('Gas search probes (spec §8.1 measurements)', () => {
       new HardhatError(ERRORS.NETWORK.INVALID_JSON_RESPONSE, { response: '<html>out of gas</html>' }),
       web.makeError('bad response', utils.Logger.errors.SERVER_ERROR, { status: 429, body: 'too many requests' }),
       web.makeError('timeout', utils.Logger.errors.TIMEOUT, { timeout: 120000 }),
+      // A gateway's coded answer in VM wording, as ethers wraps it: not an execution failure.
+      web.makeError('processing response error', utils.Logger.errors.SERVER_ERROR, { error: { code: -32000, message: 'revert: upstream unavailable' } }),
     ]) await fails(e).then(() => expect.fail(`counted ${(e as Error).message}`), (err) => expect(err.message).to.match(/^gas search stopped/))
     expect(await probe(async () => '0x')).to.equal(true)
     await probe(async () => null).then(() => expect.fail('accepted null'), (err) => expect(err.message).to.match(/malformed/))
@@ -304,6 +306,13 @@ describe('Gas search probes (spec §8.1 measurements)', () => {
     const flaky = async (g: number) => g >= 50_000 && !(g === 50_000 && asked.has(g)) && asked.add(g) !== undefined
     await lowestBy(flaky, 1_000_000).then(
       () => expect.fail('accepted a boundary that did not reproduce'),
+      (err) => expect(err.message).to.match(/did not reproduce/)
+    )
+    // And when one gas below the result passes on the confirming call.
+    const below = new Set<number>()
+    const lowPasses = async (g: number) => g >= 50_000 || (g === 49_999 && below.has(g)) || (below.add(g), false)
+    await lowestBy(lowPasses, 1_000_000).then(
+      () => expect.fail('accepted a boundary whose predecessor passes'),
       (err) => expect(err.message).to.match(/did not reproduce/)
     )
   })
