@@ -330,7 +330,7 @@ async function main() {
     // routes through TieredDiscount #2. Only an ownership packet (canary, routing-only gates) or a stop fits this state.
     if (INTENT === 'start' && td2Refs.length && tableNow === 'A') {
         const ofmOwnerNow = await must(ADDR.ofm, ABI.ofm, 'owner')
-        drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: no start packet fits this state: the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwnerNow)}`)
+        drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: no start packet fits this state, because the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwnerNow)}`)
     }
     if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const tiersArg = (t: Tier[]) => [

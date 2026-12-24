@@ -376,7 +376,7 @@ succeeds (`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction`
 shown in `PACKET.md`). It measures at the Safe's live nonce with no nonce
 override: an overridden slot is priced as already written (EIP-2200), which
 made the earlier figures about 2,800 gas too low for files after the first.
-Measured at block 15,722,160: 105,200 for the table-B canary and 90,800 for the
+Measured in the migration run starting at block 15,722,160: 105,200 for the table-B canary and 90,800 for the
 A no-op; `PACKET.md` prints a "gas limit to use" per file, the minimum plus 20%:
 127,000 and 109,000. ON files are generated only once table B is live and are
 measured then; the `a9c33a7` reference (which still carried them) measured

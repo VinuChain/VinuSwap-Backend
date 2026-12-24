@@ -154,8 +154,9 @@ export function render(): string {
         L.push('')
     }
     for (const w of st.warnings || []) { L.push(`> Warning at generation: ${w}`); L.push('') }
-    // ON = TieredDiscount #2, OFF = 0x0 only; a stop records each override, so a foreign one shows as FOREIGN with its address
-    const pilotState = `pilot ${Object.entries(st.pilotOn).map(([p, v]) => { const ov = st.overrides?.[p]; return `${short(p)} ${v ? 'ON' : ov && ov !== '0x0000000000000000000000000000000000000000' ? `FOREIGN (override \`${ov}\`)` : 'OFF'}` }).join(', ')}`
+    // ON = TieredDiscount #2, OFF = 0x0 only. Only a stop records each override (and audit.ts checks it live), so only a
+    // stop shows a foreign one as FOREIGN with its address; other batches fail the audit on a foreign override instead
+    const pilotState = `pilot ${Object.entries(st.pilotOn).map(([p, v]) => { const ov = STOP ? st.overrides?.[p] : undefined; return `${short(p)} ${v ? 'ON' : ov && ov !== '0x0000000000000000000000000000000000000000' ? `FOREIGN (override \`${ov}\`)` : 'OFF'}` }).join(', ')}`
     if (STOP) L.push(`State at generation (a stop reads only the Safe, the OverridableFeeManager and the pilot overrides, never TieredDiscount #2): ${pilotState}; OverridableFeeManager owner \`${st.ofmOwner}\`, default \`${st.ofmDefault}\`.`)
     else L.push(`State at generation: ownership ${st.ownership.safe} of ${steps.length} moved to the Safe; canary ${st.canary.done ? `executed (table ${st.canary.table}, nonce ${st.canary.nonce})` : 'not yet executed'}; TieredDiscount #2 holds ${st.tieredDiscount2Table ? `table ${st.tieredDiscount2Table}` : 'neither pinned table'}; ${pilotState}.`)
     L.push('')

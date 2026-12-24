@@ -118,8 +118,8 @@ export const isTransferScanNeeded = (e: any) => e?.transferScanNeeded === true
 
 /**
  * Runs `run`, which pins its reads and may choose a holder. When the holder choice reaches the full VINU Transfer
- * scan (TransferScanNeeded), the scan runs unpinned (logs only), `onRestart` resets the caller's state, and `run`
- * runs again from the start at a fresh pin; otherwise nothing is scanned. The one restart mechanism shared by
+ * scan (TransferScanNeeded), the scan runs unpinned (logs only); only once it has succeeded does `onRestart` reset the
+ * caller's state and `run` run again from the start at a fresh pin; otherwise nothing is scanned. The one restart mechanism shared by
  * check.ts pilot and pilot.ts.
  */
 export async function withTransferScan<T>(run: () => Promise<T>, onRestart: () => void = () => {}): Promise<T> {
@@ -128,8 +128,8 @@ export async function withTransferScan<T>(run: () => Promise<T>, onRestart: () =
     } catch (e: any) {
         if (!isTransferScanNeeded(e)) throw e
         console.log(`\nrestart: ${e.message}. Scanning (logs only), then running again from the start at a fresh block; every line above is discarded\n`)
-        onRestart()
         await prefetchVinuTransfers()
+        onRestart() // only when the retry really follows (a failed scan propagates)
         return run()
     }
 }

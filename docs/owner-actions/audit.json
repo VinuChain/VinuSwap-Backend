@@ -1,7 +1,7 @@
 {
   "generatedBy": "scripts/owner-actions/audit.ts",
   "chainId": 207,
-  "block": 15722177,
+  "block": 15722576,
   "targetSafe": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
   "intent": "start",
   "scope": "full",
@@ -1201,7 +1201,7 @@
       }
     ],
     "ignored": [],
-    "poolScanBlock": 15722183
+    "poolScanBlock": 15722583
   },
   "addresses": [
     {
