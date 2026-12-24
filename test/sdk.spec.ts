@@ -9,7 +9,7 @@ import hre from 'hardhat'
 hre.tracer.enabled = false
 
 import { ethers } from "hardhat"
-import type { Contract, ContractFactory } from "ethers"
+import type { ContractFactory } from "ethers"
 import { time } from "@nomicfoundation/hardhat-network-helpers"
 
 import VinuSwap from '../sdk/core'
