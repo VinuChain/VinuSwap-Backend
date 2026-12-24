@@ -10,6 +10,9 @@ import { utils } from 'ethers'
 import { OUT, standardInput } from '../../scripts/limit-orders/verify-input'
 import { TEMPLATE_PATH, SELECTORS, EXPECTED, deployTxChecks, simulateAcceptance } from '../../scripts/limit-orders/handover-lib'
 import { advice } from '../../scripts/limit-orders/safe-acceptance'
+import { ProviderError } from 'hardhat/internal/core/providers/errors'
+import { HardhatError } from 'hardhat/internal/core/errors'
+import { ERRORS } from 'hardhat/internal/core/errors-list'
 import { deployStack } from './shared/fixture'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -61,10 +64,32 @@ describe('LimitOrderSettlement handover artefacts', function () {
     // A real success once VinuSafe is nominated.
     await (await s.settlement.connect(s.owner).transferOwnership(EXPECTED.vinuSafe)).wait()
     expect(await simulateAcceptance(ethers.provider, at)).to.deep.equal({ callOk: true })
-    // A node's JSON-RPC revert (geth style) and non-empty return data are state problems too.
-    const geth = Object.assign(new Error('execution reverted'), { code: 3, data: '0x118cdaa7' })
-    expect((await simulateAcceptance({ send: async () => Promise.reject(geth) }, at)).stateProblem).to.match(/reverts: execution reverted/)
+    // A node's revert as Hardhat's HTTP provider raises it: chain 207's answer to a reverting eth_call (read live
+    // through the proxy: {"code":-32000,"message":"execution reverted"}), and geth's code-3 form with a reason.
+    const reject = (e: unknown) => ({ send: async () => Promise.reject(e) })
+    const chain207 = Object.assign(new ProviderError('execution reverted', -32000), { data: undefined })
+    expect((await simulateAcceptance(reject(chain207), at)).stateProblem).to.match(/reverts: execution reverted$/)
+    const geth = Object.assign(new ProviderError('execution reverted: Ownable2Step: caller is not the new owner', 3), { data: '0x08c379a0' })
+    expect((await simulateAcceptance(reject(geth), at)).stateProblem).to.match(/reverts: execution reverted: /)
+    // Non-empty return data is a state problem too; a result that is not byte data is a malformed response.
     expect((await simulateAcceptance({ send: async () => '0x01' }, at)).stateProblem).to.match(/returned 0x01, expected 0x/)
+    for (const bad of [null, undefined, '0x1', 'reverted', 1]) {
+      const r = await simulateAcceptance({ send: async () => bad }, at)
+      expect(r.stateProblem, String(bad)).to.equal(undefined)
+      expect(r.rpcProblem, String(bad)).to.match(/could not run \(malformed result\)/)
+    }
+    // Errors that mention a revert without being one: a gateway body inside HH110, and a -32000 that is not the
+    // node's revert answer. Hardhat's real rate-limit error (-32005) is an RPC problem as well.
+    const notReverts = [
+      new HardhatError(ERRORS.NETWORK.INVALID_JSON_RESPONSE, { response: '<html>upstream: execution reverted</html>' }),
+      new ProviderError('upstream request failed: execution reverted upstream', -32000),
+      new ProviderError('Too Many Requests error received from rpc.example', -32005),
+    ]
+    for (const e of notReverts) {
+      const r = await simulateAcceptance(reject(e), at)
+      expect(r.stateProblem, e.message).to.equal(undefined)
+      expect(r.rpcProblem, e.message).to.match(/could not run/)
+    }
     // Transport failures as ethers v5's fetchJson raises them prove nothing about the deployment: run again.
     const web = new utils.Logger('web/5.8.0')
     const requestBody = JSON.stringify({ method: 'eth_call', params: [{ to: at, data: SELECTORS.acceptOwnership }, 'latest'], id: 1, jsonrpc: '2.0' })

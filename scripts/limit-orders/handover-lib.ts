@@ -330,20 +330,36 @@ export async function validateSafeTx(provider: providers.JsonRpcProvider, tx: Sa
 }
 
 /// The acceptance itself, from the Safe, against the settlement: a raw eth_call, because ethers v5's provider.call()
-/// returns revert data instead of throwing. It passes only on no error and exactly empty return data. A revert or
-/// return data is a state problem; any other failure (a timeout, HTTP 429, a node error) proves nothing about the
-/// deployment and is an RPC problem: the check must be run again.
+/// returns revert data instead of throwing. It passes only on no error and exactly empty return data. A recognised
+/// revert (isCallRevert) or non-empty return data is a state problem; anything else (a timeout, HTTP 429, a malformed
+/// response or result) proves nothing about the deployment and is an RPC problem: the check must be run again.
 export async function simulateAcceptance(provider: { send(method: string, params: unknown[]): Promise<any> }, settlement: string) {
   const what = 'eth_call of acceptOwnership() from VinuSafe'
   try {
-    const ret: string = await provider.send('eth_call', [{ from: EXPECTED.vinuSafe, to: settlement, data: SELECTORS.acceptOwnership, value: '0x0' }, 'latest'])
+    const ret: unknown = await provider.send('eth_call', [{ from: EXPECTED.vinuSafe, to: settlement, data: SELECTORS.acceptOwnership, value: '0x0' }, 'latest'])
     if (ret === '0x') return { callOk: true }
-    return { callOk: false, stateProblem: `${what} returned ${String(ret).slice(0, 74)}, expected 0x` }
+    if (typeof ret !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(ret)) {
+      return { callOk: false, rpcProblem: `${what} could not run (malformed result): ${JSON.stringify(ret)?.slice(0, 74)}` }
+    }
+    return { callOk: false, stateProblem: `${what} returned ${ret.slice(0, 74)}, expected 0x` }
   } catch (e: any) {
-    const text = [e?.message, e?.error?.message, e?.reason].filter(Boolean).join(' ')
-    if (/revert/i.test(text)) return { callOk: false, stateProblem: `${what} reverts: ${text.slice(0, 120)}` }
-    return { callOk: false, rpcProblem: `${what} could not run (${String(e?.code ?? 'error')}): ${text.slice(0, 120)}` }
+    const text = String(e?.message ?? e).slice(0, 120)
+    if (isCallRevert(e)) return { callOk: false, stateProblem: `${what} reverts: ${text}` }
+    return { callOk: false, rpcProblem: `${what} could not run (${String(e?.code ?? 'error')}): ${text}` }
   }
+}
+
+/// A revert of the call itself, recognised by the error's shape, never by the word "revert" anywhere in it (a gateway
+/// error body can contain it). Chain 207 answers a reverting eth_call with JSON-RPC error -32000 "execution reverted"
+/// (geth uses code 3 with "execution reverted: <reason>"); the Hardhat network throws an error whose message starts
+/// with its VM wording. Hardhat's own errors (HH110, an invalid JSON-RPC response) and ethers' transport errors
+/// (string codes such as SERVER_ERROR or TIMEOUT) are never reverts.
+export function isCallRevert(e: any): boolean {
+  if (!e || e._isHardhatError === true || typeof e.code === 'string') return false
+  const msg = String(e.message ?? '')
+  if (e.code === 3 || e.code === -32000) return /^execution reverted(:|$)/i.test(msg)
+  if (e.code !== undefined && e._isProviderError !== true) return false
+  return /^(VM Exception while processing transaction: )?(reverted\b|revert\b|invalid opcode|Transaction reverted)/i.test(msg)
 }
 
 /// Signatures for a Safe transaction whose hash every listed owner approved with approveHash, or that one of them

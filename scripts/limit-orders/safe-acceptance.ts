@@ -111,7 +111,7 @@ async function main() {
 if (require.main === module) {
   main().catch((e) => {
     console.error(e)
-    console.error(`THE CHECK DID NOT COMPLETE. ${RETRY}`)
+    console.error('THE CHECK DID NOT COMPLETE: it decided nothing. Do not sign or publish. Fix the error above (an input, a file, or the RPC connection) and run again; act only on a run that completes.')
     process.exitCode = 1
   })
 }
