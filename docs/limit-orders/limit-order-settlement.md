@@ -64,15 +64,30 @@ Range orders (single-tick LP positions) are not a limit-order mechanism. The pos
 | Placement | Off-chain EIP-712 signature, through an order API | Off-chain EIP-712 signature, through an order API | Trader's own `placeOrder` transaction |
 | Funds before fill | Trader's wallet, pulled via Permit2 at fill | Trader's wallet, pulled via allowance at fill | Escrowed in the contract |
 | Replay protection | Permit2 unordered-nonce bitmap | Bit or remaining-amount invalidators, epochs | Order id plus stored remaining amount (§5.7) |
-| Cancel | On-chain nonce invalidation (an off-chain cancel is not final) | On-chain `cancelOrder` and invalidators | On-chain `cancelOrder`, final when mined |
-| Needs on chain 207 | **Permit2, which is absent (F8)**, plus a reactor | The LOP contract (solc 0.8.x) | Settlement contract only |
+| Partial fills | None: the Permit2 nonce is spent on the first fill | Opt-in. The taker amount rounds up, in the maker's favour. A 1-wei fill can kill a single-fill partial order. | Opt-in, `requiredOut` rounds up, with a `minFillIn` floor and a no-dust rule (§5.4) |
+| Cancel | On-chain nonce invalidation (no off-chain cancel exists) | On-chain `cancelOrder`, bit invalidation and epochs. Not paused. | On-chain `cancelOrder`, final when mined, never paused |
+| Filler pay | Spread only, no fee field | Spread only, no fee field | Explicit keeper fee in VC (§8.1) |
+| Owner powers | Sets the fee controller (fee ≤ 5 bps). One-step ownership. | Pauses fills. One-step ownership. | Pauses placement and fills. Two-step ownership (§9) |
+| Needs on chain 207 | **Permit2, which is absent (F8)**, plus a reactor. Its new-chain playbook deploys Permit2 through the CREATE2 deployer, also absent. | The LOP contract (solc 0.8.30, OpenZeppelin 5.1) | Settlement contract only |
 | Off-chain infrastructure | Order API with admission, persistence, cancel and status | Same | None. The chain is the order book. |
-| Placement cost | Gasless (approval only) | Gasless (approval only) | About 0.01 VC per placement at today's gas (F11), refundable through Payback (F4) |
-| Fill guarantee | Filler's output checked by the reactor | Taking amount checked by LOP | Recipient balance delta (D3) |
+| Placement cost | Gasless (approval only) | Gasless (approval only) | Estimated at about 220k gas, about 0.01 VC at today's 41 gwei (F11). #27 measures it. Refundable through Payback (F4). |
+| Fill guarantee | Reactor pulls exactly the signed outputs from the filler. No balance-delta check. | Contract pulls exactly the taking amount from the taker. No balance-delta check. | Recipient balance delta (D3) |
+
+Neither audited codebase can be reused as code. Both need solc 0.8 and UniswapX also needs Permit2. Both push the risk of tokens that charge fees on transfer onto users. Their patterns carry over, as research's "Lessons" section lists:
+
+- the domain is bound into replay protection;
+- state is marked before external calls, behind `nonReentrant`;
+- rounding favours the order owner;
+- partial fills have a floor;
+- owner powers stay away from user funds;
+- cancel works while paused;
+- there are no hard-coded gas stipends.
+
+This spec adopts each of those, and adds a recipient balance-delta check, which neither design has.
 
 **Why C.**
 
-1. On VinuChain, the usual reason for signed orders, gasless placement, mostly falls away. Placement costs about 0.01 VC, and Payback refunds it for staked wallets (F4–F6). The trader's own placement transaction also keeps them inside ADR 0002: no relayer, and `tx.origin` stays theirs (F12).
+1. On VinuChain, the usual reason for signed orders, gasless placement, mostly falls away. Placement costs an estimated 0.01 VC, and Payback refunds it for staked wallets (F4–F6). The trader's own placement transaction also keeps them inside ADR 0002: no relayer, and `tx.origin` stays theirs (F12).
 2. C needs no Permit2, which chain 207 lacks (F8). It needs no signature verification, so EIP-712, EIP-1271 and signature malleability all leave the attack surface. It also needs no off-chain order store, whose loss or compromise would lose orders.
 3. A cancel is final the moment it is mined, and the chain is the single source of status. Every step's evidence is a transaction hash (§7.5).
 4. Anyone can fill, including the trader. A dead keeper never strands an order (T4).
