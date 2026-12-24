@@ -336,8 +336,9 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             vars.forEach((v, i) => (prior[i] === undefined ? delete process.env[v] : (process.env[v] = prior[i])))
         }
         // a child whose script is not a cache/oa-holder-* copy, or that has no state file, stops before the script loads
+        // (neither script exists, so a preload that let them through fails here without reaching any network)
         const copy = path.join(REPO, 'cache', 'oa-holder-none', 'scripts', 'owner-actions', 'check.ts')
-        for (const [script, file] of [[path.join(OA, 'check.ts'), path.join(REPO, 'package.json')], [copy, '']]) {
+        for (const [script, file] of [[path.join(OA, 'no-such-script.ts'), path.join(REPO, 'package.json')], [copy, '']]) {
             const r = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-r', path.join(__dirname, 'fake-chain.ts'), script],
                 { cwd: REPO, encoding: 'utf8', env: { ...process.env, OA_FAKE_CHAIN: file } })
             expect([r.status, r.stderr.includes('fake chain: preloaded for') && r.stderr.includes('refusing to start')], r.stdout + r.stderr).to.deep.equal([1, true])
