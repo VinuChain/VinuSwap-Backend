@@ -9,7 +9,8 @@
 // refuses a state read at 'latest' (`pinnedReads`): `check.ts pilot` and pilot.ts pin every state read (lib.pinReadsAt;
 // the toggles' eth_estimateGas stays at latest and is not checked here), so a read the provider did not move to the
 // pinned block fails instead of quietly reading the head. check.ts's other modes do not pin: run them with a lenient
-// fake. Any block tag other than 'latest' or a hex block number ('pending', 'earliest', ...) is refused.
+// fake. A state read's block tag must be 'latest' or a hex block number, and a log range's bounds block numbers;
+// anything else ('pending', 'earliest', a non-string, ...) is refused.
 //
 // install() patches JsonRpcProvider.prototype.send: the pinned RPC URL reaches this fake, after the scripts'
 // ReadOnlyProvider (scripts/owner-actions/lib.ts) has run its read-only check and block pinning, and any other URL
@@ -31,6 +32,11 @@ const STATE_WINDOW = 13
 const LOG_RANGE = 100_000
 /** A JSON-RPC error that is not a revert (lib.isRevert is false for it), as the node sends for missing state. */
 const rpcError = (message: string) => Object.assign(new Error(message), { error: { code: -32000, message } })
+/** A hex block number (a string, not something that only stringifies to one), or an error naming the tag. */
+const blockNumber = (tag: unknown, what: string) => {
+    if (typeof tag !== 'string' || !/^0x[0-9a-f]+$/i.test(tag)) throw new Error(`fake chain: ${what} ${JSON.stringify(tag)} is not modelled (a block number is)`)
+    return parseInt(tag, 16)
+}
 
 export type Table = { owner: string; token: string; thresholds: string[]; discounts: number[] }
 export type FakeState = {
@@ -87,8 +93,7 @@ export class FakeChain {
     private blockOf(tag: string | undefined) {
         const latest = tag === undefined || tag === 'latest'
         if (latest && this.pinnedReads) throw new Error(`fake chain: a state read at ${tag ?? 'no block tag'}, not at the pinned block`)
-        if (!latest && !/^0x[0-9a-f]+$/i.test(tag as string)) throw new Error(`fake chain: block tag ${tag} is not modelled (only 'latest' or a block number)`)
-        const b = latest ? this.head : parseInt(tag as string, 16)
+        const b = latest ? this.head : blockNumber(tag, 'block tag')
         if (b > this.head) throw rpcError(`header not found: block ${b}`)
         if (b <= this.head - STATE_WINDOW) throw rpcError(`missing trie node (block ${b}, head ${this.head})`)
         return b
@@ -182,8 +187,8 @@ export class FakeChain {
     }
 
     private logs(f: { address?: string | string[]; topics?: any[]; fromBlock: string; toBlock: string }) {
-        const from = parseInt(f.fromBlock, 16)
-        const to = parseInt(f.toBlock, 16)
+        const from = blockNumber(f.fromBlock, 'fromBlock')
+        const to = blockNumber(f.toBlock, 'toBlock')
         if (to - from + 1 > LOG_RANGE) throw rpcError(`too wide blocks range, the limit is ${LOG_RANGE}`)
         const addrs = (Array.isArray(f.address) ? f.address : [f.address]).map(a => A(a!))
         const topic = f.topics?.[0]
@@ -233,8 +238,9 @@ export function install(chain: FakeChain): () => void {
 if (require.main === undefined) {
     const file = process.env.OA_FAKE_CHAIN
     // the script must be a test copy in this repo's cache/ (cache/oa-holder-*/scripts/owner-actions/<script>)
-    const inCache = path.relative(path.resolve(__dirname, '..', '..', 'cache'), path.resolve(process.argv[1] ?? '.'))
-    if (!file || !process.argv[1] || !/^oa-holder-[^\\/]+[\\/]scripts[\\/]owner-actions[\\/][^\\/]+$/.test(inCache))
+    const parts = path.relative(path.resolve(__dirname, '..', '..', 'cache'), path.resolve(process.argv[1] ?? '.')).split(path.sep)
+    const inCache = parts.length === 4 && /^oa-holder-./.test(parts[0]) && parts[1] === 'scripts' && parts[2] === 'owner-actions'
+    if (!file || !process.argv[1] || !inCache)
         throw new Error(`fake chain: preloaded for ${process.argv[1] ?? 'no script'} with OA_FAKE_CHAIN=${file ?? ''}: needs a script in a cache/oa-holder-* copy and a state file; refusing to start`)
     install(new FakeChain(JSON.parse(fs.readFileSync(file, 'utf8')), true))
 }

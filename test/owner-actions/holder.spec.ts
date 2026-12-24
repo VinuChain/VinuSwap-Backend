@@ -339,11 +339,17 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
         const strict = new FakeChain(chain(BALANCES), true)
         const refused = async (f: FakeChain, tag: any) => { let e: any = null; await f.send('eth_getCode', [LOW, tag]).catch((x: any) => (e = x)); return e?.message ?? 'answered' }
         for (const tag of ['latest', undefined]) expect(await refused(strict, tag)).to.contain('not at the pinned block')
-        for (const f of [strict, new FakeChain(chain(BALANCES))]) expect(await refused(f, 'pending')).to.contain('block tag pending is not modelled')
+        for (const f of [strict, new FakeChain(chain(BALANCES))]) {
+            expect(await refused(f, 'pending')).to.contain('block tag "pending" is not modelled')
+            expect(await refused(f, [ethers.utils.hexValue(250_000)])).to.contain('block tag ["0x3d090"] is not modelled')
+            let e: any = null
+            await f.send('eth_getLogs', [{ address: ADDR.VINU, topics: [ethers.utils.id('Transfer(address,address,uint256)')], fromBlock: '0x1', toBlock: 'latest' }]).catch((x: any) => (e = x))
+            expect(e?.message ?? 'answered').to.contain('toBlock "latest" is not modelled')
+        }
         expect(await strict.send('eth_getCode', [LOW, ethers.utils.hexValue(250_000)])).to.equal('0x')
-        // a child whose script is not a cache/oa-holder-* copy, or that has no state file, stops before the script loads
-        // (neither script exists, so a preload that let them through fails here without reaching any network)
-        // nor does one in an oa-holder-* folder outside this repo's cache/
+        // a child stops before its script loads unless the script is in a cache/oa-holder-* copy of this repo (an
+        // oa-holder-* folder elsewhere does not count) and OA_FAKE_CHAIN names a state file. None of these three scripts
+        // exists, so a preload that let one through fails here without reaching any network.
         const copy = path.join(REPO, 'cache', 'oa-holder-none', 'scripts', 'owner-actions', 'check.ts')
         const outside = path.join(REPO, 'oa-holder-none', 'scripts', 'owner-actions', 'check.ts')
         for (const [script, file] of [[path.join(OA, 'no-such-script.ts'), path.join(REPO, 'package.json')], [copy, ''], [outside, path.join(REPO, 'package.json')]]) {
