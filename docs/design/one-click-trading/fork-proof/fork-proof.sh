@@ -13,8 +13,9 @@
 #
 # Everything runs on a LOCAL anvil fork of chain 207 with the Prague hardfork. It signs only with
 # throwaway keys generated for this run, plus anvil's unlocked impersonation of the deployer EOA
-# on the fork (to switch on the VINU discount pilot's override, exactly as the pilot plans, and,
-# for case F only, to call TieredDiscount.updateInfo).
+# on the fork (to make the VINU discount pilot's switch-on call, setFeeManagerOverride, the same
+# call the pilot plans; the tier table stays the live table A, whereas the pilot switches on only
+# under table B; and, for case F only, to call TieredDiscount.updateInfo).
 # Nothing is ever sent to a live network.
 #
 # Usage: docs/design/one-click-trading/fork-proof/fork-proof.sh [output.json]
