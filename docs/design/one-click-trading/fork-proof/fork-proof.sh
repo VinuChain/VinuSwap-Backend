@@ -7,11 +7,14 @@
 #   B. a self-sent batch through the trader's own delegated EOA,
 #   C. a batch a separate session key sends to the trader's delegated EOA,
 #   D. case C after the session key is given the same VINU holding as the trader,
-#   E. a session-key call after the trader revokes the delegation.
+#   F. case C (session key back at 0 VINU) after the TieredDiscount owner points `token` at a
+#      linked-balance view and the trader links the session key (a protocol change, on the fork),
+#   E. a session-key call after the trader removes the delegation.
 #
 # Everything runs on a LOCAL anvil fork of chain 207 with the Prague hardfork. It signs only with
 # throwaway keys generated for this run, plus anvil's unlocked impersonation of the deployer EOA
-# on the fork (to switch on the VINU discount pilot's override, exactly as the pilot plans).
+# on the fork (to switch on the VINU discount pilot's override, exactly as the pilot plans, and,
+# for case F only, to call TieredDiscount.updateInfo).
 # Nothing is ever sent to a live network.
 #
 # Usage: docs/design/one-click-trading/fork-proof/fork-proof.sh [output.json]
@@ -124,11 +127,15 @@ CALLS="[($WVC,0,$APPROVE_DATA),($ROUTER,0,$(swap_data))]"
 send --private-key "$TRADER_PK" "$WVC" 'approve(address,uint256)' "$ROUTER" "$ONE" >/dev/null
 TX_A="$(send --private-key "$TRADER_PK" "$ROUTER" "$SWAP_SIG" "($WVC,$VINU,$FEE,$TRADER,$DEADLINE,$ONE,0,0)")"
 
-# Deploy the fixture (from a separate throwaway key).
+# Deploy the fixtures (from a separate throwaway key).
 # (Relative paths from inside $HERE: Git Bash on Windows does not translate a `path:Contract` argument.)
-FIXTURE="$(cd "$HERE" && "$FORGE" create SessionAccountFixture.sol:SessionAccountFixture --root . \
-    --contracts . --out "$WORK/out" --cache-path "$WORK/cache" --use 0.8.28 --evm-version prague \
-    --rpc-url "$RPC" --private-key "$FIXDEP_PK" --broadcast --json | jget deployedTo)"
+deploy() {
+    (cd "$HERE" && "$FORGE" create "$1" --root . --contracts . --out "$WORK/out" --cache-path "$WORK/cache" \
+        --use 0.8.28 --evm-version prague --rpc-url "$RPC" --private-key "$FIXDEP_PK" --broadcast --json "${@:2}" \
+        | jget deployedTo)
+}
+FIXTURE="$(deploy SessionAccountFixture.sol:SessionAccountFixture)"
+LINKED="$(deploy LinkedBalanceFixture.sol:LinkedBalanceFixture --constructor-args "$VINU")"
 
 # Delegate the trader's EOA to the fixture with a self-sent type-4 transaction.
 TX_DELEGATE="$(send --private-key "$TRADER_PK" --force --auth "$FIXTURE" "$TRADER")"
@@ -146,13 +153,25 @@ TX_C="$(send --private-key "$SESSION_PK" "$TRADER" 'executeAsSession((address,ui
 set_vinu "$SESSION" "$TIER_TOP"
 TX_D="$(send --private-key "$SESSION_PK" "$TRADER" 'executeAsSession((address,uint256,bytes)[])' "$CALLS")"
 
-# E. Revoke: the trader self-sends a type-4 transaction delegating to the zero address.
+# F. Protocol change on the fork: the TieredDiscount owner points `token` at the linked-balance view
+#    (same tier table), the session key holds 0 VINU again, and the trader links it.
+set_vinu "$SESSION" 0
+TD_THRESHOLDS="[$(for i in 0 1 2 3 4; do "$CAST" call "$TD2" 'thresholds(uint256)(uint256)' "$i" --rpc-url "$RPC" | awk '{print $1}'; done | tr -d "\r" | paste -sd, -)]"
+TD_DISCOUNTS="[$(for i in 0 1 2 3 4; do "$CAST" call "$TD2" 'discounts(uint256)(uint16)' "$i" --rpc-url "$RPC"; done | tr -d "\r" | paste -sd, -)]"
+rpc anvil_impersonateAccount "$DEPLOYER"
+"$CAST" send "$TD2" 'updateInfo(address,uint256[],uint16[])' "$LINKED" "$TD_THRESHOLDS" "$TD_DISCOUNTS" \
+    --from "$DEPLOYER" --unlocked --rpc-url "$RPC" >/dev/null
+rpc anvil_stopImpersonatingAccount "$DEPLOYER"
+TX_LINK="$(send --private-key "$TRADER_PK" "$LINKED" 'link(address)' "$SESSION")"
+TX_F="$(send --private-key "$SESSION_PK" "$TRADER" 'executeAsSession((address,uint256,bytes)[])' "$CALLS")"
+
+# E. Remove the delegation: the trader self-sends a type-4 transaction delegating to the zero address.
 TX_REVOKE="$(send --private-key "$TRADER_PK" --force --auth 0x0000000000000000000000000000000000000000 "$TRADER")"
 CODE_AFTER_REVOKE="$("$CAST" code "$TRADER" --rpc-url "$RPC")"
 TX_E="$(send --private-key "$SESSION_PK" "$TRADER" 'executeAsSession((address,uint256,bytes)[])' "$CALLS")"
 
 # Collect receipts and call traces for every transaction, then summarise.
-for t in A DELEGATE B SET_SESSION C D REVOKE E; do
+for t in A DELEGATE B SET_SESSION C D LINK F REVOKE E; do
     h="TX_$t"; h="${!h}"
     "$CAST" receipt "$h" --json --rpc-url "$RPC" >"$WORK/receipt-$t.json"
     "$CAST" rpc debug_traceTransaction "$h" '{"tracer":"callTracer","tracerConfig":{"withLog":true}}' --rpc-url "$RPC" >"$WORK/trace-$t.json"
@@ -162,9 +181,9 @@ done
 node "$HERE/summarize.js" "$WORK" "$OUT" <<EOF
 {"forkHost":"$(node -e 'console.log(new URL(process.argv[1]).host)' "$FORK_URL")","forkBlock":$FORK_BLOCK,"chainId":$CHAIN_ID,
  "anvil":"$("$ANVIL" --version | head -1)","hardfork":"prague",
- "addresses":{"trader":"$TRADER","sessionKey":"$SESSION","fixture":"$FIXTURE","vinu":"$VINU","wvc":"$WVC",
+ "addresses":{"trader":"$TRADER","sessionKey":"$SESSION","fixture":"$FIXTURE","linkedBalanceFixture":"$LINKED","vinu":"$VINU","wvc":"$WVC",
    "router":"$ROUTER","overridableFeeManager":"$OFM","tieredDiscount2":"$TD2","pool":"$POOL","deployerEoa":"$DEPLOYER"},
- "poolFee":$FEE,"vinuBalanceSlot":$VINU_SLOT,"traderVinu":"$TIER_TOP",
+ "poolFee":$FEE,"tierThresholds":"$TD_THRESHOLDS","tierDiscounts":"$TD_DISCOUNTS","vinuBalanceSlot":$VINU_SLOT,"traderVinu":"$TIER_TOP",
  "codeAfterDelegate":"$CODE_AFTER_DELEGATE","codeAfterRevoke":"$CODE_AFTER_REVOKE",
  "selectors":{"computeFee":"$("$CAST" sig 'computeFee(uint24)')"},
  "topics":{"executed":"$("$CAST" keccak 'Executed(address,address,uint256)')","transfer":"$("$CAST" keccak 'Transfer(address,address,uint256)')"}}

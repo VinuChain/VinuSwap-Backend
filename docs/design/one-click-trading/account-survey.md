@@ -145,7 +145,7 @@ Safe7579 is active: last push 2026-12-03, latest release v2.0.0 (2025-04-23).
 
 ## 5. Alchemy Modular Account v2
 
-This is the cleanest scoped self-send path among the full smart accounts. Line numbers are for audited release v2.0.0 (`bd75c9eca7ff5a66aaebc3cf2dab43ddc4622482`); the same functions exist on `develop`.
+This is the cleanest scoped self-send path among the full smart accounts. Line numbers are for release v2.0.0 (`bd75c9eca7ff5a66aaebc3cf2dab43ddc4622482`), the source inspected; the same functions exist on `develop`. The v2 audit reports below name commit `14afcd8` as their baseline, and v2.0.0 is 53 commits ahead of it, with changes to `SemiModularAccount7702.sol`, the permission modules and `SingleSignerValidationModule.sol` ([comparison](https://github.com/alchemyplatform/modular-account/compare/14afcd8...bd75c9eca7ff5a66aaebc3cf2dab43ddc4622482)). Whether those changes were re-audited was not verified.
 
 - **Path A, runtime validation:** a session-key EOA calls `executeWithRuntimeValidation` ([ModularAccountBase.sol L269-L273](https://github.com/alchemyplatform/modular-account/blob/bd75c9eca7ff5a66aaebc3cf2dab43ddc4622482/src/account/ModularAccountBase.sol#L269-L273)). `SingleSignerValidationModule.validateRuntime` checks that the caller is the registered signer ([L103-L116](https://github.com/alchemyplatform/modular-account/blob/bd75c9eca7ff5a66aaebc3cf2dab43ddc4622482/src/modules/validation/SingleSignerValidationModule.sol#L103-L116)).
 - **Path B, direct call:** an address installed as a direct-call validation calls `execute` itself ([L656-L666](https://github.com/alchemyplatform/modular-account/blob/bd75c9eca7ff5a66aaebc3cf2dab43ddc4622482/src/account/ModularAccountBase.sol#L656-L666)).
@@ -270,7 +270,7 @@ This covers canonical addresses only. Copies at other addresses were not searche
 - **[unverified] Audit coverage of Kernel v3.2 and v3.3.** Checked the `audits/` folder at tag v3.3 and both release notes. Neither identifies a report for those versions.
 - **[unverified] The Trail of Bits report on Kernel v4.** Only ZeroDev's response file was found, at an intermediate commit. The report itself was not found in the v4.0 tag.
 - **[unverified] The Ithaca Account audit report and its date.** Checked the `account` repo tree and Porto's security docs page. Both name the auditors; neither gives a date or a report.
-- **[unverified] Audit coverage of later releases:** Coinbase Smart Wallet v1.1.0 and Alchemy v2.0.1/v2.0.2. No matching report is in either repo; one may exist elsewhere.
+- **[unverified] Audit coverage of later releases:** Coinbase Smart Wallet v1.1.0, and Alchemy v2.0.0 (53 commits past the reports' baseline `14afcd8`), v2.0.1 and v2.0.2. No matching report is in either repo; one may exist elsewhere.
 - **[unverified] Safe on EIP-7702.** No mention found in Safe7579's `src/` or README. Safe's own repos and docs were not surveyed.
 - **[unverified] Live wallet behaviour on chain 207.** Whether MetaMask will upgrade an EOA or serve `wallet_requestExecutionPermissions` there was not tested. The docs do not list the chain. Other wallets, including those reached through WalletConnect, were not checked.
 - **Audit PDFs were read for auditor, date and scope only.** Findings were not reviewed.

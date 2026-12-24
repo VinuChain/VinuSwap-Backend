@@ -29,7 +29,9 @@ const CASES = {
     SET_SESSION: 'Trader self-sends setSession(sessionKey, expiry, [WVC, router])',
     C: 'Session key (0 VINU) sends the same batch to the trader\'s delegated EOA',
     D: 'Session key holding 10 T VINU sends the same batch',
-    REVOKE: 'Trader self-sends a type-4 tx delegating to the zero address (revocation)',
+    LINK: 'Trader links the session key in the linked-balance view (after the owner points TieredDiscount #2 token at it)',
+    F: 'Session key (0 VINU again) sends the same batch after the link',
+    REVOKE: 'Trader self-sends a type-4 tx delegating to the zero address (delegation removal)',
     E: 'Session key sends the batch after revocation',
 }
 
@@ -56,10 +58,12 @@ for (const [key, what] of Object.entries(CASES)) {
         status: Number(r.status),
         from: name(r.from),
         to: name(r.to),
-        txOrigin: name(r.from),
+        // The receipt's sender. tx.origin is observed directly only in the Executed event below.
+        sender: name(r.from),
         gasUsed: Number(r.gasUsed),
         authorizationList: (tx.authorizationList || []).map((a) => ({ address: name(a.address), nonce: Number(a.nonce), chainId: Number(a.chainId) })),
         computeFee: fees,
+        // Emitted by the fixture with tx.origin read inside the delegated frame (cases B, C, D, F).
         executedEvent: executed,
         vinuReceivedByTrader: vinuToTrader,
     }
@@ -75,7 +79,8 @@ const result = {
         poolFee: meta.poolFee,
         discountOverride: 'OverridableFeeManager.setFeeManagerOverride(pool, tieredDiscount2), sent on the fork from the impersonated OFM owner (deployerEoa)',
         traderVinu: meta.traderVinu,
-        sessionKeyVinu: '0 in case C, ' + meta.traderVinu + ' in case D',
+        sessionKeyVinu: '0 in cases C and F, ' + meta.traderVinu + ' in case D',
+        caseF: 'TieredDiscount2.updateInfo(linkedBalanceFixture, same tiers), sent on the fork from the impersonated owner (deployerEoa); tiers ' + meta.tierThresholds + ' / ' + meta.tierDiscounts,
         vinuBalanceSlot: meta.vinuBalanceSlot,
     },
     delegation: {

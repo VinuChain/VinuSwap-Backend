@@ -4,27 +4,37 @@ Ticket: [VinuSwap-Backend#24](https://github.com/VinuChain/VinuSwap-Backend/issu
 
 ## Verdict: not feasible
 
-**VinuSwap cannot build one-click trading on session keys while the trader sends every transaction themselves (no relayer and no sponsor, ADR 0002) and VINU discounts and Payback refunds stay with the trader.**
+**One-click trading cannot work with the trader sending every transaction themselves (no relayer and no sponsor, ADR 0002).**
 
-The reason is short. The VINU discount reads the VINU balance of `tx.origin`. VinuChain's Payback refund pays the sender of the transaction. Both are the address that signs the outer transaction, and EIP-7702 does not change that. So a trade can be sent in only these ways:
+One-click means no wallet prompt per trade. A transaction the trader sends is signed by the trader's own key, and with **Bring-your-own wallets** that key is used only when the trader's wallet approves. So the trader either approves every trade, or their wallet approves for them by its own rules. That second path is a wallet feature, not something VinuSwap builds, and no wallet offering it on chain 207 was found (see below). Any session key that signs instead is a different sender. It fails the ticket's condition by definition, and on VinuChain it also moves the VINU discount check and the Payback refund, which both follow the signer of the outer transaction (F3, F4). EIP-7702 does not change who that signer is (F2).
 
-| Who signs the outer transaction | Wallet prompt per trade? | VINU discount and Payback refund go to | Allowed by ADR 0002? |
-|---|---|---|---|
-| The trader's own EOA (in their own wallet) | **Yes, every trade** | the trader | yes |
-| A session key (a separate EOA the app holds) | no | **the session key** | no relayer or sponsor is involved, but the trader loses both |
-| A relayer or bundler | no | the relayer or bundler | **no** |
-| The trader's own EOA, signed automatically by the trader's wallet under rules the trader set | no | the trader | yes, but it is a wallet feature VinuSwap cannot build or request |
+| Who signs the outer transaction | Prompt per trade? | Whose VINU balance sets the fee (contracts as deployed) | Who receives any Payback refund | Trader sends every transaction (ticket, ADR 0002)? |
+|---|---|---|---|---|
+| The trader's EOA, wallet asks each time | **yes** | the trader | the trader | yes |
+| The trader's EOA, the wallet approves by rules the trader set | no | the trader | the trader | yes, but it is a wallet feature; none found on chain 207 |
+| A session key: an app-held EOA calling the trader's delegated account or a session contract | no | **the session key** | **the session key** | **no**: the session key, not the trader, sends |
+| A relayer or bundler | no | the relayer or bundler | the relayer or bundler | **no** (ADR 0002 forbids it) |
 
-One-click means no prompt per trade. VinuSwap can build only the second row, and in that row the discount and the refund leave the trader:
+**Wallet-side automatic signing.** It keeps everything with the trader, but VinuSwap cannot deliver it:
 
-- **VINU discount**: it reads `balanceOf(tx.origin)`, which cannot be delegated. Restoring it means holding VINU at or above a tier threshold in the session key itself (case D below), so a hot browser key holds VINU outside any session limit. That defeats the reason for having scoped session keys.
-- **Payback refund**: it is paid to the session key, from the session key's own **Refund quota**. The trader can fund that quota without handing over the principal: `QuotaContractV2.stakeFor(sessionKey)` credits the quota to the session key while the funder keeps sole withdrawal rights through `unstakeFor` ([QuotaContractV2.sol L164-L219](https://github.com/VinuChain/Vinuchain-Lists/blob/20b82c0f8c9c51f1a23097d80e2a8721bceec5b7/contracts/vinuchain/QuotaContractV2.sol#L164-L219); [VinuChain-Docs, Payback staking interface](https://github.com/VinuChain/VinuChain-Docs/blob/3d104210be1b9d4b4f8fbf53c47dd9e02c6208c7/technical-docs/smart-contracts/feeless-transactions.md#L115-L127); the Payback contract at `vc_getRules`' `QuotaCacheAddress` on both 207 and 206 has the `stakeFor` and `unstakeFor` selectors in its code). The **Gas refund** itself is still credited to the session key's balance, not the trader's.
+- geth's Clef "auto-approves any requests that meet the conditions defined in a set of authenticated rule files" ([Clef rules](https://geth.ethereum.org/docs/tools/clef/rules)).
+- Phantom's browser SDK has a dapp-callable `enableAutoConfirm`, "only available when using the injected provider (Phantom browser extension)" and only for Phantom's supported chains (`@phantom/browser-sdk` 2.0.5 README, "Auto-Confirm Methods"). Phantom's EVM network list does not include VinuChain ([Phantom EVM networks](https://docs.phantom.com/ethereum-monad-testnet-base-and-polygon/getting-started)), and ADR 0002 ships plain wagmi connectors, not vendor SDKs.
+- Whether any wallet used on chain 207 offers it was not surveyed (see Limits). Where one does, VinuSwap's normal swap flow already runs without prompts, with nothing for VinuSwap to build.
 
-The last row would keep everything with the trader, but it is not something VinuSwap can deliver. Wallets that approve automatically do exist as signer software: geth's Clef "auto-approves any requests that meet the conditions defined in a set of authenticated rule files" ([Clef rules](https://geth.ethereum.org/docs/tools/clef/rules)). But under bring-your-own wallets the rules live in the trader's wallet, outside VinuSwap's control, and the standard dapp-facing permission request, ERC-7715, grants a permission to a separate "DApp session account" (F5), not automatic signing with the account's own key. Whether any wallet used on chain 207 offers rule-based automatic signing was not surveyed (see Limits). Where a trader's wallet does, VinuSwap's normal swap flow already runs without prompts, with no session keys and nothing for VinuSwap to build.
+**What a session-key route would cost.** The fork run shows these costs on the deployed contracts. They are inputs for a revised direction, not part of the ticket's question.
 
-The [fork run](#fork-evidence) shows this on the deployed VinuSwap contracts. With the discount pilot's override switched on, a trader holding 10 T VINU pays a fee of 2,500 (in hundredths of a bip; 75% off 10,000) on a plain swap and on a self-sent batch through their delegated EOA. The same batch, sent by a session key with no VINU, pays the full 10,000.
+- **VINU discount.** As deployed, it reads the session key's balance: case C pays the full fee. Two things restore it:
+  - Put the VINU on the session key (case D). A hot browser key then holds VINU outside any session limit.
+  - Change the protocol (case F). The TieredDiscount owner points `token` at a view that reports a linked holder's balance (`updateInfo`, owner only), or sets a new **Fee override** per pool. Case F restores 2,500 with the session key at 0 VINU. This needs a new audited contract, an owner transaction and abuse controls: the trader's consent to each link, a cap on linked keys, and expiry. Without a cap, one large holder could lend their tier to many keys.
+- **Payback refund.** It is credited to the session key's address, from the session key's own **Refund quota**.
+  - The trader can fund that quota and keep the principal. `QuotaContractV2.stakeFor(sessionKey)` credits the quota to the session key, and only the funder can withdraw, through `unstakeFor` ([QuotaContractV2.sol L164-L219](https://github.com/VinuChain/Vinuchain-Lists/blob/20b82c0f8c9c51f1a23097d80e2a8721bceec5b7/contracts/vinuchain/QuotaContractV2.sol#L164-L219); [VinuChain-Docs, Payback staking interface](https://github.com/VinuChain/VinuChain-Docs/blob/3d104210be1b9d4b4f8fbf53c47dd9e02c6208c7/technical-docs/smart-contracts/feeless-transactions.md#L115-L127)). The Payback contract at `vc_getRules`' `QuotaCacheAddress` has the `stakeFor` and `unstakeFor` selectors on both 207 and 206, and its `minStake()` is 10 VC on 207.
+  - The **Gas refund** then tops up the session key's VC, which the trader funds for gas anyway, so the refund changes address and custody but is not necessarily lost. Whether that is acceptable is the owner's call.
+  - No refund is guaranteed on any route: the node skips it when the base fee is above the chain's floor (F3).
+- **Session account.** With 7702, the trader's wallet chooses the delegate (F2, F5), so VinuSwap cannot install its own session account in the trader's EOA.
+  - A route without 7702 exists. The trader approves a VinuSwap session contract for a token and registers a session key, which costs prompts once. The session key then calls that contract, which enforces the limits, pulls the input with `transferFrom` and swaps with the trader as recipient.
+  - That route needs a new audited contract, carries allowance risk, and uses WVC instead of native VC. The owner would also have to decide whether a browser-held session key counts as the "embedded wallet" ADR 0002 rules out. This route was not run on the fork.
 
-As the ticket and the acceptance criteria require for a **not feasible** finding, this document gives the evidence and stops there. It names no account implementation, has no testnet script and no review scope. The owner decides on **stop** or a revised direction in [#61](https://github.com/VinuChain/VinuSwap-Backend/issues/61). [Options for that decision](#inputs-for-the-owners-decision) lists the inputs; it does not choose one.
+As the ticket and the acceptance criteria require for a **not feasible** finding, this document gives the evidence and stops there. It names no account implementation and has no testnet script or review scope. The owner decides on **stop** or a revised direction in [#61](https://github.com/VinuChain/VinuSwap-Backend/issues/61). [Inputs for the owner's decision](#inputs-for-the-owners-decision) lists the options; it does not choose one.
 
 ## The question
 
@@ -60,7 +70,7 @@ Source: [VinuChain/VinuChain](https://github.com/VinuChain/VinuChain) default br
 
 - `tx.origin`: `NewEVMTxContext` sets `Origin: msg.From()` ([evmcore/evm.go L68-L72](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/evmcore/evm.go#L68-L72)).
 - Payback quota: `paybackCache.GetAvailablePaybackByAddress(msg.From(), evm)` ([evmcore/state_processor.go L155](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/evmcore/state_processor.go#L155)).
-- **Gas refund**: `refundGas` caps the refund at that quota and credits it to `st.msg.From()` ([evmcore/state_transition.go L440-L498](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/evmcore/state_transition.go#L440-L498)); the receipt exposes it as `feeRefund` ([ethapi/api.go L1908-L1910](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/ethapi/api.go#L1908-L1910)).
+- **Gas refund**: `refundGas` caps the refund at that quota and credits it to `st.msg.From()` ([evmcore/state_transition.go L440-L498](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/evmcore/state_transition.go#L440-L498)); the receipt exposes it as `feeRefund` ([ethapi/api.go L1908-L1910](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/ethapi/api.go#L1908-L1910)). It pays nothing while the base fee is above the chain's floor, even with quota available ([L456-L470](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/evmcore/state_transition.go#L456-L470)).
 - 7702 is implemented: `applyAuthorization` writes `types.AddressToDelegation(auth.Address)`, or clears the code for the zero address ([evmcore/state_transition.go L423-L438](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/evmcore/state_transition.go#L423-L438)).
 
 ### F4. The VINU discount reads the VINU balance of `tx.origin`
@@ -78,11 +88,11 @@ Source: [VinuChain/VinuChain](https://github.com/VinuChain/VinuChain) default br
 
 ## Fork evidence
 
-[`one-click-trading/fork-proof/fork-proof.sh`](one-click-trading/fork-proof/fork-proof.sh) forks chain 207 locally with `anvil --hardfork prague` and runs the cases below. Results: [`one-click-trading/fork-run.json`](one-click-trading/fork-run.json) (fork block 15,716,671, anvil 1.11.0).
+[`one-click-trading/fork-proof/fork-proof.sh`](one-click-trading/fork-proof/fork-proof.sh) forks chain 207 locally with `anvil --hardfork prague` and runs the cases below. Results: [`one-click-trading/fork-run.json`](one-click-trading/fork-run.json) (fork block 15,716,788, anvil 1.11.0).
 
-Setup on the fork only: three throwaway keys made for the run (trader, session key, fixture deployer); 10 T VINU written into the trader's balance slot; the discount pilot's switch-on step, `OverridableFeeManager.setFeeManagerOverride(VINU/WVC pool, TieredDiscount #2)`, sent from the impersonated **Deployer EOA**; and the trader wraps 5 VC. Each swap is 1 WVC into VINU on the VINU/WVC 1% pool (base fee 10,000). The delegate is [`SessionAccountFixture.sol`](one-click-trading/fork-proof/SessionAccountFixture.sol), a test fixture with self-only `execute`, a session key with expiry and a target allow-list, and an `Executed(txOrigin, caller, calls)` event. It is not an implementation candidate.
+Setup on the fork only: three throwaway keys made for the run (trader, session key, fixture deployer); 10 T VINU written into the trader's balance slot; the discount pilot's switch-on step, `OverridableFeeManager.setFeeManagerOverride(VINU/WVC pool, TieredDiscount #2)`, sent from the impersonated **Deployer EOA**; and the trader wraps 5 VC. Each swap is 1 WVC into VINU on the VINU/WVC 1% pool (base fee 10,000). The delegate is [`SessionAccountFixture.sol`](one-click-trading/fork-proof/SessionAccountFixture.sol), a test fixture with self-only `execute`, a session key with expiry and a target allow-list, and an `Executed(txOrigin, caller, calls)` event. It is not an implementation candidate. Case F also uses [`LinkedBalanceFixture.sol`](one-click-trading/fork-proof/LinkedBalanceFixture.sol), a view whose `balanceOf(key)` returns the VINU balance of the holder that linked `key` (no caps or expiry; not a candidate either).
 
-`computeFee` is read from the call trace of each transaction (the value the pool actually received), and `Executed` from the receipt.
+`computeFee` is read from the call trace of each transaction (the value the pool actually received). The `tx.origin` column is the transaction's sender from the receipt; the fixture also reads `tx.origin` inside the delegated frame and emits it in `Executed`, which confirms it directly in cases B, C, D and F.
 
 | Case | Outer transaction | `tx.origin` | `computeFee(10000)` returned | VINU went to |
 |---|---|---|---|---|
@@ -92,15 +102,18 @@ Setup on the fork only: three throwaway keys made for the run (trader, session k
 | — | Trader → its own address: `setSession(sessionKey, expiry, [WVC, router])` | trader | — | — |
 | C | Session key (0 VINU) → trader's address: `executeAsSession([approve, exactInputSingle])` | **session key** | **10,000** (no discount) | trader |
 | D | As C, after writing 10 T VINU into the session key's balance | session key | 2,500 | trader |
+| — | Owner (impersonated) calls `TieredDiscount #2.updateInfo(linkedBalanceFixture, same tiers)`; session key set back to 0 VINU; trader calls `link(sessionKey)` | trader (link) | — | — |
+| F | As C, session key at 0 VINU, linked to the trader | session key | **2,500** | trader |
 | — | Trader self-sends type 4 authorizing the zero address; code becomes empty (`0x`) | trader | — | — |
-| E | Session key → trader's address: `executeAsSession(...)` after revocation | session key | not called | nobody |
+| E | Session key → trader's address: `executeAsSession(...)` after the delegation is removed | session key | not called | nobody |
 
 What the cases show:
 
 - **B**: a self-sent 7702 batch keeps the trader as `tx.origin`, so the VINU discount holds. This is the property ADR 0002 relies on. It still needs the trader's own EOA to sign every outer transaction: a wallet prompt per trade, unless the trader's own wallet signs automatically under rules the trader set (the last row of the verdict table), which VinuSwap cannot build or request.
 - **C**: once a session key sends the transaction, the discount is computed on the session key, even though the tokens leave and arrive at the trader's account (`msg.sender` at the router is the trader's EOA).
-- **D**: the only way to restore the discount in the session-key path is to put the VINU on the session key.
-- **E**: after revocation the session key's call succeeds (status 1) and does nothing, because a call to an address without code succeeds. Any later design must not read "transaction succeeded" as "trade done".
+- **D**: with the contracts as deployed, the discount comes back only if the VINU sits on the session key.
+- **F**: a protocol change (the owner re-pointing the discount's balance source to a linked view) brings the discount back with no VINU on the session key. It needs a new contract and an owner transaction, so it belongs to a revised direction.
+- **E**: once the delegation is removed, the trader's code is empty and the session key's call succeeds (status 1) and does nothing, because a call to an address without code succeeds. The fixture's session registration is still in the account's storage; the case shows only the empty-code state. Any later design must not read "transaction succeeded" as "trade done".
 
 The fork cannot show Payback (anvil has no Payback). F3 shows the refund is keyed on `msg.From()`, the same sender as `tx.origin`. On a session-key transaction it would come from the session key's **Refund quota**, which is zero unless Payback stake is credited to the session key, either by its own `stake()` or by the trader's `stakeFor(sessionKey)` (the trader keeps the principal, but the refund is still paid to the session key).
 
@@ -114,15 +127,18 @@ The public RPC keeps only recent state (about 15 to 20 blocks), so the script fo
 
 ## Inputs for the owner's decision
 
-This section lists the options for [#61](https://github.com/VinuChain/VinuSwap-Backend/issues/61); it does not choose one. The link to this design, at its merged commit, is posted on #61.
+This section lists the options for [#61](https://github.com/VinuChain/VinuSwap-Backend/issues/61); it does not choose one. A link to this design at its merged commit is to be posted on #61 after merge, before #24 closes.
 
 1. **Stop.** Retire one-click trading as #61 describes, downstream tickets first.
-2. **Revise to one-confirmation trading.** The trader still approves each trade in their wallet, but approve and swap go in one self-sent transaction (case B's pattern, or the wallet's own batching). `tx.origin`, the VINU discount and the **Gas refund** all stay with the trader, and no session policy is needed. This is not one-click. A design ticket would have to check which bring-your-own wallets batch on chain 207, since the wallet chooses the delegate (F2, F5), and MetaMask does not list VinuChain.
-3. **Revise the discount model, then revisit session keys.** Key the VINU discount on the account the swap is paid from instead of `tx.origin`. That means a new fee manager and router change, with an audit. The wallet-vendor note already names this as the condition for revisiting self-hosted 7702 ([wallet-vendor.md line 100](https://github.com/VinuChain/VinuSwap-Frontend/blob/main/plans/100x/wallet-vendor.md)). Payback cannot be re-keyed by VinuSwap: a session key's transactions draw on the session key's own quota, which the trader can fund with `stakeFor(sessionKey)` while keeping the principal, and the refund lands in the session key's balance. Funding the session key's VC gas also remains the trader's job.
+2. **Revise to one-confirmation trading.** The trader still approves each trade in their wallet, but approve and swap go in one self-sent transaction (case B's pattern, or the wallet's own batching). `tx.origin` and the VINU discount stay with the trader, any **Gas refund** stays the trader's (eligible, not guaranteed: quota and the congestion rule in F3 apply), and no session policy is needed. This is not one-click. A design ticket would have to check which bring-your-own wallets batch on chain 207, since the wallet chooses the delegate (F2, F5), and MetaMask does not list VinuChain.
+3. **Revise to session keys with protocol changes.** This drops the requirement that the trader send every transaction, so ADR 0002 would need amending. Each variant also needs: a session account (the route without 7702, since the wallet chooses the delegate), acceptance that the **Gas refund** is credited to the trader-funded session key (with `stakeFor` for its quota), and an audit. Two ways to keep the VINU discount:
+   - **a. Linked discount.** A new balance view or fee manager that reports a registered session key's holder (case F), switched on by one owner transaction (`updateInfo` on TieredDiscount, or a per-pool **Fee override**). No router change. It needs consent, caps and expiry on links.
+   - **b. Discount keyed on the paying account.** The fee manager learns the account the swap is paid from, which a pool cannot tell it today (it sees only `tx.origin` and the router as caller), so the router changes too. The wallet-vendor note already names a non-`tx.origin` discount as the condition for revisiting self-hosted 7702 ([wallet-vendor.md line 100](https://github.com/VinuChain/VinuSwap-Frontend/blob/main/plans/100x/wallet-vendor.md)).
 
 ## Limits of this evidence
 
-- Payback is shown from source (F3), not by a run: anvil has no Payback. The no-relayer verdict does not rest on it, because the VINU discount (F4 and case C) already fails.
+- Payback is shown from source (F3), not by a run: anvil has no Payback. The verdict does not rest on it: it rests on who signs the outer transaction (F2, F3), which no session-key route can make the trader without the trader's wallet signing.
 - The testnet run (#61) and a review scope are not prepared, because the acceptance criteria exclude them on **not feasible**.
 - The account survey read audit reports for auditor, date and scope only, not findings. No implementation is chosen, so the findings do not affect the verdict.
-- Wallet behaviour on chain 207 was not tested: whether any bring-your-own wallet delegates or batches there (it would matter for option 2), or offers rule-based automatic signing (it would give a trader prompt-free trading without any VinuSwap change, so it does not change what VinuSwap can build).
+- Wallet behaviour on chain 207 was not tested: whether any bring-your-own wallet delegates or batches there (it would matter for option 2), or offers automatic signing (it would give a trader prompt-free trading without any VinuSwap change, so it does not change what VinuSwap can build).
+- Case F and the route without 7702 are sketches for the owner's decision, not designs: case F's fixture has no caps, and the session-contract route was not run.
