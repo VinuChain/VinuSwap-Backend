@@ -1,8 +1,9 @@
 # Fair launchpad spec: live-read evidence
 
 Evidence for section 3 of the [fair launchpad spec](fair-launchpad.md). Every
-call is a read-only `eth_call`, `eth_estimateGas`, `eth_getStorageAt` or
-`vc_getRules` against `https://rpc.vinuchain.org` (chain 207). Nothing is
+call is a read-only RPC read (`eth_call`, `eth_estimateGas`,
+`eth_getStorageAt`, `eth_getCode`, `eth_getBlockByNumber`, the chain-ID
+read, or `vc_getRules`) against `https://rpc.vinuchain.org` (chain 207). Nothing is
 signed or sent, and no key is used.
 
 ## How to re-run
@@ -29,7 +30,7 @@ the 11-word one passes.
 
 ```js
 // Read-only eth_call reads against VinuChain 207. No signing, no keys.
-const { ethers } = require('ethers') // ethers v5, as in this repo's devDependencies;
+const { ethers } = require('ethers') // ethers v5, as in this repo's dependencies;
 const p = new ethers.providers.JsonRpcProvider('https://rpc.vinuchain.org');
 const A = {
   controller: '0x47fF80713b1d66DdA47237AB374F3080E2075528',

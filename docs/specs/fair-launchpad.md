@@ -497,16 +497,20 @@ these follow from the table:
   2^121: inside TickMath's `[MIN_SQRT_RATIO, MAX_SQRT_RATIO)`, and every
   `mulDiv` in section 5.3 is far below 2^256.
 - **Liquidity range.** A full-range position at `P` holding `x` launch
-  tokens and `y` WVC has liquidity `√(x·y) / √((1 − a)(1 − b))`, where
-  `a` and `b` are the ratios of the lower bound's `sqrtPriceX96` to `P`'s
-  and of `P`'s to the upper bound's. Ticks ±887,200 are about 2^32 and
-  2^160, so across the price range above `a, b < 2^−39` and the liquidity
-  is below `√(S·H) / (1 − 2^−38)`, still about 8.2 · 10^29, far below the spacing-200 per-tick cap
-  `maxLiquidityPerTick` (about 3.8 · 10^34). At the other extreme, take
-  the smallest LP quote (0.1 WVC: `R = softCap` = 0.2 WVC at `lpQuoteBps`
-  5,000) together with the highest price (2,500, which in fact needs
-  `H` = 10^9 WVC). Even then the LP gets at least 4 · 10^13 token-wei, so
-  both amounts are above zero. This is a conservative bound; section 10
+  tokens and `y` WVC has liquidity `√(x·y) / √((1 − a)(1 − b))` before
+  integer rounding. The amounts a mint pays are rounded up and section 5.3's
+  integer mint takes the smaller of the two per-token estimates from its
+  budgets, so, applied to the amounts paid or to the budgets, this is an
+  upper bound on the minted liquidity, where `a` and `b` are the ratios of
+  the lower bound's `sqrtPriceX96` to `P`'s and of `P`'s to the upper
+  bound's. Ticks ±887,200 are about 2^32 and 2^160, so across the price
+  range above `a, b < 2^−39` and the liquidity is below
+  `√(S·H) / (1 − 2^−38)`, still about 8.2 · 10^29, far below the spacing-200
+  per-tick cap `maxLiquidityPerTick` (about 3.8 · 10^34). At the other
+  extreme, take the smallest LP quote (0.1 WVC: `R = softCap` = 0.2 WVC at
+  `lpQuoteBps` 5,000) together with the highest price (2,500, which in fact
+  needs `H` = 10^9 WVC). Even then the LP gets at least 4 · 10^13 token-wei,
+  so both amounts are above zero. This is a conservative bound; section 10
   lists the real corners. So the Launch LP can always be minted in a new
   pool.
 
@@ -868,14 +872,18 @@ the check is never recorded.
 | 4 | agents | Source verification (#50) and registry entry (Lists#119), only for a factory already recorded in step 3c | as those tickets define |
 
 BE#32 delivers both Safe transaction files and their validation scripts.
-Each file is parameterised by the deployed address. It gives every Safe
-transaction field (`to`, `value`, the calldata, `operation`, `safeTxGas`,
-`baseGas`, `gasPrice`, `gasToken`, `refundReceiver`), the nonce rule and
-the expected Safe transaction hash. The scripts' tests tamper with each of
-those fields and the nonce in turn, once with the file's hash left
-unchanged and once with it recomputed to match, and the script must reject
-every one. The
-rehearsal runs exactly this sequence on a chain-207 fork: it impersonates
+Each file is parameterised by the deployed address. It gives all ten Safe
+transaction fields (`to`, `value`, the calldata, `operation`, `safeTxGas`,
+`baseGas`, `gasPrice`, `gasToken`, `refundReceiver` and a concrete
+`nonce`), the nonce rule (the `nonce` must equal VinuSafe's `nonce()` when
+the file is validated; if that has moved, the file is regenerated) and the
+expected Safe transaction hash. The scripts' tests reject: each field,
+the nonce included, tampered in turn, once with the file's hash left
+unchanged and once with it recomputed to match; every field correct but
+the hash altered; each field omitted in turn; and a complete file once
+VinuSafe's nonce has advanced past it. Each untampered file (acceptance at
+step 2a, unpause at step 3a) is accepted at its own step and current nonce.
+The rehearsal runs exactly this sequence on a chain-207 fork: it impersonates
 the real owners and executes the two Safe transactions through
 `approveHash` and `execTransaction`. That exercises the Safe's signature,
 nonce and guard checks, which an `eth_call` from the Safe's address alone
@@ -1062,8 +1070,11 @@ Before `commit` is offered, the page shows: the label **"Unverified
 launch"** (a launch has no token address before graduation, so it can't be
 verified); a collision warning if the planned symbol matches a verified
 registry symbol; the sale rules (price, hard and soft cap, window, amount
-raised and oversubscription ratio); the planned Launch LP lock (permanent,
-or the timed duration and `lpBeneficiary`) and vesting (amount, cliff,
+raised and oversubscription ratio); the share of the raise paired into the
+Launch LP (`lpQuoteBps`), with the LP quote `Q` and the proceeds `R − Q`
+both if the sale fills and if it raises only `softCap`; the planned Launch
+LP lock (permanent, or the timed duration and `lpBeneficiary`) and vesting
+(amount, cliff,
 duration); the team's share of the supply that isn't burned, both if the
 sale fills and if it raises only `softCap` (section 5.1); and the inherited
 powers (section 7), including that a change to the Controller's defaults
@@ -1316,7 +1327,7 @@ Actors:
 | T5 | The launch pool is created early: at a bad price, with edge ticks filled to `maxLiquidityPerTick`, with many tiny ticks, or with liquidity just above `P` | Graduation only uses a candidate with no pool, and creates it itself at `P` (safety, unconditional). The candidates depend on the previous block's hash, and one block can take at most four of the five (liveness, given the ordering property, section 5.5) | **synthetic fork tests**, both token orders, with the fork's block gas limit raised so the setup fits: pools created for candidates 0–3 (by `createStandardPool` and by the owner's `createPool`), then graduation picks candidate 4 and mints at exactly `P`; all five taken makes `graduate()` revert, and a later block succeeds. **Production-limit checks**: the live pool runtime × 200 × 5 > `MaxBlockGas`, and `graduate()`'s measured gas limit fits beside at most three pool creations in a 20,500,000 block |
 | T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot values when it runs, and reverts otherwise; refunds if they're still changed when the window closes (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work after the window; each default changed and then restored within the window, then graduation succeeds; two launches created on opposite sides of a fee-manager change, where only the later one can graduate, then the original manager restored within the earlier launch's window, after which the earlier one graduates too |
 | T7 | Standard pools are switched off, so graduation can't happen | Fail and refund after `endTime + 7 days` | defaults zeroed, then `Failed`, then `refund()` returns every commitment |
-| T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | ownership grants no extra authority over funds: in equivalent states, every public function called by the owner has the same effect on funds as when called by an unrelated address, including permissionless graduation, fee collection and release, which pay only their prescribed recipients; the pause leaves existing launches working |
+| T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | ownership grants no extra authority over funds: the same caller, in fixtures that differ only in who owns the factory, gets the same effect on funds from every public function, with independent roles (buyer, fee recipient, beneficiary) held fixed, including fee-recipient rotation, buyer claims and refunds, and permissionless graduation, fee collection and release, which pay only their prescribed recipients; the pause leaves existing launches working |
 | T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values, including the factory owner's `setFeeProtocol` and `collectProtocol` powers on graduated launch pools; a BE#32 fork test where, after `transferFactoryOwnership`, the new owner sets the protocol fee and collects accrued protocol fees to an address it chooses, while the Launch LP's liquidity and already-accrued LP fees stay untouched, and later swaps credit LPs the fee minus the protocol share |
 | T10 | The vault's NFT is approved or `permit`ted away | The vault never approves anyone and has no ERC-1271 | `permit` for a vault-held NFT, with any signature, is rejected (it reverts: either inside the missing `isValidSignature` call or on `Unauthorized`) and `getApproved(tokenId)` stays zero; the vault has no approve path |
 | T11 | Someone impersonates a verified token, before or after graduation | ASCII-only names; on the sale page and the token page, an "unverified" label, `noindex`, no sitemap entry, the collision warning, and a warning acknowledged before the first commit or quote | F-LAUNCH SSR, sale-page and selection tests (section 8) |
@@ -1352,9 +1363,14 @@ threat T1–T16 and T21 above. At minimum:
   10,000. The timed lock is accepted at 10 years and rejected one second
   beyond. A commit below 0.001 WVC is rejected;
 - the parameter corners in section 5.3's table, in both token orders:
-  the encoded price matches the reference vectors, the expected liquidity
-  is at most `maxLiquidityPerTick`, both mint minimums are above zero, and
-  the WVC the mint doesn't take is below `Q · 2⁻³¹` plus 2 wei;
+  the encoded price matches the reference vectors, the integer liquidity
+  the mint computes is at most `√(S·H) / (1 − 2^−38)`, and at most the
+  formula above applied to the amounts it paid (the highest-price vector
+  included), and at most `maxLiquidityPerTick`; both mint minimums are
+  above zero; and, at the same corner with the sale paying the mint and
+  with NPM's native balance paying it (`D = 0`), the pool's shortfall (`Q`
+  minus the WVC the pool received) is below `Q · 2⁻³¹` plus 2 wei and
+  `proceedsRecipient` receives `Q − D` on top of the proceeds;
 - state machine: every call in every state;
 - oversubscribed, exactly full, between the soft and hard caps, and below the
   soft cap;
@@ -1412,7 +1428,8 @@ threat T1–T16 and T21 above. At minimum:
   `MaxBlockGas` is below `MaxEventGas` (a reduced block limit with the event
   limit unchanged), and when the transaction cap is 9,000,000 or less;
 - the section 6 rehearsal, with both Safe transactions executed through the
-  impersonated owners, and the validation scripts' hash check;
+  impersonated owners, and the validation scripts' field, nonce and hash
+  checks, with section 6's tamper cases;
 - invariants and fuzzing:
   - token conservation, checked once in the state right after
     `graduate()`, from the amounts graduation itself moved:
@@ -1496,9 +1513,11 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
 - P7: each factory-check outcome (404 after a successful read, 503 after a
   failed one, 404 for an unknown launch ID, 200 `no-store` with `commit`
   withheld), each sale-state row, the pre-commit acknowledgement, a failed
-  sale read (503, no commit button), and a state or factory change between
+  sale read (503, no commit button), a state or factory change between
   page load and the wallet prompt (nothing sent; WVC only ever to
-  `saleOf(launchId)`).
+  `saleOf(launchId)`), and two otherwise comparable launches at
+  `lpQuoteBps` 5,000 and 10,000 each showing their own share, LP quote and
+  proceeds at both caps before the acknowledgement.
 - P8: the token page's pool link returns 200 for an eligible launch pool; a
   launch pool on the pool-address blacklist returns 404, with both tokens
   verified and with a launch read failing, and gets no link and no route; a
