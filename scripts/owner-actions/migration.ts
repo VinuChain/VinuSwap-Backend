@@ -325,12 +325,12 @@ async function main() {
     // generate nothing in a state check.ts pools refuses, or every packet would be unusable (the Controller default is
     // one of poolGate's problems). The OFM default is reported above.
     if (gate.poolProblems.length) drift(`check.ts pools, a gate of every packet, would fail: ${gate.poolProblems.join('; ')}. Resolve it first: a routing problem needs a transaction outside this packet, a missing pool a complete PoolCreated scan`)
-    // An approved pilot pool already ON under table A: the canary may only be the table-A no-op, and a start
-    // packet's "pilot" gates (start mode, with the table-B evidence holder) would fail under table A. Only an
-    // ownership packet (canary, routing-only gates) or a stop fits this state.
+    // An approved pilot pool already ON under table A: the canary may only be the table-A no-op, and no start
+    // packet fits: the approved pilot runs only under table B, and table B would change the fees of what already
+    // routes through TieredDiscount #2. Only an ownership packet (canary, routing-only gates) or a stop fits this state.
     if (INTENT === 'start' && td2Refs.length && tableNow === 'A') {
         const ofmOwnerNow = await must(ADDR.ofm, ABI.ofm, 'owner')
-        drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: a start packet's pilot gates (table-B evidence holder) would fail in this state. ${tableABlockedGuidance(ofmOwnerNow)}`)
+        drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: no start packet fits this state: the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwnerNow)}`)
     }
     if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const tiersArg = (t: Tier[]) => [
@@ -457,6 +457,7 @@ async function main() {
         gasPriceWei: gasPrice.toString(),
         targetSafe: safe,
         inventory,
+        poolScanBlock: scanHead, // the PoolCreated scan and its nonce reconciliation ran up to this block (taken after `block`, right before the scan)
         factoriesControlledViaControllers: factoryPools.map(f => ({ ...f, pools: f.pools.filter(p => p.liquidity !== '0' || p.balance0 !== '0' || p.balance1 !== '0') })),
         freshSafeAlternative: { proxyFactory: VINUSAFE.proxyFactory, singleton: VINUSAFE.masterCopy, fallbackHandler: VINUSAFE.fallbackHandler, owners: '5 placeholders', threshold: 3, gasEstimate: createGas, costVC: createGas === null ? null : vc(createGas), calldataShape: 'createProxyWithNonce(singleton, setup(owners, 3, 0x0, 0x, fallbackHandler, 0x0, 0, 0x0), saltNonce)' },
         safeTransactionGasFromHistory: safeTxCost,

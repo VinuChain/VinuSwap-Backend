@@ -2,7 +2,7 @@
   "generatedBy": "scripts/owner-actions/pilot.ts",
   "chainId": 207,
   "liveState": {
-    "block": 15721995,
+    "block": 15722138,
     "overridableFeeManager": {
       "address": "0xA15770c5692646667c195446996e1fE9D210374c",
       "owner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
@@ -388,7 +388,7 @@
       ],
       "runtimeCodeSize": 2945,
       "runtimeCodeKeccak": "0x154613ccacb7a9c333b1c24975b563c6e6ab99e76b74441504113e9374864c72",
-      "readAtBlock": 15721995,
+      "readAtBlock": 15722138,
       "referencedBy": [
         {
           "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
@@ -455,7 +455,7 @@
       ],
       "runtimeCodeSize": 2945,
       "runtimeCodeKeccak": "0xb700cbecf960df9aa01a6784fe3c922f145e0cb8e4109afcf51f5a0628b6ad29",
-      "readAtBlock": 15721995,
+      "readAtBlock": 15722138,
       "referencedBy": [],
       "referencedByScope": "every current-factory pool (live at liveState.block: feeManager, OFM override, OFM default) and the feeManagers of the survey's 6 legacy pools; check.ts pools covers every pool of the nine factories"
     },
@@ -682,7 +682,7 @@
     ],
     "gasOverheadByTier": {
       "method": "quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas",
-      "gasPriceWei": "40975680000",
+      "gasPriceWei": "40976000000",
       "rows": [
         {
           "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
@@ -945,10 +945,11 @@
       "originCount": 22
     },
     "vcUsd": 0.0002705550172237204,
+    "basis": "undiscounted counterfactual: every sampled swap is valued at its pool fee tier (nominal), as if no discount applied; not realized LP revenue (a swap a running pilot already discounted is counted at the nominal fee too), and every derived figure is computed from unrounded sums and rounded once",
     "method": "nominal LP fee = gross amountIn x fee / 1e6 per Swap event; foregone = nominal x discount(tx.origin VINU balance now) / 1e4; LP figures only for a pool whose recorded feeProtocol is 0 and that emitted no SetFeeProtocol from the window start through liveState.block (lpEstimateWithheld otherwise)",
     "feeProtocolInWindow": {
       "fromBlock": 14931575,
-      "toBlock": 15721995,
+      "toBlock": 15722138,
       "note": "through liveState.block, which covers the survey's feeProtocol read (at latest, after the window)",
       "pools": 16,
       "setFeeProtocolLogs": {}
@@ -1032,7 +1033,7 @@
           "qualifyingOrigins": 1,
           "qualifyingSwaps": 1,
           "lpFeesForegoneVC90d": 0.0008,
-          "pctOfLpFees": 0.07
+          "pctOfLpFees": 0.06
         },
         "lpFeesUSD90d": 0.0003,
         "valuation": {
@@ -1300,7 +1301,7 @@
           "complete": true,
           "unvaluedSwaps": 0
         },
-        "worstCaseForegoneVC90d": 0.0056
+        "worstCaseForegoneVC90d": 0.0055
       }
     ],
     "originBalances": [

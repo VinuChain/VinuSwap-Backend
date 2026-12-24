@@ -265,7 +265,11 @@ export async function poolGate(all: { factory: string; pool: string; feeManager:
     // Every caller builds `all` from poolCreatedByFactory, which already throws on a repeated pool; this keeps the
     // gate fail-closed on its own input at no RPC cost.
     const rows = new Set<string>()
-    for (const { pool } of all) { if (rows.has(pool)) throw new Error(`the pool list holds ${pool} more than once: re-run the scan`); rows.add(pool) }
+    for (const { pool } of all) {
+        const key = ethers.utils.getAddress(pool) // canonical: the same pool in another letter case is the same row
+        if (rows.has(key)) throw new Error(`the pool list holds ${key} more than once: re-run the scan`)
+        rows.add(key)
+    }
     const ofmDefault: string = await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')
     const controllerDefault: string = await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory])
     const createStandardPool = ethers.utils.id('createStandardPool(address,address,address,uint24,uint160)').slice(2, 10)

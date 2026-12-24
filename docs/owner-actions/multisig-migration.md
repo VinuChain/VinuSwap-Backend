@@ -4,7 +4,7 @@ Owner decision: move all contract ownership off the single deployer EOA
 `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` onto a Safe multisig, at minimum cost.
 
 All reads were live on `https://rpc.vinuchain.org` (chain 207), starting at block
-15,720,311 (2026-12-24 13:34 UTC; survey at 15,710,768, 2026-12-23); later reads
+15,722,160 (2026-12-24 18:14 UTC; survey at 15,710,768, 2026-12-23); later reads
 of the same run, including the final Safe nonce check, are at the live head. Data: [`migration-inventory.json`](migration-inventory.json).
 Transactions: [`safe-tx-batch.json`](safe-tx-batch.json) and [`vinusafe/`](vinusafe/).
 Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`
@@ -299,8 +299,8 @@ is refused.
      falls back to that default, so it would not restore the undiscounted fee. After the table-A
      canary, `PILOT_INTENT=start` emits only `01b` (table B), since the approved
      pilot runs under table B; with a pilot pool routing through
-     TieredDiscount #2 a start aborts (its pilot gates pin the table-B
-     evidence holder and would fail under table A), and `PILOT_INTENT=ownership`
+     TieredDiscount #2 a start aborts (the approved pilot runs only under
+     table B, and table B would change that pool's fee), and `PILOT_INTENT=ownership`
      emits only the `01alt` canary before the canary, with a warning, and after
      it nothing, without one. ON files are generated only
      while table B is live, in their own regeneration: a file runs at a fixed
@@ -376,7 +376,7 @@ succeeds (`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction`
 shown in `PACKET.md`). It measures at the Safe's live nonce with no nonce
 override: an overridden slot is priced as already written (EIP-2200), which
 made the earlier figures about 2,800 gas too low for files after the first.
-Measured at block 15,720,311: 105,200 for the table-B canary and 90,800 for the
+Measured at block 15,722,160: 105,200 for the table-B canary and 90,800 for the
 A no-op; `PACKET.md` prints a "gas limit to use" per file, the minimum plus 20%:
 127,000 and 109,000. ON files are generated only once table B is live and are
 measured then; the `a9c33a7` reference (which still carried them) measured

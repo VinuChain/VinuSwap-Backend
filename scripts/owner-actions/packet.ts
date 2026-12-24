@@ -154,7 +154,8 @@ export function render(): string {
         L.push('')
     }
     for (const w of st.warnings || []) { L.push(`> Warning at generation: ${w}`); L.push('') }
-    const pilotState = `pilot ${Object.entries(st.pilotOn).map(([p, v]) => `${short(p)} ${v ? 'ON' : 'OFF'}`).join(', ')}`
+    // ON = TieredDiscount #2, OFF = 0x0 only; a stop records each override, so a foreign one shows as FOREIGN with its address
+    const pilotState = `pilot ${Object.entries(st.pilotOn).map(([p, v]) => { const ov = st.overrides?.[p]; return `${short(p)} ${v ? 'ON' : ov && ov !== '0x0000000000000000000000000000000000000000' ? `FOREIGN (override \`${ov}\`)` : 'OFF'}` }).join(', ')}`
     if (STOP) L.push(`State at generation (a stop reads only the Safe, the OverridableFeeManager and the pilot overrides, never TieredDiscount #2): ${pilotState}; OverridableFeeManager owner \`${st.ofmOwner}\`, default \`${st.ofmDefault}\`.`)
     else L.push(`State at generation: ownership ${st.ownership.safe} of ${steps.length} moved to the Safe; canary ${st.canary.done ? `executed (table ${st.canary.table}, nonce ${st.canary.nonce})` : 'not yet executed'}; TieredDiscount #2 holds ${st.tieredDiscount2Table ? `table ${st.tieredDiscount2Table}` : 'neither pinned table'}; ${pilotState}.`)
     L.push('')
@@ -362,7 +363,7 @@ export function render(): string {
         if (!STOP && !has01 && !has01alt && pendingAfterCanary.length) order.push(`the remaining Part 1 steps (${pendingAfterCanary.map((s: any) => s.step).join(', ')}${why.length ? `; ${why.join(', and ')}` : ''})`)
         if (has01 && has01alt) order.push('`01` (canary, right after Part 1 step 1; or `01alt` to keep tier table A, same nonce, never both), then Part 1 steps 2–17')
         else if (has01alt) order.push('`01alt` (the table-A no-op canary, right after Part 1 step 1: it is the only canary here, because table B would change the fees of what already routes through TieredDiscount #2; see the warning above), then Part 1 steps 2–17')
-        if (has(/\/01b-/)) order.push('`01b` (sets tier table B on TieredDiscount #2: the ON files need it: the approved pilot runs under table B)')
+        if (has(/\/01b-/)) order.push('`01b` (sets tier table B on TieredDiscount #2: the ON files need it, because the approved pilot runs under table B)')
         if (has(/pilot-on/)) order.push('the pilot ON files when the owner starts the pilot')
         if (has(/pilot-off/)) order.push('the OFF files, in nonce order') // only a stop packet has them
         if (st.intent === 'start' && !has(/pilot-on/) && !has(/pilot-off/)) {

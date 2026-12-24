@@ -48,7 +48,7 @@
 // PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD trio of safe-constants.ts.
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, must, pinReadsAt, provider, simulate } from './lib'
-import { discountFor, expectedFee, Holder, isTransferScanNeeded, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, prefetchVinuTransfers, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
+import { discountFor, expectedFee, Holder, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, withTransferScan, ZERO } from './pilot-constants'
 import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, KNOWN_POOLS, MIGRATION_ORDER, poolGate, tableUpdates, tieredTable } from './plan-constants'
 import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
 
@@ -97,7 +97,7 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     if (process.env.PILOT_ROUTING_ONLY && !['yes', 'no'].includes(process.env.PILOT_ROUTING_ONLY)) throw new Error('PILOT_ROUTING_ONLY must be yes, no or unset')
     // The holder fallback's full VINU Transfer scan runs only when the holder choice reaches it: a discount must
     // show and neither the pinned holder (if any) nor the largest survey trader qualifies (pilot-constants
-    // pickHolder). main() then prefetches it and restarts this check at a fresh block: the RPC keeps state for
+    // pickHolder). main() then prefetches it and restarts this check at a fresh block (pilot-constants withTransferScan): the RPC keeps state for
     // only ~13 blocks, and the scan takes longer.
     // one block for every read of this check (the quotes with and without the pilot are compared)
     const at = await provider.getBlockNumber()
@@ -127,16 +127,30 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
         // the fee a holder gets from TieredDiscount #2 follows its live table (with "any", whatever that is)
         tiers = table === 'A' ? TIERS_A : table === 'B' ? TIERS_B : t.thresholds.map((x, i) => ({ threshold: x, discountBps: t.discounts[i] }))
     }
-    if (routing && table === 'any') await soft(true, 'TieredDiscount #2 table', readTable)
-    else await readTable()
+    // Required reads first (the overrides and the OFM default above, the table when it is A or B, and the
+    // undiscounted fee of every pool expected off), so slow or failing informational reads after them can never
+    // keep a required check from running: the pinned state is served for only ~13 blocks.
+    const routingTableOptional = routing && table === 'any'
+    if (!routingTableOptional) await readTable()
+    // Off: the OFM default (NoDiscount) answers, so the pool's fee and the undiscounted fee are required in both modes
+    const offFee: Record<string, number> = {}
+    for (const pool of PILOT_POOLS) {
+        if (want[pool]) continue
+        const fee = (offFee[pool] = Number(await must(pool, ABI.pool, 'fee')))
+        // OFM answers on msg.sender (the pool); in an eth_call from the pool, tx.origin is the pool too
+        check((await uint(pool, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [fee]))) === fee, `pool ${pool} (expected OFF): OFM.computeFee(${fee}) from the pool = the undiscounted ${fee}`)
+    }
+    // informational in routing-only mode from here on
+    if (routingTableOptional) await soft(true, 'TieredDiscount #2 table', readTable)
     await soft(routing, 'TieredDiscount #2 owner', async c => {
         const tdOwner = await must(PILOT_DISCOUNT, ABI.tiered, 'owner')
         c(tdOwner === ADDR.deployer || tdOwner === SAFE.address, `TieredDiscount #2 owner ${tdOwner} is the EOA or the target Safe`)
     })
     let holder: Holder | null = null
     let nonVinu: bigint | null = null
-    // the evidence must show a discount only where a pool is expected on; in routing-only mode the holder
-    // lines are informational, so the largest survey trader is used without the full VINU Transfer scan
+    // the evidence must show a discount only where a pool is expected on; in routing-only mode the holder lines
+    // are informational and no discount is needed, so pickHolder never scans (it takes the pin, the largest
+    // survey trader, or with neither the fixed comparison address)
     const needDiscount = (Object.values(want).some(Boolean) || activate.length > 0) && !routing
     await soft(routing, 'holder balances', async c => {
         const traders = Object.keys(require('../../docs/owner-actions/state-snapshot.json').origins)
@@ -154,14 +168,11 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     })
     for (const pool of PILOT_POOLS) {
         const expectOn = want[pool]
-        // OFM answers on msg.sender (the pool); in an eth_call from the pool, tx.origin is the pool too.
-        // Off: the OFM default (NoDiscount) answers, so the pool's fee and the undiscounted fee are required
-        // in both modes. On: only reported in routing-only mode (the override above decides the routing).
+        // Off: checked above (required). On: only reported in routing-only mode (the override above decides the routing).
         const f: { fee: number | null } = { fee: null } // set inside soft() below, read by the later blocks
         if (!expectOn) {
-            const fee = (f.fee = Number(await must(pool, ABI.pool, 'fee')))
-            console.log(`\npool ${pool} fee ${fee} (expected OFF)`)
-            check((await uint(pool, ADDR.ofm, ABI.ofm.encodeFunctionData('computeFee', [fee]))) === fee, `OFM.computeFee(${fee}) from the pool = the undiscounted ${fee}`)
+            f.fee = offFee[pool]
+            console.log(`\npool ${pool} fee ${f.fee} (expected OFF: undiscounted fee checked above)`)
         } else await soft(routing, `OFM fee of ${pool}`, async c => {
             const fee = (f.fee = Number(await must(pool, ABI.pool, 'fee')))
             console.log(`\npool ${pool} fee ${fee} (expected ON)`)
@@ -319,16 +330,8 @@ async function main() {
     await assertChain()
     const [mode, a, b] = process.argv.slice(2)
     if (mode === 'pilot' && (a === 'on' || a === 'off' || a === 'mixed') && (b === 'A' || b === 'B' || b === 'any')) {
-        try {
-            await pilot(a, b)
-        } catch (e: any) {
-            if (!isTransferScanNeeded(e)) throw e
-            // only the holder fallback needs the scan: prefetch it unpinned, then the whole check again at a fresh block
-            console.log(`\nrestart: ${e.message}. Scanning (logs only), then running the whole check again at a fresh block; every line above is discarded\n`)
-            failed = false
-            await prefetchVinuTransfers()
-            await pilot(a, b)
-        }
+        // only the holder fallback needs the scan: withTransferScan prefetches it and reruns the whole check (results reset)
+        await withTransferScan(() => pilot(a, b), () => { failed = false })
     }
     else if (mode === 'ownership' && (a === 'pre' || a === 'progress' || a === 'post')) await ownership(a)
     else if (mode === 'canary') await canary()

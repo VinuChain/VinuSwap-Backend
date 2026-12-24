@@ -368,10 +368,12 @@ async function auditSafeFiles(head: number) {
     // reads (plan-constants poolGate, the Controller default included), which also yields the TieredDiscount #2
     // references; the OFM default fails above
     let td2Refs: string[] = []
+    let poolScanBlock: number | null = null
     if (intent !== 'stop') {
         // a fresh block for the scan: its factory nonce reads need state the RPC keeps for only ~13 blocks, and `head`
         // is older by now (the payload and address audits ran first)
-        const gate = await poolGate(await factoryPoolList(parseInt(await provider.send('eth_blockNumber', []), 16)), false)
+        poolScanBlock = parseInt(await provider.send('eth_blockNumber', []), 16)
+        const gate = await poolGate(await factoryPoolList(poolScanBlock), false)
         td2Refs = gate.td2Refs
         // every pilot state below is derived from liveOverride: it must be what the gate's single pass read
         for (const p of pools) if (gate.overrides[p] !== liveOverride[p]) fail(`pool ${p}: override ${liveOverride[p]}, then ${gate.overrides[p]} in the pools gate's read: the routing changed during the audit; re-run`)
@@ -388,9 +390,9 @@ async function auditSafeFiles(head: number) {
     const liveToken = needTd2 ? await must(PILOT_DISCOUNT, ABI.tiered, 'token') : null
     // every start/ownership packet's gates (check.ts td2, pilot) require the VINU token, whatever files the batch holds
     if (needTd2 && liveToken !== ADDR.VINU) fail(`TieredDiscount #2 token() is ${liveToken}, not VINU: every gate of this packet would fail, ON would discount on the wrong token, and an updateInfo would change it`)
-    // a start packet's pilot gates pin the table-B evidence holder: they cannot pass while TieredDiscount #2 holds
-    // table A and already routes a pool (migration.ts refuses to generate it; both print plan-constants tableABlockedGuidance)
-    if (intent === 'start' && liveTable === 'A' && td2Refs.length) fail(`a start batch while TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: its pilot gates (table-B evidence holder) would fail. ${tableABlockedGuidance(ofmOwner)}`)
+    // no start batch fits while TieredDiscount #2 holds table A and already routes a pool: the approved pilot runs only
+    // under table B, which would change those fees (migration.ts refuses to generate it; both print plan-constants tableABlockedGuidance)
+    if (intent === 'start' && liveTable === 'A' && td2Refs.length) fail(`a start batch while TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwner)}`)
     // The pilot state the batch records, derived independently from live state: what each printed gate
     // and "Check after it executes" asserts. Foreign overrides (neither 0x0 nor TieredDiscount #2) are
     // derived live, never taken from the batch.
@@ -508,7 +510,7 @@ async function auditSafeFiles(head: number) {
     const nonceAfter = Number(await must(SAFE, ABI.safe, 'nonce'))
     if (nonceAfter !== nonce) fail(`the Safe nonce moved from ${nonce} to ${nonceAfter} during this audit: re-run it`)
     if (failures === failuresBefore) ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the set this state requires (${intent === 'stop' ? 'OFF for the selected pools on now' : 'derived from the live canary history, table, TieredDiscount #2 references and overrides'}), in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce; unrelated address refused; OFM default ${ofmDefault === ADDR.noDiscount ? 'NoDiscount' : ofmDefault}; ${needTd2 ? `table ${liveTable ?? 'neither'} live` : 'TieredDiscount #2 not read (no file depends on it)'}${needTd2 ? `; token ${liveToken === ADDR.VINU ? 'VINU' : liveToken}${actions.some(writesInfo) ? ', table A before every updateInfo' : ''}${actions.some((a: any) => a?.kind === 'on') ? ', table B live for every ON' : ''}` : ''}; the Safe shown (threshold, owners, nonce), the command environment, ${intent === 'stop' ? '' : 'the canary, the evidence holder, '}each file's recorded signing path and gas, the recorded pilot state and every stateAfter match this run and live state${intent === 'stop' ? ` (foreign overrides: ${foreignLive.length ? foreignLive.join(', ') : 'none'})` : ''}${actions.some(setsB) ? '; nothing else routes through TieredDiscount #2' : ''}${intent === 'stop' ? '; OFF exactly for the selected pools on now' : ''}`)
-    return { files: out, ignored: IGNORED_FILES }
+    return { files: out, ignored: IGNORED_FILES, poolScanBlock }
 }
 
 function auditLinks() {

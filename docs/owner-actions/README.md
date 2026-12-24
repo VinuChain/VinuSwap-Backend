@@ -128,7 +128,7 @@ unchanged (only the approvals and the executor move).
 `PACKET.md` with this table. Stop on any difference other than the values that
 move (nonce, hashes, gas, balances).
 
-| Check | Expected | Reference (generated at block 15,720,311; `audit.json` records the block it ran at) |
+| Check | Expected | Reference (generated at block 15,722,160; `audit.json` records the block it ran at) |
 |---|---|---|
 | `audit.ts` | last line `all checks passed`, exit 0; `audit.json` → `failures` 0 | 0 failures, 25 payloads, 2 Safe files |
 | `PACKET.md` | exactly what `packet.ts` renders, and no `**FAILED**` anywhere (`audit.ts` fails on either) | identical; none |
@@ -172,9 +172,9 @@ not NoDiscount. `audit.ts` fails the stop files in the last two cases.
 **Blocked table B.** If an approved pilot pool's override already routes
 through TieredDiscount #2 before table B is set, table B would change that fee,
 so the pilot cannot start. While TieredDiscount #2 holds table A (before the
-canary, or after the table-A canary `01alt`), `PILOT_INTENT=start` aborts: a
-start packet's pilot gates pin the table-B evidence holder, so they would fail
-under table A, and `audit.ts` fails such a start batch too. Use
+canary, or after the table-A canary `01alt`), `PILOT_INTENT=start` aborts: the
+approved pilot runs only under table B, and table B would change that fee; and
+`audit.ts` fails such a start batch too. Use
 `PILOT_INTENT=ownership` instead: before the canary it carries only `01alt`
 (with the routing-only gates), after it nothing. Switching that pool off is a
 separate owner decision: `PILOT_INTENT=stop` works only once the Safe owns the

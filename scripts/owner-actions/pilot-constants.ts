@@ -54,12 +54,13 @@ export function discountFor(balance: bigint, tiers: Tier[]) {
     return d
 }
 
-/** A synthetic evidence address (no code, no key) for the fork-funded fallback. */
+/** A synthetic address (no code, no key): the fork-funded fallback (funded by state override), or the fixed comparison
+ *  address at its live balance when there is no survey trader and no discount to show. */
 export const FALLBACK_HOLDER = '0x000000000000000000000000000000000000F00D'
 export type Holder = {
     address: string
     vinu: bigint
-    /** PILOT_HOLDER; the largest trader; the live balance scan; or the fork-funded fallback */
+    /** PILOT_HOLDER; the largest trader; the live balance scan; the fork-funded fallback; or the fixed comparison address (FALLBACK_HOLDER at its live balance) */
     source: 'PILOT_HOLDER' | 'trader' | 'scan' | 'fork-funded' | 'fixed'
     /** reaches a tier of the tiers it was picked for (false when no tiers were given) */
     qualifies: boolean
@@ -114,6 +115,24 @@ export class TransferScanNeeded extends Error {
     constructor() { super('the holder choice needs the full VINU Transfer scan, which a pinned run must prefetch before it pins') }
 }
 export const isTransferScanNeeded = (e: any) => e?.transferScanNeeded === true
+
+/**
+ * Runs `run`, which pins its reads and may choose a holder. When the holder choice reaches the full VINU Transfer
+ * scan (TransferScanNeeded), the scan runs unpinned (logs only), `onRestart` resets the caller's state, and `run`
+ * runs again from the start at a fresh pin; otherwise nothing is scanned. The one restart mechanism shared by
+ * check.ts pilot and pilot.ts.
+ */
+export async function withTransferScan<T>(run: () => Promise<T>, onRestart: () => void = () => {}): Promise<T> {
+    try {
+        return await run()
+    } catch (e: any) {
+        if (!isTransferScanNeeded(e)) throw e
+        console.log(`\nrestart: ${e.message}. Scanning (logs only), then running again from the start at a fresh block; every line above is discarded\n`)
+        onRestart()
+        await prefetchVinuTransfers()
+        return run()
+    }
+}
 
 /** Every address that ever sent or received VINU (Transfer logs up to the pinned block, or the head), EOAs only. */
 export async function vinuHolderScan(): Promise<string[]> {
