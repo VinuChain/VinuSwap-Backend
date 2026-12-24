@@ -35,7 +35,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
-import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, ROLE, tableUpdates, td2References } from './plan-constants'
+import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, ROLE, runEnv, tableUpdates, td2References } from './plan-constants'
 import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
@@ -75,17 +75,9 @@ const sim = async (from: string, to: string, data: string, ov: any = {}) => {
     const r = await simulate(from, to, data, ov)
     return r.ok ? { ok: true } : { ok: false, error: r.error, reason: r.reason }
 }
-// The selection this run generates for, recorded (normalized: checksummed, comma-separated, no
-// spaces, the effective holder whichever variable set it) so packet.ts can print commands that reproduce it.
-const RUN_ENV: Record<string, string> = {}
-if (process.env.TARGET_SAFE && SAFE.address !== APPROVED_SAFE.address) {
-    RUN_ENV.TARGET_SAFE = SAFE.address
-    RUN_ENV.EXPECT_OWNERS = SAFE.owners.join(',')
-    RUN_ENV.EXPECT_THRESHOLD = String(SAFE.threshold)
-}
-if (process.env.PILOT_POOLS) RUN_ENV.PILOT_POOLS = PILOT_POOLS.join(',')
-const holderEnv = process.env.PILOT_HOLDER || process.env.HOLDER
-if (holderEnv) RUN_ENV.PILOT_HOLDER = ethers.utils.getAddress(holderEnv.trim())
+// The selection this run generates for, recorded so packet.ts can print commands that reproduce it
+// (plan-constants runEnv, which audit.ts checks the recorded copy against).
+const RUN_ENV: Record<string, string> = runEnv()
 
 // keccak256 of the file's canonical (compact) JSON, so line-ending conversion on checkout doesn't matter
 const fileKeccak = (tx: any) => ethers.utils.keccak256(ethers.utils.toUtf8Bytes(JSON.stringify(tx)))

@@ -21,14 +21,20 @@
 //    pinned table A or B. The EOA steps must be MIGRATION_ORDER, in order, from the
 //    deployer, value 0, each with a boolean `pending` that matches its owner at generation
 //    and its live owner.
-// 1b. VinuSafe files: exactly the generated set listed in safe-tx-batch.json, in nonce
+// 1b. VinuSafe files: exactly the generated set listed in safe-tx-batch.json, which must be the
+//    set the live state requires (derived independently: for start/ownership from the Safe's
+//    ExecutionSuccess history (canary), TieredDiscount #2's table and references and the
+//    pilot overrides; for a stop, OFF for the selected pools on now), in nonce
 //    order from the live Safe nonce (only the 01/01alt canary pair shares a nonce); each
 //    file does exactly what its name says (plan-constants expectedSafeAction: target,
 //    calldata, UI name, the table or pool state it leaves), for the batch's pool selection,
 //    which must be this run's, and only actions its PILOT_INTENT allows (start: canary, table B
 //    and ON, never OFF; stop: OFF for a pool that is on; ownership: the canary); each file's functionName and inputInfo (count,
 //    names, types, values) match its calldata; safeTxHash read from the Safe and recomputed
-//    off chain; the signing path simulated, including a VinuSafe UI executor.
+//    off chain; the signing path simulated, including a VinuSafe UI executor. What PACKET.md
+//    shows and prints is reconciled with this run: the Safe (threshold, owners, nonce, verified
+//    live), the command environment (plan-constants runEnv), each file's recorded signing path
+//    and gas, and for start/ownership the canary, the ownership counts and the evidence holder.
 // 2. Addresses: every full address in the Markdown docs is checksum-checked and
 //    classified live (contract / EOA / VINU-only holder); one with no code, nonce, native or
 //    VINU balance fails unless documented as empty (the canonical Safe contracts, and the
@@ -55,7 +61,8 @@
 // (otherwise the table-A "no-op" would change live fees). The batch's recorded pilot state (pilotOn,
 // the table for start/ownership, the overrides and foreign overrides for a stop) and every file's
 // stateAfter, which the printed gates and "Check after it executes" lines assert, must equal the
-// state derived independently from live reads.
+// state derived independently from live reads. A start/ownership batch fails on a foreign override
+// (neither 0x0 nor TieredDiscount #2) on a selected pool.
 //
 // Writes docs/owner-actions/audit.json. Exit code 1 on any failure.
 import { ethers } from 'ethers'
@@ -63,8 +70,8 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, mapLimit, must, NOT_OWNER, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { APPROVED_PILOT_POOLS, FALLBACK_HOLDER, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable, ZERO } from './pilot-constants'
-import { expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, ROLE, td2References, tieredTable } from './plan-constants'
-import { simulateSafeExec, targetSafe } from './safe-constants'
+import { executedSafeTxHashes, expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, ROLE, runEnv, tableUpdates, td2References, tieredTable } from './plan-constants'
+import { simulateSafeExec, targetSafe, verifySafe } from './safe-constants'
 import { render as renderPacket } from './packet'
 
 const DOCS = path.join(__dirname, '../../docs/owner-actions')
@@ -248,7 +255,8 @@ async function auditAddresses() {
  * contract at generation, and still matches the live owner (pending: the EOA; done: the Safe).
  */
 async function auditEoaSteps() {
-    const steps = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8')).eoaTransactions.steps
+    const batch = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8'))
+    const steps = batch.eoaTransactions.steps
     const want = ABI.ofm.encodeFunctionData('transferOwnership', [SAFE]).toLowerCase()
     let bad = 0
     if (JSON.stringify(steps.map((x: any) => x.to)) !== JSON.stringify(MIGRATION_ORDER)) { bad++; fail(`safe-tx-batch.json EOA steps are not exactly MIGRATION_ORDER (${steps.length} steps vs ${MIGRATION_ORDER.length})`) }
@@ -261,6 +269,9 @@ async function auditEoaSteps() {
         const want = x.pending ? ADDR.deployer : SAFE
         if (live !== want) { bad++; fail(`EOA step ${x.step} (${x.to}): recorded ${x.pending ? 'pending' : 'done'}, but owner() is ${live} now, not ${want}: regenerate with migration.ts`) }
     }
+    // the ownership summary PACKET.md prints (and the check.ts ownership pre/progress/post gate it picks) counts these steps
+    const counts = { safe: steps.filter((x: any) => x.ownerAtGeneration === 'SAFE').length, eoa: steps.filter((x: any) => x.ownerAtGeneration === 'EOA').length }
+    if (JSON.stringify(batch.state.ownership) !== JSON.stringify(counts)) { bad++; fail(`safe-tx-batch.json records ownership ${JSON.stringify(batch.state.ownership)}, but its steps count ${JSON.stringify(counts)}`) }
     if (!bad) ok(`${steps.length} EOA steps are MIGRATION_ORDER in order, each transferOwnership(${SAFE}) from the deployer with value 0; ${steps.filter((x: any) => x.pending).length} pending, each flag matching its live owner`)
     return { steps: steps.length, ok: !bad }
 }
@@ -295,6 +306,19 @@ async function auditSafeFiles(head: number) {
     // the batch must be the one this run's selection and intent would generate (a failed regeneration leaves the old batch behind)
     const intent = batch.state.intent
     if (process.env.PILOT_INTENT && process.env.PILOT_INTENT !== intent) fail(`safe-tx-batch.json was generated with PILOT_INTENT=${intent}, this run expects ${process.env.PILOT_INTENT}: regenerate with migration.ts`)
+    const same = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b)
+    // what PACKET.md shows and prints, reconciled with this run: the Safe (identity, threshold, owners,
+    // nonce) and the selection environment every printed command carries
+    {
+        const spec = targetSafe()
+        const { live: safeLive, problems } = await verifySafe(spec)
+        for (const p of problems) fail(`target Safe ${spec.address}: ${p}`)
+        const shown = batch.targetSafe
+        const members = (xs: string[]) => [...(xs ?? [])].map(x => x.toLowerCase()).sort()
+        if (shown.threshold !== safeLive.threshold || !same(members(shown.owners), members(safeLive.owners))) fail(`safe-tx-batch.json shows the Safe as ${shown.threshold}-of-${shown.owners?.length} (${(shown.owners ?? []).join(', ')}), live ${safeLive.threshold}-of-${safeLive.owners.length} (${safeLive.owners.join(', ')})`)
+        if (shown.nonceAtGeneration !== nonce) fail(`safe-tx-batch.json shows Safe nonce ${shown.nonceAtGeneration} at generation, live ${nonce}: regenerate with migration.ts`)
+    }
+    if (!same(batch.state.env ?? {}, runEnv())) fail(`safe-tx-batch.json records the command environment ${JSON.stringify(batch.state.env ?? {})}, but this run's selection is ${JSON.stringify(runEnv())}: the packet's commands would check a different selection; regenerate with migration.ts`)
     const pools: string[] = batch.state.pilotPools
     if (JSON.stringify(pools) !== JSON.stringify(PILOT_POOLS)) fail(`safe-tx-batch.json was generated for pilot pools ${pools.join(',')}, this run selects ${PILOT_POOLS.join(',')}`)
     if (pools.some(p => !APPROVED_PILOT_POOLS.includes(p))) fail(`safe-tx-batch.json selects a pool that is not approved: ${pools.join(',')}`)
@@ -328,7 +352,8 @@ async function auditSafeFiles(head: number) {
     }
     // fee-economics gates, read live
     const setsB = (a: any) => a && (a.kind === 'canary' || a.kind === 'table') && a.table === 'B'
-    const td2Refs = actions.some(setsB) ? await td2References(head) : []
+    // every start/ownership batch: the required file set below depends on what routes through TieredDiscount #2
+    const td2Refs = intent !== 'stop' ? await td2References(head) : []
     // TieredDiscount #2 is read only when a file depends on it (updateInfo, ON); a stop's OFF never does
     const writesInfo = (a: any) => a && (a.kind === 'canary' || a.kind === 'table')
     // TieredDiscount #2 (table and token) is read for every start/ownership batch (its gates print the
@@ -342,12 +367,40 @@ async function auditSafeFiles(head: number) {
     // derived live, never taken from the batch.
     const foreignLive = pools.filter(p => ![ZERO, PILOT_DISCOUNT].includes(liveOverride[p]))
     const onLive: Record<string, boolean> = Object.fromEntries(pools.map(p => [p, liveOverride[p] === PILOT_DISCOUNT]))
-    const same = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b)
     if (!same(batch.state.pilotOn, onLive)) fail(`safe-tx-batch.json records pilotOn ${JSON.stringify(batch.state.pilotOn)}, live ${JSON.stringify(onLive)}: regenerate with migration.ts`)
     if (intent === 'stop') {
         if (!same([...(batch.state.foreignOverrides ?? [])].sort(), [...foreignLive].sort())) fail(`safe-tx-batch.json records foreign overrides ${JSON.stringify(batch.state.foreignOverrides ?? [])}, live ${JSON.stringify(foreignLive)}: the stop gates would check the wrong pools; regenerate with PILOT_INTENT=stop`)
         for (const p of pools) if (batch.state.overrides?.[p] !== liveOverride[p]) fail(`safe-tx-batch.json records override ${batch.state.overrides?.[p]} for ${p}, live ${liveOverride[p]}`)
-    } else if (batch.state.tieredDiscount2Table !== liveTable) fail(`safe-tx-batch.json records TieredDiscount #2 table ${batch.state.tieredDiscount2Table}, live ${liveTable}: its gates would check the wrong table; regenerate with migration.ts`)
+    } else {
+        if (batch.state.tieredDiscount2Table !== liveTable) fail(`safe-tx-batch.json records TieredDiscount #2 table ${batch.state.tieredDiscount2Table}, live ${liveTable}: its gates would check the wrong table; regenerate with migration.ts`)
+        // migration.ts refuses a foreign override outside a stop: the ON files and gates assume 0x0 or the pilot's
+        // the evidence holder every printed full-mode check pins: pilot.ts's, as migration.ts records it (start only)
+        let holderWant: any = null
+        if (intent === 'start') {
+            const h = JSON.parse(fs.readFileSync(path.join(DOCS, 'discount-pilot.json'), 'utf8')).simulations?.holder
+            holderWant = h?.address ? { address: h.address, source: h.source, requested: h.requested !== undefined ? h.requested : h.source === 'PILOT_HOLDER' ? h.address : null } : 'missing from discount-pilot.json'
+        }
+        if (!same(batch.state.evidenceHolder ?? null, holderWant)) fail(`safe-tx-batch.json records evidence holder ${JSON.stringify(batch.state.evidenceHolder ?? null)}, but discount-pilot.json gives ${JSON.stringify(holderWant)}: the packet's checks would pin the wrong holder; regenerate with migration.ts`)
+        if (foreignLive.length) fail(`pilot pools ${foreignLive.map(p => `${p} (override ${liveOverride[p]})`).join(', ')} carry a foreign override (neither 0x0 nor TieredDiscount #2): a ${intent} batch assumes none; investigate, or regenerate with PILOT_INTENT=stop`)
+        // the canary the packet reports (and whose check.ts canary gate it prints), from the Safe's own ExecutionSuccess logs
+        const snapshot = JSON.parse(fs.readFileSync(path.join(DOCS, 'state-snapshot.json'), 'utf8'))
+        const created = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE)?.createdBlock ?? 0
+        const updates = await tableUpdates(SAFE, nonce, await executedSafeTxHashes(SAFE, created, head))
+        const canaryLive = updates.length ? { done: true, ...updates[0] } : { done: false }
+        if (!same(batch.state.canary, canaryLive)) fail(`safe-tx-batch.json records the canary as ${JSON.stringify(batch.state.canary)}, live ${JSON.stringify(canaryLive)}: regenerate with migration.ts`)
+        // the files this state requires, derived independently of migration.ts: before the canary 01 and
+        // 01alt (only 01alt while anything routes through TieredDiscount #2); after a table-A canary, 01b
+        // (start, nothing routing through it); with table B live, an ON file per selected pool still off (start)
+        const req: string[] = []
+        if (!canaryLive.done && td2Refs.length) req.push('01alt-canary-td2-updateInfo-tiersA-noop')
+        else {
+            if (!canaryLive.done) req.push('01-canary-td2-updateInfo-tiersB', '01alt-canary-td2-updateInfo-tiersA-noop')
+            if (intent === 'start' && canaryLive.done && liveTable === 'A' && !td2Refs.length) req.push('01b-td2-updateInfo-tiersB')
+            if (intent === 'start' && liveTable === 'B') pools.forEach((p, i) => { if (!onLive[p]) req.push(`0${2 + i}-pilot-on-${p.slice(2, 8).toLowerCase()}`) })
+        }
+        const required = req.map(f => `vinusafe/${f}.json`).sort()
+        if (!same(required, [...listed].sort())) fail(`the batch lists ${listed.join(', ') || 'no file'}, but this state (${intent}; canary ${canaryLive.done ? 'executed' : 'not executed'}; table ${liveTable ?? 'neither'}; ${td2Refs.length ? 'TieredDiscount #2 referenced' : 'TieredDiscount #2 unreferenced'}) requires ${required.join(', ') || 'no file'}: regenerate with migration.ts`)
+    }
     const expectedAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
     {
         let table: string = intent === 'stop' ? 'any' : liveTable ?? 'any'
@@ -375,8 +428,6 @@ async function auditSafeFiles(head: number) {
             if (file.to !== want.to || file.data.toLowerCase() !== want.data.toLowerCase() || file.name !== want.name) fail(`${t.file}: does not do what its name says (expected ${want.name}: to ${want.to}, data ${want.data.slice(0, 10)}…)`)
             const allowed = intent === 'stop' ? ['off'] : intent === 'ownership' ? ['canary'] : ['canary', 'table', 'on']
             if (!allowed.includes(want.kind)) fail(`${t.file}: a ${want.kind} file in a PILOT_INTENT=${intent} batch`)
-            if (want.table && t.stateAfter?.table !== want.table) fail(`${t.file}: leaves table ${want.table}, but the batch records ${t.stateAfter?.table}`)
-            if (want.pool && t.stateAfter?.on?.[want.pool] !== (want.kind === 'on')) fail(`${t.file}: switches ${want.pool} ${want.kind.toUpperCase()}, but the batch records it ${t.stateAfter?.on?.[want.pool] ? 'on' : 'off'} afterwards`)
             if (want.kind === 'on' && liveOverride[want.pool!] !== ZERO) fail(`${t.file}: ON for ${want.pool}, which is not off now (override ${liveOverride[want.pool!]})`)
             if (want.kind === 'off' && intent === 'stop' && liveOverride[want.pool!] !== PILOT_DISCOUNT) fail(`${t.file}: stop OFF for ${want.pool}, which is not on now (override ${liveOverride[want.pool!]})`)
             if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, 0x0)`)
@@ -384,7 +435,6 @@ async function auditSafeFiles(head: number) {
             // every updateInfo file is generated from table A with the VINU token: 01alt is a no-op, 01 and 01b set table B, only then
             if ((writesInfo(want) || want.kind === 'on') && liveToken !== ADDR.VINU) fail(`${t.file}: TieredDiscount #2 token() is ${liveToken}, not VINU: ${want.kind === 'on' ? 'ON would discount on the wrong token' : 'this updateInfo would change it'}`)
             if (!same(t.stateAfter, expectedAfter[t.file])) fail(`${t.file}: records stateAfter ${JSON.stringify(t.stateAfter)}, but the state after it is ${JSON.stringify(expectedAfter[t.file])} (derived from live state): its "Check after it executes" would assert the wrong state`)
-            if (want.kind === 'off' && foreignLive.includes(want.pool!)) fail(`${t.file}: OFF for ${want.pool}, which has a foreign override`)
             if (writesInfo(want) && liveTable !== 'A') fail(`${t.file}: TieredDiscount #2 holds ${liveTable ? `table ${liveTable}` : 'neither pinned table'}, not table A, which every updateInfo file is generated from${want.table === 'A' ? ' (the "no-op" would change the tiers)' : ''}: regenerate with migration.ts`)
             if (setsB(want) && td2Refs.length) fail(`${t.file}: sets table B, but TieredDiscount #2 is referenced by ${td2Refs.join(', ')} (table B would change those fees)`)
             if (want.kind === 'on') {
@@ -402,9 +452,12 @@ async function auditSafeFiles(head: number) {
         if (!exec.uiExecutable) fail(`${t.file}: ${exec.uiProblem}`)
         if (!exec.withoutApprovalRevertsGS025) fail(`${t.file}: with no approvals execTransaction must revert with GS025, got ${exec.withoutApprovalReason}`)
         if (!exec.ok) fail(`${t.file}: approveHash + execTransaction simulation failed: ${JSON.stringify(exec)}`)
+        // what PACKET.md shows for this file (approvals, executor, gas minimum and limit) must be this simulation's result
+        if (!same(t.simulated?.approveAndExecute, exec)) fail(`${t.file}: safe-tx-batch.json shows the signing path as ${JSON.stringify(t.simulated?.approveAndExecute)}, but it simulates as ${JSON.stringify(exec)}: regenerate with migration.ts`)
+        if (t.simulated?.innerCallFromSafe?.ok !== true || t.simulated?.innerCallFromUnrelatedAddressRefusedNotOwner !== true) fail(`${t.file}: safe-tx-batch.json does not record the inner call succeeding from the Safe and refused from an unrelated address`)
         out.push({ file: t.file, nonce: file.nonce, safeTxHash: exec.safeTxHash, approveAndExecute: exec })
     }
-    if (failures === failuresBefore) ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the generated set, in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce; unrelated address refused; OFM default ${ofmDefault === ADDR.noDiscount ? 'NoDiscount' : ofmDefault}; ${needTd2 ? `table ${liveTable ?? 'neither'} live` : 'TieredDiscount #2 not read (no file depends on it)'}${needTd2 ? `; token ${liveToken === ADDR.VINU ? 'VINU' : liveToken}${actions.some(writesInfo) ? ', table A before every updateInfo' : ''}${actions.some((a: any) => a?.kind === 'on') ? ', table B live for every ON' : ''}` : ''}; recorded pilot state and every stateAfter match live state${intent === 'stop' ? ` (foreign overrides: ${foreignLive.length ? foreignLive.join(', ') : 'none'})` : ''}${actions.some(setsB) ? '; nothing else routes through TieredDiscount #2' : ''}${intent === 'stop' ? '; OFF exactly for the selected pools on now' : ''}`)
+    if (failures === failuresBefore) ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the set this state requires (${intent === 'stop' ? 'OFF for the selected pools on now' : 'derived from the live canary history, table, TieredDiscount #2 references and overrides'}), in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce; unrelated address refused; OFM default ${ofmDefault === ADDR.noDiscount ? 'NoDiscount' : ofmDefault}; ${needTd2 ? `table ${liveTable ?? 'neither'} live` : 'TieredDiscount #2 not read (no file depends on it)'}${needTd2 ? `; token ${liveToken === ADDR.VINU ? 'VINU' : liveToken}${actions.some(writesInfo) ? ', table A before every updateInfo' : ''}${actions.some((a: any) => a?.kind === 'on') ? ', table B live for every ON' : ''}` : ''}; the Safe shown (threshold, owners, nonce), the command environment, ${intent === 'stop' ? '' : 'the canary, the evidence holder, '}each file's recorded signing path and gas, the recorded pilot state and every stateAfter match this run and live state${intent === 'stop' ? ` (foreign overrides: ${foreignLive.length ? foreignLive.join(', ') : 'none'})` : ''}${actions.some(setsB) ? '; nothing else routes through TieredDiscount #2' : ''}${intent === 'stop' ? '; OFF exactly for the selected pools on now' : ''}`)
     return { files: out, ignored: IGNORED_FILES }
 }
 

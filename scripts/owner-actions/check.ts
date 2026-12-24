@@ -110,7 +110,10 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     // lines are informational, so the largest survey trader is used without the full VINU Transfer scan
     const needDiscount = Object.values(want).some(Boolean) && !routing
     await soft(routing, 'holder balances', async c => {
-        const h = await pickHolder(Object.keys(require('../../docs/owner-actions/state-snapshot.json').origins), tiers, needDiscount)
+        const traders = Object.keys(require('../../docs/owner-actions/state-snapshot.json').origins)
+        // routing-only: informational, so never the full VINU Transfer scan (no survey trader and no pin: skip)
+        if (routing && !traders.length && !(process.env.PILOT_HOLDER || process.env.HOLDER)) throw new Error('skipped in routing-only mode: no survey trader and no PILOT_HOLDER, and the holder lines are informational (no VINU Transfer scan)')
+        const h = await pickHolder(traders, tiers, needDiscount)
         holder = h
         nonVinu = BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [NON_HOLDER])).toString())
         const tierOf = (v: bigint) => (tiers ? `tier ${discountFor(v, tiers)} bps under the ${table === 'any' ? 'live' : `table-${table}`} thresholds` : 'table unknown')

@@ -3,8 +3,27 @@
 // what migration.ts happened to write).
 import { ethers } from 'ethers'
 import { ABI, ADDR, call, codeHash, getLogs, mapLimit, must, pad32, provider } from './lib'
-import { APPROVED_PILOT_POOLS, PILOT_DISCOUNT, TIERS_A, TIERS_B, Tier, ZERO } from './pilot-constants'
-import { executedSafeTxHashes, safeTxHashLocal } from './safe-constants'
+import { APPROVED_PILOT_POOLS, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, ZERO } from './pilot-constants'
+import { APPROVED_SAFE, executedSafeTxHashes, safeTxHashLocal, targetSafe } from './safe-constants'
+
+/**
+ * The selection environment of this run (normalized: checksummed, comma-separated, no spaces, the
+ * effective holder whichever variable set it). migration.ts records it in safe-tx-batch.json so
+ * packet.ts prints commands that reproduce it; audit.ts requires the recorded one to equal it.
+ */
+export function runEnv(): Record<string, string> {
+    const SAFE = targetSafe()
+    const env: Record<string, string> = {}
+    if (process.env.TARGET_SAFE && SAFE.address !== APPROVED_SAFE.address) {
+        env.TARGET_SAFE = SAFE.address
+        env.EXPECT_OWNERS = SAFE.owners.join(',')
+        env.EXPECT_THRESHOLD = String(SAFE.threshold)
+    }
+    if (process.env.PILOT_POOLS) env.PILOT_POOLS = PILOT_POOLS.join(',')
+    const holderEnv = process.env.PILOT_HOLDER || process.env.HOLDER
+    if (holderEnv) env.PILOT_HOLDER = ethers.utils.getAddress(holderEnv.trim())
+    return env
+}
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
 

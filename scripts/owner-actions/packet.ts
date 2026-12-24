@@ -104,12 +104,16 @@ export function render(): string {
     const st = batch.state
     const STOP = st.intent === 'stop'
     if (!['start', 'ownership', 'stop'].includes(st.intent)) throw new Error(`unknown PILOT_INTENT ${st.intent} in safe-tx-batch.json`)
-    const steps = batch.eoaTransactions.steps
+    // a stop carries the steps over unread; tolerate a damaged carried record there (it is only reported)
+    const steps: any[] = Array.isArray(batch.eoaTransactions?.steps) ? batch.eoaTransactions.steps.filter((s: any) => s && typeof s === 'object') : []
+    if (!STOP && (!Array.isArray(batch.eoaTransactions?.steps) || steps.length !== batch.eoaTransactions.steps.length)) throw new Error('safe-tx-batch.json has a missing or malformed EOA step: regenerate with migration.ts')
     // a step is pending exactly when the EOA owned its contract at generation: a missing or contradicting flag would render a step as done.
     // A stop renders no steps (it only reports the carried count), so a damaged carried record never blocks it.
     const flagOk = (s: any) => typeof s.pending === 'boolean' && ['EOA', 'SAFE'].includes(s.ownerAtGeneration) && s.pending === (s.ownerAtGeneration === 'EOA')
     if (!STOP) for (const s of steps) if (!flagOk(s)) throw new Error(`step ${s.step} (${s.to}): pending ${JSON.stringify(s.pending)} with ownerAtGeneration ${JSON.stringify(s.ownerAtGeneration)}: regenerate with migration.ts`)
-    const stepsComplete = steps.every(flagOk)
+    // complete only if every carried entry is a step object with a valid flag (a dropped entry makes the count unavailable)
+    const rawSteps = batch.eoaTransactions?.steps
+    const stepsComplete = Array.isArray(rawSteps) && steps.length === rawSteps.length && steps.every(flagOk)
     const pending = steps.filter((s: any) => s.pending)
     const inv = STOP ? null : JSON.parse(fs.readFileSync(path.join(DOCS, 'migration-inventory.json'), 'utf8'))
     const byAddr = inv ? Object.fromEntries(inv.inventory.map((e: any) => [e.address, e])) : {}
@@ -148,20 +152,37 @@ export function render(): string {
         : [[`check.ts ownership ${ownershipCheck}`, {}], ...(st.canary.done ? [['check.ts canary', {}] as [string, Env]] : []), ['check.ts pools', {}], pilotCheck(st.tieredDiscount2Table ?? 'any', st.pilotOn)]
     L.push(`Before signing anything, regenerate and check (all read-only). ${Object.keys(ENV).length ? `The commands carry the environment this packet was generated with (${Object.keys(ENV).map(k => `\`${k}\``).join(', ')}); without it they would regenerate for a different Safe or pool selection, and \`migration.ts\` refuses that unless \`CONFIRM_SELECTION_CHANGE=yes\`.` : 'It was generated with no selection environment (the approved Safe and both pilot pools).'}`)
     L.push('')
+    // The gates belong to the state this packet was generated from. Regenerating rewrites the batch, so the
+    // gates come from the regenerated PACKET.md, in a second block whose first command confirms the batch on
+    // disk is the one this packet was rendered from: gates copied from an older packet stop there.
+    const guard = `node -e "process.exit(require('./docs/owner-actions/safe-tx-batch.json').generatedAtBlock===${Number(batch.generatedAtBlock)}?0:1)"`
+    L.push(`1. Regenerate and audit (one chain: a failure stops the rest). This rewrites \`PACKET.md\` for the current state.${checks.length ? '' : ' A stop with nothing to switch off has no gate: the regenerated packet says so.'}`)
+    L.push('')
     L.push('Git Bash (or any POSIX shell):')
     L.push('')
     L.push('```bash')
-    // one && chain: a failed regeneration, audit or gate stops the rest, and the block's exit status is the first failure
-    L.push([...regen, ...checks].map(([c, e]) => sh(c, e)).join(' && \\\n  '))
+    L.push(regen.map(([c, e]) => sh(c, e)).join(' && \\\n  '))
     L.push('```')
     L.push('')
     L.push('PowerShell (each line stops the sequence if its command fails; the `$env:` assignments stay set for the session, so open a new window before working on a different selection):')
     L.push('')
     L.push('```powershell')
     for (const [c, e] of regen) L.push(pwsh(c, e, true))
-    for (const [c, e] of checks) L.push(pwsh(c, e, true))
     L.push('```')
     L.push('')
+    if (checks.length) {
+        L.push(`2. Open the regenerated \`PACKET.md\` and run its gates (this block, from the regenerated copy). The first command confirms \`safe-tx-batch.json\` is the batch this packet was rendered from (generated at block ${Number(batch.generatedAtBlock).toLocaleString('en-US')}), so gates from an older packet stop at once.`)
+        L.push('')
+        L.push('```bash')
+        L.push([guard, ...checks.map(([c, e]) => sh(c, e))].join(' && \\\n  '))
+        L.push('```')
+        L.push('')
+        L.push('```powershell')
+        L.push(`${guard}; if ($LASTEXITCODE -ne 0) { throw 'safe-tx-batch.json is not the batch this packet was rendered from: run the gates of the regenerated PACKET.md' }`)
+        for (const [c, e] of checks) L.push(pwsh(c, e, true))
+        L.push('```')
+        L.push('')
+    }
     if (STOP) {
         L.push(`Informational only, not gates for a stop (they can fail for reasons OFF does not depend on): ${both(['check.ts ownership progress', {}])}, and ${both(['check.ts pools', {}])}.`)
         L.push('')
@@ -185,7 +206,7 @@ export function render(): string {
     L.push('')
     if (st.intent === 'stop') {
         // a stop reads only what OFF needs; its inventory checks are warnings, so it carries no ownership steps
-        L.push(`Not part of a stop packet (a stop reads no inventory; ${steps.length ? `the last ownership-reading run, at block ${(batch.eoaTransactions.carriedFromBlock ?? batch.generatedAtBlock).toLocaleString('en-US')}, ${stepsComplete ? `had ${pending.length} of ${steps.length} steps pending` : `recorded ${steps.length} steps, some without a valid pending flag (the count is unavailable)`}` : 'no earlier batch recorded the steps'}). For the ownership steps, regenerate with \`PILOT_INTENT=ownership\` (${both(['migration.ts', { PILOT_INTENT: 'ownership' }])}, then \`packet.ts\` and ${both(['audit.ts', { PILOT_INTENT: 'ownership' }])}).`)
+        L.push(`Not part of a stop packet (a stop reads no inventory; ${steps.length || (Array.isArray(rawSteps) && rawSteps.length) ? `the last ownership-reading run, at block ${(batch.eoaTransactions.carriedFromBlock ?? batch.generatedAtBlock).toLocaleString('en-US')}, ${stepsComplete ? `had ${pending.length} of ${steps.length} steps pending` : `recorded ${Array.isArray(rawSteps) ? rawSteps.length : 0} steps, some malformed or without a valid pending flag (the count is unavailable)`}` : 'no earlier batch recorded the steps'}). For the ownership steps, regenerate with \`PILOT_INTENT=ownership\` (${both(['migration.ts', { PILOT_INTENT: 'ownership' }])}, then \`packet.ts\` and ${both(['audit.ts', { PILOT_INTENT: 'ownership' }])}).`)
     } else if (!pending.length) {
         L.push(`Complete: all ${steps.length} contracts are owned by the Safe.`)
     } else {
@@ -273,9 +294,12 @@ export function render(): string {
         const has01 = has(/\/01-canary-/)
         const has01alt = has(/\/01alt-canary-/)
         const order: string[] = []
-        // Part 1 steps still pending (beyond the canary's place after step 1): the OFM moves at step 2, so an ON or table file before them reverts (GS013)
+        // Part 1 steps still pending (beyond the canary's place after step 1), start/ownership only: a stop
+        // carries the steps unread, and its OFF files never wait for them. The reasons name only the
+        // prerequisites still pending: step 1 moves TieredDiscount #2 (every table file), step 2 the OFM (every ON file).
         const pendingAfterCanary = pending.filter((s: any) => s.step > 1)
-        if (!has01 && !has01alt && pendingAfterCanary.length) order.push(`the remaining Part 1 steps (${pendingAfterCanary.map((s: any) => s.step).join(', ')}; step 2 moves the OverridableFeeManager, which every ON file needs, and step 1 TieredDiscount #2, which every table file needs)`)
+        const why = [pending.some((s: any) => s.step === 1) ? 'step 1 moves TieredDiscount #2, which every table file needs' : '', pending.some((s: any) => s.step === 2) ? 'step 2 moves the OverridableFeeManager, which every ON file needs' : ''].filter(Boolean)
+        if (!STOP && !has01 && !has01alt && pendingAfterCanary.length) order.push(`the remaining Part 1 steps (${pendingAfterCanary.map((s: any) => s.step).join(', ')}${why.length ? `; ${why.join(', and ')}` : ''})`)
         if (has01 && has01alt) order.push('`01` (canary, right after Part 1 step 1; or `01alt` to keep tier table A, same nonce, never both), then Part 1 steps 2–17')
         else if (has01alt) order.push('`01alt` (the table-A no-op canary, right after Part 1 step 1: it is the only canary here, because table B would change the fees of what already routes through TieredDiscount #2; see the warning above), then Part 1 steps 2–17')
         if (has(/\/01b-/)) order.push('`01b` (sets tier table B on TieredDiscount #2: the ON files need it, because table A discounts none of the surveyed traders)')

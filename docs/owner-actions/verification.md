@@ -5,7 +5,7 @@ API `/api/v2`). This doc gives the git commit whose compile reproduces each
 deployed runtime, the solc standard-JSON inputs, and what is verified on the
 explorer.
 
-**Explorer status (read 2026-12-23T03:46Z by `explorer.ts`, recorded in `verification/explorer-status.json` → `readAt`; submissions 2026-12-22 15:50 UTC, `verifiedAt` per contract):**
+**Explorer status (read 2026-12-23T03:46Z by `explorer.ts`, recorded in `verification/explorer-status.json` → `readAt`; this PR's submissions 2026-12-22 15:50 UTC, recorded in [`verification/explorer-submissions.json`](verification/explorer-submissions.json)):**
 
 - **7 contracts are fully verified**: every contract that reproduces exactly
   (metadata hash included). With the owner's approval they were submitted on
@@ -16,7 +16,9 @@ explorer.
   NoDiscount, OverridableFeeManager, TieredDiscount #2 and the NFTDescriptor
   library were unverified before; Controller, SwapRouter and
   NonfungiblePositionManager had been *partially* verified by someone else
-  (2026-04-13 and 2026-06-18) and were upgraded to full matches.
+  (2026-04-13 and 2026-06-18) and were upgraded to full matches; the explorer
+  keeps those earlier dates as their `verifiedAt` in `explorer-status.json`, so
+  only the other four show 2026-12-22.
 - **3 contracts are partially verified**, by those earlier submissions:
   VinuSwapFactory `0xd74d…3EEe`, NonfungibleTokenPositionDescriptor `0xCA04…E4B5` and
   VinuSwapQuoter `0xEed6…E65C`. No source in git reproduces their metadata

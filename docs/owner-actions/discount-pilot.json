@@ -2,7 +2,7 @@
   "generatedBy": "scripts/owner-actions/pilot.ts",
   "chainId": 207,
   "liveState": {
-    "block": 15714385,
+    "block": 15714823,
     "overridableFeeManager": {
       "address": "0xA15770c5692646667c195446996e1fE9D210374c",
       "owner": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023",
@@ -388,6 +388,7 @@
       ],
       "runtimeCodeSize": 2945,
       "runtimeCodeKeccak": "0x154613ccacb7a9c333b1c24975b563c6e6ab99e76b74441504113e9374864c72",
+      "readAtBlock": 15714823,
       "referencedBy": [
         {
           "pool": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
@@ -454,6 +455,7 @@
       ],
       "runtimeCodeSize": 2945,
       "runtimeCodeKeccak": "0xb700cbecf960df9aa01a6784fe3c922f145e0cb8e4109afcf51f5a0628b6ad29",
+      "readAtBlock": 15714823,
       "referencedBy": []
     },
     "runtimeByteDiff": {
@@ -679,7 +681,7 @@
     ],
     "gasOverheadByTier": {
       "method": "quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas",
-      "gasPriceWei": "40975280000",
+      "gasPriceWei": "40975200000",
       "rows": [
         {
           "pool": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
@@ -967,6 +969,10 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0.4013,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 1112.5639
       },
       {
@@ -992,6 +998,10 @@
           "pctOfLpFees": 1.03
         },
         "lpFeesUSD90d": 0.0058,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 16.0979
       },
       {
@@ -1017,6 +1027,10 @@
           "pctOfLpFees": 0.07
         },
         "lpFeesUSD90d": 0.0003,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 0.9226
       },
       {
@@ -1042,6 +1056,10 @@
           "pctOfLpFees": 2.43
         },
         "lpFeesUSD90d": 0.0036,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 10.0489
       },
       {
@@ -1067,6 +1085,10 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0.0778,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 215.696
       },
       {
@@ -1092,6 +1114,10 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 0.0011
       },
       {
@@ -1117,6 +1143,10 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0.4892,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 1356.1737
       },
       {
@@ -1142,6 +1172,10 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0.0028,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 7.887
       },
       {
@@ -1167,6 +1201,10 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0.0066,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 18.2744
       },
       {
@@ -1192,6 +1230,10 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0.0038,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 10.5489
       },
       {
@@ -1217,6 +1259,10 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0.0001,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 0.4158
       },
       {
@@ -1242,6 +1288,10 @@
           "pctOfLpFees": 0
         },
         "lpFeesUSD90d": 0,
+        "valuation": {
+          "complete": true,
+          "unvaluedSwaps": 0
+        },
         "worstCaseForegoneVC90d": 0.0056
       }
     ],

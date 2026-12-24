@@ -6,7 +6,7 @@
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, codeHash, mapLimit, must, provider, refusedNotOwner, simulate, writeJson } from './lib'
-import { poolCreatedByFactory, poolOfLog } from './plan-constants'
+import { poolCreatedByFactory, poolOfLog, tieredTable } from './plan-constants'
 import { discountFor, mergeOverrides, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, word, ZERO } from './pilot-constants'
 import { targetSafe } from './safe-constants'
 
@@ -99,12 +99,24 @@ async function main() {
     }
 
     // ---- both TieredDiscount instances ----
-    const tdLegacy = snapshot.feeManagers.tieredDiscount.legacy
-    const tdUnref = snapshot.feeManagers.tieredDiscount.unreferenced
+    // Read live (owner, token, table), not from the survey: a table change after the survey would
+    // otherwise leave stale tier metadata next to live quotes. DENOMINATOR is a constant.
+    const liveTd = async (snap: any) => {
+        const t = await tieredTable(snap.address)
+        return {
+            ...snap,
+            owner: await must(snap.address, ABI.tiered, 'owner'),
+            token: await must(snap.address, ABI.tiered, 'token'),
+            tiers: t.thresholds.map((th, i) => ({ index: i, thresholdWei: th, thresholdTokens: ethers.utils.formatUnits(th, 18), discountBps: t.discounts[i] })),
+            readAtBlock: head,
+        }
+    }
+    const tdLegacy = await liveTd(snapshot.feeManagers.tieredDiscount.legacy)
+    const tdUnref = await liveTd(snapshot.feeManagers.tieredDiscount.unreferenced)
     // Both live tables must be one of the pinned tables; anything else is drift to investigate first.
     const tableOf = (td: any) => whichTable(td.tiers.map((t: any) => t.thresholdWei), td.tiers.map((t: any) => t.discountBps))
-    if (tableOf(tdLegacy) !== 'A') throw new Error('TieredDiscount #1 no longer holds table A: re-survey and investigate before using this pack')
-    if (!tableOf(tdUnref)) throw new Error('TieredDiscount #2 holds neither table A nor B: re-survey and investigate before using this pack')
+    if (tableOf(tdLegacy) !== 'A') throw new Error('TieredDiscount #1 no longer holds table A (read live): investigate before using this pack')
+    if (!tableOf(tdUnref)) throw new Error('TieredDiscount #2 holds neither table A nor B (read live): investigate before using this pack')
     const td2TableNow = tableOf(tdUnref)
     if (tdUnref.token !== ADDR.VINU || tdLegacy.token !== ADDR.VINU) throw new Error('a TieredDiscount token is no longer VINU')
     const codeL = (await codeHash(ADDR.tieredLegacy)).code
@@ -199,7 +211,9 @@ async function main() {
 
     // ---- impact estimate from the 90-day swap sample ----
     const impact: any[] = []
-    const vcUsd = snapshot.prices.vcUsd
+    // null when the survey could not price VC in USD: USD figures are then null, never 0
+    const vcUsd: number | null = typeof snapshot.prices.vcUsd === 'number' && Number.isFinite(snapshot.prices.vcUsd) ? snapshot.prices.vcUsd : null
+    const priced = snapshot.prices.priceInVC
     for (const addr of [...PILOT_POOLS, ...pools.filter((p: any) => !PILOT_POOLS.includes(p.address)).map((p: any) => p.address)]) {
         const sw = snapshot.swapsByPoolOrigin.filter((s: any) => s.pool === addr) // one row per tx.origin
         if (sw.length === 0) continue
@@ -218,7 +232,15 @@ async function main() {
         }
         row.volumeVC90d = +sw.reduce((a: number, s: any) => a + s.amountInVC, 0).toFixed(2)
         row.lpFeesVC90d = +sw.reduce((a: number, s: any) => a + s.nominalFeeVC, 0).toFixed(4)
-        row.lpFeesUSD90d = +(row.lpFeesVC90d * vcUsd).toFixed(4)
+        row.lpFeesUSD90d = vcUsd === null ? null : +(row.lpFeesVC90d * vcUsd).toFixed(4)
+        // VC totals cover only valued swaps: survey.ts counts the rest (input token unpriced or without
+        // decimals) per row; a snapshot from before that field cannot tell, so a pool with an unpriced
+        // token is flagged as possibly incomplete
+        // (an unvalued swap counted 0 VC there, so only swaps in its <1 VC size bucket can be unvalued)
+        const unvalued = sw.reduce((a: number, s: any) => a + (s.unvaluedSwaps ?? 0), 0)
+        const unpriced = [p.token0, p.token1].filter((t: string) => priced[t] === undefined)
+        const maybe = unpriced.length ? sw.filter((s: any) => s.unvaluedSwaps === undefined).reduce((a: number, s: any) => a + (s.sizeBucketsVC?.['<1'] ?? s.swaps), 0) : 0
+        row.valuation = unvalued ? { complete: false, unvaluedSwaps: unvalued } : maybe ? { complete: false, unvaluedSwaps: null, possiblyUnvaluedSwaps: maybe, note: `token ${unpriced.join(', ')} has no VC price; up to ${maybe} swap(s) under 1 VC may have paid it in and counted as 0 VC (snapshot taken before survey.ts recorded unvalued swaps)` } : { complete: true, unvaluedSwaps: 0 }
         row.worstCaseForegoneVC90d = +(row.lpFeesVC90d * 0.75).toFixed(4)
         for (const k of ['A', 'B']) row[`tiers${k}`].pctOfLpFees = row.lpFeesVC90d ? +((100 * row[`tiers${k}`].lpFeesForegoneVC90d) / row.lpFeesVC90d).toFixed(2) : 0
         impact.push(row)

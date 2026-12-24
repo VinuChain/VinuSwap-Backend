@@ -1,8 +1,8 @@
 {
   "generatedBy": "scripts/owner-actions/migration.ts",
   "chainId": 207,
-  "block": 15714393,
-  "gasPriceWei": "40975560000",
+  "block": 15714829,
+  "gasPriceWei": "40975600000",
   "targetSafe": {
     "address": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
     "owners": [

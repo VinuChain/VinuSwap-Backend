@@ -114,12 +114,13 @@ async function readPool(pool: string) {
 }
 
 /** One row per (pool, tx.origin): swap count, VC volume, nominal LP fee, block range, router and size buckets. */
-function aggregate(swaps: { pool: string; origin: string; txTo: string | null; amountInVC: number; nominalFeeVC: number; block: number }[]) {
+function aggregate(swaps: { pool: string; origin: string; txTo: string | null; valued: boolean; amountInVC: number; nominalFeeVC: number; block: number }[]) {
     const m = new Map<string, any>()
     for (const s of swaps) {
         const k = `${s.pool}:${s.origin}`
-        const r = m.get(k) || { pool: s.pool, origin: s.origin, swaps: 0, amountInVC: 0, nominalFeeVC: 0, firstBlock: s.block, lastBlock: s.block, txTo: {} as Record<string, number>, sizeBucketsVC: { '<1': 0, '1-10': 0, '10-100': 0, '100-1k': 0, '>=1k': 0 } as Record<string, number> }
+        const r = m.get(k) || { pool: s.pool, origin: s.origin, swaps: 0, unvaluedSwaps: 0, amountInVC: 0, nominalFeeVC: 0, firstBlock: s.block, lastBlock: s.block, txTo: {} as Record<string, number>, sizeBucketsVC: { '<1': 0, '1-10': 0, '10-100': 0, '100-1k': 0, '>=1k': 0 } as Record<string, number> }
         r.swaps++
+        if (!s.valued) { r.unvaluedSwaps++; r.firstBlock = Math.min(r.firstBlock, s.block); r.lastBlock = Math.max(r.lastBlock, s.block); r.txTo[s.txTo ?? 'create'] = (r.txTo[s.txTo ?? 'create'] || 0) + 1; m.set(k, r); continue } // no VC amount: no size bucket, no VC sum
         r.sizeBucketsVC[s.amountInVC < 1 ? '<1' : s.amountInVC < 10 ? '1-10' : s.amountInVC < 100 ? '10-100' : s.amountInVC < 1000 ? '100-1k' : '>=1k']++
         r.amountInVC += s.amountInVC
         r.nominalFeeVC += s.nominalFeeVC
@@ -262,12 +263,12 @@ async function main() {
         priceVC[other] = p.token0 === ADDR.WVC ? 1 / px : px
     }
     for (const k of Object.keys(priceVC)) if (k.startsWith('__bal_')) delete (priceVC as any)[k]
-    const vcUsd = 1 / priceVC[ADDR.USDT]
+    const vcUsd: number | null = priceVC[ADDR.USDT] ? 1 / priceVC[ADDR.USDT] : null // null, never Infinity, when USDT is unpriced
     const tvl = (p: any) => {
         if (p.decimals0 === null || p.decimals1 === null || p.balance0 === null || p.balance1 === null) return { tvlVC: null, tvlUSD: null, priced: false, valuationUnavailable: true }
         const v0 = (priceVC[p.token0] ?? 0) * Number(ethers.utils.formatUnits(p.balance0 || '0', p.decimals0))
         const v1 = (priceVC[p.token1] ?? 0) * Number(ethers.utils.formatUnits(p.balance1 || '0', p.decimals1))
-        return { tvlVC: v0 + v1, tvlUSD: (v0 + v1) * vcUsd, priced: priceVC[p.token0] !== undefined && priceVC[p.token1] !== undefined }
+        return { tvlVC: v0 + v1, tvlUSD: vcUsd === null ? null : (v0 + v1) * vcUsd, priced: priceVC[p.token0] !== undefined && priceVC[p.token1] !== undefined }
     }
     for (const p of [...pools, ...legacyPools] as any[]) Object.assign(p, tvl(p))
 
@@ -301,14 +302,17 @@ async function main() {
         const tokenIn = zeroForOne ? p.token0 : p.token1
         const decIn = zeroForOne ? p.decimals0 : p.decimals1
         const t = txInfo.get(l.transactionHash)!
-        const inHuman = decIn === null ? 0 : Number(ethers.utils.formatUnits(amountIn.toString(), decIn)) // unvalued token: 0 VC
+        // unvalued (input token without decimals or a VC price): excluded from the VC sums and counted, never 0 VC
+        const valued = decIn !== null && priceVC[tokenIn] !== undefined
+        const inHuman = valued ? Number(ethers.utils.formatUnits(amountIn.toString(), decIn)) : 0
         return {
             pool: p.address, block: parseInt(l.blockNumber as any, 16), tx: l.transactionHash,
             origin: t.from, txTo: t.to, sender: ethers.utils.getAddress(ev.sender),
             tokenIn, amountIn: amountIn.toString(),
-            amountInVC: (priceVC[tokenIn] ?? 0) * inHuman,
+            valued,
+            amountInVC: valued ? priceVC[tokenIn] * inHuman : 0,
             // gross input includes the fee; fee share of gross input = fee/1e6 (exact for nominal fee)
-            nominalFeeVC: (priceVC[tokenIn] ?? 0) * inHuman * p.fee / 1e6,
+            nominalFeeVC: valued ? priceVC[tokenIn] * inHuman * p.fee / 1e6 : 0,
         }
     })
 
