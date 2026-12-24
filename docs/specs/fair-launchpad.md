@@ -61,8 +61,9 @@ The plan's feature matrix
 ([vinuswap-100x-plan.html](https://github.com/VinuChain/VinuSwap-Frontend/blob/main/plans/100x/vinuswap-100x-plan.html),
 row "Fair launchpad") lists Uniswap's **CCA auctions**, PancakeSwap's
 **CakePad** and Raydium's **LaunchLab**, and sets VinuSwap's target as
-**"Locked LP, anti-sniper"** ("Better than LaunchLab"). Sources and quotes for
-every claim below are in [section 13](#13-sources-and-evidence).
+**"Locked LP, anti-sniper"** ("Better than LaunchLab"). The sources for
+every claim below are in [section 13](#13-sources-and-evidence). The
+verified quotes are in the PR description.
 
 | | Raydium LaunchLab [R] | PancakeSwap CAKE.PAD [C] | Uniswap CCA + Liquidity Launcher [U] | **VinuSwap fair launchpad (this spec)** |
 |---|---|---|---|---|
@@ -162,8 +163,9 @@ no clones, no proxies, and no per-launch storage inside the factory.
 - add an owner or an admin role to any contract other than `LaunchFactory`;
 - add a privileged function beyond those in section 7.
 
-Every runtime must fit EIP-170 (24,576 bytes), checked by the CI's
-`hardhat size-contracts` step. If one doesn't fit, `LP-CONTRACT` stops and
+Every runtime must fit EIP-170 (24,576 bytes). The enforcing CI check is
+`test/vinuswap-deltas.spec.ts:310–323` ("every deployable non-test artifact
+fits EIP-170"). `hardhat size-contracts` only reports sizes. If one doesn't fit, `LP-CONTRACT` stops and
 amends this spec in a reviewed change before splitting anything.
 
 ### 4.1 `LaunchToken`
@@ -185,7 +187,9 @@ amends this spec in a reviewed change before splitting anything.
 ### 4.2 `LaunchFactory`
 
 - `createLaunch(params)`: permissionless while not paused. It checks every
-  bound in section 5.1, then, in this order, all in one transaction:
+  bound in section 5.1 before deploying anything; all of them, the
+  price-ratio bound included, are independent of the token's address. Then,
+  in this order, all in one transaction:
   1. deploys the `LaunchToken`, minting its whole supply to the factory;
   2. deploys the `LaunchVesting` if `T > 0`;
   3. deploys the `LaunchSale`, passing it the token and vesting addresses;
@@ -222,7 +226,11 @@ checks:
 - `msg.sender == pool`, the launch's pool, recorded before the swap.
 
 It pays only the exact positive delta the pool reports, in the token being
-sold.
+sold. The pool calls the callback even when both deltas are zero
+(`VinuSwapPool.sol:786, 792`), which happens when reconciliation moves the
+price across empty ticks. So an authenticated `(0, 0)` callback must succeed
+and pay nothing. That's unlike `SwapRouter.sol:62`, which rejects it. Test
+it in both directions.
 
 Payouts are pull-based and paid in WVC (the contract never sends native VC),
 so there are no unbounded loops.
@@ -262,9 +270,12 @@ so there are no unbounded loops.
 - `setFeeRecipient(tokenId, newRecipient)` can only be called by the current
   `feeRecipient`, and the new value must be non-zero.
 - `release(tokenId)` works only for a timed lock, only once, and only when
-  `block.timestamp >= unlockTime`. It sets `released = true` and
-  `releasedAt = block.timestamp`, then sends the NFT to the launch's
-  `lpBeneficiary`. After release the beneficiary may withdraw and burn the
+  `block.timestamp >= unlockTime`. In order, it:
+  1. collects all outstanding fees to the current `feeRecipient` (a final
+     `collect` with the maximum amounts), so the NFT's new holder doesn't
+     inherit fees that belong to the fee recipient;
+  2. sets `released = true` and `releasedAt = block.timestamp`;
+  3. sends the NFT to the launch's `lpBeneficiary`. After release the beneficiary may withdraw and burn the
   position, after which NPM's `positions(tokenId)` reverts
   `Invalid token ID`. That is why the vault's record is the history. A
   permanent lock has no release path.
@@ -326,8 +337,15 @@ which are extremes far outside any realistic launch price.
 
 The derived `teamTokens` keeps the books exact. If the sale fills, the Launch
 LP pairs `S·lpQuoteBps/10⁴` tokens with `H·lpQuoteBps/10⁴` WVC at exactly
-`P`. Creation also rejects any parameter set whose starting `sqrtPriceX96`
-for `P` lies outside `[MIN_SQRT_RATIO, MAX_SQRT_RATIO)`.
+`P`.
+
+`createLaunch` also enforces a **price-ratio bound**:
+`H < S · 2^64` and `S < H · 2^64`, so both `H / S` and `S / H` are below
+2^64. This bound is symmetric, so it holds whichever token order the
+launch token ends up in, and the factory checks it before deploying
+anything. It keeps the encoded price in section 5.3 inside 256 bits, and its
+square root between 2^64 and 2^128, well within TickMath's
+`[MIN_SQRT_RATIO, MAX_SQRT_RATIO)`.
 
 ### 5.2 State machine
 
@@ -386,7 +404,7 @@ using an integer square root that rounds down:
 
 | | Launch token is `token0` (`token < WVC`) | Launch token is `token1` (`token > WVC`) |
 |---|---|---|
-| `sqrtPriceX96(P)` at sale price `P = H / S` | `sqrt((H << 192) / S)` | `sqrt((S << 192) / H)` |
+| `sqrtPriceX96(P)` at sale price `P = H / S` | `sqrt(mulDiv(H, 2^192, S))` | `sqrt(mulDiv(S, 2^192, H))` |
 | Launch-token price below `P` means | pool `sqrtPriceX96` < target | pool `sqrtPriceX96` > target |
 | Buying launch token (WVC in) | `zeroForOne = false` | `zeroForOne = true` |
 | Selling launch token (WVC out) | `zeroForOne = true` | `zeroForOne = false` |
@@ -395,11 +413,24 @@ using an integer square root that rounds down:
 "At `P`" means the pool's `sqrtPriceX96` equals the target in the first
 row exactly. "≥ `P`" compares launch-token prices: in `sqrtPriceX96`
 terms, that's `≥` the target when the launch token is `token0`, and `≤` the
-target when it's `token1`. Creation rejects any parameters whose target
-lies outside `[MIN_SQRT_RATIO, MAX_SQRT_RATIO)`, for whichever order the
-token address takes. The token address is known by then, because the
-factory deploys it first. `LP-CONTRACT` tests both orders: at least one
-fork launch of each.
+target when it's `token1`.
+
+**Precision.** `mulDiv` is full-precision (512-bit intermediate) and must
+not overflow: Uniswap's `FullMath.mulDiv`. The repo already uses it from
+`@uniswap/v3-core`, as `LiquidityAmounts.sol:4` does. A
+plain `(H << 192) / S` is wrong. In Solidity 0.7.6, `<<` truncates to 256
+bits. With 500 WVC and 500,000 sale tokens, that gives about
+0.0000039 WVC per token instead of 0.001. Section 5.1's price-ratio bound
+keeps every `mulDiv` result below 2^256.
+
+`LP-CONTRACT` checks both formulas against reference vectors computed
+independently with arbitrary-precision arithmetic, for example Python
+integers or the Uniswap SDK's `encodeSqrtRatioX96`. The vectors cover both
+orders and include:
+- `H = 500e18`, `S = 500,000e18`;
+- each end of the price-ratio bound.
+
+It also runs at least one fork launch with the launch token in each order.
 
 `graduate()` runs in one transaction. If any step fails, the whole call
 reverts, and the launch becomes `Failed` once the graduation window closes.
@@ -631,7 +662,7 @@ that matches decides.
 
 | Status (precedence rule) | HTTP | `robots` | Sitemap | Cache-Control | Page content | Swap selection (picker and import) |
 |---|---|---|---|---|---|---|
-| Launch, graduated, unverified (6) | 200 | `noindex` | excluded | today's token-page value | The symbol, labelled **"Unverified launch token"**, next to the address. The launch status. The Launch LP lock (below). Team vesting: amount, cliff, end and released so far. The sale rules: price, raised, oversubscription ratio, start and end. The pool link. Inherited powers (section 7). A **collision warning** if the symbol matches a verified registry symbol ("This is not the verified USDT"). JSON-LD and meta as on the verified page | Not in the default token list, and not found by name or symbol search. It appears in the picker only when the trader pastes its exact address (import-by-address), or when it arrives preselected through the token page's swap link. Either way, before the **first quote is requested**, the picker or ticket shows the launch status and a pre-buy warning (lock, vesting and sale rules, plus any collision warning). No quote is fetched until the trader acknowledges it. The acknowledgement persists the same way as F-LOCKS' import warning |
+| Launch, graduated, unverified (6) | 200 | `noindex` | excluded | today's token-page value | The symbol, labelled **"Unverified launch token"**, next to the address. The launch status. The Launch LP lock (below). Team vesting: amount, cliff, end and released so far. The sale rules: price, raised, oversubscription ratio, start and end. The pool link. Inherited powers (section 7). A **collision warning** if the symbol matches a verified registry symbol ("This is not the verified USDT"). JSON-LD and meta as on the verified page | Not in the default token list, and not found by name or symbol search. It appears in the picker only when the trader pastes its exact address (import-by-address), or when it arrives preselected through the token page's swap link. Either way, before the **first quote is requested**, the picker or ticket shows the launch status and a pre-buy warning (lock, vesting and sale rules, plus any collision warning). No quote is fetched until the trader acknowledges it. The acknowledgement is kept in `sessionStorage` under the key `launch-ack:207:<token address, lowercase>`, together with the lock state it was given for (`unlockTime` and `released`). It lasts for the browser session, and the warning is shown again if the token's lock state differs from the acknowledged one |
 | Launch, not graduated (4) | 404 | — | excluded | today's 404 behaviour | none (the launch page `/launch/…` belongs to F-LAUNCH) | Never offered. Pasting its address shows "not tradeable yet" (or "launch failed" when Failed), and no quote |
 | Launch, graduated, verified (5) | as F-LOCKS verified | as F-LOCKS | as F-LOCKS | as F-LOCKS | F-LOCKS verified page plus the launch section | Normal selection, as F-LOCKS verified |
 | Blacklisted, launch or not (2) | as F-LOCKS blacklisted | `noindex` | excluded | as F-LOCKS | F-LOCKS blacklisted page only | F-LOCKS blacklisted behaviour |
@@ -647,9 +678,11 @@ first. It's a permanent record (section 4.4).
   "no lock".
 - **Released:** don't read `positions()`. The beneficiary may have burned
   the NFT, and then it reverts `Invalid token ID`. Instead, show from the
-  record: "Lock ended `<unlockTime>`; LP released to `<lpBeneficiary>` on
-  `<releasedAt>`". Add a warning that the launch liquidity is no longer
-  locked.
+  record: "`<liquidityAtLock>` liquidity was locked by the launchpad until
+  `<unlockTime>`. The lock expired, and the position was released to
+  `<lpBeneficiary>` on `<releasedAt>`". Add a warning that the launchpad no
+  longer holds or locks this liquidity. Don't claim the position is
+  unlocked now: its new holder may have locked it again.
 
 **Failure is fail-closed.** If the `launchOf`, `LaunchSale`, vault or
 (unreleased) `positions()` read fails,
