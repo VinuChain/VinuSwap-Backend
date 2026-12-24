@@ -121,7 +121,7 @@ source are marked "inference".
 | Auditor | Date | Scope | Findings relevant here |
 |---|---|---|---|
 | ABDK | 17 Jul 2023 (cover p.1; changelog p.5: draft 12.07.23, release 17.07.23) | See ABDK scope below | CVF-2 ETH sweep (p.11), CVF-7 transfer-fee tokens (p.13), CVF-18 nonce sharing (p.17) ([ux-abdk-v1]) |
-| ABDK | Cover p.1 says "27th July 2023". Changelog p.3 dates all three versions 28.07.23 | See ABDK scope below | 3 major, 1 moderate, 2 minor, all marked FIXED (TOC p.1) ([ux-abdk-v11]) |
+| ABDK | Cover p.1 says "27th July 2023". Changelog p.3 dates all three versions 28.07.23 | See ABDK scope below | 3 major, 1 moderate, 2 minor, all marked FIXED (TOC p.2) ([ux-abdk-v11]) |
 | OpenZeppelin | 28 Aug 2023 | commit `7c5e359` (p.4) | M-01 callback gas grief (ack, p.8), M-02 6900-gas native transfer (fixed, p.9), L-02 fee-controller DoS (p.10), L-03 zero-duration Dutch favours filler (fixed) ([oz-ux]) |
 | Cantina (Spearbit) | 8 May 2024 | commit `abd7a0b0` (V2 Dutch) (p.4) | H double fee (fixed, p.5), M cosigner `ecrecover` 0 (fixed, p.5), M batch DoS (ack, p.6), L rounding (fixed, p.8) ([cantina-ux]) |
 | ChainSecurity (Permit2) | 18 Nov 2022 | `e3e496f` → `9681052` (p.5) | M approve race (accepted, §5.1 p.11). H Permit2Lib uint160 truncation (fixed, §6.1 p.12) ([p2-cs]) |

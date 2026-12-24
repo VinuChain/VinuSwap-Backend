@@ -103,13 +103,13 @@ interface ILimitOrderSettlement {
     error InvalidRecipient(); // zero address, this contract or ROUTER()
     error InvalidAmount(); // amountIn or minAmountOut is 0, or minFillIn > amountIn
     error InvalidDeadline(); // deadline <= block.timestamp or > block.timestamp + MAX_LIFETIME
-    error InvalidNativeValue(); // msg.value differs from (nativeIn ? amountIn : 0) + keeperFee, or tokenIn != WVC
+    error InvalidNativeValue(); // msg.value differs from (nativeIn ? amountIn : 0) + keeperFee, or nativeIn with tokenIn != WVC
     error TransferAmountMismatch(); // escrow received a different amount than requested (fee-on-transfer token)
     error UnknownOrder();
     error OrderNotOpen(); // Filled or Cancelled
     error OrderExpired(); // fill after the deadline
     error NotOrderOwner(); // cancel by a non-owner before the deadline
-    error InvalidFillAmount(); // fillIn is 0, exceeds remaining, breaks all-or-nothing, or leaves dust
+    error InvalidFillAmount(); // fillIn is 0, exceeds remaining, breaks all-or-nothing, is below minFillIn, or leaves dust
     error InvalidPath(); // malformed, wrong first or last token, or more than MAX_HOPS hops
     error InsufficientOutput(); // recipient received less than requiredOut
     error EscrowViolation(); // a fill or cancel debited other than exactly its amount, or changed the router's intermediates

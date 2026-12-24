@@ -7,7 +7,7 @@
 //   returnBomb  a contract that RETURNs 65,536 bytes successfully (must receive VC)
 //   revertBomb  a contract that REVERTs with 65,536 bytes (must receive WVC)
 //   eoa         a plain EOA (must receive VC)
-// Asserts the values §5.9 states and exits 1 on any difference.
+// Asserts the values §5.9 states and exits 1 on any difference. Errors other than an EVM execution revert fail the run.
 const path = require('path'); const repo = process.argv[2] || process.cwd();
 const solc = require(path.join(repo, 'node_modules', 'solc'));
 const { ethers } = require(path.join(repo, 'node_modules', 'ethers'));
@@ -62,14 +62,20 @@ const show = (r) => (r.ok ? `${r.native ? 'VC' : 'WVC'} gasLeftAfter=${r.left}` 
   for (const gas of [250000, 1000000]) {
     const r60 = await run(60000, BURN, gas), r80 = await run(80000, BURN, gas), r100 = await run(100000, BURN, gas);
     console.log(`burner gas=${gas}: reserve 60000 ${show(r60)} | 80000 ${show(r80)} | 100000 ${show(r100)}`);
-    expect(`reserve 60000 reverts (gas ${gas})`, !r60.ok);
+    expect(`reserve 60000 reverts in execution (gas ${gas})`, !r60.ok && /execution reverted/.test(r60.err));
     expect(`reserve 80000 leaves 7826 after WVC fallback (gas ${gas})`, r80.ok && !r80.native && r80.left === 7826);
     expect(`reserve 100000 leaves 27826 after WVC fallback (gas ${gas})`, r100.ok && !r100.native && r100.left === 27826);
   }
   const d = await run(100000, DELEG, 250000); console.log('7702-delegated burner EOA, reserve 100000:', show(d));
-  expect('delegated EOA runs its delegate (burns gas, gets WVC)', d.ok && !d.native && d.left > 0);
+  expect('delegated EOA runs its delegate (burns gas, gets WVC, 25226 left: 2,600 less than the plain burner)', d.ok && !d.native && d.left === 25226);
   const rb = await run(100000, RET, 250000); console.log('successful 65,536-byte return, reserve 100000:', show(rb));
   expect('return bomb receives VC', rb.ok && rb.native);
+  // The same return-bomb payee at the lowest gas that passes the InsufficientPayoutGas check cannot pay for its
+  // own memory expansion, so the payout falls back to WVC (binary search for that lowest passing gas).
+  let lo = 100000, hi = 250000;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; const r = await run(100000, RET, mid); if (r.ok) hi = mid; else lo = mid; }
+  const rbMin = await run(100000, RET, hi); console.log(`65,536-byte return at the lowest passing gas (${hi}):`, show(rbMin));
+  expect('return bomb at the lowest passing gas falls back to WVC', rbMin.ok && !rbMin.native);
   const vb = await run(100000, REV, 250000); console.log('65,536-byte revert, reserve 100000:', show(vb));
   expect('revert bomb receives WVC', vb.ok && !vb.native);
   const e = await run(100000, EOA, 250000); console.log('plain EOA, reserve 100000:', show(e));

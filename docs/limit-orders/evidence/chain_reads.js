@@ -50,10 +50,12 @@ async function check(label, f, ok) {
   const ofm = c(A.OFM, ['function defaultFeeManager() view returns (address)', 'function feeManagerOverride(address) view returns (address)', 'function owner() view returns (address)']);
 
   // F13: the RPC caps eth_getLogs at 100,000 blocks.
-  await check('F13 eth_getLogs over 150,001 blocks is rejected', async () => {
-    try { await p.send('eth_getLogs', [{ fromBlock: ethers.utils.hexValue(block.number - 150000), toBlock: ethers.utils.hexValue(block.number), address: A.FACTORY }]); return 'accepted'; }
+  const span = async (n) => { // inclusive span of n blocks ending at head
+    try { await p.send('eth_getLogs', [{ fromBlock: ethers.utils.hexValue(block.number - n + 1), toBlock: ethers.utils.hexValue(block.number), address: A.FACTORY }]); return 'accepted'; }
     catch (e) { return (e.error && e.error.message) || e.message; }
-  }, (v) => /limit is 100000/.test(v));
+  };
+  await check('F13 eth_getLogs over an inclusive span of 100,001 blocks is accepted', () => span(100001), (v) => v === 'accepted');
+  await check('F13 eth_getLogs over an inclusive span of 100,002 blocks is rejected', () => span(100002), (v) => /limit is 100000/.test(v));
 
   // F13: state retention near head, and the average block time.
   const probe = async (d) => { try { await p.send('eth_getBalance', [A.WVC, ethers.utils.hexValue(block.number - d)]); return 'ok'; } catch (e) { return (e.error && e.error.message) || e.message; } };
