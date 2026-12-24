@@ -992,8 +992,10 @@ policy: the verified list, the blacklist and the `LaunchFactory` list
   2. **Blacklisted**: in the blacklist → F-LOCKS' blacklisted behaviour,
      launch token or not, with nothing launch-specific added. A known launch
      token counts as blacklisted if the compiled-in or the current blacklist
-     has it, so F-LOCKS' own blacklisting is never undone; every other token
-     uses F-LOCKS' own blacklist source, unchanged.
+     has it, or a registry history abandoned under P14 blacklisted it and no
+     operator has cleared it since, so F-LOCKS' own blacklisting is never
+     undone; every other token uses F-LOCKS' own blacklist source,
+     unchanged.
   3. **Not a launch token** (P2) → F-LOCKS' verified, unknown and whitelisted
      rules, **unchanged**, with no launch section, including its 404 for a
      token with no whitelisted pool.
@@ -1014,7 +1016,10 @@ policy: the verified list, the blacklist and the `LaunchFactory` list
   or pool page's swap link. Every launch token in a candidate route,
   endpoint or intermediate and through any of its pools, passes the same
   checks (status, P12, P13) before the route is quoted and again before
-  signing; a candidate that fails is excluded. A launch pool is never an
+  signing; a candidate that fails is excluded. An intermediate launch token
+  must also be verified and not blacklisted: an unverified one excludes the
+  candidate, and no acknowledgement is asked for it (the launch warning and
+  acknowledgement are only for a selected token). A launch pool is never an
   intermediate hop in a route unless F-LOCKS whitelists it, and F-LOCKS'
   pool-address blacklist applies throughout. The pre-buy warning reads live
   from the audited contracts, not from the indexer.
@@ -1093,13 +1098,16 @@ pre-commit warning before the first `commit`, stored under
 
 - **P10. Unknown launch status leaves F-LOCKS unchanged.** When `launchOf`
   can't be read on any factory that might return a launch (no factory
-  returned one and at least one read failed), and the ticket holds no
-  earlier positive result, the token page, pool page and swap ticket give
-  exactly F-LOCKS' output with nothing launch-specific. F-LOCKS decides from
+  returned one and at least one read failed), the token page and pool page
+  give exactly F-LOCKS' output with nothing launch-specific (the server
+  keeps no earlier result, so this holds even while a tab holds a positive
+  one), and so does the swap ticket unless it holds an earlier positive
+  result. F-LOCKS decides from
   its own sources, which can be older than the current policy (`/api/tokens`
   can be over an hour old), so a launch token that lost its verified status
   or was blacklisted since then can still show as verified there until the
-  lookup succeeds: a disclosed residual (T17), whose fix, if any, is a
+  lookup succeeds, plus up to 360 s for a token or pool page cached
+  meanwhile (P14): a disclosed residual (T17), whose fix, if any, is a
   question in [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229). Only
   when every factory answers "no launch" is the token not a launch token. A
   positive result from any factory decides at once, and is permanent: the
@@ -1157,11 +1165,15 @@ pre-commit warning before the first `commit`, stored under
   it.
 - **P14. Maximum exposure after a status change.** Once a registry revision
   that blacklists a launch token, or removes its verified status, is
-  readable from the registry, and while the launch lookup succeeds or the
-  ticket holds a positive result (otherwise P10's residual applies):
-  - the swap ticket requests no quote and submits no signature on the old
+  readable from the registry, each surface meets its bound while its own
+  condition holds; otherwise P10's residual applies:
+  - the swap ticket, while its launch lookup succeeds or it holds a
+    positive result, requests no quote and submits no signature on the old
     status more than **60 s** later;
-  - the token page and launch pool page reflect it within **420 s**:
+  - the token page and launch pool page, while the server's own launch
+    lookup succeeds (the server keeps no positive result, so a failed lookup
+    gives P10's output even while a tab holds one), reflect it within
+    **420 s**:
     generated from policy at most 60 s old, then served for `s-maxage=60`
     and stale for up to 300 s more; every regeneration reads fresh policy;
   - a graduated sale page, which is `no-store`, reflects it on every load,
@@ -1177,8 +1189,9 @@ pre-commit warning before the first `commit`, stored under
   operator alerted. Only an operator's explicit acceptance of a new history
   moves the baseline, and the frontend must then keep every factory it
   already knew (P1, P3) and keep treating as blacklisted every launch token
-  the abandoned history blacklisted, until a read of the new history says
-  otherwise. How this is enforced is tracked in [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229).
+  the abandoned history blacklisted (P5, rule 2) until an operator
+  explicitly clears that token; its absence from the new history doesn't
+  clear it. How this is enforced is tracked in [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229).
 
   A signature already in the wallet when the change lands can't be recalled
   (T17).
@@ -1215,10 +1228,11 @@ tracked in [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Fronte
 
 ### 8.8 What the swap ticket checks
 
-For every selected token, the ticket refreshes its factory list from the
-policy response and repeats the launch lookup; for every launch token it also
-checks the blacklist and the verified status, and for an unverified one its
-lock state. It does this before every quote request and again right before
+For every selected token and every intermediate token in a candidate route,
+the ticket refreshes its factory list from the policy response and repeats
+the launch lookup; for every launch token it also checks the blacklist and
+the verified status, and for an unverified selected one its lock state (an
+unverified intermediate excludes the candidate, P6). It does this before every quote request and again right before
 it asks the wallet to sign. On a change:
 
 - **became a launch token** since the quote (for example, its factory was
@@ -1232,8 +1246,13 @@ it asks the wallet to sign. On a change:
 - **lock state differs** from the acknowledged one (unverified tokens): the
   quote is dropped, the warning shown again, and nothing fetched until the
   trader acknowledges again;
-- **a read fails:** the policy read follows P12, a launch read P10 or P11;
-  either way the quote is discarded and no wallet prompt is shown.
+- **a read fails:** a failed policy read follows P12 and a failed launch
+  read follows P10 or P11. The quote is discarded and no wallet prompt is
+  shown for a known launch token when the policy read fails (P12), and for
+  an unverified launch token when one of its launch reads fails (P11). A
+  verified launch token whose launch reads fail continues normally (P11),
+  and a token with no positive launch result keeps F-LOCKS' behaviour
+  (P10), so a failed read never blocks a swap between ordinary tokens.
 
 A token outside the launchpad keeps today's import warning, unchanged.
 
@@ -1266,7 +1285,7 @@ Actors:
 | T3 | The token is minted, taxed, paused or blacklisted later | `LaunchToken` has no owner and no such code | the token's ABI has no privileged functions; transfers are exact |
 | T4 | A sniper buys before others at a lower price | Fixed price, pro-rata fills | allocations are the same whatever the commit order |
 | T5 | The launch pool is created early: at a bad price, with edge ticks filled to `maxLiquidityPerTick`, with many tiny ticks, or with liquidity just above `P` | Graduation only uses a candidate with no pool, and creates it itself at `P` (safety, unconditional). The candidates depend on the previous block's hash, and one block can take at most four of the five (liveness, given the ordering property, section 5.5) | **synthetic fork tests**, both token orders, with the fork's block gas limit raised so the setup fits: pools created for candidates 0–3 (by `createStandardPool` and by the owner's `createPool`), then graduation picks candidate 4 and mints at exactly `P`; all five taken makes `graduate()` revert, and a later block succeeds. **Production-limit checks**: the live pool runtime × 200 × 5 > `MaxBlockGas`, and `graduate()`'s measured gas limit fits beside at most three pool creations in a 20,500,000 block |
-| T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot values when it runs, and reverts otherwise; refunds if they're still changed when the window closes (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work after the window; each default changed and then restored within the window, then graduation succeeds; two launches created on opposite sides of a fee-manager change, where only the later one can graduate |
+| T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot values when it runs, and reverts otherwise; refunds if they're still changed when the window closes (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work after the window; each default changed and then restored within the window, then graduation succeeds; two launches created on opposite sides of a fee-manager change, where only the later one can graduate, then the original manager restored within the earlier launch's window, after which the earlier one graduates too |
 | T7 | Standard pools are switched off, so graduation can't happen | Fail and refund after `endTime + 7 days` | defaults zeroed, then `Failed`, then `refund()` returns every commitment |
 | T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | every public function, called by the owner, can't move funds; the pause leaves existing launches working |
 | T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values, including the factory owner's `setFeeProtocol` and `collectProtocol` powers on graduated launch pools; a BE#32 fork test where, after `transferFactoryOwnership`, the new owner sets the protocol fee and collects accrued protocol fees to an address it chooses, while the Launch LP's liquidity and already-accrued LP fees stay untouched, and later swaps credit LPs the fee minus the protocol share |
@@ -1277,7 +1296,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page or swap ticket shows a launch token without its warning, or with a stale status | Section 8, P10–P14: a failed launch lookup gives F-LOCKS' output with nothing launch-specific; a launch token's failed reads return 503 or discard the quote; a failed or more than 60 s old policy read (age counted from the uncached registry request, through transit and sleep) withholds quotes, signatures and `commit`; a known launch token's status change reaches the ticket within 60 s and cached pages within 420 s; an ancestor or diverged registry revision is never served as current. Residuals, disclosed: (1) when `launchOf` fails before the tab holds a positive result (a first load, or a reload with storage denied), an unverified launch token gets F-LOCKS' unknown-token flow with its import warning, without the launch warning, and a launch token that lost its verified status or was blacklisted can still show as verified from F-LOCKS' older sources, because changing that fallback would change F-LOCKS for ordinary tokens; (2) during a registry outage, a factory newer than the build and every list a server instance or tab has received is missed, so its tokens get F-LOCKS' flow until a read succeeds; (3) a signature already in the wallet when a status changes can't be recalled; (4) older builds, rollbacks and tabs still running an older bundle (section 8.7's gap paragraph). Each is tracked in [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229) | F-LAUNCH tests for P10–P14 (section 10) |
+| T17 | The token page or swap ticket shows a launch token without its warning, or with a stale status | Section 8, P10–P14: a failed launch lookup gives F-LOCKS' output with nothing launch-specific; a launch token's failed reads return 503 or discard the quote; a failed or more than 60 s old policy read (age counted from the uncached registry request, through transit and sleep) withholds quotes, signatures and `commit`; a known launch token's status change reaches the ticket within 60 s and cached pages within 420 s; an ancestor or diverged registry revision is never served as current. Residuals, disclosed: (1) when `launchOf` fails on the server, which keeps no positive result, or in a tab before it holds one (a first load, or a reload with storage denied), an unverified launch token gets F-LOCKS' output: its token and pool pages, even while a tab holds a positive, and the ticket's unknown-token flow with its import warning, without the launch warning; and a launch token that lost its verified status or was blacklisted can still show as verified from F-LOCKS' older sources, until the lookup succeeds plus up to 360 s for a token or pool page cached meanwhile, because changing that fallback would change F-LOCKS for ordinary tokens; (2) during a registry outage, a factory newer than the build and every list a server instance or tab has received is missed, so its tokens get F-LOCKS' flow until a read succeeds; (3) a signature already in the wallet when a status changes can't be recalled; (4) older builds, rollbacks and tabs still running an older bundle (section 8.7's gap paragraph). Each is tracked in [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229) | F-LAUNCH tests for P10–P14 (section 10) |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -1407,8 +1426,10 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   (blacklisted), an ordinary token on the runtime blacklist only (F-LOCKS'
   output unchanged), the collision warning, `T = 0`, the acknowledgement
   keyed and kept as specified, and section 7's disclosures: with T6's two
-  launches on opposite sides of a fee-manager change, the sale, token and
-  launch pool pages each show that launch's own snapshot, the known powers
+  launches on opposite sides of a fee-manager change, both graduated (the
+  later one first, the earlier one after the original manager is restored
+  within its window), the sale, token and launch pool pages each show that
+  launch's own snapshot, the known powers
   for OverridableFeeManager, the unrecognised-manager warning otherwise, and
   the factory owner's protocol-fee powers.
 - P6: each entry path (picker, import-by-address, URL parameters, the token
@@ -1420,7 +1441,11 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   and signature (became a launch token, blacklisted, lost and gained
   verified status, lock state changed, a read failed) produces the listed
   behaviour, while a token outside the launchpad keeps today's import
-  warning.
+  warning; a never-verified launch token as an intermediate excludes the
+  candidate, with no acknowledgement asked; and a quote held between two
+  ordinary tokens, followed by `launchOf` failing or the policy read
+  failing before signing (including with an empty effective factory list),
+  proceeds to the wallet prompt as today.
 - P7: each factory-check outcome (404 after a successful read, 503 after a
   failed one, 404 for an unknown launch ID, 200 `no-store` with `commit`
   withheld), each sale-state row, the pre-commit acknowledgement, a failed
@@ -1439,7 +1464,9 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   and `launchOf` failing, with and without a fresh policy response: F-LOCKS'
   output, as disclosed; one factory failing while another returns a launch
   (launch token); a positive kept after a later failure and a reload; with
-  `sessionStorage` throwing, a reload needs a fresh acknowledgement.
+  `sessionStorage` throwing, a reload needs a fresh acknowledgement; a token
+  page generated while the server's `launchOf` fails gives F-LOCKS' output
+  while a tab holds a positive, and that tab's ticket follows P11.
 - P11: each launch read failing in turn, for an unverified launch token
   (503, never 404), a verified one inside and outside F-LOCKS' scan, a
   failing `pool()`, and the ticket: an acknowledged quote followed by each
@@ -1452,10 +1479,13 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   signature.
 - P13: the policy route sends `no-store`; a registry response with a
   non-zero `Age` or from the framework cache is a failed read, and a slow
-  read counts its age from when it was sent; policy whose actual age is
-  60,000 ms is used and 60,001 ms refused at each decision, including after
-  delayed delivery, a slow RPC lookup, sleep and resume, and the client
-  clock moved an hour either way; a blacklist entry only in the runtime list
+  read counts its age from when it was sent; at each decision, policy whose
+  age as the server measures it is 60,000 ms is used and 60,001 ms refused,
+  and policy whose upper bound in the ticket is 60,000 ms is used and
+  60,001 ms triggers a fresh read, including a case where the actual age is
+  within 60 s but the ticket's bound is not; each after delayed delivery, a
+  slow RPC lookup, sleep and resume, and the client clock moved an hour
+  either way; a blacklist entry only in the runtime list
   blocks a known launch token.
 - P14: a blacklisting and a verified-status removal published while a tab
   holds a quote: no quote or signature on the old status after 60 s; the
@@ -1463,8 +1493,9 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   graduated sale page (still `no-store`) on its next load; a revision that is
   the same, a descendant, an ancestor, of unprovable relation and diverged:
   served, served, failed read that resumes without an operator, failed read,
-  and withheld with an alert; after an operator accepts a new history, known
-  factories and blacklisted launch tokens are kept.
+  and withheld with an alert; after an operator accepts a new history that
+  omits a factory and a blacklist entry, the factory is kept and that launch
+  token stays blacklisted until an operator clears it.
 
 ## 11. Decisions and why
 
@@ -1509,9 +1540,10 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   verified list in the same commit, so a build that reads only the
   verified list stops treating it as verified once that list refreshes;
   the registry's validation must fail on a token in both lists on the
-  same chain, and its token status must report blacklisted before
-  verified (both being added in Vinuchain-Lists PR #116); Lists#119 must
-  hold both for launch tokens. F-LAUNCH depends on it.
+  same chain (Vinuchain-Lists PR #116 adds that check), and its token
+  status must report blacklisted before verified (an outstanding
+  prerequisite under Lists#119 until its implementation is verified);
+  Lists#119 must hold both for launch tokens. F-LAUNCH depends on it.
 - **F-LOCKS (VinuSwap-Frontend#132)**: nothing changes. Section 8 leaves
   F-LOCKS' page output unchanged for every token outside the launchpad, and
   for any token whose launch status can't be read and has no positive
@@ -1529,9 +1561,14 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   F-LAUNCH is live.
 - **Launch-token policy release and removal
   ([VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229),
-  private)**: decides how section 8.7's operating rules and P14's history
-  check are enforced, and whether any release, removal or recovery
-  mechanism is still needed. Its answer is needed before F-LAUNCH enables
+  private)**: decides how section 8.7's operating rules (all public traffic
+  to the current deployment, no promotion or rollback to an older policy
+  build, Deployment Protection on) and P14's history check are enforced;
+  what can be guaranteed for tabs already open (section 8.7, case 4);
+  whether a failed classification can show a stale "verified" status (P10,
+  T17); whether factory retention must be shared across server instances
+  (P3); and whether any release, removal or recovery mechanism is still
+  needed. Its answer is needed before F-LAUNCH enables
   launch-token policy in production.
 
 ## 13. Sources and evidence
