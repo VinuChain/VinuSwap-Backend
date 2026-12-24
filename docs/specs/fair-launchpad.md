@@ -1480,7 +1480,7 @@ audited contracts, not from the indexer.
   floor and no mark,
   as a release step of F-LAUNCH's policy route before policy reads are
   enabled (section 12, F-LAUNCH), and generation 0 with its empty fence
-  is the recovery log's first entry. At runtime a missing record
+  is the recovery log's first entry, finalized. At runtime a missing record
   is always a failed read, never generation 0, because a cold instance
   can't tell a first deployment from a record lost after recovery (for
   example a database restore with an abandoned generation-0 snapshot
@@ -1516,13 +1516,18 @@ audited contracts, not from the indexer.
      generation is `G`, without waiting for any evidence, and removes
      every earlier production deployment as below: from then on every
      instance answers factory-only, whatever the record holds. The
+     operator waits at least 20 s, so any recovery state an instance
+     cached before the gate (15 s validity plus one 4 s refresh in
+     flight) has expired; from then on every refresh fails, so no
+     instance stores a new factory, and the operator copies the stored
+     factory union to the log, if the store can still be read. The
      operator then reconciles the log's open
      incidents, and any reset or rewrite that no incident or recovery
      covers, and reads `main`'s tip from the Lists repository directly.
      The current history can't show what a reset removed (`C` reset to
      `A` leaves no trace of `C`, and the route saw only `behind`, so no
      incident exists), so the evidence is every change to `main`'s ref
-     since the last logged recovery or provisioning, from GitHub's
+     since the last finalized recovery or provisioning, from GitHub's
      repository activity API (`GET /repos/{owner}/{repo}/activity` with
      `ref=refs/heads/main`, which lists each change with its `before`
      and `after` SHAs and its type, such as `push`, `pr_merge` or
@@ -1533,17 +1538,19 @@ audited contracts, not from the indexer.
      write or further deployment, its fence (the cumulative fence plus every
      commit removed by such an unrecovered reset or rewrite), those
      commits' factory lists and its starting floor (that tip). If the
-     activity record doesn't reach back to the last logged recovery or
+     activity record doesn't reach back to the last finalized recovery or
      provisioning, the fence is logged as provisional, marked
      incomplete, and the procedure continues through step 2, but step 3
      doesn't publish `G` until the removed revisions are verified
      another way and the final fence is logged; policy reads stay off
      meanwhile, because the deployed build's minimum is `G`. The
      operator then deploys the restore build, also with minimum
-     generation `G`, whose compiled-in factory list holds every factory listed at that tip
-     (an append-only list, so it holds every factory `main`'s current
-     history has listed) and every factory in the log's lists for fenced
-     commits (the abandoned histories), and removes every earlier
+     generation `G`, whose compiled-in factory list holds every factory
+     listed at that tip (an append-only list, so it holds every factory
+     `main`'s current history has listed), every factory in the log's
+     lists for fenced commits (the abandoned histories) and the union
+     copy, so a factory the route learned from a removed commit nobody
+     has identified yet stays classified too, and removes every earlier
      production deployment of the frontend (`vercel remove`): promoting
      a deployment doesn't disable the one before it, and Vercel's skew
      protection serves a request for a deployment that no longer exists
@@ -1552,21 +1559,18 @@ audited contracts, not from the indexer.
      answers factory-only, with its build's factories (which every
      response carries, also to a tab on an older bundle) and those of
      its registry read, so classification is kept and policy fails
-     closed. The operator then waits at least 20 s, so any recovery
-     state an instance cached before this step (15 s validity plus one
-     4 s refresh in flight) has expired, and only then, just before the
-     restore, copies the stored factory union to the log, if the store
-     can still be read; no instance stores a new factory after that,
-     because every refresh now fails;
+     closed;
   2. the operator restores the database;
   3. before any database write, the operator re-reads the activity API
      and `main`'s tip, because a reset or a new listing between steps 1
      and 3 can't open an incident (every refresh fails, so nothing
-     compares `diverged`). With publication paused the tip shouldn't
-     have moved; if it has, any newly removed commits join the fence,
-     their factory lists are logged, the starting floor moves to the new
-     tip, and any incident opened since step 1 is reconciled the same
-     way; the final fence and floor for `G` are logged. The pre-restore
+     compares `diverged`), and the final tip can equal step 1's tip
+     after changes in between (`A → C → A`). So, whether or not the tip
+     moved, the operator reconciles every ref change since the last
+     finalized recovery or provisioning and every open incident again:
+     every removed commit joins the fence, its factory list is logged,
+     and the starting floor is the final confirmed tip. The final fence
+     and floor for `G` are logged and `G`'s entry is marked finalized. The pre-restore
      factory set is every factory listed at the new tip, every factory
      in the log's lists for fenced commits and the union copy from step
      1, so it holds every factory any registry read could have
@@ -1585,18 +1589,32 @@ audited contracts, not from the indexer.
   missing) follows the same procedure, skipping step 2, because an
   unrecovered mark is lost with it.
 
-  A recovery interrupted after logging and before the database update
-  resumes from the log: the operator first reads the record. If it
+  Each log entry has a state: reserved (the generation only, logged
+  before the gate build), provisional (a fence and floor from
+  incomplete evidence) or finalized (the final fence and floor,
+  published or about to be). The last finalized entry is the verified
+  activity checkpoint: evidence gathering always starts from it, never
+  from a reserved or provisional one, and it advances only once a
+  complete reconciliation is logged, so retries and provisional
+  entries never move it. A recovery
+  interrupted after logging and before the database update resumes
+  from the log: the operator first reads the record. If it
   already shows the logged generation with the logged fence and floor,
   `G` was published: the operator doesn't write the record again (a
   repeated upsert could clear a mark set since in `G`), only closes the
-  reconciled incidents. Otherwise (the record is missing or older) the
-  operator can't rule out that `G` was published and then lost, which
-  would make a `G` snapshot stored meanwhile eligible again, so `G` is
-  never republished: the operator logs a strictly higher generation
-  with the same fence and floor, redeploys with it as the build's
-  minimum, and repeats the remaining steps with it under that gate. So
-  a published generation is never reused and its fence never shrinks.
+  reconciled incidents and resumes publication to `main`. Otherwise
+  (the record is missing or older) the operator can't rule out that
+  `G` was published and then lost, which would make a `G` snapshot
+  stored meanwhile eligible again, and the database may have been lost
+  or restored again, rolling back the union merge too. So `G` is never
+  republished: the operator logs a strictly higher generation as
+  reserved, with a fence at least the logged one when `G`'s entry has
+  one, redeploys the restore build with it
+  as the minimum, waits at least 20 s, and reruns step 3 from its start
+  with it (a fresh activity and tip re-read, which catches a reset
+  during `G`, then the final fence and floor, the union merge and the
+  upsert). So a published generation is never reused and its fence
+  never shrinks.
 
   Each refresh is bound to its own recovery-state
   read: its registry read is accepted, served and written only after that
@@ -2219,16 +2237,28 @@ F-LAUNCH (FE#147) tests section 8:
 - an activity record that doesn't reach back: `G` is logged with a
   provisional fence, the minimum-`G` build is deployed and the restore
   runs, but `G` isn't published until the final fence is logged, and
-  every instance stays factory-only meanwhile;
+  every instance stays factory-only meanwhile; a factory found only in
+  the stored union (learned from a removed commit nobody has
+  identified) stays a launch token for a fresh tab between the restore
+  and publication, through the restore build's compiled-in union copy;
+- an operator interrupted right after reserving `G`, before any
+  reconciliation, and one interrupted while `G` is provisional: the
+  resume reserves a higher generation and gathers evidence from the
+  last finalized entry, so nothing is skipped;
+- the database restored again after the union merge, before the
+  upsert: resuming finds the record older, logs `G + 1`, reruns step 3
+  (re-read, merge, upsert), and publishes over a merged union;
 - an operator interrupted between the union merge and the upsert: no
   reader sees `G` before the merge has succeeded, and resuming finds the
-  record not at `G`, logs `G + 1` with the same final fence and floor,
-  redeploys with minimum `G + 1` and publishes that, never `G`; the same
+  record not at `G`, logs `G + 1` with a fence at least the logged
+  one, redeploys with minimum `G + 1`, reruns step 3 and publishes
+  `G + 1`, never `G`; the same
   when `G` was published and the record then lost: a stored `G`
   snapshot is never served;
 - an operator interrupted after the upsert, before closing incidents,
   with a mark set in `G` since: resuming verifies the record without
-  writing it, keeps the mark, and closes only the reconciled incidents;
+  writing it, keeps the mark, closes only the reconciled incidents and
+  resumes publication to `main`;
 - `main` at `A` during step 1, then advanced to `C` with a new factory
   and reset to `A` without an alert before step 3: step 3's activity
   re-read fences `C` and merges its factories, so a lagging `C` is
@@ -2239,8 +2269,11 @@ F-LAUNCH (FE#147) tests section 8:
   step 3's re-read moves the floor and merges its factories, so a
   blacklist entry or factory it added survives the restore;
 - a healthy record with an activity record that doesn't reach back:
-  from the gate build's deployment every instance answers factory-only,
-  before any evidence is gathered, until `G` is published;
+  once the gate build is live and earlier deployments are removed,
+  every new request gets factory-only, before any evidence is
+  gathered, until `G` is published, and any policy response served
+  before the cutover stops being usable within the 20 s wait (its
+  recovery-state validity, 15 s, plus one 4 s refresh in flight);
 - a restore of a pre-recovery backup that includes its record (older
   generation, shorter fence) and the abandoned snapshot: warm and cold
   instances of the build with minimum `G` both treat it as a failed read
@@ -2287,9 +2320,9 @@ F-LAUNCH (FE#147) tests section 8:
   and refreshes succeed afterwards;
 - an operator interrupted between logging a new generation and the
   database update, and a restore after the database update succeeded
-  but before the operator finished: the resumed step publishes the
-  logged generation or a higher one, never reuses a published
-  generation, and keeps every fenced commit;
+  but before the operator finished: the resume publishes a strictly
+  higher generation, never the logged one, after rerunning step 3, and
+  keeps every fenced commit;
 - an alert channel that hangs: delivery times out at 1 s, the alert is
   written to the function log, and the response isn't held past the
   route's deadline;
