@@ -36,7 +36,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
-import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates } from './plan-constants'
+import { CANARY, eoaOwnedOutsidePlan, evidenceHolderRecord, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates } from './plan-constants'
 import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 // the survey snapshot is read only by main(): a stop (stopMain) needs no survey
@@ -436,12 +436,7 @@ async function main() {
     let evidenceHolder: { address: string; source: string; requested: string | null } | null = null
     if (INTENT === 'start') {
         const h = JSON.parse(fs.readFileSync(path.join(__dirname, '../../docs/owner-actions/discount-pilot.json'), 'utf8')).simulations?.holder
-        if (!h?.address || !h?.source) throw new Error('discount-pilot.json has no evidence holder: run pilot.ts first')
-        // the pin pilot.ts was run with (recorded separately: a pin that reaches no tier, with no live
-        // holder that does, is replaced by the fork-funded fallback)
-        const requested: string | null = h.requested !== undefined ? h.requested : h.source === 'PILOT_HOLDER' ? h.address : null
-        if (RUN_ENV.PILOT_HOLDER && RUN_ENV.PILOT_HOLDER !== requested && RUN_ENV.PILOT_HOLDER !== h.address) throw new Error(`PILOT_HOLDER is ${RUN_ENV.PILOT_HOLDER}, but discount-pilot.json was generated for ${h.address}${requested ? ` (PILOT_HOLDER ${requested})` : ' (no PILOT_HOLDER)'}: re-run pilot.ts with the same PILOT_HOLDER`)
-        evidenceHolder = { address: h.address, source: h.source, requested }
+        evidenceHolder = evidenceHolderRecord(h, RUN_ENV.PILOT_HOLDER)
         if (h.source === 'fork-funded') warnings.push(`no live holder qualifies under table B: the pilot evidence uses the fork-funded fallback ${h.address} (state-override funding, diagnostic only). The ON files are still generated; whether to activate is BE#19's decision`)
     }
 

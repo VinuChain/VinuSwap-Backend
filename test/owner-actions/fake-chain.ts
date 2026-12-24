@@ -1,12 +1,17 @@
 // An in-memory stand-in for chain 207's JSON-RPC, for the offline owner-actions tests: synthetic state,
 // no network, no recorded chain data. It models only the calls the holder cases make (VINU balances and
-// Transfer logs, code, the OverridableFeeManager and its toggles, TieredDiscount, the pilot pools and the Quoter), and
-// answers anything else with an error that names the call, so a script can never read a default.
+// Transfer logs, code, the OverridableFeeManager and its toggles, TieredDiscount, the pilot pools and the Quoter);
+// any other method, contract function or log filter is an error that names it. Defaults, as on chain: an address
+// with no entry has no code, nonce 0 and no VINU.
+// Like rpc.vinuchain.org it serves state for only the last STATE_WINDOW blocks (older reads fail with "missing trie
+// node") and refuses log ranges over 100,000 blocks; the head moves on (to `later.block`) while the VINU Transfer
+// history is scanned, so a run that keeps reading at a pin from before the scan fails.
 //
-// install() patches JsonRpcProvider.prototype.send for the pinned RPC URL only: the scripts' ReadOnlyProvider
-// (scripts/owner-actions/lib.ts) still runs its read-only check and block pinning, then reaches this fake
-// instead of the network. Loaded with `node -r` and OA_FAKE_CHAIN=<state.json>, it installs itself in a
-// child process; the scripts never import this file, so it cannot change what a real run reads.
+// install() patches JsonRpcProvider.prototype.send: the pinned RPC URL reaches this fake, after the scripts'
+// ReadOnlyProvider (scripts/owner-actions/lib.ts) has run its read-only check and block pinning, and any other URL
+// is refused, so nothing reaches a network while it is installed. Preloaded with `node -r` into one of the
+// test's child processes (a script in a cache/oa-holder-* copy) with OA_FAKE_CHAIN=<state.json>, it installs
+// itself; the scripts never import this file, so it cannot change what a real run reads.
 import * as fs from 'fs'
 import { ethers } from 'ethers'
 
@@ -16,10 +21,16 @@ const word = (v: ethers.BigNumberish) => ethers.utils.hexZeroPad(ethers.BigNumbe
 const slotOf = (key: string, slot: number) => ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [key, slot]))
 const TRANSFER = ethers.utils.id('Transfer(address,address,uint256)')
 const POOL_CREATED = ethers.utils.id('PoolCreated(address,address,uint24,int24,address,address)')
+const STATE_WINDOW = 13
+const LOG_RANGE = 100_000
+/** A JSON-RPC error that is not a revert (lib.isRevert is false for it), as the node sends for missing state. */
+const rpcError = (message: string) => Object.assign(new Error(message), { error: { code: -32000, message } })
 
 export type Table = { owner: string; token: string; thresholds: string[]; discounts: number[] }
 export type FakeState = {
     block: number
+    /** where the head is once the VINU Transfer history has been scanned, and the VINU balances that change from that block on */
+    later: { block: number; vinu: Record<string, string> }
     addr: { VINU: string; ofm: string; noDiscount: string; quoter: string; controller: string; factory: string }
     /** runtime code by address (absent: no code, an EOA) */
     code: Record<string, string>
@@ -62,7 +73,17 @@ const thresholdSlot = (i: number) => ethers.utils.hexZeroPad(ethers.BigNumber.fr
 
 export class FakeChain {
     readonly calls: { method: string; params: any[] }[] = []
-    constructor(readonly s: FakeState) {}
+    private head: number
+    private at = 0 // the block the current read is at
+    constructor(readonly s: FakeState) { this.head = s.block }
+
+    /** The block a read's tag names: 'latest' is the head; a block outside the state window fails like the node. */
+    private blockOf(tag: string | undefined) {
+        const b = tag === undefined || tag === 'latest' ? this.head : parseInt(tag, 16)
+        if (b > this.head) throw rpcError(`header not found: block ${b}`)
+        if (b < this.head - STATE_WINDOW) throw rpcError(`missing trie node (block ${b}, head ${this.head})`)
+        return b
+    }
 
     /** A storage word from the call's state override (stateDiff), or undefined. */
     private overridden(ov: any, address: string, slot: string): string | undefined {
@@ -72,7 +93,8 @@ export class FakeChain {
     }
     private vinuOf(a: string, ov: any) {
         const o = this.overridden(ov, this.s.addr.VINU, slotOf(a, this.s.vinuSlot))
-        return o !== undefined ? ethers.BigNumber.from(o) : ethers.BigNumber.from(this.s.vinu[A(a)] ?? '0')
+        const balances = this.at >= this.s.later.block ? { ...this.s.vinu, ...this.s.later.vinu } : this.s.vinu
+        return o !== undefined ? ethers.BigNumber.from(o) : ethers.BigNumber.from(balances[A(a)] ?? '0')
     }
     private overrideOf(pool: string, ov: any) {
         const o = this.overridden(ov, this.s.addr.ofm, slotOf(pool, 3))
@@ -140,7 +162,8 @@ export class FakeChain {
         if (p && ['token0', 'token1', 'fee', 'liquidity', 'feeManager'].includes(fn.name)) return enc(fn.name, [(p as any)[fn.name]])
         if (to === A(s.addr.quoter) && fn.name === 'quoteExactInputSingle') {
             const q = args[0]
-            const [pool, pp] = Object.entries(s.pools).find(([, x]) => x.fee === q.fee && [x.token0, x.token1].map(A).includes(A(q.tokenIn)) && [x.token0, x.token1].map(A).includes(A(q.tokenOut))) ?? []
+            const pair = (x: { token0: string; token1: string }) => [A(x.token0), A(x.token1)].join()
+            const [pool, pp] = Object.entries(s.pools).find(([, x]) => x.fee === q.fee && [pair({ token0: q.tokenIn, token1: q.tokenOut }), pair({ token0: q.tokenOut, token1: q.tokenIn })].includes(pair(x))) ?? []
             if (!pp || pp.liquidity === '0') throw revert()
             // price 1:1; the fee is what the pool's fee manager charges this quote's tx.origin
             const eff = A(pp.feeManager) === A(s.addr.ofm) ? this.ofmFee(pool!, q.fee, from, ov) : this.feeOf(pp.feeManager, q.fee, from, ov)
@@ -152,11 +175,13 @@ export class FakeChain {
     private logs(f: { address?: string | string[]; topics?: any[]; fromBlock: string; toBlock: string }) {
         const from = parseInt(f.fromBlock, 16)
         const to = parseInt(f.toBlock, 16)
+        if (to - from + 1 > LOG_RANGE) throw rpcError(`too wide blocks range, the limit is ${LOG_RANGE}`)
         const addrs = (Array.isArray(f.address) ? f.address : [f.address]).map(a => A(a!))
         const topic = f.topics?.[0]
         const out: any[] = []
         const log = (address: string, block: number, topics: string[], data: string) => out.push({ address, blockNumber: ethers.utils.hexValue(block), topics, data, transactionHash: ethers.constants.HashZero, logIndex: '0x0' })
         if (topic === TRANSFER && addrs.length === 1 && addrs[0] === A(this.s.addr.VINU)) {
+            this.head = Math.max(this.head, this.s.later.block) // the full history scan outlasts the state window
             for (const t of this.s.transfers) if (t.block >= from && t.block <= to) log(this.s.addr.VINU, t.block, [TRANSFER, ethers.utils.hexZeroPad(t.from, 32), ethers.utils.hexZeroPad(t.to, 32)], word(1))
         } else if (topic === POOL_CREATED && addrs.length === 1 && addrs[0] === A(this.s.addr.factory)) {
             for (const [pool, p] of Object.entries(this.s.pools)) {
@@ -172,26 +197,29 @@ export class FakeChain {
         const s = this.s
         switch (method) {
             case 'eth_chainId': return '0xcf'
-            case 'eth_blockNumber': return ethers.utils.hexValue(s.block)
+            case 'eth_blockNumber': return ethers.utils.hexValue(this.head)
             case 'eth_gasPrice': return ethers.utils.hexValue(1_000_000_000)
             case 'eth_estimateGas': return ethers.utils.hexValue(46_500)
-            case 'eth_getCode': return s.code[A(params[0])] ?? '0x'
-            case 'eth_getTransactionCount': return ethers.utils.hexValue(s.nonces?.[A(params[0])] ?? 0)
-            case 'eth_call': return this.call(params[0], params[2])
+            case 'eth_getCode': this.blockOf(params[1]); return s.code[A(params[0])] ?? '0x'
+            case 'eth_getTransactionCount': this.blockOf(params[1]); return ethers.utils.hexValue(s.nonces?.[A(params[0])] ?? 0)
+            case 'eth_call': this.at = this.blockOf(params[1]); return this.call(params[0], params[2])
             case 'eth_getLogs': return this.logs(params[0])
         }
         throw new Error(`fake chain: no model for ${method}`)
     }
 }
 
-/** Routes the pinned RPC URL to `chain` (every other provider is untouched); returns the uninstaller. */
+/** Routes the pinned RPC URL to `chain` and refuses every other URL until the returned uninstaller runs. */
 export function install(chain: FakeChain): () => void {
     const proto = ethers.providers.JsonRpcProvider.prototype
     const original = proto.send
     proto.send = function (this: ethers.providers.JsonRpcProvider, method: string, params: any[]) {
-        return this.connection.url === PINNED_RPC ? chain.send(method, params) : original.call(this, method, params)
+        if (this.connection.url !== PINNED_RPC) return Promise.reject(new Error(`fake chain: ${this.connection.url} is not the pinned RPC ${PINNED_RPC}; refused offline`))
+        return chain.send(method, params)
     }
     return () => { proto.send = original }
 }
 
-if (process.env.OA_FAKE_CHAIN) install(new FakeChain(JSON.parse(fs.readFileSync(process.env.OA_FAKE_CHAIN, 'utf8'))))
+// child processes only: the script being run is a copy under cache/oa-holder-*, never the Hardhat test process
+if (process.env.OA_FAKE_CHAIN && /[\\/]oa-holder-[^\\/]+[\\/]scripts[\\/]owner-actions[\\/]/.test(process.argv[1] ?? ''))
+    install(new FakeChain(JSON.parse(fs.readFileSync(process.env.OA_FAKE_CHAIN, 'utf8'))))

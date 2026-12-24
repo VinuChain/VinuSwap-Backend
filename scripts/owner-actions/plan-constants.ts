@@ -27,6 +27,21 @@ export function runEnv(intent: string): Record<string, string> {
     return env
 }
 
+/**
+ * The evidence holder migration.ts records in safe-tx-batch.json (state.evidenceHolder) from the holder pilot.ts
+ * wrote to discount-pilot.json (`h`, simulations.holder): the one every full-mode check the packet prints pins.
+ * `pin` is this run's PILOT_HOLDER (runEnv), which must be the pin pilot.ts ran with, or its holder.
+ * audit.ts re-derives the same record on its own (it must not import this).
+ */
+export function evidenceHolderRecord(h: any, pin: string | undefined): { address: string; source: string; requested: string | null } {
+    if (!h?.address || !h?.source) throw new Error('discount-pilot.json has no evidence holder: run pilot.ts first')
+    // the pin pilot.ts was run with (recorded separately: a pin that reaches no tier, with no live
+    // holder that does, is replaced by the fork-funded fallback)
+    const requested: string | null = h.requested !== undefined ? h.requested : h.source === 'PILOT_HOLDER' ? h.address : null
+    if (pin && pin !== requested && pin !== h.address) throw new Error(`PILOT_HOLDER is ${pin}, but discount-pilot.json was generated for ${h.address}${requested ? ` (PILOT_HOLDER ${requested})` : ' (no PILOT_HOLDER)'}: re-run pilot.ts with the same PILOT_HOLDER`)
+    return { address: h.address, source: h.source, requested }
+}
+
 // loaded on first use, so importing this module (a stop audit, packet.ts) never needs the survey snapshot
 const snapshotOf = () => require('../../docs/owner-actions/state-snapshot.json')
 // every pool of the nine pinned factories at a fixed block (poolGate requires each in the live scan)
