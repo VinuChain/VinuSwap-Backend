@@ -5,13 +5,16 @@
 // with no entry has no code, nonce 0 and no VINU.
 // Like rpc.vinuchain.org it serves state for only the last STATE_WINDOW blocks (older reads fail with "missing trie
 // node") and refuses log ranges over 100,000 blocks; the head moves on (to `later.block`) while the VINU Transfer
-// history is scanned, so a run that keeps reading at a pin from before the scan fails.
+// history is scanned, so a run that keeps reading at a pin from before the scan fails. In the child processes it also
+// refuses a state read at 'latest' (`pinnedReads`): check.ts and pilot.ts pin every read (lib.pinReadsAt), so a read
+// the provider did not move to the pinned block fails instead of quietly reading the head.
 //
 // install() patches JsonRpcProvider.prototype.send: the pinned RPC URL reaches this fake, after the scripts'
 // ReadOnlyProvider (scripts/owner-actions/lib.ts) has run its read-only check and block pinning, and any other URL
-// is refused, so nothing reaches a network while it is installed. Preloaded with `node -r` into one of the
-// test's child processes (a script in a cache/oa-holder-* copy) with OA_FAKE_CHAIN=<state.json>, it installs
-// itself; the scripts never import this file, so it cannot change what a real run reads.
+// is refused, so nothing reaches a network while it is installed. Preloaded with `node -r` (the test's child
+// processes), it installs itself, and refuses to start unless the script is in a cache/oa-holder-* copy and
+// OA_FAKE_CHAIN names the state file; imported (the Hardhat process) it installs nothing. The scripts never import
+// this file, so it cannot change what a real run reads.
 import * as fs from 'fs'
 import { ethers } from 'ethers'
 
@@ -75,13 +78,14 @@ export class FakeChain {
     readonly calls: { method: string; params: any[] }[] = []
     private head: number
     private at = 0 // the block the current read is at
-    constructor(readonly s: FakeState) { this.head = s.block }
+    constructor(readonly s: FakeState, private readonly pinnedReads = false) { this.head = s.block }
 
-    /** The block a read's tag names: 'latest' is the head; a block outside the state window fails like the node. */
+    /** The block a read's tag names: 'latest' is the head (refused with pinnedReads); a block outside the state window fails like the node. */
     private blockOf(tag: string | undefined) {
+        if ((tag === undefined || tag === 'latest') && this.pinnedReads) throw new Error(`fake chain: a state read at ${tag ?? 'no block tag'}, not at the pinned block`)
         const b = tag === undefined || tag === 'latest' ? this.head : parseInt(tag, 16)
         if (b > this.head) throw rpcError(`header not found: block ${b}`)
-        if (b < this.head - STATE_WINDOW) throw rpcError(`missing trie node (block ${b}, head ${this.head})`)
+        if (b <= this.head - STATE_WINDOW) throw rpcError(`missing trie node (block ${b}, head ${this.head})`)
         return b
     }
 
@@ -220,6 +224,10 @@ export function install(chain: FakeChain): () => void {
     return () => { proto.send = original }
 }
 
-// child processes only: the script being run is a copy under cache/oa-holder-*, never the Hardhat test process
-if (process.env.OA_FAKE_CHAIN && /[\\/]oa-holder-[^\\/]+[\\/]scripts[\\/]owner-actions[\\/]/.test(process.argv[1] ?? ''))
-    install(new FakeChain(JSON.parse(fs.readFileSync(process.env.OA_FAKE_CHAIN, 'utf8'))))
+// preloaded (`node -r`: no main module yet), as only the test's child processes load it; imported, it installs nothing
+if (require.main === undefined) {
+    const file = process.env.OA_FAKE_CHAIN
+    if (!file || !/[\\/]oa-holder-[^\\/]+[\\/]scripts[\\/]owner-actions[\\/]/.test(process.argv[1] ?? ''))
+        throw new Error(`fake chain: preloaded for ${process.argv[1] ?? 'no script'} with OA_FAKE_CHAIN=${file ?? ''}: needs a script in a cache/oa-holder-* copy and a state file; refusing to start`)
+    install(new FakeChain(JSON.parse(fs.readFileSync(file, 'utf8')), true))
+}

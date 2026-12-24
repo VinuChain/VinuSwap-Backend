@@ -59,12 +59,16 @@ const NOBODY = { [LOW]: vinu(0.5), [RICH]: vinu(0.2), [QUIET]: vinu(0.1), [CONTR
 
 const HOLDER_ENV = ['PILOT_HOLDER', 'HOLDER', 'PILOT_POOLS', 'TARGET_SAFE', 'EXPECT_OWNERS', 'EXPECT_THRESHOLD', 'PILOT_EXPECT', 'PILOT_ROUTING_ONLY', 'PILOT_ACTIVATE', 'PILOT_INTENT', 'OA_FAKE_CHAIN']
 
-/** check.ts showed the discount for both pools: the holder's TieredDiscount #2 fee below the pool fee, and more out than the non-holder. */
+/** check.ts showed the discount in each pool's section: the holder's TieredDiscount #2 fee below that pool's fee, and more out than the non-holder. */
 function discountShown(out: string) {
-    const fees = [...out.matchAll(/ok {3}TD2\.computeFee\((\d+)\) from holder \([^)]*\) = (\d+), expected (\d+)/g)]
-    expect(fees.length, out).to.equal(2)
-    for (const m of fees) expect(Number(m[2]) < Number(m[1]) && m[2] === m[3], m[0]).to.equal(true)
-    expect(out.match(/ok {3}quoter 100 token1 -> token0: holder \d+ vs non-holder \d+ \(holder must get more\)/g)?.length, out).to.equal(2)
+    for (const [pool, fee] of [[P1, 3000], [P2, 10000]] as const) {
+        const sections = out.split(/\n(?=pool 0x)/).filter(sec => sec.startsWith(`pool ${pool} fee ${fee} (expected ON)`))
+        expect(sections.length, `${pool}\n${out}`).to.equal(1)
+        const fees = [...sections[0].matchAll(/ok {3}TD2\.computeFee\((\d+)\) from holder \([^)]*\) = (\d+), expected (\d+)/g)]
+        expect(fees.length, sections[0]).to.equal(1)
+        expect(Number(fees[0][1]) === fee && Number(fees[0][2]) < fee && fees[0][2] === fees[0][3], fees[0][0]).to.equal(true)
+        expect(sections[0].match(/ok {3}quoter 100 token1 -> token0: holder \d+ vs non-holder \d+ \(holder must get more\)/g)?.length, sections[0]).to.equal(1)
+    }
 }
 
 describe('owner-actions evidence holder (offline, synthetic chain)', function () {
@@ -196,7 +200,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             fs.writeFileSync(stateFile, JSON.stringify(state))
             const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !HOLDER_ENV.includes(k)))
             const r = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-r', path.join(__dirname, 'fake-chain.ts'), path.join(tmpOA(), script), ...args],
-                { cwd: REPO, encoding: 'utf8', env: { ...clean, OA_FAKE_CHAIN: stateFile, ...env } })
+                { cwd: REPO, encoding: 'utf8', env: { ...clean, ...env, OA_FAKE_CHAIN: stateFile } })
             const out = r.stdout + r.stderr
             return { code: r.status, out, fails: out.split('\n').filter(l => l.startsWith('FAIL')) }
         }
@@ -288,7 +292,8 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             ]
             for (const [name, balances, genPin, printedPin, gateHolder] of rows) {
                 const state = chain(balances)
-                expect(pilot(state, [LOW, RICH], genPin ? { PILOT_HOLDER: genPin } : {}).code, name).to.equal(0)
+                const p = pilot(state, [LOW, RICH], genPin ? { PILOT_HOLDER: genPin } : {})
+                expect(p.code, `${name}\n${p.out}`).to.equal(0)
                 // the record migration.ts writes from that file (runEnv records an owner pin as the batch's env)
                 const record = evidenceHolderRecord(generated().holder, genPin || undefined)
                 expect(record.requested, name).to.equal(genPin || null)
@@ -329,6 +334,13 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
         } finally {
             uninstall()
             vars.forEach((v, i) => (prior[i] === undefined ? delete process.env[v] : (process.env[v] = prior[i])))
+        }
+        // a child whose script is not a cache/oa-holder-* copy, or that has no state file, stops before the script loads
+        const copy = path.join(REPO, 'cache', 'oa-holder-none', 'scripts', 'owner-actions', 'check.ts')
+        for (const [script, file] of [[path.join(OA, 'check.ts'), path.join(REPO, 'package.json')], [copy, '']]) {
+            const r = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-r', path.join(__dirname, 'fake-chain.ts'), script],
+                { cwd: REPO, encoding: 'utf8', env: { ...process.env, OA_FAKE_CHAIN: file } })
+            expect([r.status, r.stderr.includes('fake chain: preloaded for') && r.stderr.includes('refusing to start')], r.stdout + r.stderr).to.deep.equal([1, true])
         }
     })
 })

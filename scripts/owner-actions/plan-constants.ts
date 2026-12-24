@@ -29,7 +29,8 @@ export function runEnv(intent: string): Record<string, string> {
 
 /**
  * The evidence holder migration.ts records in safe-tx-batch.json (state.evidenceHolder) from the holder pilot.ts
- * wrote to discount-pilot.json (`h`, simulations.holder): the one every full-mode check the packet prints pins.
+ * wrote to discount-pilot.json (`h`, simulations.holder). packet.ts pins it in every full-mode check it prints, unless
+ * it is fork-funded (never pinned) or the run has its own PILOT_HOLDER (printed as is).
  * `pin` is this run's PILOT_HOLDER (runEnv), which must be the pin pilot.ts ran with, or its holder.
  * audit.ts re-derives the same record on its own (it must not import this).
  */
