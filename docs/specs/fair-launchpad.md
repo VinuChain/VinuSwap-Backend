@@ -905,8 +905,11 @@ age. A factory is never removed, so a stale list can only miss a newer
 factory, never wrongly include one. The server pages read it on every
 regeneration, and the swap ticket takes it from the same policy response
 it checks before every quote and before signing, for every selected token
-(section 8, "Policy source and freshness"), so a factory added after a tab
-opened is seen at the next check. Because the route keeps its last good
+(section 8, "Policy source and freshness"). A factory added after a tab
+opened is seen at the first check whose policy response comes from a
+registry read made after the listing. The route reuses a read for at most
+15 s, so that is the first check made more than 15 s after the listing,
+or sooner if the route refreshes first. Because the route keeps its last good
 snapshot in durable shared storage, a registry outage alone doesn't turn
 a known launch token into "not a launch token". The one exception is an
 outage that starts before the route has ever stored a snapshot (for
@@ -1176,8 +1179,14 @@ audited contracts, not from the indexer.
     identifier, `readAt` and `servedAt` (both server time), and `source`:
     `read` when this response comes from a successful read (fresh, or
     reused within 15 s), or `fallback` when the latest refresh failed and
-    this is the last good snapshot. `commit` on the sale page needs
-    `source: read`. The swap ticket needs `age ≤ 60 s` either way.
+    this is the last good snapshot. What each action needs:
+    - `commit` on the sale page: `source: read` and `age ≤ 60 s`;
+    - the swap ticket's quote and signature for a launch token:
+      `age ≤ 60 s`, from either source. A `fallback` snapshot under 60 s
+      old holds data read under 60 s ago, the same bound as a `read`.
+
+    For the ticket, "the policy read fails" means its request to the route
+    gets no valid response, or the response is older than 60 s.
 
   `readAt` must bound the data's real age, not just the route's last
   fetch. The route does it in two steps:
@@ -1199,6 +1208,8 @@ audited contracts, not from the indexer.
   with that snapshot's own `readAt`, never a new one. It must keep that
   snapshot through an outage of any length, in durable storage shared by
   every server instance, so a cold instance or a redeploy starts with it.
+  The stored factory list is monotonic: each successful read is merged into
+  it (a union), so it never loses a factory that any instance has seen.
   Past 60 s the snapshot never passes the policy age check, but its factory
   list stays usable, because that list is append-only.
 
@@ -1420,12 +1431,15 @@ F-LAUNCH (FE#147) tests section 8:
   for any failed policy read;
 - a failed refresh served with a fallback snapshot under 60 s old:
   `source: fallback`, so the sale page withholds `commit`;
-- a factory added to the registry after a tab opened: the ticket treats its
-  tokens as launch tokens from its next policy check, including a token
+- a factory added to the registry after a tab opened: consecutive checks
+  across the route's refresh boundary, where the check before the refresh
+  doesn't see it and the first check after it does; from then the ticket
+  treats its tokens as launch tokens, including a token
   first selected as an ordinary one, which drops its quote and asks for the
   acknowledgement before signing;
 - a cold server instance during a registry outage starts with the durable
-  last good snapshot; with no snapshot ever stored, only the compiled-in
+  last good snapshot, including a factory that a warm instance discovered
+  before the outage; with no snapshot ever stored, only the compiled-in
   list applies;
 - N concurrent requests to the policy route cause one upstream ref read;
   a read is reused for at most 15 s with its original `readAt`, and the
@@ -1463,8 +1477,10 @@ F-LAUNCH (FE#147) tests section 8:
   on the compiled-in blacklist gets the blacklisted behaviour with the
   policy source down, and a token outside the launchpad keeps F-LOCKS'
   output;
-- the policy route: `no-store`, and no quote or signature when the read
-  fails or the age above is over 60 s. That includes a fresh HTTP response
+- the policy route: `no-store`, and no quote or signature when the
+  ticket's request gets no valid response or the age above is over 60 s. A
+  failed refresh served with a 10-second-old snapshot (`source: fallback`)
+  lets the ticket quote and sign, and withholds the sale page's `commit`. That includes a fresh HTTP response
   carrying an old `readAt`, a ref-advertisement response with a non-zero
   `Age` (a failed read), a response delayed in transit, a quote held until the
   policy expires before signing, a device sleep between quote and signing
