@@ -15,8 +15,8 @@ Research date: 2026-12-24. Sources are repo code, audit PDFs in those repos, EIP
 
 What this means for the VinuSwap constraints:
 
-- A discount based on `balanceOf(tx.origin)` reads the **session key's** VINU balance in case (a), and the bundler's or relay's in cases (b) and (b′). It never reads the user's. In this repo the read is `computeFeeFor(fee, tx.origin)` at `contracts/periphery/TieredDiscount.sol:54`.
-- Payback is keyed on the transaction sender (see the design doc, "VinuChain node" facts), so it would refund the session key, the bundler or the relay.
+- A discount based on `balanceOf(tx.origin)` reads the **session key's** VINU balance in case (a), and the bundler's or relay's in cases (b) and (b′). It reads the user's only in case (c), when the user's own key signs the outer transaction. In this repo the read is `computeFeeFor(fee, tx.origin)` at `contracts/periphery/TieredDiscount.sol:54`.
+- Payback is keyed on the transaction sender (see the design doc, "VinuChain node" facts), so it would refund the session key, the bundler or the relay, and the user only in case (c).
 - Case (a) meets "no relayer, no bundler, no paymaster", but the session key must hold native VC for gas.
 - `msg.sender` at the DEX is a separate question. Account-execution systems (Alchemy, Kernel, Safe, Ithaca, and the MetaMask Delegation Framework itself) can call the DEX **from the user's account**. The permissions MetaMask's extension exposes cannot: they are token and native allowances, periodic and stream (approval revocation is listed for the Smart Accounts Kit only, not the extension), with no swap permission, so tokens leave the user's account before any swap (section 2, "No swap permission"). Spend Permissions moves tokens **to the spender**, which then trades as itself.
 
@@ -27,9 +27,9 @@ What this means for the VinuSwap constraints:
 | **Coinbase Smart Wallet** + `eip-7702-proxy` | No scoped session key in the account. An owner calls directly (an owner EOA that sends the outer transaction is `tx.origin`), or a UserOp goes through EntryPoint v0.6 (bundle submitter) | Only as a **full owner**, with no scoping | Wallet: Cantina ×2, Certora, Code4rena (2023-12 to 2024-04). Proxy: Cantina ×2 + competition (2025) | Active. Wallet last commit 2026-07-17, v1.1.0. Proxy last commit 2026-07-15, v1.0.0 | Yes, **only via `EIP7702Proxy`** |
 | **Coinbase Spend Permissions** | The `spender`: `spend` requires `msg.sender == spender`. An EOA spender is `tx.origin` when it sends the outer transaction | **Yes**, but token pulls only, not swaps from the account | Cantina ×2 + competition (2024); SpendRouter: Cantina ×2 (2026-03) | Not archived. Last commit 2026-03-24, latest release v1.0.0 | Indirect, through Coinbase Smart Wallet |
 | **MetaMask Delegation Framework** / **ERC-7715** | The delegate calls `redeemDelegations`. An EOA delegate is `tx.origin` when it sends the outer transaction; a smart-account delegate goes through a bundler | **Yes, first-class** | Consensys Diligence ×5 (2024-06 to 2025-04); Cyfrin ×9 (2025-03 to 2026-10) | Active. Last push 2026-12-17, last `main` commit 2026-10-22, v1.3.0 | Yes, `EIP7702StatelessDeleGator` |
-| **ZeroDev Kernel v3.3** (v4.0 pre-release) | Permissions: bundle submitter | Not with permissions. Self-bundling, an EOA **executor**, or a root validator hook that accepts the caller are the alternatives | v3.0: ChainLight, KALOS (2024-04). v3.1: incremental (2024-06). None found for v3.2/v3.3 | Active. Last push 2026-12-05, v3.3 (2025-04-03), v4.0 pre-release (2026-10-05) | Yes, from v3.3 |
-| **Smart Sessions** on Safe7579 / Nexus | bundle submitter | No direct path. Self-bundling only | Cantina ×2, MiloTruck + bytes032 ×2 (2024), ChainLight (2025-07) | Not archived, quiet. Last `main` commit 2025-08-04, last push 2025-10-15, v1.0.0. README says **beta** | Depends on the host account |
-| **Alchemy Modular Account v2** | Runtime path: the session key. UserOp path: bundle submitter | **Yes, with permission hooks applied** | v2: ChainLight (2024-11), Quantstamp (2024-12) | Active. Last push 2026-08-06, tag v2.0.2 (2026-08-06), latest GitHub release v2.0.0 | Yes, `SemiModularAccount7702` |
+| **ZeroDev Kernel v3.3** (v4.0 pre-release) | Permission-based account execution: UserOp bundle submitter | Not with permissions. Self-bundling, an EOA **executor**, or a root validator hook that accepts the caller are the alternatives | v3.0: ChainLight, KALOS (2024-04). v3.1: incremental (2024-06). None found for v3.2/v3.3 | Active. Last push 2026-12-05, v3.3 (2025-04-03), v4.0 pre-release (2026-10-05) | Yes, from v3.3 |
+| **Smart Sessions** on Safe7579 / Nexus | UserOp execution: bundle submitter | No direct path. Self-bundling only | Cantina ×2, MiloTruck + bytes032 ×2 (2024), ChainLight (2025-07) | Not archived, quiet. Last `main` commit 2025-08-04, last push 2025-10-15, v1.0.0. README says **beta** | Depends on the host account |
+| **Alchemy Modular Account v2** | Runtime path: the immediate caller, which is `tx.origin` when the session key sends the outer transaction. UserOp path: bundle submitter | **Yes, with permission hooks applied** | v2: ChainLight (2024-11), Quantstamp (2024-12) | Active. Last push 2026-08-06, tag v2.0.2 (2026-08-06), latest GitHub release v2.0.0 | Yes, `SemiModularAccount7702` |
 | **Porto / Ithaca Account** | Normally Ithaca's relay, via the Orchestrator | **Yes at contract level**: `execute` accepts a session-key signature from any caller | Riley Holterhus, Kaden, MiloTruck. No report file in the repo | **`porto` archived 2026-08-19, deprecated.** `account` not archived, last push 2026-01-03, v0.5.7 | Yes, native |
 
 ## Background: `handleOps` and `tx.origin`
@@ -39,7 +39,7 @@ What this means for the VinuSwap constraints:
 - [v0.6.0 L92](https://github.com/eth-infinitism/account-abstraction/blob/abff2aca61a8f0934e533d0d352978055fddbd96/contracts/core/EntryPoint.sol#L92), [v0.7.0 L174-L177](https://github.com/eth-infinitism/account-abstraction/blob/7af70c8993a6f42973f520ae0752386a5032abe7/contracts/core/EntryPoint.sol#L174-L177), [v0.8.0 L58-L61](https://github.com/eth-infinitism/account-abstraction/blob/4cbc06072cdc19fd60f285c5997f4f7f57a588de/contracts/core/EntryPoint.sol#L58-L61): `nonReentrant` only, no caller check.
 - [v0.9.0 L68-L75](https://github.com/eth-infinitism/account-abstraction/blob/b36a1ed52ae00da6f8a4c8d50181e2877e4fa410/contracts/core/EntryPoint.sol#L68-L75) requires `tx.origin == msg.sender && msg.sender.code.length == 0`. A plain session-key EOA passes. **An EOA with a 7702 delegation fails**, because its code length is not zero, so a delegated user cannot self-bundle on v0.9 even with a prompt.
 
-Self-bundling avoids a relayer, but `tx.origin` is still the session key, and it needs an EntryPoint on the chain (see the on-chain section).
+Session-key self-bundling avoids a relayer, but `tx.origin` is then the session key, and it needs an EntryPoint on the chain (see the on-chain section).
 
 ## 1. Coinbase Smart Wallet, EIP-7702 Proxy, Spend Permissions
 
@@ -65,7 +65,7 @@ The folder has no report dated after April 2024, while v1.1.0 was tagged in July
 ### EIP-7702 Proxy
 
 - The EOA delegates to `EIP7702Proxy`, then signs a `setImplementation` payload that sets the implementation and initializes it atomically ([README L143-L158](https://github.com/base/eip-7702-proxy/blob/80a4cd29f2ec38764d733e61e9c99923eb3230e5/README.md#L143-L158)).
-- The proxy handles setup only. It adds no session-key path, so submission rules are those of Smart Wallet above.
+- The proxy adds no scoped session-key execution path, so submission rules are those of Smart Wallet above. Besides setup, it handles ERC-1271 validation, falling back to an `ecrecover` check against the EOA itself ([EIP7702Proxy.sol L112-L140](https://github.com/base/eip-7702-proxy/blob/80a4cd29f2ec38764d733e61e9c99923eb3230e5/src/EIP7702Proxy.sol#L112-L140)).
 - Audits: Cantina/Spearbit, reviews 2025-02-04 to 05 and 2025-03-06 to 07, plus a competition 2025-03-20 to 25 ([README L162-L170](https://github.com/base/eip-7702-proxy/blob/80a4cd29f2ec38764d733e61e9c99923eb3230e5/README.md#L162-L170)).
 
 ### Spend Permissions
@@ -242,7 +242,7 @@ The `authority` is recovered from the tuple. The outer transaction has its own s
 
 > **There is no safe way to provide this interface**.
 
-**What follows (inference):** the EIP never says a delegated account becomes `tx.origin` when someone else calls it. It uses `tx.origin` for the transaction sender throughout and leaves the opcode unchanged. A session key calling a delegated account is therefore still `tx.origin`. The wallet, not VinuSwap, also chooses which delegate a user's EOA gets.
+**What follows (inference):** the EIP never says a delegated account becomes `tx.origin` when someone else calls it. It uses `tx.origin` for the transaction sender throughout and leaves the opcode unchanged. A session key that sends the outer transaction calling a delegated account is therefore still `tx.origin`. The wallet, not VinuSwap, also chooses which delegate a user's EOA gets.
 
 ## On-chain presence on VinuChain (chain 207)
 
