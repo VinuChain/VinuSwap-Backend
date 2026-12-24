@@ -344,7 +344,7 @@ LP pairs `S·lpQuoteBps/10⁴` tokens with `H·lpQuoteBps/10⁴` WVC at exactly
 2^64. This bound is symmetric, so it holds whichever token order the
 launch token ends up in, and the factory checks it before deploying
 anything. It keeps the encoded price in section 5.3 inside 256 bits, and its
-square root between 2^64 and 2^128, well within TickMath's
+square root (rounded down) in `[2^64, 2^128)`, well within TickMath's
 `[MIN_SQRT_RATIO, MAX_SQRT_RATIO)`.
 
 ### 5.2 State machine
@@ -662,7 +662,7 @@ that matches decides.
 
 | Status (precedence rule) | HTTP | `robots` | Sitemap | Cache-Control | Page content | Swap selection (picker and import) |
 |---|---|---|---|---|---|---|
-| Launch, graduated, unverified (6) | 200 | `noindex` | excluded | today's token-page value | The symbol, labelled **"Unverified launch token"**, next to the address. The launch status. The Launch LP lock (below). Team vesting: amount, cliff, end and released so far. The sale rules: price, raised, oversubscription ratio, start and end. The pool link. Inherited powers (section 7). A **collision warning** if the symbol matches a verified registry symbol ("This is not the verified USDT"). JSON-LD and meta as on the verified page | Not in the default token list, and not found by name or symbol search. It appears in the picker only when the trader pastes its exact address (import-by-address), or when it arrives preselected through the token page's swap link. Either way, before the **first quote is requested**, the picker or ticket shows the launch status and a pre-buy warning (lock, vesting and sale rules, plus any collision warning). No quote is fetched until the trader acknowledges it. The acknowledgement is kept in `sessionStorage` under the key `launch-ack:207:<token address, lowercase>`, together with the lock state it was given for (`unlockTime` and `released`). It lasts for the browser session, and the warning is shown again if the token's lock state differs from the acknowledged one |
+| Launch, graduated, unverified (6) | 200 | `noindex` | excluded | today's token-page value | The symbol, labelled **"Unverified launch token"**, next to the address. The launch status. The Launch LP lock (below). Team vesting: amount, cliff, end and released so far. The sale rules: price, raised, oversubscription ratio, start and end. The pool link. Inherited powers (section 7). A **collision warning** if the symbol matches a verified registry symbol ("This is not the verified USDT"). JSON-LD and meta as on the verified page | Not in the default token list, and not found by name or symbol search. It appears in the picker only when the trader pastes its exact address (import-by-address), or when it arrives preselected through the token page's swap link. Either way, before the **first quote is requested**, the picker or ticket shows the launch status and a pre-buy warning (lock, vesting and sale rules, plus any collision warning). No quote is fetched until the trader acknowledges it. The acknowledgement is kept in `sessionStorage` under the key `launch-ack:207:<token address, lowercase>`, together with the lock state it was given for: `LOCKED`, `EXPIRED` (`now ≥ unlockTime` but not yet released) or `RELEASED`, plus `unlockTime`. Before every quote request, the state is derived again from the current time and the vault record. If it differs from the acknowledged state (for example, a timed lock has expired during the session), the warning is shown again and no quote is fetched until it's acknowledged again. `sessionStorage` lasts for the tab's page session: it survives reloads, and ends when the tab closes |
 | Launch, not graduated (4) | 404 | — | excluded | today's 404 behaviour | none (the launch page `/launch/…` belongs to F-LAUNCH) | Never offered. Pasting its address shows "not tradeable yet" (or "launch failed" when Failed), and no quote |
 | Launch, graduated, verified (5) | as F-LOCKS verified | as F-LOCKS | as F-LOCKS | as F-LOCKS | F-LOCKS verified page plus the launch section | Normal selection, as F-LOCKS verified |
 | Blacklisted, launch or not (2) | as F-LOCKS blacklisted | `noindex` | excluded | as F-LOCKS | F-LOCKS blacklisted page only | F-LOCKS blacklisted behaviour |
@@ -671,11 +671,15 @@ that matches decides.
 **Launch LP lock display.** Read `LaunchLpVault.recordOf(lpTokenIdOf(launch))`
 first. It's a permanent record (section 4.4).
 
-- **Not released:** the vault still holds the NFT, and it can't be burned
+- **Not released, lock running:** the vault still holds the NFT, and it can't be burned
   while there. So read `NPM.positions(tokenId)`: liquidity, and
   `lockedUntil` as the 11th field. Show the amount and `unlockTime`, or
   "permanent". If this read fails, that's an RPC failure (503 below), never
   "no lock".
+- **Expired, not released** (a timed lock with `now ≥ unlockTime`): show
+  "Lock expired on `<unlockTime>`; anyone can now release the position to
+  `<lpBeneficiary>`". Add a warning that the liquidity can be withdrawn
+  once it's released.
 - **Released:** don't read `positions()`. The beneficiary may have burned
   the NFT, and then it reverts `Invalid token ID`. Instead, show from the
   record: "`<liquidityAtLock>` liquidity was locked by the launchpad until
@@ -745,8 +749,11 @@ Actors:
 `LP-CONTRACT` must have a test for every rule in sections 4–7 and every
 threat T1–T16 above. At minimum:
 
-- bounds: each bound in section 5.1 is accepted at its (inclusive) limit
-  and rejected just beyond it;
+- bounds: each inclusive bound in section 5.1 is accepted at its limit and
+  rejected just beyond it. The price-ratio bound is strict: `H == S · 2^64`
+  and `S == H · 2^64` are rejected, because equality makes one encoding
+  reach `2^256`. The nearest valid integer values inside each limit are
+  accepted;
 - state machine: every call in every state;
 - oversubscribed, exactly full, between the soft and hard caps, and below the
   soft cap;
