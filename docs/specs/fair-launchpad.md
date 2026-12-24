@@ -103,9 +103,14 @@ verified quotes are in the PR description.
 
 ## 3. What VinuSwap already provides (read live)
 
-All values were read with read-only `eth_call` on VinuChain (chain ID 207),
-at block **15,720,370** (2026-12-24 13:44:20 UTC), against the contracts in
+All values are read-only RPC observations on VinuChain (chain ID 207):
+`eth_call` reads and simulations, storage, code and block reads, a gas
+estimate, and the chain's rules (the evidence file lists every method). They
+were read at block **15,720,370** (2026-12-24 13:44:20 UTC), against the
+contracts in
 [`docs/deployments/vinuchain-207.json`](../deployments/vinuchain-207.json).
+The one exception is `vc_getRules`, which returns the current epoch's rules
+and isn't pinned to a block: it was read in the same run.
 The script and its output are in
 [`fair-launchpad-evidence.md`](fair-launchpad-evidence.md).
 `rpc.vinuchain.org` isn't an archive node: replaying a call at the first
@@ -304,7 +309,15 @@ outcome. It reads its own `balanceOf` only to measure the change across a
 single call (the mint, below), which a donation can't affect.
 
 Every external state-changing entry point (`commit`, `graduate`, `claim`,
-`refund`) is `nonReentrant` and follows checks-effects-interactions.
+`refund`) is `nonReentrant` and atomic: if any step reverts, the whole call
+reverts and no accounting or state changes. `claim()` and `refund()` follow
+strict checks-effects-interactions: they mark the buyer settled before
+transferring. `commit` and `graduate` use guarded sequencing instead, under
+`nonReentrant`. `commit` credits a commitment only after its WVC has arrived,
+so a failed payment credits nothing. `graduate` makes its external calls
+(token deployment, pool creation, the mint, the lock, the leftover
+transfers, the vesting) first and sets `graduatedAt` last (section 5.3,
+step 8), so claims never open on a partial graduation.
 Graduation never swaps: it creates a new pool and mints into it through NPM.
 So `LaunchSale` implements no pool callback (`uniswapV3SwapCallback`,
 `uniswapV3MintCallback`) at all.
@@ -806,12 +819,20 @@ make that impossible within one block:
   no cheaper way to make `getPool` non-zero.
 
 **If every candidate is taken anyway**, `graduate()` reverts. Anyone can
-retry in a later block, with five new candidates. Each retry is independent,
-so an attacker would need to win every block until the window closes. That
-needs either a change to the chain's rules (section 6's preflight checks
-them before deployment), or a failure of the ordering property above.
-Either way, the outcome is liveness only: after `endTime + 7 days` the
-launch is `Failed`, and every buyer refunds in full. Pausing the factory
+retry in a later block, with five new candidates, but nothing guarantees
+that anyone does so in every block. The argument above is per block: in a
+block that includes an otherwise valid graduation attempt, at least one of
+that block's candidates has no pool (given the ordering property). That is
+candidate availability. It doesn't make anyone send an attempt, and it
+doesn't get an attempt included in a block: inclusion is ordinary
+transaction inclusion. So graduation needs one included attempt before
+`endTime + 7 days`. To stop it, an attacker would need to take all five
+candidates in every block that includes an attempt. That needs either a
+change to the chain's rules (section 6's preflight checks them before
+deployment), or a failure of the ordering property above. Either way, the
+outcome is liveness only: if no attempt has succeeded by `endTime + 7 days`,
+including when nobody called `graduate()` at all, the launch is `Failed`,
+and every buyer refunds in full. Pausing the factory
 doesn't help sales already running; they graduate or refund as above
 (threat T21).
 
@@ -1331,16 +1352,16 @@ Actors:
 | T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values, including the factory owner's `setFeeProtocol` and `collectProtocol` powers on graduated launch pools; a BE#32 fork test where, after `transferFactoryOwnership`, the new owner sets the protocol fee and collects accrued protocol fees to an address it chooses, while the Launch LP's liquidity and already-accrued LP fees stay untouched, and later swaps credit LPs the fee minus the protocol share |
 | T10 | The vault's NFT is approved or `permit`ted away | The vault never approves anyone and has no ERC-1271 | `permit` for a vault-held NFT, with any signature, is rejected (it reverts: either inside the missing `isValidSignature` call or on `Unauthorized`) and `getApproved(tokenId)` stays zero; the vault has no approve path |
 | T11 | Someone impersonates a verified token, before or after graduation | ASCII-only names; on the sale page and the token page, an "unverified" label, `noindex`, no sitemap entry, the collision warning, and a warning acknowledged before the first commit or quote | F-LAUNCH SSR, sale-page and selection tests (section 8) |
-| T12 | Reentrancy through a token or a callback | Plain ERC-20, WVC only, `nonReentrant`, CEI; `LaunchSale` has no pool callback | reentrancy attempts through `commit`, `claim` and `refund` revert; calling a pool-callback selector on `LaunchSale` reverts |
+| T12 | Reentrancy through a token or a callback | Plain ERC-20, WVC only, `nonReentrant` on every entry point; strict checks-effects-interactions in `claim` and `refund`, and guarded, atomic sequencing in `commit` and `graduate` (section 4.3); `LaunchSale` has no pool callback | reentrancy attempts through `commit`, `graduate`, `claim` and `refund` revert; a `commit` whose WVC payment fails (wrap or `transferFrom`), and a `graduate()` made to revert at each external step (token deployment, pool creation, mint, lock, leftover transfers, vesting), leave every commitment, total, settlement flag, balance and `graduatedAt` unchanged; calling a pool-callback selector on `LaunchSale` reverts |
 | T13 | Donations or a forced balance skew the accounting | Internal accounting only | sending tokens or WVC to the sale doesn't change graduation or claims |
-| T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
+| T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every unsettled buyer can settle exactly once in the terminal state (section 10's solvency invariant); an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
 | T17 | The token page or swap ticket shows a launch token without its warning, or with a stale status | Section 8, P10–P14: a failed launch lookup with no positive result held on that surface (the server holds none; the ticket may) gives F-LOCKS' output with nothing launch-specific (P10); a known launch token's failed reads follow P11 (an unverified one's pages return 503 and its quote is discarded; a verified one gets F-LOCKS' pages without the launch section, or 503 if F-LOCKS' scan doesn't contain it; in the ticket, a verified selected one proceeds, and a failed repeat lookup on an intermediate excludes its candidate); a failed or more than 60 s old policy read (age counted from the uncached registry request, through transit and sleep) gives 503 on a known launch token's token and launch pool pages, unless a blacklist decides first (F-LOCKS' blacklisted output for a token on the compiled-in blacklist or in P14's carried-over set, P5 and P12, or the pool-address blacklist's 404, P8), and withholds quotes and signatures on any route containing a known launch token (P12), and separately withholds `commit` on every open sale, which has no token yet (P4, P7, P12); a known launch token's status change reaches the ticket within 60 s and cached pages within 420 s; an ancestor or diverged registry revision is never served as current. Residuals, disclosed: (1) when `launchOf` fails on the server, which keeps no positive result, an unverified launch token's token and pool pages give F-LOCKS' output, even while a tab holds a positive; when it fails in a tab before the tab holds one (a first load, or a reload with storage denied), the ticket gives F-LOCKS' unknown-token flow with its import warning, without the launch warning; and a launch token that lost its verified status or was blacklisted can still show as verified from F-LOCKS' older sources, until the lookup succeeds plus up to 360 s for a token or pool page cached meanwhile, because changing that fallback would change F-LOCKS for ordinary tokens; (2) during a registry outage, a factory newer than the build and every list a server instance or tab has received is missed, so its tokens get F-LOCKS' flow until a read succeeds; (3) a signature already in the wallet when a status changes can't be recalled; (4) older builds, rollbacks and tabs still running an older bundle (section 8.7's gap paragraph). Each is tracked in [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229) | F-LAUNCH tests for P10–P14 (section 10) |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
-| T21 | The chain's rules change after deployment so that one block can hold five pool creations, or the ordering property in section 5.5 doesn't hold | Section 6's preflight checks the rules before deployment. The ordering property is an unproven assumption, and its audit is a deployment gate (section 5.5). If either fails, an attacker who takes all five candidates in every block until the window closes can stop a launch from graduating. Buyers then refund in full. Running sales graduate or refund. The owner pauses new launches. If the gas rules changed, they stay paused until a factory with more candidates is deployed. If the ordering property fails, more candidates only raise the cost, because the attacker can spread pool creations over several blocks: new launches stay paused until a reviewed redesign, or the conditional-liveness amendment, is merged | a test of repeated failed graduations through `endTime + 7 days`, then `Failed` and full refunds; BE#49 re-runs step 0's chain reads; residual, disclosed |
+| T21 | The chain's rules change after deployment so that one block can hold five pool creations, or the ordering property in section 5.5 doesn't hold | Section 6's preflight checks the rules before deployment. The ordering property is an unproven assumption, and its audit is a deployment gate (section 5.5). If either fails, an attacker who takes all five candidates in every block that includes a graduation attempt, until the window closes, can stop a launch from graduating. Buyers then refund in full. Running sales graduate or refund. The owner pauses new launches. If the gas rules changed, they stay paused until a factory with more candidates is deployed. If the ordering property fails, more candidates only raise the cost, because the attacker can spread pool creations over several blocks: new launches stay paused until a reviewed redesign, or the conditional-liveness amendment, is merged | a test of repeated failed graduations through `endTime + 7 days`, then `Failed` and full refunds; a sparse-retry test, with failed attempts several blocks apart and no attempt in the blocks between, through `endTime + 7 days`, then `Failed` and full refunds, and a variant where a later sparse attempt graduates; a no-attempt test, where nobody calls `graduate()` and at `endTime + 7 days` the launch is `Failed` and every buyer refunds in full; BE#49 re-runs step 0's chain reads; residual, disclosed |
 | T22 | A validator or block producer reorders transactions to take every candidate | One block can't hold five pool creations, whoever orders it (T5). Taking candidates across blocks needs the ordering property to fail (T21) | covered by T5 and T21 |
 
 ## 10. Test obligations handed to LP-CONTRACT (#32)
@@ -1452,8 +1473,12 @@ threat T1–T16 and T21 above. At minimum:
     proceeds `R − Q` plus the WVC not taken `Q − D` go to
     `proceedsRecipient`, so `D + (R − Q) + (Q − D) == R`; checked with
     ordinary rounding and with NPM holding enough native balance to pay the
-    whole mint (`D = 0`). So every buyer can always claim or refund, in
-    every reachable state.
+    whole mint (`D = 0`). So the sale stays solvent in every reachable
+    state, and in each terminal state (`Graduated` for `claim()`, `Failed`
+    for `refund()`, section 5.2) every buyer who hasn't settled can settle
+    exactly once and is paid in full. Tested in both terminal states, with
+    a second call reverting, and with `claim()` and `refund()` reverting
+    in `Created`, `Open` and `Ended`.
 
 F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
 
@@ -1696,7 +1721,7 @@ quote appears on its page.
   - [developer docs](https://developers.uniswap.org/contracts/liquidity-launchpad/CCA).
   - Whether the LP is locked depends on the strategy and the recipient. The
     default `positionRecipient` can withdraw at once.
-- **VinuSwap, read live:** the read-only `eth_call` script and its output
+- **VinuSwap, read live:** the read-only RPC script and its output
   (its latest run, at block 15,720,370) are in
   [`fair-launchpad-evidence.md`](fair-launchpad-evidence.md), and section 3
   lists every value. `rpc.vinuchain.org` prunes history, so a replay at the
