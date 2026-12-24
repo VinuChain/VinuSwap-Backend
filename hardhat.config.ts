@@ -3,7 +3,7 @@ require("@nomiclabs/hardhat-ethers")
 require('solidity-docgen');
 import { HardhatUserConfig } from "hardhat/config";
 import "@nomiclabs/hardhat-ethers"
-import "hardhat-tracer"
+import "./scripts/hardhat-tracer-guarded" // hardhat-tracer, with its provider start guarded (#72)
 import "@nomicfoundation/hardhat-toolbox"
 
 import "hardhat-contract-sizer"
