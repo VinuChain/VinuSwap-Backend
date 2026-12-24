@@ -122,7 +122,11 @@ let BLOCK;
   const poolBytes = (poolCode.length - 2) / 2;
   console.log('VINU/WVC pool runtime bytes', poolBytes, '| code deposit gas', poolBytes * 200, '| x5', poolBytes * 1000, '> MaxBlockGas:', poolBytes * 1000 > rules.Blocks.MaxBlockGas);
   const g = rules.Economy.Gas, d = rules.Dag;
-  console.log('effective tx gas-limit cap', g.MaxEventGas - g.EventGas - (d.MaxParents - d.MaxFreeParents) * g.ParentGas - d.MaxExtraData * g.ExtraDataGas);
+  const capParents = g.MaxEventGas - g.EventGas - (d.MaxParents - d.MaxFreeParents) * g.ParentGas - d.MaxExtraData * g.ExtraDataGas;
+  console.log('tx gas-limit cap, most parents and extra data', capParents);
+  // 64 = basiccheck.MaxBlockVotesPerEvent in the node source
+  console.log('BlockVotesBaseGas', g.BlockVotesBaseGas, 'BlockVoteGas', g.BlockVoteGas, 'EpochVoteGas', g.EpochVoteGas, 'MisbehaviourProofGas', g.MisbehaviourProofGas);
+  console.log('tx gas-limit cap, also most block votes and an epoch vote', capParents - (g.BlockVotesBaseGas + 64 * g.BlockVoteGas + g.EpochVoteGas));
   const sm = new ethers.Contract(A.safe, ['function getModulesPaginated(address,uint256) view returns (address[],address)'], p);
   console.log('Safe singleton (slot 0)', ethers.utils.getAddress('0x' + (await p.getStorageAt(A.safe, 0, BLOCK)).slice(26)));
   console.log('Safe guard slot', await p.getStorageAt(A.safe, '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8', BLOCK));
@@ -233,17 +237,17 @@ Safe modules []
 [mutable] blockhash(number-1) via eth_call 0x0000218c000004aee85d455dc7307c64450712edb29982c301755d67ce46ff09
 ```
 
-## Re-run at block 15,717,053 (2026-12-24 05:20:44 UTC)
+## Re-run at block 15,717,147 (2026-12-24 05:34:21 UTC)
 
-This run used the script above, which also prints `Upgrades.Shanghai`.
+This run used the script above, which also prints `Upgrades.Shanghai`,
+the vote and proof gas rules, and the transaction cap with and without the
+most block votes and an epoch vote.
 Every configuration value is the same as at block 15,716,879. Only
 `[mutable]` lines, the random token addresses and the gas estimates
-differ. The script's "effective tx gas-limit cap" subtracts only parent
-and extra-data gas. Spec section 4 also subtracts the most block votes and
-an epoch vote, which gives 9,944,672.
+differ.
 
 ```text
-block 15717053 ts 1798089644 2026-12-24T05:20:44.000Z chainId 207
+block 15717147 ts 1798090461 2026-12-24T05:34:21.000Z chainId 207
 Controller.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
 Factory.owner 0x47fF80713b1d66DdA47237AB374F3080E2075528
 OFM.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
@@ -267,7 +271,7 @@ Controller has transferFactoryOwnership(address,address) true
 Controller has renounceOwnership() true
 Controller has transferOwnership(address) true
 NPM has lock(uint256,uint256,uint256) true
-eth_call createStandardPool(new,new,3000) from random 0xba3799b672f9B26D33Bf30E939f62D8FFE0b6746
+eth_call createStandardPool(new,new,3000) from random 0xd31550280Fb463E1D8C823113C3db6d3bD06A19d
 eth_call createStandardPool(new,new,2500) from random REVERT "Tick spacing not set"
 eth_call createPool from random (owner-only) REVERT "Ownable: caller is not the owner"
 getPool(VINU,WVC,10000) 0x5174703D6Ae67c044459bC41E55019A03b52B9cC
@@ -276,16 +280,18 @@ eth_call createStandardPool(VINU,WVC,10000) again REVERT (no reason string)
 eth_call lock(1, now+1d) from random REVERT "Not approved"
 Controller.pendingOwner REVERT (no reason string)
 [current epoch] vc_getRules MaxBlockGas 20500000 MaxEventGas 10028000 Upgrades.Shanghai true
-estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
+estimateGas createStandardPool(new,new,10000) from random 4681936 (an estimate; corroboration only)
 estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
 estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
 VINU/WVC pool runtime bytes 22158 | code deposit gas 4431600 | x5 22158000 > MaxBlockGas: true
-effective tx gas-limit cap 9980000
+tx gas-limit cap, most parents and extra data 9980000
+BlockVotesBaseGas 1024 BlockVoteGas 512 EpochVoteGas 1536 MisbehaviourProofGas 71536
+tx gas-limit cap, also most block votes and an epoch vote 9944672
 Safe singleton (slot 0) 0x4C8E030234284C3A857cFA413b0D793aB8844429
 Safe guard slot 0x0000000000000000000000000000000000000000000000000000000000000000
 Safe fallback handler 0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850
 Safe modules []
-[mutable] blockhash(number-1) via eth_call 0x0000218c00000aa8f63c9056dfe70aecfa0120549697456f874aacf9cf6da352
+[mutable] blockhash(number-1) via eth_call 0x0000218c00000dea0d8380be44b48e2983e0964f9b49f42f116660947434e843
 ```
 
 On VinuChain a block hash is the ID of the block's Atropos event. Its first
