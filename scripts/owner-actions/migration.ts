@@ -35,7 +35,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
-import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableUpdates, td2References } from './plan-constants'
+import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, snapshotPools, tableUpdates } from './plan-constants'
 import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 // the survey snapshot is read only by main(): a stop (stopMain) needs no survey
@@ -129,8 +129,6 @@ async function stopMain() {
     const overrideNow: Record<string, string> = {}
     for (const p of PILOT_POOLS) overrideNow[p] = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [p])
     const on: Record<string, boolean> = Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT]))
-    let tableNow: 'A' | 'B' | null = null
-    try { const t = await tieredTable(PILOT_DISCOUNT); tableNow = whichTable(t.thresholds, t.discounts) } catch (e: any) { warnings.push(`TieredDiscount #2's tier table could not be read (${e.message}); a stop does not need it`) }
     const done: string[] = []
     for (const p of PILOT_POOLS) {
         if (![ZERO, PILOT_DISCOUNT].includes(overrideNow[p])) warnings.push(`pool ${p} has a foreign override ${overrideNow[p]}: not the pilot's, so no OFF file for it; investigate separately`)
@@ -174,7 +172,7 @@ async function stopMain() {
         targetSafe: { address: SAFE.address, threshold: safeLive.threshold, owners: safeLive.owners, nonceAtGeneration: safeLive.nonce },
         eoaTransactions: carried,
         safeTransactions,
-        state: { intent: INTENT, env: RUN_ENV, pilotPools: PILOT_POOLS, pilotPoolsIsSubset: !!process.env.PILOT_POOLS, ofmOwner, ofmDefault, tieredDiscount2Table: tableNow, overrides: overrideNow, foreignOverrides: PILOT_POOLS.filter(p => ![ZERO, PILOT_DISCOUNT].includes(overrideNow[p])), pilotOn: Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT])), warnings },
+        state: { intent: INTENT, env: RUN_ENV, pilotPools: PILOT_POOLS, pilotPoolsIsSubset: !!process.env.PILOT_POOLS, ofmOwner, ofmDefault, overrides: overrideNow, foreignOverrides: PILOT_POOLS.filter(p => ![ZERO, PILOT_DISCOUNT].includes(overrideNow[p])), pilotOn: Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT])), warnings },
         alreadyDone: done,
         neverSend: prev?.neverSend ?? [],
     })
@@ -300,10 +298,12 @@ async function main() {
         if (![ZERO, PILOT_DISCOUNT].includes(overrideNow[p])) throw new Error(`pool ${p} has an unexpected override ${overrideNow[p]}`)
         liquidityNow[p] = (await must(p, ABI.pool, 'liquidity')).toString()
     }
-    // Everything that routes through TieredDiscount #2 today (shared with audit.ts): an immutable pool
-    // feeManager, an OFM override, or the OFM default (every pool without an override inherits it).
-    const ofmDefault = await must(ADDR.ofm, ofm, 'defaultFeeManager')
-    const td2Refs = await td2References(head, factoryPools.flatMap(f => f.pools.map(p => ({ pool: p.pool, feeManager: p.feeManager }))), ofmDefault)
+    // check.ts pools is a gate of every start/ownership packet: one pass of reads (plan-constants poolGate, shared
+    // with check.ts and audit.ts) gives both its verdict and everything that routes through TieredDiscount #2 today
+    // (an immutable pool feeManager, an OFM override, or the OFM default), so the two can never disagree.
+    const gate = await poolGate(factoryPools.flatMap(f => f.pools.map(p => ({ factory: f.factory, pool: p.pool, feeManager: p.feeManager }))), false, snapshotPools())
+    const ofmDefault = gate.ofmDefault
+    const td2Refs = gate.td2Refs
     // One scan of the Safe's history: executions (canary and table updates) and approvals (gas history).
     const safeCreated = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE.address)?.createdBlock ?? 0
     const safeEvents = { approveHash: ethers.utils.id('ApproveHash(bytes32,address)'), executionSuccess: ethers.utils.id('ExecutionSuccess(bytes32,uint256)') }
@@ -316,11 +316,13 @@ async function main() {
     // OFF clears an override back to the OFM default, so the pilot works only while the default is NoDiscount.
     // Every printed gate (check.ts pilot and pools) requires the NoDiscount default too, so no packet is generated without it.
     if (ofmDefault !== ADDR.noDiscount) drift(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: clearing an override would fall back to it, so the pilot's OFF would not restore the undiscounted fee, and every gate of the packet would fail. The OFM's owner must first set it back with setDefaultFeeManager(${ADDR.noDiscount}), a transaction outside this packet`)
-    // check.ts pools is a gate of every start/ownership packet: generate nothing in a state it refuses (the same rules,
-    // plan-constants poolGate), or every packet would be unusable. The OFM default is reported above.
-    const gate = await poolGate(factoryPools.flatMap(f => f.pools.map(p => ({ factory: f.factory, pool: p.pool, feeManager: p.feeManager }))), false)
+    // generate nothing in a state check.ts pools refuses, or every packet would be unusable. The OFM default is reported above.
     const gateProblems = [...(gate.controllerDefault !== ADDR.ofm ? [`Controller.defaultFeeManager(current factory) is ${gate.controllerDefault}, not the OFM`] : []), ...gate.poolProblems]
-    if (gateProblems.length) drift(`check.ts pools, a gate of every packet, would fail: ${gateProblems.join('; ')}. Fix that state (a transaction outside this packet) first`)
+    if (gateProblems.length) drift(`check.ts pools, a gate of every packet, would fail: ${gateProblems.join('; ')}. Resolve it first: a routing problem needs a transaction outside this packet, a missing pool a complete PoolCreated scan`)
+    // An approved pilot pool already ON under table A: the canary may only be the table-A no-op, and a start
+    // packet's "pilot" gates (start mode, with the table-B evidence holder) would fail under table A. Only an
+    // ownership packet (canary, routing-only gates) or a stop fits this state.
+    if (INTENT === 'start' && td2Refs.length && tableNow === 'A') drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: a start packet's pilot gates (table-B evidence holder) would fail in this state. Use PILOT_INTENT=ownership (the table-A no-op canary, routing-only gates) or PILOT_INTENT=stop`)
     if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const tiersArg = (t: Tier[]) => [
         { name: '_token', type: 'address', value: ADDR.VINU },
@@ -361,14 +363,11 @@ async function main() {
             // start carries only 01 and 01alt, after the table-A canary only 01b, and the ON files come
             // from the regeneration after table B is live.
             const onAllowed = INTENT === 'start' && tableNow === 'B'
+            // a start with table A live and TieredDiscount #2 referenced aborted above, so 01b changes no live fee
             if (INTENT === 'start' && table === 'A') {
-                if (td2Refs.length) {
-                    warnings.push(`TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: no table-B update and no ON file (table B would change those fees, and ON under table A discounts none of the surveyed traders)`)
-                } else {
-                    files['01b-td2-updateInfo-tiersB'] = safeTxFile('01b_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n++)
-                    table = 'B'
-                    snap('01b-td2-updateInfo-tiersB')
-                }
+                files['01b-td2-updateInfo-tiersB'] = safeTxFile('01b_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n++)
+                table = 'B'
+                snap('01b-td2-updateInfo-tiersB')
             }
             for (const [i, p] of PILOT_POOLS.entries()) {
                 if (!onAllowed) break

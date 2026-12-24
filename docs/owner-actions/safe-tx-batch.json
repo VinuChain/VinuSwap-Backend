@@ -1,7 +1,7 @@
 {
   "format": "Index of the VinuSafe UI (MULTISIG-P, schemaVersion 1) transaction files in docs/owner-actions/vinusafe/: each entry references one file by path and fileKeccak (keccak256 of the file's compact JSON) and repeats its to/data/functionName; the files themselves are the source. Load one file at a time via \"Load a transaction file\" and check that the UI shows the listed nonce and safeTxHash.",
   "chainId": 207,
-  "generatedAtBlock": 15717484,
+  "generatedAtBlock": 15718614,
   "targetSafe": {
     "address": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
     "threshold": 2,
@@ -22,7 +22,7 @@
         "value": "0",
         "data": "0xf2fde38b000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a",
         "fn": "transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)",
-        "contract": "TieredDiscount #2 (unreferenced; pilot instance)",
+        "contract": "TieredDiscount #2 (pilot instance)",
         "ownerAtGeneration": "EOA",
         "pending": true,
         "gasEstimate": 28690,

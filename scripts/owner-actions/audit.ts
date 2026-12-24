@@ -54,7 +54,7 @@
 //
 // Fee-economics gates in 1b, every intent: an ON or OFF file fails unless the OFM default is
 // NoDiscount (OFF falls back to the default); a file that sets table B (01, 01b) fails while
-// anything routes through TieredDiscount #2 (plan-constants td2References); an ON file needs table
+// anything routes through TieredDiscount #2 (plan-constants poolGate td2Refs); an ON file needs table
 // B live and token VINU (a file queued behind a table-B file could run under table A if another
 // transaction took that nonce). Every updateInfo file (01, 01alt, 01b) is generated from table A with
 // the VINU token, so it fails unless TieredDiscount #2 holds exactly table A and token VINU live
@@ -70,7 +70,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, mapLimit, must, NOT_OWNER, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { APPROVED_PILOT_POOLS, FALLBACK_HOLDER, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable, ZERO } from './pilot-constants'
-import { executedSafeTxHashes, expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, factoryPoolList, poolGate, ROLE, runEnv, tableUpdates, td2References, tieredTable } from './plan-constants'
+import { executedSafeTxHashes, expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, factoryPoolList, poolGate, ROLE, runEnv, snapshotPools, tableUpdates, tieredTable } from './plan-constants'
 import { simulateSafeExec, targetSafe, verifySafe } from './safe-constants'
 import { render as renderPacket } from './packet'
 
@@ -364,11 +364,13 @@ async function auditSafeFiles(head: number) {
     // fee-economics gates, read live
     const setsB = (a: any) => a && (a.kind === 'canary' || a.kind === 'table') && a.table === 'B'
     // every start/ownership batch: the required file set below depends on what routes through TieredDiscount #2
-    const allPools = intent !== 'stop' ? await factoryPoolList(head) : []
-    const td2Refs = intent !== 'stop' ? await td2References(head, allPools, ofmDefault) : []
-    // check.ts pools (a gate of every start/ownership packet) with the same rules (plan-constants poolGate); the OFM default fails above
+    // check.ts pools (a gate of every start/ownership packet) with the same rules and the same single pass of
+    // reads (plan-constants poolGate), which also yields the TieredDiscount #2 references; the OFM default fails above
+    let td2Refs: string[] = []
     if (intent !== 'stop') {
-        const gate = await poolGate(allPools, false)
+        const gate = await poolGate(await factoryPoolList(head), false, snapshotPools())
+        td2Refs = gate.td2Refs
+        if (gate.ofmDefault !== ofmDefault) fail(`OFM.defaultFeeManager() changed during the audit (${ofmDefault}, then ${gate.ofmDefault}): re-run`)
         if (gate.controllerDefault !== ADDR.ofm) fail(`Controller.defaultFeeManager(current factory) is ${gate.controllerDefault}, not the OFM: check.ts pools, a gate of this packet, would fail`)
         for (const why of gate.poolProblems) fail(`${why}: check.ts pools, a gate of this packet, would fail`)
     }
@@ -380,6 +382,11 @@ async function auditSafeFiles(head: number) {
     const live = needTd2 ? await tieredTable(PILOT_DISCOUNT) : null
     const liveTable = live ? whichTable(live.thresholds, live.discounts) : null
     const liveToken = needTd2 ? await must(PILOT_DISCOUNT, ABI.tiered, 'token') : null
+    // every start/ownership packet's gates (check.ts td2, pilot) require the VINU token, whatever files the batch holds
+    if (needTd2 && liveToken !== ADDR.VINU) fail(`TieredDiscount #2 token() is ${liveToken}, not VINU: every gate of this packet would fail, ON would discount on the wrong token, and an updateInfo would change it`)
+    // a start packet's pilot gates pin the table-B evidence holder: they cannot pass while TieredDiscount #2 holds
+    // table A and already routes a pool (migration.ts refuses to generate it; use PILOT_INTENT=ownership or stop)
+    if (intent === 'start' && liveTable === 'A' && td2Refs.length) fail(`a start batch while TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: its pilot gates (table-B evidence holder) would fail; regenerate with PILOT_INTENT=ownership or stop`)
     // The pilot state the batch records, derived independently from live state: what each printed gate
     // and "Check after it executes" asserts. Foreign overrides (neither 0x0 nor TieredDiscount #2) are
     // derived live, never taken from the batch.
@@ -461,8 +468,6 @@ async function auditSafeFiles(head: number) {
             if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, 0x0)`)
             // start and ownership batches fail once on the default above; a stop checks it per OFF file
             if (want.kind === 'off' && intent === 'stop' && ofmDefault !== ADDR.noDiscount) fail(`${t.file}: OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount: an override cleared by OFF falls back to it, so the pilot cannot be switched off (setDefaultFeeManager(${ADDR.noDiscount}) first)`)
-            // every updateInfo file is generated from table A with the VINU token: 01alt is a no-op, 01 and 01b set table B, only then
-            if ((writesInfo(want) || want.kind === 'on') && liveToken !== ADDR.VINU) fail(`${t.file}: TieredDiscount #2 token() is ${liveToken}, not VINU: ${want.kind === 'on' ? 'ON would discount on the wrong token' : 'this updateInfo would change it'}`)
             if (!same(t.stateAfter, expectedAfter[t.file])) fail(`${t.file}: records stateAfter ${JSON.stringify(t.stateAfter)}, but the state after it is ${JSON.stringify(expectedAfter[t.file])} (derived from live state): its "Check after it executes" would assert the wrong state`)
             if (writesInfo(want) && liveTable !== 'A') fail(`${t.file}: TieredDiscount #2 holds ${liveTable ? `table ${liveTable}` : 'neither pinned table'}, not table A, which every updateInfo file is generated from${want.table === 'A' ? ' (the "no-op" would change the tiers)' : ''}: regenerate with migration.ts`)
             if (setsB(want) && td2Refs.length) fail(`${t.file}: sets table B, but TieredDiscount #2 is referenced by ${td2Refs.join(', ')} (table B would change those fees)`)

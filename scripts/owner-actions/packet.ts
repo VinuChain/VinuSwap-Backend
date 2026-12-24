@@ -31,8 +31,9 @@ const q = (v: string) => {
     return `'${v}'`
 }
 // Every check.ts command names its target Safe, so a TARGET_SAFE left in the shell from other work cannot
-// redirect a gate (the approved Safe is otherwise implied by its absence).
-const GATE: Env = ENV.TARGET_SAFE ? {} : { TARGET_SAFE: batch.targetSafe.address }
+// redirect a gate (the approved Safe is otherwise implied by its absence), and its pool selection: a
+// PILOT_POOLS left in the shell would otherwise be parsed (and could be refused) by gates that select no pool.
+const GATE: Env = { ...(ENV.TARGET_SAFE ? {} : { TARGET_SAFE: batch.targetSafe.address }), ...(ENV.PILOT_POOLS ? {} : { PILOT_POOLS: '' }) }
 const withGate = (cmd: string, extra: Env) => (cmd.startsWith('check.ts') ? { ...GATE, ...extra } : extra)
 /** A command in Git Bash / POSIX form, with the recorded environment and `extra` as inline assignments. */
 const sh = (cmd: string, extra: Env = {}) => [...Object.entries({ ...ENV, ...withGate(cmd, extra) }).map(([k, v]) => `${k}=${q(v)}`), `${RUN}/${cmd}`].join(' ')
@@ -154,7 +155,7 @@ export function render(): string {
     }
     for (const w of st.warnings || []) { L.push(`> Warning at generation: ${w}`); L.push('') }
     const pilotState = `pilot ${Object.entries(st.pilotOn).map(([p, v]) => `${short(p)} ${v ? 'ON' : 'OFF'}`).join(', ')}`
-    if (STOP) L.push(`State at generation (a stop reads only the Safe, the OverridableFeeManager and the pilot overrides): ${pilotState}; OverridableFeeManager owner \`${st.ofmOwner}\`, default \`${st.ofmDefault}\`; TieredDiscount #2 holds ${st.tieredDiscount2Table ? `table ${st.tieredDiscount2Table}` : 'neither pinned table (or it could not be read)'} (informational).`)
+    if (STOP) L.push(`State at generation (a stop reads only the Safe, the OverridableFeeManager and the pilot overrides, never TieredDiscount #2): ${pilotState}; OverridableFeeManager owner \`${st.ofmOwner}\`, default \`${st.ofmDefault}\`.`)
     else L.push(`State at generation: ownership ${st.ownership.safe} of ${steps.length} moved to the Safe; canary ${st.canary.done ? `executed (table ${st.canary.table}, nonce ${st.canary.nonce})` : 'not yet executed'}; TieredDiscount #2 holds ${st.tieredDiscount2Table ? `table ${st.tieredDiscount2Table}` : 'neither pinned table'}; ${pilotState}.`)
     L.push('')
     // stop and ownership need no quote, liquidity or holder: pilot.ts is skipped; a stop also skips the survey

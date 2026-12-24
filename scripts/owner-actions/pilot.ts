@@ -65,7 +65,7 @@ async function main() {
     await assertChain()
     const head = parseInt(await provider.send('eth_blockNumber', []), 16)
     // every state read of this run (live state, tables, liquidity, balances, quotes, toggle calls) is at `head`;
-    // only the toggles' eth_estimateGas and eth_gasPrice (live observations; neither takes a block) and nothing else is unpinned
+    // only the toggles' eth_estimateGas (deliberately left at latest) and eth_gasPrice (takes no block) are unpinned
     pinReadsAt(head)
 
     // ---- live state (re-read, not taken from the snapshot), every read pinned to `head` (liveState.block) ----
@@ -148,7 +148,7 @@ async function main() {
     if (holder.source === 'fork-funded') console.log(`WARNING no live holder qualifies under table B (${holder.note}): the evidence uses the fork-funded fallback ${HOLDER}, given ${ethers.utils.formatUnits(holder.vinu, 18)} VINU by state override. Diagnostic only; whether to activate is BE#19's decision.`)
     // every eth_call from the holder carries its funding (fallback only)
     const fromHolder = (ov: any) => (holder.funding ? mergeOverrides(ov, holder.funding) : ov)
-    // a live observation, like the toggles' eth_estimateGas (neither takes a block): not pinned to `head`
+    // eth_gasPrice takes no block, so it is a live observation, not pinned to `head` (the toggles' eth_estimateGas is deliberately left at latest)
     const gasPrice = BigInt(await provider.send('eth_gasPrice', []))
 
     // ---- simulations ----

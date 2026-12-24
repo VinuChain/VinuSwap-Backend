@@ -46,7 +46,7 @@
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, must, pinReadsAt, provider, simulate } from './lib'
 import { discountFor, expectedFee, Holder, holderPin, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
-import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, MIGRATION_ORDER, poolGate, tableUpdates, tieredTable } from './plan-constants'
+import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, MIGRATION_ORDER, poolGate, snapshotPools, tableUpdates, tieredTable } from './plan-constants'
 import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
 
 const NON_HOLDER = '0x1111111111111111111111111111111111111111'
@@ -264,7 +264,7 @@ async function pools() {
     if (strict) console.log('PILOT_TD2_UNREFERENCED=yes: no pool may route through TieredDiscount #2, approved pilot pools included (a table change would move their fees)')
     const head = await provider.getBlockNumber()
     // the same rules migration.ts and audit.ts apply (plan-constants poolGate)
-    const g = await poolGate(await factoryPoolList(head), strict)
+    const g = await poolGate(await factoryPoolList(head), strict, snapshotPools())
     check(g.ofmDefault === ADDR.noDiscount, `OFM.defaultFeeManager() is NoDiscount (live: ${g.ofmDefault})`)
     check(g.controllerDefault === ADDR.ofm, `Controller.defaultFeeManager(current factory) is the OFM (live: ${g.controllerDefault})`)
     check(g.current > 0, `${g.current} current-factory pools and ${g.legacy} legacy-factory pools found from PoolCreated logs up to block ${head} (${FACTORY_CONTROLLERS.length} factories)`)

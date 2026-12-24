@@ -107,8 +107,9 @@ own `TARGET_SAFE`; every pools check its `PILOT_TD2_UNREFERENCED` (`yes` or
 `no`); and every pilot check its own `PILOT_ROUTING_ONLY` (`no` in a start
 packet, `yes` otherwise), `PILOT_POOLS`, `PILOT_ACTIVATE` (empty unless the
 check activates pools) and holder (`PILOT_HOLDER`, printed empty when the
-packet pins none, with `HOLDER`; ownership and stop runs read no holder at
-all). So variables left in the shell from other work cannot change what a gate
+packet pins none, with `HOLDER`; ownership and stop packets pin and record no
+holder, and their routing-only pilot checks only report the holder they find,
+never gate on it). So variables left in the shell from other work cannot change what a gate
 checks. The endpoints are pinned in code (`lib.ts`: `https://rpc.vinuchain.org`;
 `explorer.ts`: `https://mainnet.vinuexplorer.org/api/v2`), so
 `VINUSWAP_RPC_URL`, `EXPLORER_API` or any other shell variable cannot point a
@@ -123,7 +124,7 @@ unchanged (only the approvals and the executor move).
 `PACKET.md` with this table. Stop on any difference other than the values that
 move (nonce, hashes, gas, balances).
 
-| Check | Expected | Reference (generated at block 15,717,484; `audit.json` records the block it ran at) |
+| Check | Expected | Reference (generated at block 15,718,614; `audit.json` records the block it ran at) |
 |---|---|---|
 | `audit.ts` | last line `all checks passed`, exit 0; `audit.json` → `failures` 0 | 0 failures, 25 payloads, 2 Safe files |
 | `PACKET.md` | exactly what `packet.ts` renders, and no `**FAILED**` anywhere (`audit.ts` fails on either) | identical; none |
@@ -146,11 +147,11 @@ own regeneration after table B is live.
 | State and selection | Files |
 |---|---|
 | canary not yet executed (start or `PILOT_INTENT=ownership`, any pool selection) | 2: `01`, `01alt` (same nonce); no ON file yet |
-| canary not yet executed, and an approved pilot pool's override already routes through TieredDiscount #2 | `01alt` only, with a warning; no `01b` and no ON file |
+| canary not yet executed, and an approved pilot pool's override already routes through TieredDiscount #2 | `PILOT_INTENT=ownership`: `01alt` only, with a warning; no `01b` and no ON file. A start aborts (see "Blocked table B" below) |
 | after `01` (table B live) | the ON files: 2 (`02`, `03`), or 1 with `PILOT_POOLS=<one pool>` |
 | after `01alt` (table A) | 1: `01b` (table B); after it executes, regenerate for the ON files |
 | `PILOT_INTENT=ownership` after the canary | none |
-| after `01alt`, and an approved pilot pool's override routes through TieredDiscount #2 | none, with a warning (see "Blocked table B" below) |
+| after `01alt`, and an approved pilot pool's override routes through TieredDiscount #2 | a start aborts; `PILOT_INTENT=ownership` gives none (see "Blocked table B" below) |
 | any state `check.ts pools` refuses (the OFM default, a legacy pool's feeManager or any legacy OFM override, another pool's OFM override, the Controller's default) | start and ownership generation abort (see "Blocked table B" below) |
 | part-way through a start (one pool on) | the remaining ON file |
 | `PILOT_INTENT=stop` | one OFF file per selected pool that is on (the only way to get OFF files) |
@@ -160,16 +161,20 @@ on the one run that changes the selection (a second run without
 `CONFIRM_SELECTION_CHANGE` must print none); `target Safe … is not the
 owner-approved VinuSafe` on every run for another Safe the owner approved; the
 TieredDiscount #2 reference warning in the rows above that name it; `no live holder qualifies under table B` when the evidence uses the fork-funded fallback (the ON files are still generated; activating then is [#19](https://github.com/VinuChain/VinuSwap-Backend/issues/19)'s decision); and, in a
-stop only, a foreign override on a pilot pool (no OFF file for it), an
-unreadable tier table, an OFM the Safe does not own, or an OFM default that is
+stop only, a foreign override on a pilot pool (no OFF file for it), an OFM the
+Safe does not own, or an OFM default that is
 not NoDiscount. `audit.ts` fails the stop files in the last two cases.
 
 **Blocked table B.** If an approved pilot pool's override already routes
 through TieredDiscount #2 before table B is set, table B would change that fee,
-so the pilot cannot start. Before the canary the packet carries only the
-table-A canary `01alt`; after the table-A canary it carries no `01b` and no ON
-file. Switching that pool off is a separate owner decision; regenerate after
-it, and `01b` and the ON files return. Any state `check.ts pools` refuses (a
+so the pilot cannot start. While TieredDiscount #2 holds table A (before the
+canary, or after the table-A canary `01alt`), `PILOT_INTENT=start` aborts: a
+start packet's pilot gates pin the table-B evidence holder, so they would fail
+under table A, and `audit.ts` fails such a start batch too. Use
+`PILOT_INTENT=ownership` instead: before the canary it carries only `01alt`
+(with the routing-only gates), after it nothing; or use `PILOT_INTENT=stop`.
+Switching that pool off is a separate owner decision; regenerate after it, and
+`01b` and the ON files return. Any state `check.ts pools` refuses (a
 legacy pool's feeManager on TieredDiscount #2 or any legacy OFM override,
 another pool's OFM override, the Controller's default) aborts start and
 ownership generation, and `audit.ts` fails on it: `migration.ts`, `audit.ts`
