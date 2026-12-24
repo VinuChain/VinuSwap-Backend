@@ -840,9 +840,11 @@ committed WVC, take launch tokens, move a Launch LP NFT before its unlock,
 change vesting, or upgrade code.
 
 **Powers the launchpad inherits.** These come from existing VinuSwap
-contracts, so the launch pages must disclose them. All of these owners are
-the Deployer EOA today, and VinuSafe after
-[BE#20](https://github.com/VinuChain/VinuSwap-Backend/issues/20).
+contracts, so the launch pages must disclose them. The owners of the
+Controller and of OverridableFeeManager are the Deployer EOA today, and
+VinuSafe after [BE#20](https://github.com/VinuChain/VinuSwap-Backend/issues/20).
+Who controls any other fee manager a launch snapshots is unknown until a
+reviewed change to this spec describes it.
 
 | Holder | Power over a launch pool | Effect |
 |---|---|---|
@@ -983,6 +985,10 @@ token, such as one someone creates later at another fee, follow F-LOCKS
 like any other pool. A launch pool page has:
 
 - HTTP 200 and the pool page's usual content;
+- no override of F-LOCKS' pool-address blacklist (`poolBlacklist`,
+  `src/config.ts:251–254`, applied in `src/common/dynamicPools.ts:86`): a
+  listed launch pool stays hidden and gets F-LOCKS' 404, even when both its
+  tokens are verified, and the swap route never uses it;
 - the launch token's label ("Unverified launch token" when unverified) and
   the Launch LP lock section;
 - the same `robots`, sitemap and Cache-Control as the launch token's row
@@ -1046,9 +1052,15 @@ first. It's a permanent record (section 4.4).
   throw `SecurityError`), including on the first load, the ticket keeps
   positive results in memory only. It can't tell a reload from a first
   load, so on every load, for an unverified token, it fetches no quote
-  until a `launchOf` read on every listed factory succeeds. This is the
+  until the lookup settles: a positive result from any factory decides at
+  once (the token is a launch token), and "not a launch token" needs every
+  listed factory to answer. This is the
   only case in which the ticket's behaviour for a token outside the
   launchpad can differ from F-LOCKS', and only while those reads fail.
+  The acknowledgements (`launch-ack:…` and `launch-sale-ack:…`) are kept
+  in memory too, so a reload needs a fresh acknowledgement before the next
+  quote or commit. A failed `sessionStorage` read or write is treated the
+  same way: nothing is assumed acknowledged or known.
 - **Several listed factories.** A launch returned by any factory decides.
   If none returns one and at least one read failed, the first case above
   applies. Only when every listed factory answers "no launch" is the token
@@ -1097,7 +1109,9 @@ first. It's a permanent record (section 4.4).
   Tokens outside the launchpad keep F-LOCKS' sources and output,
   unchanged.
 - **Cache lifetime.** A status change, such as verifying or blacklisting a
-  launch token, shows on these pages within about **420 s**: a page can be
+  launch token, shows on these pages within about **420 s**, as long as
+  the launch lookup and the policy read succeed (when `launchOf` fails, the
+  token follows F-LOCKS, whose sources can be older): a page can be
   generated from policy up to 60 s old, then served for `s-maxage=60` and
   stale for up to 300 s more. Every regeneration reads fresh policy. The swap ticket doesn't rely on the page: it checks the
   policy itself before quoting and before signing.
@@ -1206,8 +1220,9 @@ Actors:
 - snipers and MEV bots;
 - an attacker who creates pools early, or who watches the mempool;
 - the launchpad owner (VinuSafe);
-- the owners of the Controller and fee managers (the Deployer EOA now,
-  VinuSafe later);
+- the owners of the Controller and OverridableFeeManager (the Deployer EOA
+  now, VinuSafe later), and whoever controls any other fee manager a launch
+  snapshots (unknown);
 - a scammer copying a real token.
 
 | # | Threat | Mitigation | Test that proves it (BE#32 unless noted) |
@@ -1337,9 +1352,14 @@ F-LAUNCH (FE#147) tests section 8:
   verification);
 - a non-whitelisted pool containing a launch token whose `pool()` read
   fails: 503 `no-store`;
+- a launch pool on F-LOCKS' pool-address blacklist, with both tokens
+  verified: 404 and never routed;
 - a positive `launchOf` kept after a later failure, including after a
   reload; with `sessionStorage` denied, a failing `launchOf` fetches no
-  quote for an unverified token on a first load and after a reload, and several factories
+  quote for an unverified token on a first load and after a reload, one
+  positive and one failed factory read decides "launch token", and a
+  reload asks for both acknowledgements again; a `sessionStorage` read
+  that throws and a write that throws each behave like denied storage, and several factories
   where one read fails and another returns a launch, or returns none;
 - the sale page's checks: an unlisted factory and an unknown launch ID get
   404; with the registry down, a factory in the compiled-in or last good
@@ -1349,15 +1369,19 @@ F-LAUNCH (FE#147) tests section 8:
   status, Cache-Control and action, including a blacklisted token after
   graduation, which keeps `claim()` and gets no swap link;
 - the fee-manager disclosure, using T6's two launches on opposite sides of
-  a fee-manager change: each launch's sale, token and launch pool pages
-  show its own snapshot address, with the known powers for
+  a fee-manager change: graduate the later launch, restore the earlier
+  snapshot within its window, graduate the earlier launch, then check that
+  each launch's sale, token and launch pool pages show its own snapshot
+  address, with the known powers for
   OverridableFeeManager and the unrecognised-manager warning for the other;
 - the server pages' policy read: a blacklist change across a page-cache
   expiry shows on the regenerated page; a regeneration from a snapshot
   just under 60 s old stays within the 420 s bound; a failed or stale read
   gives 503 `no-store` on a launch token's token page and launch pool page
-  (the sale page follows the sale-page test above), and a token outside the
-  launchpad keeps F-LOCKS' output;
+  (the sale page follows the sale-page test above), a launch token already
+  on the compiled-in blacklist gets the blacklisted behaviour with the
+  policy source down, and a token outside the launchpad keeps F-LOCKS'
+  output;
 - the policy route: `no-store`, and no quote or signature when the read
   fails or the age above is over 60 s. That includes a fresh HTTP response
   carrying an old `readAt`, a ref-advertisement response with a non-zero
