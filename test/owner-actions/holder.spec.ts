@@ -335,10 +335,18 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             uninstall()
             vars.forEach((v, i) => (prior[i] === undefined ? delete process.env[v] : (process.env[v] = prior[i])))
         }
+        // the child processes' fake reads only at an explicit block number; no fake reads at a tag it does not model
+        const strict = new FakeChain(chain(BALANCES), true)
+        const refused = async (f: FakeChain, tag: any) => { let e: any = null; await f.send('eth_getCode', [LOW, tag]).catch((x: any) => (e = x)); return e?.message ?? 'answered' }
+        for (const tag of ['latest', undefined]) expect(await refused(strict, tag)).to.contain('not at the pinned block')
+        for (const f of [strict, new FakeChain(chain(BALANCES))]) expect(await refused(f, 'pending')).to.contain('block tag pending is not modelled')
+        expect(await strict.send('eth_getCode', [LOW, ethers.utils.hexValue(250_000)])).to.equal('0x')
         // a child whose script is not a cache/oa-holder-* copy, or that has no state file, stops before the script loads
         // (neither script exists, so a preload that let them through fails here without reaching any network)
+        // nor does one in an oa-holder-* folder outside this repo's cache/
         const copy = path.join(REPO, 'cache', 'oa-holder-none', 'scripts', 'owner-actions', 'check.ts')
-        for (const [script, file] of [[path.join(OA, 'no-such-script.ts'), path.join(REPO, 'package.json')], [copy, '']]) {
+        const outside = path.join(REPO, 'oa-holder-none', 'scripts', 'owner-actions', 'check.ts')
+        for (const [script, file] of [[path.join(OA, 'no-such-script.ts'), path.join(REPO, 'package.json')], [copy, ''], [outside, path.join(REPO, 'package.json')]]) {
             const r = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-r', path.join(__dirname, 'fake-chain.ts'), script],
                 { cwd: REPO, encoding: 'utf8', env: { ...process.env, OA_FAKE_CHAIN: file } })
             expect([r.status, r.stderr.includes('fake chain: preloaded for') && r.stderr.includes('refusing to start')], r.stdout + r.stderr).to.deep.equal([1, true])

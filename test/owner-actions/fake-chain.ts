@@ -6,8 +6,10 @@
 // Like rpc.vinuchain.org it serves state for only the last STATE_WINDOW blocks (older reads fail with "missing trie
 // node") and refuses log ranges over 100,000 blocks; the head moves on (to `later.block`) while the VINU Transfer
 // history is scanned, so a run that keeps reading at a pin from before the scan fails. In the child processes it also
-// refuses a state read at 'latest' (`pinnedReads`): check.ts and pilot.ts pin every read (lib.pinReadsAt), so a read
-// the provider did not move to the pinned block fails instead of quietly reading the head.
+// refuses a state read at 'latest' (`pinnedReads`): `check.ts pilot` and pilot.ts pin every state read (lib.pinReadsAt;
+// the toggles' eth_estimateGas stays at latest and is not checked here), so a read the provider did not move to the
+// pinned block fails instead of quietly reading the head. check.ts's other modes do not pin: run them with a lenient
+// fake. Any block tag other than 'latest' or a hex block number ('pending', 'earliest', ...) is refused.
 //
 // install() patches JsonRpcProvider.prototype.send: the pinned RPC URL reaches this fake, after the scripts'
 // ReadOnlyProvider (scripts/owner-actions/lib.ts) has run its read-only check and block pinning, and any other URL
@@ -16,6 +18,7 @@
 // OA_FAKE_CHAIN names the state file; imported (the Hardhat process) it installs nothing. The scripts never import
 // this file, so it cannot change what a real run reads.
 import * as fs from 'fs'
+import * as path from 'path'
 import { ethers } from 'ethers'
 
 const PINNED_RPC = 'https://rpc.vinuchain.org'
@@ -82,8 +85,10 @@ export class FakeChain {
 
     /** The block a read's tag names: 'latest' is the head (refused with pinnedReads); a block outside the state window fails like the node. */
     private blockOf(tag: string | undefined) {
-        if ((tag === undefined || tag === 'latest') && this.pinnedReads) throw new Error(`fake chain: a state read at ${tag ?? 'no block tag'}, not at the pinned block`)
-        const b = tag === undefined || tag === 'latest' ? this.head : parseInt(tag, 16)
+        const latest = tag === undefined || tag === 'latest'
+        if (latest && this.pinnedReads) throw new Error(`fake chain: a state read at ${tag ?? 'no block tag'}, not at the pinned block`)
+        if (!latest && !/^0x[0-9a-f]+$/i.test(tag as string)) throw new Error(`fake chain: block tag ${tag} is not modelled (only 'latest' or a block number)`)
+        const b = latest ? this.head : parseInt(tag as string, 16)
         if (b > this.head) throw rpcError(`header not found: block ${b}`)
         if (b <= this.head - STATE_WINDOW) throw rpcError(`missing trie node (block ${b}, head ${this.head})`)
         return b
@@ -227,7 +232,9 @@ export function install(chain: FakeChain): () => void {
 // preloaded (`node -r`: no main module yet), as only the test's child processes load it; imported, it installs nothing
 if (require.main === undefined) {
     const file = process.env.OA_FAKE_CHAIN
-    if (!file || !/[\\/]oa-holder-[^\\/]+[\\/]scripts[\\/]owner-actions[\\/]/.test(process.argv[1] ?? ''))
+    // the script must be a test copy in this repo's cache/ (cache/oa-holder-*/scripts/owner-actions/<script>)
+    const inCache = path.relative(path.resolve(__dirname, '..', '..', 'cache'), path.resolve(process.argv[1] ?? '.'))
+    if (!file || !process.argv[1] || !/^oa-holder-[^\\/]+[\\/]scripts[\\/]owner-actions[\\/][^\\/]+$/.test(inCache))
         throw new Error(`fake chain: preloaded for ${process.argv[1] ?? 'no script'} with OA_FAKE_CHAIN=${file ?? ''}: needs a script in a cache/oa-holder-* copy and a state file; refusing to start`)
     install(new FakeChain(JSON.parse(fs.readFileSync(file, 'utf8')), true))
 }
