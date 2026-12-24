@@ -139,7 +139,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     const { id, p } = await nativeOrder(l, VC(100))
     const s0 = await snapshot()
     await buy(l, l.stranger, P1(), VC(1_000)) // about 3x the pool's virtual depth: far past the 5% limit
-    await expect(l.settlement.connect(l.keeper).fill(id, p.amountIn, P1())).to.be.reverted
+    await expect(l.settlement.connect(l.keeper).fill(id, p.amountIn, P1())).to.be.revertedWith('Too little received')
     expect(await l.settlement.remainingIn(id)).to.equal(p.amountIn)
     await revert(s0)
     const before = await l.usdt.balanceOf(l.trader.address)
@@ -268,7 +268,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
       const bad = await (await ethers.getContractFactory('LORevertingFeeManager')).deploy()
       const ofm = await ethers.getContractAt('OverridableFeeManager', LIVE.OVERRIDABLE_FEE_MANAGER)
       await ofm.connect(await impersonate(LIVE.DEPLOYER_EOA)).setFeeManagerOverride(LIVE.POOL_USDT_WVC, bad.address)
-      await expect(l.settlement.connect(l.keeper).fill(id, p.amountIn, P1())).to.be.reverted
+      await expect(l.settlement.connect(l.keeper).fill(id, p.amountIn, P1())).to.be.revertedWith('fee manager down')
       const before = await ethers.provider.getBalance(l.trader.address)
       const r = await (await l.settlement.connect(l.trader).cancelOrder(id)).wait()
       expect((await ethers.provider.getBalance(l.trader.address)).sub(before).add(r.gasUsed.mul(r.effectiveGasPrice))).to.equal(VC(100).add(FEE))
@@ -312,7 +312,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     }
     const id = await placeLive(l, p, l.trader)
     await blk.setBlocked(l.trader.address, true)
-    await expect(l.settlement.connect(l.keeper).fill(id, VC(1), path([LIVE.WVC, blk.address], [3000]))).to.be.reverted
+    await expect(l.settlement.connect(l.keeper).fill(id, VC(1), path([LIVE.WVC, blk.address], [3000]))).to.be.revertedWith('TF') // the pool's transfer to the blocked recipient
     await blk.setBlocked(l.trader.address, false)
     const s0 = await snapshot()
     await l.settlement.connect(l.keeper).fill(id, VC(1), path([LIVE.WVC, blk.address], [3000])) // unblocked: fills

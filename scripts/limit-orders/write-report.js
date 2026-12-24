@@ -7,7 +7,8 @@
 // It runs the spec with its report variable pointing at a fresh temporary file, and replaces the committed file only
 // when the run exits 0 (no failed test or hook), the run wrote that file, and report-check.js finds nothing missing.
 // Otherwise the committed file stays as it was and this exits non-zero. Pass extra mocha arguments after the kind;
-// a --grep that leaves a case out is refused too, because the spec's own guard then writes nothing.
+// a --grep that leaves a case out is refused too, because the spec's own guard then writes nothing. --no-compile is
+// refused: the run always compiles first, so a published report measures the current contract, not stale artifacts.
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
@@ -25,6 +26,10 @@ function main() {
   const k = KINDS[kind]
   if (!k) {
     console.error(`usage: node scripts/limit-orders/write-report.js <${Object.keys(KINDS).join('|')}> [mocha args]`)
+    process.exit(2)
+  }
+  if (mochaArgs.includes('--no-compile')) {
+    console.error(`${k.out} not written: --no-compile is refused, a published report must measure freshly compiled contracts`)
     process.exit(2)
   }
   const tmp = path.join(os.tmpdir(), `lo-${kind}-report-${process.pid}-${Date.now()}.json`)

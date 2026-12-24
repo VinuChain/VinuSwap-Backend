@@ -270,7 +270,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
       const snap = await network.provider.send('evm_snapshot', [])
       // Front-run far past the limit: the fill must revert.
       await push(E18.mul(5))
-      await expect(s.settlement.connect(s.keeper).fill(1, E18, path)).to.be.reverted
+      await expect(s.settlement.connect(s.keeper).fill(1, E18, path)).to.be.revertedWith('Too little received')
       expect(await s.settlement.remainingIn(1)).to.equal(E18)
       await network.provider.send('evm_revert', [snap])
       // Front-run toward, but not past, the limit: the fill delivers at least req.
@@ -427,8 +427,13 @@ describe('LimitOrderSettlement threats (§10)', function () {
       await createPool(s, blk, s.tokenB)
       // Blocked recipient of tokenOut.
       await place(s, await defaultParams(s, { tokenOut: blk.address, minAmountOut: 1 }))
+      // Control: unblocked, the same fill on the same route succeeds.
+      const control = await network.provider.send('evm_snapshot', [])
+      await expect(s.settlement.connect(s.keeper).fill(1, E18, encodePath([s.tokenA.address, blk.address]))).to.emit(s.settlement, 'OrderFilled')
+      await network.provider.send('evm_revert', [control])
+      // Blocked: the pool's transfer of tokenOut to the recipient fails (the pool's TransferHelper reports 'TF').
       await blk.setBlocked(s.trader.address, true)
-      await expect(s.settlement.connect(s.keeper).fill(1, E18, encodePath([s.tokenA.address, blk.address]))).to.be.reverted
+      await expect(s.settlement.connect(s.keeper).fill(1, E18, encodePath([s.tokenA.address, blk.address]))).to.be.revertedWith('TF')
       await s.settlement.connect(s.trader).cancelOrder(1)
       expect(await s.tokenA.balanceOf(s.trader.address)).to.equal(E18)
       // Blocked owner of tokenIn.

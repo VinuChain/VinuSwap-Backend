@@ -87,11 +87,18 @@ export async function withSetupRetries<T>(setup: () => Promise<T>, attempts = 3)
   }
 }
 
+// The upstream block a scenario forked, with the live router's VC balance there (wei, decimal) before liveStack set
+// it to 0, so a report shows whether the zeroing changed anything at the measured block.
+export interface ForkedUpstream extends Upstream {
+  routerVc: string
+}
+
 // A fresh fork and settlement for one scenario.
-export async function freshLive(): Promise<{ upstream: Upstream; l: Live }> {
+export async function freshLive(): Promise<{ upstream: ForkedUpstream; l: Live }> {
   return withSetupRetries(async () => {
     const upstream = await forkUpstream()
-    return { upstream, l: await liveStack() }
+    const l = await liveStack()
+    return { upstream: { ...upstream, routerVc: l.routerVcAtFork.toString() }, l }
   })
 }
 
@@ -130,7 +137,8 @@ export interface Live {
 // Deploys a fresh settlement against the live router, WVC and factory, unpaused, owned by signer 0. The live router's
 // VC balance is set to 0 on the local fork first: VC that someone left in the router pays a WVC-input first hop itself
 // and makes a plain fill revert EscrowViolation (T18), so the ordinary measurements start from a clean router whatever
-// the upstream block holds. `routerVcAtFork` records what it held; the T18 scenarios put VC back explicitly.
+// the upstream block holds. `routerVcAtFork` records what it held (freshLive passes it on, and the gas report records
+// and renders it per row); the T18 scenarios put VC back explicitly.
 export async function liveStack(): Promise<Live> {
   const [owner, trader, keeper, stranger, ...others] = await ethers.getSigners()
   const routerVcAtFork = await ethers.provider.getBalance(LIVE.ROUTER)

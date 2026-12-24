@@ -13,6 +13,8 @@
 //    so a candidate-selection bug that stops them filling fails. LO_FUZZ_RUNS and LO_FUZZ_STEPS scale it (defaults
 //    4 x 50, each a positive integer); LO_FUZZ_SEED picks the first seed (a non-negative integer); setting any of
 //    the three skips that final check, and a malformed value stops the file before any test is registered.
+//    LO_MATH_TRIALS (a positive integer, default 200,000) scales part 1; unset, part 1 also requires all 20,000
+//    differential points.
 //    The model keeps its own paused flag and owner (it never adopts the contract's), checked with pendingOwner after
 //    every step, and each fill and cancel is mined at the timestamp the model predicted its deadline check with.
 import { expect } from 'chai'
@@ -32,9 +34,14 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
 
   it('ports the §5.4 property test: 200,000 random orders, every fill rule and rounding property holds', async () => {
     // Exact port of fill_math_model.py (same distributions, same assertions), in BigInt.
-    const { orders, fills, points } = mathModel(Number(process.env.LO_MATH_TRIALS ?? 200_000), 207n, 20_000)
-    expect(orders).to.equal(Number(process.env.LO_MATH_TRIALS ?? 200_000))
-    expect(fills).to.be.gt(orders) // partial-fill orders take more than one fill
+    const trials = envInt('LO_MATH_TRIALS', 200_000, 1)
+    const { orders, fills, points } = mathModel(trials, 207n, 20_000)
+    expect(orders).to.equal(trials)
+    expect(fills).to.be.gte(orders)
+    if (process.env.LO_MATH_TRIALS === undefined) {
+      expect(fills).to.be.gt(orders) // partial-fill orders take more than one fill
+      expect(points.length, 'differential points').to.equal(20_000)
+    } else expect(points.length, 'differential points').to.be.gt(0)
     // The explicit cases of the model.
     expect(legal(100n, 0n, 50n)).to.equal(false)
     expect(legal(100n, 30n, 20n)).to.equal(false)
@@ -73,7 +80,7 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
     })
   }
   const customised = ['LO_FUZZ_RUNS', 'LO_FUZZ_STEPS', 'LO_FUZZ_SEED'].some((k) => process.env[k] !== undefined)
-  it('refuses a malformed LO_FUZZ_RUNS, LO_FUZZ_STEPS or LO_FUZZ_SEED instead of registering fewer runs', () => {
+  it('refuses a malformed LO_FUZZ_RUNS, LO_FUZZ_STEPS, LO_FUZZ_SEED or LO_MATH_TRIALS instead of checking less', () => {
     const name = 'LO_FUZZ_TEST_ONLY'
     try {
       for (const bad of ['', 'abc', '1.5', '-1', '0', ' 4', '4x', '1e3', '9007199254740993']) {

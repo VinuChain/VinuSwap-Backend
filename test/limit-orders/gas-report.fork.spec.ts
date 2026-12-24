@@ -13,14 +13,15 @@
 // row of a scenario includes the state its earlier rows left (reproducing it means replaying those first). Each
 // fork-measured row records the upstream chain-207 block (number and hash) its fork started from; LO_FORK_BLOCK pins
 // one block for the whole run. The live router's VC balance is set to 0 on the fork before measuring (shared/fork.ts
-// liveStack: VC left in the router would make WVC-input fills revert, T18). The report is written by a root-level
+// liveStack: VC left in the router would make WVC-input fills revert, T18); each row records what it held
+// (upstream.routerVc, wei). The report is written by a root-level
 // after hook only when every test of both suites passed and every case in scripts/limit-orders/report-cases.json is
 // present (shared/report-guard.ts).
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
 import { BigNumber, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { FORK_ENABLED, LIVE, Live, Upstream, buy, freshLive, now, path, quote, unfork } from './shared/fork'
+import { FORK_ENABLED, ForkedUpstream, LIVE, Live, buy, freshLive, now, path, quote, unfork } from './shared/fork'
 import { PassTracker, reportCheck, writeReport } from './shared/report-guard'
 import { Tx, charged, executedGas, keeperLimit, lowestPassingGas, sendExact } from './shared/gas'
 import { createPool, defaultParams, deployStack, place } from './shared/fixture'
@@ -42,18 +43,18 @@ interface FillRow {
   slack: number
   xAtEst: number
   localBlock: number // the Hardhat block the fill was mined in at L
-  upstream: Upstream | null // the chain-207 block the fork started from; null on a local pool
+  upstream: ForkedUpstream | null // the chain-207 block the fork started from, with the router's VC there; null on a local pool
 }
 interface OtherRow {
   name: string
   est: number
   x: number
-  upstream: Upstream | null
+  upstream: ForkedUpstream | null
 }
 const fills: FillRow[] = []
 const others: OtherRow[] = []
 const tracker = new PassTracker()
-let upstream: Upstream | null = null
+let upstream: ForkedUpstream | null = null
 
 async function snapshot(): Promise<string> {
   return network.provider.send('evm_snapshot', [])

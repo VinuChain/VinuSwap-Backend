@@ -375,7 +375,9 @@ describe('LimitOrderSettlement', function () {
       const s = await loadFixture(stackWithPools)
       await place(s, await defaultParams(s, { minAmountOut: 1 }))
       const path = encodePath([s.tokenA.address, s.tokenB.address], [500])
-      await expect(s.settlement.connect(s.keeper).fill(1, E18, path)).to.be.reverted
+      expect(await s.factory.getPool(s.tokenA.address, s.tokenB.address, 500)).to.equal(constants.AddressZero)
+      // The router calls swap on the computed (empty) pool address; the call to an account with no code reverts without data.
+      await expect(s.settlement.connect(s.keeper).fill(1, E18, path)).to.be.revertedWithoutReason()
       expect(await s.tokenA.balanceOf(s.settlement.address)).to.equal(E18)
       expect(await s.settlement.remainingIn(1)).to.equal(E18)
     })
@@ -748,9 +750,10 @@ describe('LimitOrderSettlement', function () {
   describe('receive() (§5.9)', () => {
     it('accepts VC only from WVC and reverts for any other sender', async () => {
       const s = await loadFixture(deployStack)
-      await expect(s.stranger.sendTransaction({ to: s.settlement.address, value: 1 })).to.be.reverted
+      // receive() is a bare revert(): no reason data, from an EOA or a contract (LOActor bubbles the revert data).
+      await expect(s.stranger.sendTransaction({ to: s.settlement.address, value: 1 })).to.be.revertedWithoutReason()
       const actor = await (await ethers.getContractFactory('LOActor')).deploy()
-      await expect(actor.exec(s.settlement.address, '0x', { value: 1 })).to.be.reverted
+      await expect(actor.exec(s.settlement.address, '0x', { value: 1 })).to.be.revertedWithoutReason()
       await network.provider.send('hardhat_impersonateAccount', [s.wvc.address])
       await network.provider.send('hardhat_setBalance', [s.wvc.address, utils.hexValue(E18)])
       const wvcSigner = await ethers.getSigner(s.wvc.address)

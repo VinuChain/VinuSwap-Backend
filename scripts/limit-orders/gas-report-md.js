@@ -1,7 +1,8 @@
-// Renders docs/limit-orders/gas-report.md from the three measured JSON files:
-//   docs/limit-orders/gas-report.json         test/limit-orders/gas-report.fork.spec.ts (LO_FORK=1 LO_GAS_REPORT=...)
-//   docs/limit-orders/gas-report-payout.json  test/limit-orders/payout.spec.ts (LO_PAYOUT_REPORT=...)
-//   docs/limit-orders/evm-parity.json         scripts/limit-orders/evm-parity.ts (LO_PARITY_OUT=...)
+// Renders docs/limit-orders/gas-report.md from the three measured JSON files and the commands that publish them:
+//   docs/limit-orders/gas-report.json         node scripts/limit-orders/write-report.js gas (gas-report.fork.spec.ts)
+//   docs/limit-orders/gas-report-payout.json  node scripts/limit-orders/write-report.js payout (payout.spec.ts)
+//   docs/limit-orders/evm-parity.json         LO_PARITY_OUT=docs/limit-orders/evm-parity.json, scripts/limit-orders/evm-parity.ts
+// The specs never write under docs/ themselves (shared/report-guard.ts refuses it); write-report.js is the publisher.
 //
 //   node scripts/limit-orders/gas-report-md.js
 //
@@ -112,17 +113,17 @@ p('## Upstream fork blocks')
 p()
 p('Each test scenario starts from a fresh fork of an upstream chain-207 block: the latest block when it starts, or the one block `LO_FORK_BLOCK` pins for the whole run. The rows of one scenario are measured in order on that fork and share its state, so a later row includes what the earlier rows left (the four native 1-hop rows follow each other; the final 2-hop half follows the first half; the five informational rows follow each other). Reproducing a later row means replaying the rows before it in the same scenario. The capped row runs on a local pool. Before measuring, the test checks that the upstream reports chain id 207 and that Hardhat\'s copy of the block has the hash below, and it sets the live router\'s VC balance to 0 on the fork, so VC someone left in the router (which makes WVC-input fills revert, T18) cannot change a measurement. The public RPC keeps only about 10 blocks of state (spec F13), so a block here can be forked again later only through an archive node: set `LO_FORK_BLOCK` to it and `VINUSWAP_RPC_URL` to that node.')
 p()
-p('| Upstream block | Hash | Rows |')
-p('| ---: | --- | ---: |')
+p('| Upstream block | Hash | Router VC there (wei, set to 0 before measuring) | Rows |')
+p('| ---: | --- | ---: | ---: |')
 const upstream = new Map()
 for (const r of [...fills.fills, ...fills.others]) {
   if (!r.upstream) continue
-  const e = upstream.get(r.upstream.number) || { hash: r.upstream.hash, rows: 0 }
-  if (e.hash !== r.upstream.hash) throw new Error(`block ${r.upstream.number} recorded with two hashes`)
+  const e = upstream.get(r.upstream.number) || { hash: r.upstream.hash, routerVc: r.upstream.routerVc, rows: 0 }
+  if (e.hash !== r.upstream.hash || e.routerVc !== r.upstream.routerVc) throw new Error(`block ${r.upstream.number} recorded with two different states`)
   e.rows++
   upstream.set(r.upstream.number, e)
 }
-for (const [num, e] of [...upstream].sort((a, b) => a[0] - b[0])) p(`| ${n(num)} | \`${e.hash}\` | ${e.rows} |`)
+for (const [num, e] of [...upstream].sort((a, b) => a[0] - b[0])) p(`| ${n(num)} | \`${e.hash}\` | ${e.routerVc} | ${e.rows} |`)
 p()
 return lines.join('\n')
 }

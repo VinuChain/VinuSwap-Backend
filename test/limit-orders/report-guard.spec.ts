@@ -55,6 +55,11 @@ describe('Gas report evidence guard', () => {
     const badHash = clone(fills)
     badHash.others[0].upstream = { number: 1, hash: '0x1234' }
     expect(renderer.problems(badHash, payout, parity)).to.deep.equal([`gas others: "${badHash.others[0].name}" lacks an upstream block number and hash`])
+    // Every fork-measured row records the router's VC at its block (set to 0 on the fork before measuring).
+    const noVc = clone(fills)
+    const withVc = noVc.fills.find((f: any) => f.upstream)
+    delete withVc.upstream.routerVc
+    expect(renderer.problems(noVc, payout, parity)).to.deep.equal([`gas fills: "${withVc.name}" lacks the router's VC balance at its upstream block`])
   })
 
   it('derives FILL_GAS from real-token rows only and refuses a real-token fill at the cap, a missing hop class, a missing synthetic flag or stale constants', () => {
@@ -221,11 +226,20 @@ describe('Gas report evidence guard', () => {
     const file = path.join(DOCS, 'gas-report-payout.json')
     const before = fs.readFileSync(file)
     // A --grep that matches no payout test: the suite and its report hook never run.
-    const run = spawnSync(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/write-report.js'), 'payout', '--no-compile', '--grep', 'no test has this title'], {
+    const run = spawnSync(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/write-report.js'), 'payout', '--grep', 'no test has this title'], {
       encoding: 'utf8',
     })
     expect(run.status, run.stdout + run.stderr).to.equal(1)
     expect(run.stderr).to.include('docs/limit-orders/gas-report-payout.json not written: the run wrote no report')
+    expect(fs.readFileSync(file).equals(before)).to.equal(true)
+  })
+
+  it('write-report.js refuses --no-compile, so a published report never measures stale artifacts', () => {
+    const file = path.join(DOCS, 'gas-report-payout.json')
+    const before = fs.readFileSync(file)
+    const run = spawnSync(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/write-report.js'), 'payout', '--no-compile'], { encoding: 'utf8' })
+    expect(run.status, run.stdout + run.stderr).to.equal(2)
+    expect(run.stderr).to.include('docs/limit-orders/gas-report-payout.json not written: --no-compile is refused')
     expect(fs.readFileSync(file).equals(before)).to.equal(true)
   })
 

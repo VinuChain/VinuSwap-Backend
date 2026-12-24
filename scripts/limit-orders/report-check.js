@@ -72,7 +72,8 @@ function deriveConstants(fills) {
 
 // gas-report.json: fills and others. Each fill matches its manifest entry (hops, synthetic), its numbers satisfy the
 // §8.1 arithmetic, and x is the same mined at est and at L (the report says so, and PAYOUT_SLACK relies on it). A
-// real-token row and every placement or cancel row names the upstream block it forked from; a synthetic row has none.
+// real-token row and every placement or cancel row names the upstream block it forked from (number, hash, and the
+// router's VC balance there in wei, which the fork then sets to 0); a synthetic row has none.
 function gasProblems(report) {
   if (!report || !Array.isArray(report.fills) || !Array.isArray(report.others)) return ['gas: fills and others must be arrays']
   const problems = [
@@ -82,6 +83,7 @@ function gasProblems(report) {
   const upstreamProblem = (kind, r, synthetic) => {
     if (synthetic) return r.upstream === null ? null : `${kind}: synthetic "${r.name}" must have no upstream block`
     if (!r.upstream || !isInt(r.upstream.number) || !isHash(r.upstream.hash)) return `${kind}: "${r.name}" lacks an upstream block number and hash`
+    if (typeof r.upstream.routerVc !== 'string' || !/^[0-9]+$/.test(r.upstream.routerVc)) return `${kind}: "${r.name}" lacks the router's VC balance at its upstream block`
     return null
   }
   for (const f of report.fills) {
