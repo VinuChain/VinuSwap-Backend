@@ -107,9 +107,19 @@ export async function prefetchVinuTransfers() {
     transfers = { to, first }
 }
 
+/** Thrown by vinuHolderScan when reads are pinned and the full Transfer scan was not prefetched: the scan would
+ *  outlast the RPC's state window. The caller prefetches (prefetchVinuTransfers) and restarts at a fresh pin. */
+export class TransferScanNeeded extends Error {
+    readonly transferScanNeeded = true
+    constructor() { super('the holder choice needs the full VINU Transfer scan, which a pinned run must prefetch before it pins') }
+}
+export const isTransferScanNeeded = (e: any) => e?.transferScanNeeded === true
+
 /** Every address that ever sent or received VINU (Transfer logs up to the pinned block, or the head), EOAs only. */
 export async function vinuHolderScan(): Promise<string[]> {
-    const head = pinnedHead() ?? (await provider.getBlockNumber())
+    const pinned = pinnedHead()
+    if (pinned !== null && !transfers) throw new TransferScanNeeded()
+    const head = pinned ?? (await provider.getBlockNumber())
     if (!transfers) transfers = { to: -1, first: new Map() }
     if (transfers.to < head) { await scanTransfers(transfers.to + 1, head, transfers.first); transfers.to = head }
     // a prefetch past the pin cannot happen (it runs before pinning), but the filter keeps the set exactly "up to head"

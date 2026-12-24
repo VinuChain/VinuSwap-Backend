@@ -288,7 +288,10 @@ is refused.
      override already routes through TieredDiscount #2 before the canary, it
      generates only the table-A no-op, because table B would change that fee;
      any state `check.ts pools` refuses (a legacy pool's feeManager or OFM
-     override, another pool's OFM override) aborts generation, because that
+     override, another pool's OFM override, a Controller default that lets
+     `createStandardPool` create an unexpected pool, a pool of the pinned
+     `known-pools.json` baseline missing from the scan, or a scan that does not
+     match a factory's nonce) aborts generation, because that
      check is a gate of every packet (the three scripts share its rules,
      `plan-constants.ts` `poolGate`). An OFM default other than NoDiscount aborts generation,
      before or after the canary, because every gate requires NoDiscount and OFF

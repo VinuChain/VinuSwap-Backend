@@ -36,7 +36,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
-import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableUpdates } from './plan-constants'
+import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates } from './plan-constants'
 import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 // the survey snapshot is read only by main(): a stop (stopMain) needs no survey
@@ -318,15 +318,15 @@ async function main() {
     // OFF clears an override back to the OFM default, so the pilot works only while the default is NoDiscount.
     // Every printed gate (check.ts pilot and pools) requires the NoDiscount default too, so no packet is generated without it.
     if (ofmDefault !== ADDR.noDiscount) drift(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: clearing an override would fall back to it, so the pilot's OFF would not restore the undiscounted fee, and every gate of the packet would fail. The OFM's owner must first set it back with setDefaultFeeManager(${ADDR.noDiscount}), a transaction outside this packet`)
-    // generate nothing in a state check.ts pools refuses, or every packet would be unusable. The OFM default is reported above.
-    const gateProblems = [...(gate.controllerDefault !== ADDR.ofm ? [`Controller.defaultFeeManager(current factory) is ${gate.controllerDefault}, not the OFM`] : []), ...gate.poolProblems]
-    if (gateProblems.length) drift(`check.ts pools, a gate of every packet, would fail: ${gateProblems.join('; ')}. Resolve it first: a routing problem needs a transaction outside this packet, a missing pool a complete PoolCreated scan`)
+    // generate nothing in a state check.ts pools refuses, or every packet would be unusable (the Controller default is
+    // one of poolGate's problems). The OFM default is reported above.
+    if (gate.poolProblems.length) drift(`check.ts pools, a gate of every packet, would fail: ${gate.poolProblems.join('; ')}. Resolve it first: a routing problem needs a transaction outside this packet, a missing pool a complete PoolCreated scan`)
     // An approved pilot pool already ON under table A: the canary may only be the table-A no-op, and a start
     // packet's "pilot" gates (start mode, with the table-B evidence holder) would fail under table A. Only an
     // ownership packet (canary, routing-only gates) or a stop fits this state.
     if (INTENT === 'start' && td2Refs.length && tableNow === 'A') {
         const ofmOwnerNow = await must(ADDR.ofm, ABI.ofm, 'owner')
-        drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: a start packet's pilot gates (table-B evidence holder) would fail in this state. Use PILOT_INTENT=ownership (the table-A no-op canary, routing-only gates); to switch that pool off, use PILOT_INTENT=stop once the Safe owns the OverridableFeeManager (EOA step 2), or before that the OFM's owner (${ofmOwnerNow}) sends setFeeManagerOverride(pool, 0x0000000000000000000000000000000000000000) itself`)
+        drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: a start packet's pilot gates (table-B evidence holder) would fail in this state. ${tableABlockedGuidance(ofmOwnerNow)}`)
     }
     if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const tiersArg = (t: Tier[]) => [

@@ -190,10 +190,18 @@ export async function eoaOwnedOutsidePlan(head: number): Promise<{ address: stri
     return out
 }
 
+/** The way out when a start is blocked (TieredDiscount #2 holds table A and already routes a pool): migration.ts
+ *  refuses to generate the start packet and audit.ts fails such a batch, both with this text. */
+export const tableABlockedGuidance = (ofmOwner: string) => `Use PILOT_INTENT=ownership (the table-A no-op canary, routing-only gates); to switch that pool off, use PILOT_INTENT=stop once the Safe owns the OverridableFeeManager (EOA step 2), or before that the OFM's owner (${ofmOwner}) sends setFeeManagerOverride(pool, ${ZERO}) itself`
+
 /**
  * PoolCreated logs of `factories`, in one grouped eth_getLogs scan (all addresses per request) from
  * the earliest factory's creation block, split per factory. One scan instead of one per factory:
  * about 160 requests at block 15.7M instead of about 1,250.
+ * Complete or it throws: each factory's nonce is read at `head` first (a state read, so before the long
+ * log scan; the RPC keeps state for only ~13 blocks). A factory creates nothing but pools (CREATE2 from
+ * createPool), so its nonce is 1 + the pools it created up to `head`, and the scan must return exactly
+ * that many distinct pools, none of them twice. A log the RPC drops or repeats cannot pass.
  */
 export async function poolCreatedByFactory(factories: string[], head: number): Promise<Record<string, ethers.providers.Log[]>> {
     const snapshot = snapshotOf()
@@ -205,11 +213,18 @@ export async function poolCreatedByFactory(factories: string[], head: number): P
     })
     const out: Record<string, ethers.providers.Log[]> = Object.fromEntries(factories.map(f => [f, []]))
     if (!factories.length) return out
+    const nonces = await mapLimit(factories, 4, async f => parseInt(await provider.send('eth_getTransactionCount', [f, ethers.utils.hexValue(head)]), 16))
+    const seen = new Set<string>()
     for (const l of await getLogs({ address: factories, topics: [topic] }, Math.min(...starts), head)) {
         const f = ethers.utils.getAddress(l.address)
         if (!out[f]) throw new Error(`eth_getLogs returned a log from ${f}, which was not asked for`)
+        const pool = poolOfLog(l)
+        if (seen.has(pool)) throw new Error(`eth_getLogs returned PoolCreated for pool ${pool} twice: the scan is not trustworthy; re-run`)
+        seen.add(pool)
         out[f].push(l)
     }
+    const short = factories.map((f, i) => ({ f, created: nonces[i] - 1, found: out[f].length })).filter(x => x.created !== x.found)
+    if (short.length) throw new Error(`incomplete PoolCreated scan up to block ${head}: ${short.map(x => `factory ${x.f} created ${x.created} pool(s) (nonce ${x.created + 1}), the scan returned ${x.found}`).join('; ')}; re-run`)
     return out
 }
 /** The pool address a PoolCreated log names. */
@@ -227,13 +242,14 @@ export async function factoryPoolList(head: number): Promise<{ factory: string; 
 }
 
 /**
- * What `check.ts pools` requires, shared so migration.ts and audit.ts refuse exactly what the gate refuses:
- * the OFM default is NoDiscount; the Controller's default for the current factory is the OFM; the live scan
- * finds current-factory pools, and every pool of the pinned baseline (known-pools.json: all 62 pools of the
- * nine factories at block 15,718,614) under its own factory. A pool created after the baseline is found only
- * by the scan, so the gate also bounds what one could be, from state rather than logs: on every Controller
- * that offers the permissionless createStandardPool, the default fee manager for its factory must be the
- * OFM (current factory) or 0x0 (createStandardPool then reverts); every other pool needs its Controller's
+ * What `check.ts pools` requires, shared so migration.ts and audit.ts refuse exactly what the gate refuses
+ * (the OFM default, NoDiscount, is checked by each caller): the live scan holds no pool twice, and every
+ * pool of the pinned baseline (known-pools.json: all 62 pools of the nine factories at block 15,718,614)
+ * under its own factory; the scan itself (poolCreatedByFactory) is reconciled with each factory's nonce, so
+ * a pool created after the baseline cannot be missing either. On every Controller that offers the
+ * permissionless createStandardPool, the default fee manager for its factory is the OFM (the current
+ * factory: a 0x0 there disables createStandardPool, which the recorded state does not expect either) or
+ * 0x0 (a legacy factory: createStandardPool reverts); every other pool needs its Controller's
  * owner (the plan's EOA, or the Safe after the migration). Every current-factory pool
  * routes through the OFM with override 0x0, except an approved pilot pool (selected or not), which may be on
  * TieredDiscount #2 unless `strict`; and no legacy-factory pool has TieredDiscount #2 as its (immutable)
@@ -253,14 +269,23 @@ export async function poolGate(all: { factory: string; pool: string; feeManager:
     const poolProblems: string[] = []
     const pilotOn: string[] = []
     const td2Refs: string[] = ofmDefault === PILOT_DISCOUNT ? ['the OFM default (every current-factory pool without an override)'] : []
-    if (!current.length) poolProblems.push('no current-factory pool found from PoolCreated logs (the scan returned nothing)')
+    // one row per pool: a repeated row would be read twice, and the two reads could disagree
+    const twice = all.map(p => p.pool).filter((p, i, a) => a.indexOf(p) !== i)
+    if (twice.length) throw new Error(`the pool list holds ${[...new Set(twice)].join(', ')} more than once: re-run the scan`)
     const seen = new Set(all.map(p => `${p.factory}>${p.pool}`))
-    for (const [factory, pools] of Object.entries(KNOWN_POOLS.factories) as [string, string[]][])
-        for (const pool of pools) if (!seen.has(`${factory}>${pool}`)) poolProblems.push(`pool ${pool} of factory ${factory} (pinned baseline, block ${KNOWN_POOLS.block}) is missing from the live PoolCreated scan`)
+    const baseline = Object.entries(KNOWN_POOLS.factories) as [string, string[]][]
+    if (!all.length) poolProblems.push(`the live PoolCreated scan returned no pool at all (the pinned baseline, block ${KNOWN_POOLS.block}, has ${baseline.flatMap(([, p]) => p).length})`)
+    else for (const [factory, pools] of baseline) {
+        const missing = pools.filter(pool => !seen.has(`${factory}>${pool}`))
+        if (missing.length) poolProblems.push(`factory ${factory}: ${missing.length} of its ${pools.length} pinned-baseline pools (block ${KNOWN_POOLS.block}) missing from the live PoolCreated scan: ${missing.join(', ')}`)
+    }
+    if (controllerDefault !== ADDR.ofm) poolProblems.push(controllerDefault === ZERO
+        ? `Controller.defaultFeeManager(current factory) is 0x0, not the OFM: createStandardPool is disabled (it reverts), which the recorded state does not expect`
+        : `Controller.defaultFeeManager(current factory) is ${controllerDefault}, not the OFM: anyone can create a current-factory pool with that fee manager through createStandardPool`)
     for (const [factory, controller] of FACTORY_CONTROLLERS) {
-        if (!(await provider.getCode(controller)).toLowerCase().includes(createStandardPool)) continue
-        const d: string = factory === ADDR.factory ? controllerDefault : await must(controller, ABI.controller, 'defaultFeeManager', [factory])
-        if (d !== (factory === ADDR.factory ? ADDR.ofm : ZERO)) poolProblems.push(`Controller ${controller}: defaultFeeManager(${factory}) is ${d}: anyone could create a pool with it through createStandardPool, outside the pinned baseline`)
+        if (factory === ADDR.factory || !(await provider.getCode(controller)).toLowerCase().includes(createStandardPool)) continue
+        const d: string = await must(controller, ABI.controller, 'defaultFeeManager', [factory])
+        if (d !== ZERO) poolProblems.push(`Controller ${controller}: defaultFeeManager(${factory}) is ${d}, not 0x0: anyone can create a pool of that legacy factory with it through createStandardPool`)
     }
     const overrides: Record<string, string> = {}
     const ref = (pool: string, fm: string, ov: string) => {

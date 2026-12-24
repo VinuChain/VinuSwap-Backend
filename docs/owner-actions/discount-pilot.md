@@ -8,9 +8,9 @@ All figures were read live from `https://rpc.vinuchain.org` (chain 207) on
 2026-12-23 and 2026-12-24 (UTC). The survey (`state-snapshot.json`: pools, the 90-day trader sample,
 prices) was read at blocks 15,710,768–15,710,809. The pilot evidence in
 `discount-pilot.json` (live state, holder, quotes, gas, toggles) was refreshed at
-block 15,717,018: every state read of that run (live state, tables, liquidity,
+block 15,721,649: every state read of that run (live state, tables, liquidity,
 balances, quotes, toggle calls, and the VINU Transfer scan when it runs) is pinned to it;
-only the toggles' `eth_estimateGas` and the gas price (`eth_gasPrice`) are live observations at the latest block. `rpc.vinuchain.org` serves state for only about the last 13 blocks (about 90 s; older blocks answer `missing trie node`), so a pinned run must finish its state reads within that window: `pilot.ts`, and `check.ts pilot` in full mode, run the VINU `Transfer` log scan (history, no state) before pinning, and after the pin scan only the few new blocks, read code and balances at the pinned block, concurrently. A run that overruns the window fails closed; run it again. The VINU holders outside the trader sample ("Tiers") were read at
+only the toggles' `eth_estimateGas` and the gas price (`eth_gasPrice`) are live observations at the latest block. `rpc.vinuchain.org` serves state for only about the last 13 blocks (about 90 s; older blocks answer `missing trie node`), so a pinned run must finish its state reads within that window: `pilot.ts` runs the VINU `Transfer` log scan (history, no state) before pinning, and after the pin scans only the few new blocks and reads code and balances at the pinned block, concurrently. `check.ts pilot` scans only when the holder choice needs it (a discount must show and neither the pinned holder nor a survey trader qualifies, or there is no pin and no trader): it then runs the scan unpinned and restarts the whole check at a fresh block, and otherwise never scans. A run that overruns the window fails closed; run it again. The VINU holders outside the trader sample ("Tiers") were read at
 block 15,713,180. Machine-readable copy:
 [`discount-pilot.json`](discount-pilot.json). Raw survey:
 [`state-snapshot.json`](state-snapshot.json). Reproduce by running, in this order:
@@ -182,7 +182,9 @@ current-factory pool).
 Method: for each swap, the nominal LP fee is gross input × fee / 1e6. That is
 the whole swap fee, and all of it goes to LPs only while the pool's protocol fee
 (`feeProtocol`) is 0, as it is on every current-factory pool at the survey
-block; `pilot.ts` withholds the LP figures for a pool with a protocol fee. The
+block. `pilot.ts` withholds the LP figures for a pool with a protocol fee at the
+survey block, and for a pool that emitted any `SetFeeProtocol` inside the sample
+window (`impact.feeProtocolInWindow` records the logs: none). The
 foregone fee is that amount × the discount for the `tx.origin`'s VINU balance. The
 balance is read **now**: historical state is not served for old blocks, so the
 estimate assumes holders kept their balances. Swap sizes are likewise valued at
@@ -211,7 +213,7 @@ equals the extra gas at 40.98 gwei:
 
 | Tier reached | VIR/WVC 0.3%: extra gas | Break-even swap | VINU/WVC 1%: extra gas | Break-even swap |
 |---|---|---|---|---|
-| pilot off | 101,906 total | — | 100,877 total | — |
+| pilot off | 101,936 total | — | 100,877 total | — |
 | none (every trader) | +10,312 (+10.1%) | no saving | +7,812 (+7.7%) | no saving |
 | 5% | +17,129 (+16.8%) | 4.68 VC | +14,645 (+14.5%) | 1.20 VC |
 | 10% | +19,996 (+19.6%) | 2.73 VC | +17,496 (+17.3%) | 0.72 VC |
@@ -326,9 +328,9 @@ contract or the zero address is refused.
 
 | Scenario | VIR/WVC, holder out | VIR/WVC, non-holder out | VINU/WVC, holder out | VINU/WVC, non-holder out |
 |---|---|---|---|---|
-| today | 99.6141 WVC | same | 58,323,159.15 VINU | same |
+| today | 107.7134 WVC | same | 58,323,159.15 VINU | same |
 | ON, tiers A | same as today | same | same as today | same |
-| ON, tiers B | **99.6890** (+0.075%) | 99.6141 | **58,454,463.08** (+0.225%) | 58,323,159.15 |
+| ON, tiers B | **107.7943** (+0.075%) | 107.7134 | **58,454,463.08** (+0.225%) | 58,323,159.15 |
 
 The holder reaches the 25% tier under B: a quarter of a 0.3% fee is +0.075%,
 and a quarter of a 1% fee is +0.25% minus price impact. Every toggle (on and

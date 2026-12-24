@@ -23,7 +23,9 @@
 // override must show the discount: the holder's pilot-on output exceeds its pilot-off output, and the
 // holder-versus-non-holder comparison follows their expected fees; it needs table B and full mode.
 // PILOT_ACTIVATE='' (what every other printed pilot check carries) activates nothing.
-// Every pilot check reads all state at one block (the head when it starts).
+// Every pilot check reads all state at one block (the head when it starts). When the holder choice needs the
+// full VINU Transfer scan (a discount must show and neither the pin nor a survey trader qualifies, or there is no pin and no trader), the check prefetches
+// it unpinned and restarts at a fresh head; otherwise it never scans.
 // PILOT_ROUTING_ONLY=yes (every pilot check a stop or ownership packet prints)
 // requires only what routes each swap: each pool's override, the OFM default (NoDiscount), the
 // OFM fee of each pool expected off (the undiscounted fee), and the table when it is A or B. With
@@ -45,7 +47,7 @@
 // PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD trio of safe-constants.ts.
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, must, pinReadsAt, provider, simulate } from './lib'
-import { discountFor, expectedFee, Holder, holderPin, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, prefetchVinuTransfers, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
+import { discountFor, expectedFee, Holder, holderPin, isTransferScanNeeded, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, prefetchVinuTransfers, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
 import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, KNOWN_POOLS, MIGRATION_ORDER, poolGate, tableUpdates, tieredTable } from './plan-constants'
 import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
 
@@ -92,9 +94,9 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const want = expectedStates(mode)
     const routing = process.env.PILOT_ROUTING_ONLY === 'yes'
     if (process.env.PILOT_ROUTING_ONLY && !['yes', 'no'].includes(process.env.PILOT_ROUTING_ONLY)) throw new Error('PILOT_ROUTING_ONLY must be yes, no or unset')
-    // full mode may need the holder fallback's Transfer log scan (history only): run it before pinning, because
-    // the RPC keeps state for only ~13 blocks and the full scan takes longer (routing-only never scans)
-    if (!routing) await prefetchVinuTransfers()
+    // The holder fallback's full VINU Transfer scan runs only when the holder choice reaches it (main() then
+    // prefetches it and restarts this check at a fresh block: the RPC keeps state for only ~13 blocks, and the
+    // scan takes longer). A pinned PILOT_HOLDER, a qualifying survey trader or no discount to show never scans.
     // one block for every read of this check (the quotes with and without the pilot are compared)
     const at = await provider.getBlockNumber()
     pinReadsAt(at)
@@ -271,12 +273,12 @@ async function pools() {
     // the same rules migration.ts and audit.ts apply (plan-constants poolGate)
     const g = await poolGate(await factoryPoolList(head), strict)
     check(g.ofmDefault === ADDR.noDiscount, `OFM.defaultFeeManager() is NoDiscount (live: ${g.ofmDefault})`)
-    check(g.controllerDefault === ADDR.ofm, `Controller.defaultFeeManager(current factory) is the OFM (live: ${g.controllerDefault})`)
-    console.log(`     ${g.current} current-factory pools and ${g.legacy} legacy-factory pools found from PoolCreated logs up to block ${head} (${FACTORY_CONTROLLERS.length} factories; ${Object.values(KNOWN_POOLS.factories).flat().length} required from the block-${KNOWN_POOLS.block} baseline)`)
+    console.log(`     ${g.current} current-factory pools and ${g.legacy} legacy-factory pools found from PoolCreated logs up to block ${head} (${FACTORY_CONTROLLERS.length} factories, each scan matching the factory's nonce; ${Object.values(KNOWN_POOLS.factories).flat().length} required from the block-${KNOWN_POOLS.block} baseline)`)
     for (const p of g.pilotOn) console.log(`     pilot ON: ${p}${PILOT_POOLS.includes(p) ? '' : ' (approved, not in this PILOT_POOLS selection)'}`)
-    for (const why of g.poolProblems) check(false, why)
     console.log(`     legacy pools by feeManager: ${Object.entries(g.managers).map(([m, n]) => `${m} ×${n}`).join(', ') || 'none'}`)
-    check(g.poolProblems.length === 0, `every one of the ${g.current} current-factory pools routes through the OFM with override 0x0${g.pilotOn.length && !strict ? `, except ${g.pilotOn.length} pilot pool(s) on TieredDiscount #2` : ''}; none of the ${g.legacy} legacy pools references TieredDiscount #2 or has an OFM override`)
+    // one FAIL per problem, or one summary when there is none
+    if (g.poolProblems.length) for (const why of g.poolProblems) check(false, why)
+    else check(true, `every pinned-baseline pool found; Controller.defaultFeeManager(current factory) is the OFM and every other createStandardPool Controller's default is 0x0; every one of the ${g.current} current-factory pools routes through the OFM with override 0x0${g.pilotOn.length && !strict ? `, except ${g.pilotOn.length} pilot pool(s) on TieredDiscount #2` : ''}; none of the ${g.legacy} legacy pools references TieredDiscount #2 or has an OFM override`)
 }
 
 async function ownership(expect: 'pre' | 'progress' | 'post') {
@@ -315,7 +317,18 @@ async function ownership(expect: 'pre' | 'progress' | 'post') {
 async function main() {
     await assertChain()
     const [mode, a, b] = process.argv.slice(2)
-    if (mode === 'pilot' && (a === 'on' || a === 'off' || a === 'mixed') && (b === 'A' || b === 'B' || b === 'any')) await pilot(a, b)
+    if (mode === 'pilot' && (a === 'on' || a === 'off' || a === 'mixed') && (b === 'A' || b === 'B' || b === 'any')) {
+        try {
+            await pilot(a, b)
+        } catch (e: any) {
+            if (!isTransferScanNeeded(e)) throw e
+            // only the holder fallback needs the scan: prefetch it unpinned, then the whole check again at a fresh block
+            console.log(`\nrestart: ${e.message}. Scanning (logs only), then running the whole check again at a fresh block; every line above is discarded\n`)
+            failed = false
+            await prefetchVinuTransfers()
+            await pilot(a, b)
+        }
+    }
     else if (mode === 'ownership' && (a === 'pre' || a === 'progress' || a === 'post')) await ownership(a)
     else if (mode === 'canary') await canary()
     else if (mode === 'td2') await td2()

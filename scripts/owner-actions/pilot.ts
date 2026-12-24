@@ -5,7 +5,7 @@
 //
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, codeHash, mapLimit, must, pinReadsAt, provider, refusedNotOwner, simulate, writeJson } from './lib'
+import { ABI, ADDR, assertChain, codeHash, getLogs, mapLimit, must, pinReadsAt, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { poolCreatedByFactory, poolOfLog, tieredTable } from './plan-constants'
 import { discountFor, mergeOverrides, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, prefetchVinuTransfers, TIERS_A, TIERS_B, Tier, whichTable, word, ZERO } from './pilot-constants'
 import { targetSafe } from './safe-constants'
@@ -62,6 +62,9 @@ function byteDiff(a: string, b: string) {
 }
 
 async function main() {
+    // every impact field is labelled 90d: a snapshot surveyed with another SWAP_WINDOW_DAYS would mislabel them
+    // (checked first: it needs no RPC, so a wrong snapshot fails before any read)
+    if (snapshot.swapWindow?.days !== 90) throw new Error(`state-snapshot.json covers a ${snapshot.swapWindow?.days}-day swap window; the impact fields are 90-day figures: re-run survey.ts without SWAP_WINDOW_DAYS`)
     await assertChain()
     // the holder fallback's Transfer log scan (history only) runs first: the RPC keeps state for only ~13 blocks
     await prefetchVinuTransfers()
@@ -217,9 +220,13 @@ async function main() {
     if (toggleBad.length) throw new Error('a toggle simulation failed: ' + JSON.stringify(toggleBad))
 
     // ---- impact estimate from the 90-day swap sample ----
-    // every impact field is labelled 90d: a snapshot surveyed with another SWAP_WINDOW_DAYS would mislabel them
-    if (snapshot.swapWindow?.days !== 90) throw new Error(`state-snapshot.json covers a ${snapshot.swapWindow?.days}-day swap window; the impact fields are 90-day figures: re-run survey.ts without SWAP_WINDOW_DAYS`)
     const impact: any[] = []
+    // The LP figures need each pool's protocol fee over the whole sample, not only at the survey block (where
+    // feeProtocol was recorded): any SetFeeProtocol from a sampled pool inside the window withholds that pool's figures.
+    const sampledPools = [...new Set<string>(snapshot.swapsByPoolOrigin.map((s: any) => s.pool))]
+    const feeProtocolLogs = sampledPools.length ? await getLogs({ address: sampledPools, topics: [ethers.utils.id('SetFeeProtocol(uint8,uint8,uint8,uint8)')] }, snapshot.swapWindow.fromBlock, snapshot.swapWindow.toBlock) : []
+    const feeProtocolChanges: Record<string, number[]> = {}
+    for (const l of feeProtocolLogs) (feeProtocolChanges[ethers.utils.getAddress(l.address)] ??= []).push(parseInt(String(l.blockNumber), 16))
     // null when the survey could not price VC in USD: USD figures are then null, never 0
     const vcUsd: number | null = typeof snapshot.prices.vcUsd === 'number' && Number.isFinite(snapshot.prices.vcUsd) ? snapshot.prices.vcUsd : null
     const priced = snapshot.prices.priceInVC
@@ -255,8 +262,11 @@ async function main() {
         // The swap fee is all LP revenue only while the pool's protocol fee is off: with feeProtocol set, the pool
         // pays a direction-specific share (fee / feeProtocol0 or 1) to the protocol first, and the sample keeps no
         // direction per row. Withhold the LP-specific figures then rather than overstate them.
-        if (p.feeProtocol) {
-            row.lpEstimateWithheld = `feeProtocol ${p.feeProtocol} at the survey block: part of each swap fee goes to the protocol (direction-specific), so the LP figures are not computed`
+        const changedAt = feeProtocolChanges[addr]
+        if (p.feeProtocol || changedAt) {
+            row.lpEstimateWithheld = p.feeProtocol
+                ? `feeProtocol ${p.feeProtocol} at the survey block: part of each swap fee goes to the protocol (direction-specific), so the LP figures are not computed`
+                : `feeProtocol changed during the sample (SetFeeProtocol at block ${changedAt.join(', ')}): part of the sampled swap fees may have gone to the protocol, so the LP figures are not computed`
             for (const f of ['lpFeesVC90d', 'lpFeesUSD90d', 'worstCaseForegoneVC90d']) row[f] = null
             for (const k of ['A', 'B']) row[`tiers${k}`] = { qualifyingOrigins: row[`tiers${k}`].qualifyingOrigins, qualifyingSwaps: row[`tiers${k}`].qualifyingSwaps, lpFeesForegoneVC90d: null, pctOfLpFees: null }
         }
@@ -273,14 +283,14 @@ async function main() {
         liveState: live,
         tieredDiscount: {
             legacy: { ...tdLegacy, referencedBy: legacyPoolsOnTd1.map((a: string) => ({ pool: a, how: 'immutable pool.feeManager' })) },
-            unreferenced: { ...tdUnref, referencedBy: refsToTd2 },
+            unreferenced: { ...tdUnref, referencedBy: refsToTd2, referencedByScope: `every current-factory pool (live at liveState.block: feeManager, OFM override, OFM default) and the feeManagers of the survey's ${snapshot.pools.legacy.length} legacy pools; check.ts pools covers every pool of the nine factories` },
             runtimeByteDiff: { ranges: diff, note: 'Byte ranges where 0x5881...579E and 0xE86F...65E3 runtime code differ (offsets into runtime code).', codeSize: (codeL.length - 2) / 2 },
         },
         recommendation: {
             pilotInstance: PILOT_DISCOUNT,
             why: (refsToTd2.length
                 ? `Referenced now by ${refsToTd2.map(r => `${r.pool} (${r.how})`).join(', ')}: updateInfo on it changes those pools' fees at once.`
-                : 'Unreferenced: no pool and no override points at it, so updateInfo on it changes nothing until setFeeManagerOverride routes a pilot pool to it.') +
+                : `Unreferenced in this report's scope (every current-factory pool live: feeManager, OFM override and the OFM default; and the survey's ${snapshot.pools.legacy.length} legacy pools' feeManagers), so updateInfo on it changes nothing there until setFeeManagerOverride routes a pilot pool to it. The complete clearance, every pool of the nine factories with legacy OFM overrides included, is check.ts pools with PILOT_TD2_UNREFERENCED=yes, the gate before every table-B file.`) +
                 ' Tuning 0x5881...579E would immediately change fees on the six legacy pools that hardwire it.',
             tieredDiscount2TableNow: td2TableNow ?? 'neither pinned table',
             pilotPools: PILOT_POOLS,
@@ -297,7 +307,7 @@ async function main() {
             },
         },
         simulations: { method: 'eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent', holder: { address: HOLDER, vinu: holder.vinu.toString(), source: holder.source, requested: holder.requested ?? (holder.source === 'PILOT_HOLDER' ? HOLDER : null), sourceMeans: { PILOT_HOLDER: 'pinned by PILOT_HOLDER', trader: 'largest live VINU balance among the survey origins', scan: 'no survey trader reaches a tier of table B: largest live VINU balance among every EOA in the VINU Transfer history', 'fork-funded': 'no live address reaches a tier of table B: a synthetic address funded by state override (diagnostic only)' }[holder.source], noLiveHolderQualifies: holder.source === 'fork-funded', funding: holder.funding }, quotes: sims, gasOverheadByTier: { method: 'quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas', gasPriceWei: gasPrice.toString(), rows: gasOverheadByTier }, toggles: toggleSims, toggleGasNote: 'estimateFromCurrentOwner is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on.' },
-        impact: { window: snapshot.swapWindow, vcUsd, method: 'nominal LP fee = gross amountIn x fee / 1e6 per Swap event; foregone = nominal x discount(tx.origin VINU balance now) / 1e4', pools: impact, originBalances, pilotPoolTxTo: txToCounts },
+        impact: { window: snapshot.swapWindow, vcUsd, method: 'nominal LP fee = gross amountIn x fee / 1e6 per Swap event; foregone = nominal x discount(tx.origin VINU balance now) / 1e4; LP figures only for a pool whose feeProtocol was 0 at the survey block and never changed in the window (lpEstimateWithheld otherwise)', feeProtocolInWindow: { fromBlock: snapshot.swapWindow.fromBlock, toBlock: snapshot.swapWindow.toBlock, pools: sampledPools.length, setFeeProtocolLogs: feeProtocolChanges }, pools: impact, originBalances, pilotPoolTxTo: txToCounts },
     })
 }
 
