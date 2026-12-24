@@ -6,7 +6,8 @@ call is a read-only RPC read against `https://rpc.vinuchain.org` (chain 207):
 `eth_getBlockByNumber`, `eth_chainId` (ethers v5 falls back to `net_version`
 if it fails) and `vc_getRules`. If the latest-block read returns nothing,
 ethers also polls `eth_blockNumber` before retrying it. Nothing is signed or
-sent, and no key is used.
+sent, and no supplied key is needed: the simulations' `from` and token
+addresses come from throwaway random wallets, used only for their addresses.
 
 ## How to re-run
 
@@ -31,7 +32,9 @@ check 10-, 11- and 12-word fixtures and exits with an error unless only
 the 11-word one passes.
 
 ```js
-// Read-only RPC reads (listed above) against VinuChain 207. No signing, no keys.
+// Read-only RPC reads (listed above) against VinuChain 207.
+// Nothing is signed or sent; random wallets only supply addresses, and no
+// key needs to be supplied.
 const { ethers } = require('ethers') // ethers v5, as in this repo's dependencies;
 const p = new ethers.providers.JsonRpcProvider('https://rpc.vinuchain.org');
 const A = {
@@ -165,16 +168,27 @@ let BLOCK;
 
 ## Output at block 15,720,370 (2026-12-24 13:44:20 UTC)
 
-This is the latest run of the script above. Its self-test first fed the
+This is the latest run of the script above, with its revert lines decoded
+for reading. This node returns a reverting call's `Error(string)` data as
+the call's result, so the script prints those lines as `raw:0x08c379a0…`.
+They are shown here as `REVERT "<reason>"`, with the reason ABI-decoded. A
+revert with no data comes back as the node error `execution reverted`, which
+the script prints as `REVERT:processing response error (…)`, shown here as
+`REVERT (no reason string)`. Every other line is as printed. A re-run at
+block 15,722,479 printed the same lines, apart from the block, the
+`[mutable]` block hash, the simulated pool address and the gas estimates,
+which differ between runs. Its self-test first fed the
 `positions(1)` length check 10-, 11- and 12-word fixtures: only the 11-word
 one passed. A copy of the script that appends one word to the live response
 exited with code 1 (`FAILED: positions(1) returned 384 bytes, expected 352
 (11 words)`). `vc_getRules` takes an epoch, not a block, so it reads the
-current epoch's rules (`[current epoch]`); every other call is pinned to
-this block. The pool address a simulated `createStandardPool` returns
-differs between runs, because each run uses fresh random token addresses,
-and the `eth_estimateGas` figures are only corroboration: section 5.5's
-bound rests on the pool's runtime size. Revert reasons are shown decoded.
+current epoch's rules (`[current epoch]`). The chain-ID read takes no block,
+and the latest-block read selects this block; every other contract,
+storage, code and gas-estimate read is pinned to it. The pool address a
+simulated `createStandardPool` returns differs between runs, because each
+run uses fresh random token addresses, and the `eth_estimateGas` figures
+are only corroboration: section 5.5's bound rests on the pool's runtime
+size.
 Earlier runs, at blocks 15,716,285, 15,716,879, 15,717,147 and 15,720,162,
 read the same configuration values with earlier versions of the script; the
 file keeps only this one.

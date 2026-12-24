@@ -105,12 +105,13 @@ verified quotes are in the PR description.
 
 All values are read-only RPC observations on VinuChain (chain ID 207):
 `eth_call` reads and simulations, storage, code and block reads, a gas
-estimate, and the chain's rules (the evidence file lists every method). They
-were read at block **15,720,370** (2026-12-24 13:44:20 UTC), against the
-contracts in
+estimate, and the chain's rules (the evidence file lists every method). The
+contract, storage, code and gas-estimate reads are pinned to block
+**15,720,370** (2026-12-24 13:44:20 UTC), which the script's latest-block
+read selected, against the contracts in
 [`docs/deployments/vinuchain-207.json`](../deployments/vinuchain-207.json).
-The one exception is `vc_getRules`, which returns the current epoch's rules
-and isn't pinned to a block: it was read in the same run.
+The chain-ID read takes no block, and `vc_getRules` returns the current
+epoch's rules and isn't pinned to a block: it was read in the same run.
 The script and its output are in
 [`fair-launchpad-evidence.md`](fair-launchpad-evidence.md).
 `rpc.vinuchain.org` isn't an archive node: replaying a call at the first
@@ -316,8 +317,9 @@ transferring. `commit` and `graduate` use guarded sequencing instead, under
 `nonReentrant`. `commit` credits a commitment only after its WVC has arrived,
 so a failed payment credits nothing. `graduate` makes its external calls
 (token deployment, pool creation, the mint, the lock, the leftover
-transfers, the vesting) first and sets `graduatedAt` last (section 5.3,
-step 8), so claims never open on a partial graduation.
+transfers, the proceeds payment to `proceedsRecipient`, the vesting) first
+and sets `graduatedAt` last (section 5.3, step 8), so claims never open on a
+partial graduation.
 Graduation never swaps: it creates a new pool and mints into it through NPM.
 So `LaunchSale` implements no pool callback (`uniswapV3SwapCallback`,
 `uniswapV3MintCallback`) at all.
@@ -566,13 +568,17 @@ second: `startTime − 1`, `startTime`, `endTime − 1`, `endTime`,
 `endTime + 7 days − 1` and `endTime + 7 days`.
 
 **Commitments and allocation.** Let `C` be the total committed, and `c` one
-buyer's total commitment:
+buyer's total commitment. The charges and token allocations below apply
+only to a launch that graduates. A `Failed` launch, on either path
+(`C < softCap` at `endTime`, or not graduated by `endTime + 7 days`
+whatever `C` is), charges nothing and allocates no tokens: every buyer can
+call `refund()` once for their full commitment `c`.
 
-- `C < softCap` at `endTime`: the launch **fails**, and every buyer can call
-  `refund()` for their full commitment.
-- `softCap ≤ C ≤ H`: raised `R = C`. Each buyer is charged `c` and gets
-  `tokens = floor(c · S / H)`.
-- `C > H` (oversubscribed): raised `R = H`. Everyone is filled at the same
+- `C < softCap` at `endTime`: the launch **fails** (above).
+- `softCap ≤ C ≤ H`, once graduated: raised `R = C`. Each buyer is charged
+  `c` and gets `tokens = floor(c · S / H)`.
+- `C > H` (oversubscribed), once graduated: raised `R = H`. Everyone is
+  filled at the same
   pro-rata ratio, so the timing of a commit doesn't matter:
   - tokens: `floor(c · S / C)`;
   - charged: `ceil(c · H / C)`;
@@ -580,7 +586,7 @@ buyer's total commitment:
 
 **Why this is solvent.** Tokens always round down, so `Σ tokens ≤ sold`
 (section 5.3). The charge rounds up when oversubscribed, so `Σ charged ≥ R`
-in every case. Graduation spends exactly `R`, so the WVC left in
+in every graduated launch. Graduation spends exactly `R`, so the WVC left in
 `LaunchSale` always covers every refund. The extra (less than one wei per
 buyer) stays in `LaunchSale` and is never paid out. No formula depends on
 the number of buyers.
@@ -726,7 +732,7 @@ the graduation window closes, so funds can never be stuck.
 | Being first in the sale gives no advantage | Fixed price `P` with pro-rata fills when oversubscribed (section 5.2) |
 | The rules are public before anyone buys | `startTime` ≥ creation + 1 hour, and every parameter is immutable from `createLaunch` |
 | No secondary market before graduation | The token doesn't exist until graduation. Buyers hold claims, not tokens, so nobody can sell, transfer or LP it early |
-| Graduation's pool is never one someone created or seeded early | Graduation only uses a candidate with no pool and creates that pool itself, so the Launch LP always goes into a new, empty pool (unconditional). Blocking graduation would need a pool at every candidate: one block can't hold enough pool creations, and doing it across blocks needs the ordering property to fail, which is a deployment gate (section 5.5) |
+| Graduation's pool is never one someone created or seeded early | Graduation only uses a candidate with no pool and creates that pool itself, so the Launch LP always goes into a new, empty pool (unconditional). Blocking an otherwise valid, included graduation attempt by exhausting its candidates would need a pool at every candidate: given the checked gas bound, one block can't hold enough pool creations, and doing it across blocks needs the ordering property to fail, which is a deployment gate (section 5.5). The Controller owner's configuration powers can block graduation another way (section 7) |
 | No thin-liquidity window at launch | Graduation deploys the token, creates the pool, mints the Launch LP and locks it in one transaction |
 | The pool opens at exactly the sale price | The pool is always new, created at `P` with only the Launch LP in it (section 5.3) |
 | No hidden trading rules | The token has no taxes, limits or blacklist (section 4.1) |
@@ -822,15 +828,20 @@ make that impossible within one block:
 retry in a later block, with five new candidates, but nothing guarantees
 that anyone does so in every block. The argument above is per block: in a
 block that includes an otherwise valid graduation attempt, at least one of
-that block's candidates has no pool (given the ordering property). That is
-candidate availability. It doesn't make anyone send an attempt, and it
-doesn't get an attempt included in a block: inclusion is ordinary
-transaction inclusion. So graduation needs one included attempt before
-`endTime + 7 days`. To stop it, an attacker would need to take all five
+that block's candidates has no pool. That is candidate availability, and it
+assumes two things: the ordering property, and the gas bound above (one
+block can't hold five pool creations), which section 6's preflight checks
+before deployment. It doesn't make anyone send an attempt, and it doesn't
+get an attempt included in a block: inclusion is ordinary transaction
+inclusion. So graduation needs one included attempt before
+`endTime + 7 days`. To stop an otherwise valid, included attempt by
+exhausting its candidates, an attacker would need to take all five
 candidates in every block that includes an attempt. That needs either a
-change to the chain's rules (section 6's preflight checks them before
-deployment), or a failure of the ordering property above. Either way, the
-outcome is liveness only: if no attempt has succeeded by `endTime + 7 days`,
+change to the chain's rules, or a failure of the ordering property.
+Candidate exhaustion isn't the only way graduation can fail: the Controller
+owner's configuration powers can make every attempt invalid (section 7). In
+every case, the outcome is liveness only: if no attempt has succeeded by
+`endTime + 7 days`,
 including when nobody called `graduate()` at all, the launch is `Failed`,
 and every buyer refunds in full. Pausing the factory
 doesn't help sales already running; they graduate or refund as above
@@ -1084,7 +1095,7 @@ policy: the verified list, the blacklist and the `LaunchFactory` list
 | Created | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | none; the start time is shown |
 | Open | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | `commit`, after the pre-commit acknowledgement |
 | Graduation window | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | `graduate()` |
-| Failed | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | `refund()`, for a buyer with a commitment |
+| Failed | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | `refund()`, for a buyer with an unsettled commitment; gone once they have refunded |
 | Graduated | 200 | `noindex`, excluded | `no-store` | the token's precedence rule: rule 4's verified label, rule 2's blacklisted label, or rule 5's "Unverified launch token" | `claim()`, for a buyer with something to claim. A link to the token page and the swap, except when the token is blacklisted. `claim()` stays reachable for a blacklisted token |
 
 Before `commit` is offered, the page shows: the label **"Unverified
@@ -1352,7 +1363,7 @@ Actors:
 | T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values, including the factory owner's `setFeeProtocol` and `collectProtocol` powers on graduated launch pools; a BE#32 fork test where, after `transferFactoryOwnership`, the new owner sets the protocol fee and collects accrued protocol fees to an address it chooses, while the Launch LP's liquidity and already-accrued LP fees stay untouched, and later swaps credit LPs the fee minus the protocol share |
 | T10 | The vault's NFT is approved or `permit`ted away | The vault never approves anyone and has no ERC-1271 | `permit` for a vault-held NFT, with any signature, is rejected (it reverts: either inside the missing `isValidSignature` call or on `Unauthorized`) and `getApproved(tokenId)` stays zero; the vault has no approve path |
 | T11 | Someone impersonates a verified token, before or after graduation | ASCII-only names; on the sale page and the token page, an "unverified" label, `noindex`, no sitemap entry, the collision warning, and a warning acknowledged before the first commit or quote | F-LAUNCH SSR, sale-page and selection tests (section 8) |
-| T12 | Reentrancy through a token or a callback | Plain ERC-20, WVC only, `nonReentrant` on every entry point; strict checks-effects-interactions in `claim` and `refund`, and guarded, atomic sequencing in `commit` and `graduate` (section 4.3); `LaunchSale` has no pool callback | reentrancy attempts through `commit`, `graduate`, `claim` and `refund` revert; a `commit` whose WVC payment fails (wrap or `transferFrom`), and a `graduate()` made to revert at each external step (token deployment, pool creation, mint, lock, leftover transfers, vesting), leave every commitment, total, settlement flag, balance and `graduatedAt` unchanged; calling a pool-callback selector on `LaunchSale` reverts |
+| T12 | Reentrancy through a token or a callback | Plain ERC-20, WVC only, `nonReentrant` on every entry point; strict checks-effects-interactions in `claim` and `refund`, and guarded, atomic sequencing in `commit` and `graduate` (section 4.3); `LaunchSale` has no pool callback | reentrancy attempts through `commit`, `graduate`, `claim` and `refund` revert; a `commit` whose WVC payment fails (wrap or `transferFrom`), and a `graduate()` made to revert at each external step (token deployment, pool creation, mint, lock, leftover transfers, the proceeds payment to `proceedsRecipient`, vesting), leave every commitment, total, settlement flag, balance and `graduatedAt` unchanged; calling a pool-callback selector on `LaunchSale` reverts |
 | T13 | Donations or a forced balance skew the accounting | Internal accounting only | sending tokens or WVC to the sale doesn't change graduation or claims |
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every unsettled buyer can settle exactly once in the terminal state (section 10's solvency invariant); an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
@@ -1467,16 +1478,20 @@ threat T1–T16 and T21 above. At minimum:
   - buyers stay covered after every `claim()`: the tokens still owed to
     buyers who haven't claimed are at most `token.balanceOf(LaunchSale)`,
     and `Σ tokens claimed + Σ tokens owed ≤ sold`;
-  - WVC solvency: `Σ refunds + Σ charged == Σ commits`, and graduation pays
-    out exactly `R ≤ Σ charged`: with `D` the decrease in the sale's WVC
-    balance across the `mint` call (`D ≤ Q`), `D` goes to the pool and the
-    proceeds `R − Q` plus the WVC not taken `Q − D` go to
-    `proceedsRecipient`, so `D + (R − Q) + (Q − D) == R`; checked with
-    ordinary rounding and with NPM holding enough native balance to pay the
-    whole mint (`D = 0`). So the sale stays solvent in every reachable
-    state, and in each terminal state (`Graduated` for `claim()`, `Failed`
-    for `refund()`, section 5.2) every buyer who hasn't settled can settle
-    exactly once and is paid in full. Tested in both terminal states, with
+  - WVC solvency: `Σ refunds + Σ charged == Σ commits`. In a `Failed`
+    launch, `Σ charged == 0` and `Σ refunds == Σ commits`, checked on both
+    failure paths: `C < softCap` at `endTime`, and `C ≥ softCap` (including
+    `C ≥ H`) with no successful graduation by `endTime + 7 days`. In a
+    graduated launch, graduation pays out exactly `R ≤ Σ charged`: with `D`
+    the decrease in the sale's WVC balance across the `mint` call
+    (`D ≤ Q`), `D` goes to the pool and the proceeds `R − Q` plus the WVC
+    not taken `Q − D` go to `proceedsRecipient`, so
+    `D + (R − Q) + (Q − D) == R`; checked with ordinary rounding and with
+    NPM holding enough native balance to pay the whole mint (`D = 0`). So
+    the sale stays solvent in every reachable state, and in each terminal
+    state (`Graduated` for `claim()`, `Failed` for `refund()`, section 5.2)
+    every buyer who hasn't settled can settle exactly once and is paid in
+    full. Tested in both terminal states, with
     a second call reverting, and with `claim()` and `refund()` reverting
     in `Created`, `Open` and `Ended`.
 
@@ -1542,7 +1557,9 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   page load and the wallet prompt (nothing sent; WVC only ever to
   `saleOf(launchId)`), and two otherwise comparable launches at
   `lpQuoteBps` 5,000 and 10,000 each showing their own share, LP quote and
-  proceeds at both caps before the acknowledgement.
+  proceeds at both caps before the acknowledgement; in `Failed`, the refund
+  action disappears once the buyer has refunded, and in `Graduated`, the
+  claim action once they have claimed.
 - P8: the token page's pool link returns 200 for an eligible launch pool; a
   launch pool on the pool-address blacklist returns 404, with both tokens
   verified and with a launch read failing, and gets no link and no route; a
