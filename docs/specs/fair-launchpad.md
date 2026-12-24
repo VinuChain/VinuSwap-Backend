@@ -989,7 +989,7 @@ that is the first check made more than 15 s after the listing, or sooner
 if the route refreshes first. While refreshes fail, the route serves a
 `fallback` snapshot read before the listing, which doesn't contain the
 factory (unless this tab already received it), and the ticket still
-quotes and signs on that snapshot while it is under 60 s old. Because the route keeps its last good snapshot in
+quotes and signs on that snapshot while it is at most 60 s old. Because the route keeps its last good snapshot in
 durable shared storage, a registry outage alone doesn't turn a known
 launch token into "not a launch token". What an outage can miss is a
 factory newer than both the build and the last stored snapshot, and not
@@ -1302,9 +1302,9 @@ audited contracts, not from the indexer.
     requests are sparse. One failed registry refresh (with the
     recovery-state re-read succeeding; that re-read has its own rule
     below) followed by recovery doesn't interrupt quotes when that
-    point comes before the snapshot turns 60 s old (for example a first
+    point comes before the snapshot is more than 60 s old (for example a first
     refresh that fails by 19 s, recovery soon after, and requests at least
-    every 5 s); otherwise quotes are withheld from 60 s until it. `commit`
+    every 5 s); otherwise quotes are withheld once it is more than 60 s old, until it. `commit`
     returns at the first successful refresh. If a GitHub response (the ref
     read, the read at the SHA or the compare call) carries `Retry-After`,
     or `x-ratelimit-remaining: 0` with `x-ratelimit-reset`, as GitHub's
@@ -1347,7 +1347,7 @@ audited contracts, not from the indexer.
       the wallet prompt with the same two-clock `elapsed` as the ticket;
     - the swap ticket's quote and signature for a launch token:
       `age ≤ 60 s`, from either source, and `elapsed ≤ stateValidFor`. A
-      `fallback` snapshot under 60 s old holds data read under 60 s ago,
+      `fallback` snapshot at most 60 s old holds data read at most 60 s ago,
       the same bound as a `read`;
     - the token page, the launch pool page, and a graduated sale page's
       label and swap link ("Policy on the server pages"): `age ≤ 60 s`,
@@ -1433,7 +1433,7 @@ audited contracts, not from the indexer.
   the largest `readAt` it had accepted for each revision at detection
   frozen across memory and store, so a later `readAt` that another
   instance stores is ignored; `commit` is withheld and every snapshot
-  ages out at 60 s. The instance records the mark on the recovery-state
+  ages out once more than 60 s old. The instance records the mark on the recovery-state
   record (a conditional, majority-acknowledged update on the same
   generation and no existing mark; an instance whose write loses adopts
   the stored cutoff) together with an immutable cutoff, its detection
@@ -2146,7 +2146,7 @@ audited contracts, not from the indexer.
   the published generation's policy, the same policy that was in force
   before the job was found, and after it the hold stops refreshes and
   withholds `commit` but snapshots the instance already held are still
-  served as `fallback` until each is 60 s old (and, at the ticket,
+  served as `fallback` while each is at most 60 s old (and, at the ticket,
   while `elapsed ≤ stateValidFor`), so quotes and signatures under that
   published policy stay possible for up to about 19 s plus 60 s after
   the mark is written. A job that completes while the gate is
@@ -2427,33 +2427,66 @@ audited contracts, not from the indexer.
   rolling-release read was answered shows in the project read that
   decides the removal. The broker removes nothing while that project
   read shows a rolling-release configuration (a new rollout can start
-  only with one), or a `lastAliasRequest` (the last promote or
-  rollback, from any source, the dashboard included) whose `jobStatus`
-  is `pending` or `in-progress`, or one whose `toDeploymentId` is the
-  deployment being removed, or when `lastAliasRequest` is absent from
-  an answer that should carry it (counted as a failed project read);
-  Vercel runs "only one such job per project at a time". It sends no
-  removal while a promotion it sent has no outcome or an uncertain
-  one, and no promotion of a deployment whose own removal has no
-  outcome or an uncertain one (a removal answered `429` was refused,
-  and is queued for retry, not uncertain), so an unsettled removal of
-  another deployment never delays a gate's promotion. A promote or
-  rollback started outside the broker in the moment between that
-  project read and the removal's send can't be excluded by the broker:
-  production promotes and rollbacks are kept to the named maintainers
-  (the rehearsal records which team roles can make them and that only
-  those maintainers hold such roles), and every removal is followed by
-  a project read, so a target naming a removed deployment is detected
-  and alerted on as an availability incident (T17). Rollout evidence
-  is shared, not rebuilt per removal: one substate sweep, journaled in
-  the recovery log, takes a complete listing and then a fresh single
-  read of each `READY` production deployment the listing shows without
-  a `readySubstate`, at most 400 a minute, and resumes across runs and
-  roles from its journaled results; later listings add only
-  deployments not yet swept. A sweep stays valid only while every
-  project read since it started shows no rolling-release configuration
-  and no promote or rollback job `pending` or `in-progress`; one that
-  doesn't discards it, and a new sweep starts. Each removal still makes
+  only with one), or a running promote or rollback job: a
+  `lastAliasRequest` (the last one, from any source, the dashboard
+  included) whose `jobStatus` is `pending` or `in-progress` ("pending
+  and in-progress mean a job is still running, while succeeded, failed,
+  and skipped are final"). A final job blocks nothing by itself: its
+  `toDeploymentId` is removable once the same read's
+  `targets.production` doesn't name it, like any other deployment.
+  `lastAliasRequest` `null` in a read made with `rollbackInfo=true`
+  means no request was ever made, unless the recovery log records a
+  promotion on the project, when it counts as a failed project read; a
+  read without the key, or with a `lastAliasRequest` lacking a
+  `toDeploymentId` or with a `jobStatus` outside those five, counts as
+  failed too (the rehearsal records the answer before and after the
+  first promotion). Vercel runs "only one such job per project at a
+  time", and "A job that has not finished within 3 minutes of being
+  requested is treated as stale and no longer blocks new requests": a
+  job still `pending` or `in-progress` 3 minutes after its
+  `requestedAt` is stale, keeps removals held and is alerted on; in a
+  recovery the gate's own promotion supersedes it ("A new promotion
+  supersedes a promotion that is still in progress"), and otherwise a
+  named maintainer resolves it with a logged promotion. A promote
+  answered `409 Conflict` was refused, not uncertain: the broker
+  re-reads the project and sends it again, at least until 3 minutes
+  past the blocking job's `requestedAt`, alerting if it is still
+  refused. It sends no removal while a promotion it sent has no
+  outcome or an uncertain one, and no promotion of a deployment whose
+  own removal has no outcome or an uncertain one (a removal answered
+  `429` was refused, and is queued for retry, not uncertain), so an
+  unsettled removal of another deployment never delays a gate's
+  promotion. Every production promote or rollback outside the broker
+  (the named maintainers alone may make one; the rehearsal records
+  which team roles can and that only they hold them) first takes the
+  promotion fence: a recovery-log entry, after which the maintainer
+  targets no deployment that a logged removal without a final outcome
+  names, while the broker, which logs each removal before it checks for
+  a fence and sends it, sends none until the maintainer logs the job
+  final and releases the fence, so either the broker sees the fence or
+  the maintainer sees the removal. Taking it is a log append, so it
+  needs no provider call, and while the broker is down no removal is
+  sent at all. A promote or rollback made without
+  the fence, against that rule, can still race a removal, so every
+  removal is followed by a project read made with `rollbackInfo=true`,
+  repeated while a job is running or the read fails, which alerts as
+  an availability incident if `targets.production` or a running job's
+  `toDeploymentId` names any deployment removed (T17). Rollout
+  evidence is shared, not rebuilt per removal: one substate sweep,
+  journaled in the recovery log, takes a complete listing and then a
+  fresh single read of each `READY` production deployment the listing
+  shows without a `readySubstate`, at most 300 a minute (the other
+  100 of the 400-a-minute retrieval budget are kept for reads right
+  before a promotion, first, then for `deploy wait` results and
+  removals' metadata reads), and resumes across runs and roles from its
+  journaled results; later listings add only deployments not yet
+  swept, and every entry last seen `ROLLING`, or whose read failed, is
+  read again on each pass, and all of them whenever the rolling-release
+  read's answer changes, so a `ROLLING` result never outlives the
+  rollout. A sweep stays valid only while every project read since it
+  started shows no rolling-release configuration; one that does
+  discards it, and a new sweep starts, while a running promote or
+  rollback job only pauses removals. Each removal still makes
   its own metadata, rolling-release and project reads in the order
   above, and counts a null rolling-release answer as conclusive only
   on a complete, valid sweep. A conclusive answer describes a finished rollout (or
@@ -2580,9 +2613,10 @@ audited contracts, not from the indexer.
   listing shows (not 100), takes one ten-minute window per 150 of them,
   once a valid substate sweep exists: a sweep costs one retrieval per
   `READY` production deployment listed without a substate, so S such
-  deployments add about S / 400 minutes before the first removal (501
+  deployments add about S / 300 minutes before the first removal (501
   add 2 minutes), and each removal then costs one retrieval for its
-  metadata, so retrievals don't bound it below the deletion quota;
+  metadata, taken from the kept 100 a minute, so retrievals don't
+  bound it below the deletion quota;
   deletions by the team's other projects take from the same quota and
   lengthen that for as long as they continue (T17). A gate isn't
   logged drained meanwhile, so this costs time, not safety. Vercel says agents "must get a person's approval before
@@ -3086,7 +3120,9 @@ audited contracts, not from the indexer.
   reads (below). Every creation carries a finite `expiresAt` (Vercel's
   creation body makes it optional, and a token without one would never
   expire): for the broker's token at most 90 days, and for
-  break-glass's the expected break-glass. The broker's health check
+  break-glass's the longer of the expected break-glass and 25 hours
+  (the 24-hour acceptance floor plus an hour for issuance), retired at
+  handback whatever remains. The broker's health check
   alerts 14 days before the broker token's returned `expiresAt` (the
   one in its creation answer, not the requested one), so it is rotated
   in time. Before each attempt the maintainer logs the
@@ -3105,11 +3141,14 @@ audited contracts, not from the indexer.
   value with the `token.id` from the same answer and logs that ID,
   never a typed one, and accepts the token only if the same answer's
   `token.scopes` holds exactly one scope, of type `team` with the
-  team's ID, and its `token.expiresAt` is present, at least 24 hours
-  ahead (for break-glass, covering the expected break-glass) and no
-  later than requested; a working token is retired only after an
-  in-scope read made with its replacement succeeds, which is also the
-  replacement's probe baseline. A token whose answer is lost is handled as possibly issued
+  team's ID, its `token.expiresAt` is present, no later than requested
+  and far enough ahead (for the broker's token at least 30 days, so
+  the 14-day alert is never already due at acceptance; for
+  break-glass's at least 24 hours and covering the expected
+  break-glass), and an in-scope read made with it succeeds, logged as
+  its probe baseline; this holds for every team-scoped token, the
+  first broker and break-glass tokens included, and a working token is
+  retired only after its replacement passes. A token whose answer is lost is handled as possibly issued
   (above); one whose answer fails these checks is never used and is
   retired: it deletes itself (`DELETE /v3/user/tokens/current`, where
   "current" "invalidates the token that the HTTP request was
@@ -3309,8 +3348,11 @@ audited contracts, not from the indexer.
   (a workflow left disabled is logged installed but unverified, as
   above); with no interlock held it
   re-installs the secret from the listed live hook's URL. Before it logs or relies on its own
-  gate record, or makes any deployment change, it settles every
-  predecessor deployment call (Vercel) logged without a final outcome;
+  gate record, or sends any removal, it settles every predecessor
+  deployment call (Vercel) logged without a final outcome; its gate's
+  promotion may go first, once the project read shows no running
+  promote or rollback job, unless a predecessor removal of that same
+  deployment is unsettled (the exception above);
   a predecessor's uncertain record write is settled separately, before
   the successor's own first record write, by the `lastWrite` read
   above, and its GitHub calls before the successor's GitHub writes, so
@@ -3517,8 +3559,9 @@ audited contracts, not from the indexer.
   deployment is found, journaled for removal and alerted on at the
   first check, and removed in that check while the deletion quota has
   capacity and a valid substate sweep exists (a sweep still running,
-  carried across checks, delays the removal by about S / 400 minutes,
-  alerted), otherwise as soon as both hold. An intent with no matching
+  carried across checks, delays the removal by about S / 300 minutes,
+  alerted; the removal's own metadata read comes from the kept share,
+  so a sweep never starves it), otherwise as soon as both hold. An intent with no matching
   deployment expires 5 minutes after it was logged (the monitor
   enforces this; with `--no-wait` the deployment, and its metadata,
   exists as soon as the command returns, whatever its build time), and
@@ -4571,7 +4614,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible until each snapshot is 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it costs availability (factory-only responses); every legitimate factory stays classified through the deployment record, and only a factory that a removed registry commit listed in breach of the recorded-factories rule (Lists#119) can lose launch classification when the store can't be read and GitHub's activity record doesn't reach back; its tokens get F-LOCKS' flow with its import warning. A ref change made by lifting the recovery's ref freeze, or a push already in flight when the freeze was enabled that lands after the writer-quiescence check (section 8, "The ref freeze"), can be served from the hold's clearance until the operator's checks start another recovery and instances read its mark (a change listed at once is caught by step (d) or by the check right after the disable; one listed late, even timestamped before the checkpoint, is caught by the second activity read, at least 10 minutes after the disable, within the 24-hour lookback window), within about 19 s of its publication, or, if that mark write is rejected, until the gate fallback is in place and drained (the gate is deployed at once, not delayed by the promotion interlock, which completes alongside it). A ref change during the release that GitHub's activity API lists only after the release audit's second read (at least 10 minutes after the operator's disable) can be served until the next recovery, which reconciles it if it is listed within its 24-hour lookback; one listed later than that, after a later checkpoint has passed it, can be missed for good. When a resumed restore or step (a) of releasing the hold finds a restore job pending after the generation was published (with the hold cleared or still in force), instances can keep serving that published generation's policy until each reads the operator's hold mark (about 19 s, none when the hold is still in force) and then from `fallback` snapshots until each is 60 s old (and at the ticket while `elapsed ≤ stateValidFor`), and a production deployment someone promotes or deploys (Staged included, reachable at its unique and generated production URLs) during a restore, despite the promotion interlock, can serve whatever the record supports until the operator's once-a-minute check finds it and its removal or the re-gate drains, and one created and deleted between two checks can serve undetected for at most one check interval plus the drain, extended by any period in which deployment listings fail or the monitor is down (each of which alerts and blocks progress until a complete listing) and by any time a found deployment's removal or re-gate takes to verify; a deployment from a hook request accepted just before revocation can first appear after the gate record is logged (Vercel returns only a pending job), and is served until the next monitor check removes it, within the same bound; one that first appears after the monitor stops at release (the release's final listing catches one that appeared before the stop) is served after the generation is published, so it reads the published, recovered record and no gate is needed against it; but its first visibility doesn't show when its build input was captured, and Vercel doesn't document whether a job accepted before the build input changed uses the old or the new value (existing deployments "keep their original values"), so it may carry the older compiled-in minimum; it still enforces the runtime minimum, which every deployment reads at runtime with a refresh time proving it at most about 16 minutes old (the 15-minute freshness bound plus the 60 s skew allowance), so once the operator's 970 s wait has passed since the raise it refuses a record below the recovered generation, and the minimum-verification obligation's 24-hour check removes or replaces it as defense in depth; the same holds for a recovery that held no interlock, whose hooks and push builds stayed live, so a push build in flight when the setting is raised can become current with the older minimum; the check lists every production deployment, so one reachable only by its unique or generated URL is removed too (those URLs are behind Deployment Protection, so meanwhile, while it stays on, only those it admits reach it: team members, bypass-secret holders and any configured exception such as a shareable link or trusted source, which the rehearsal records); one that first appears after those 24 hours (Vercel documents no limit on how long an accepted hook job stays pending) keeps the older compiled-in minimum but still enforces the runtime minimum; what remains is the runtime minimum's own trust: a team member able to write the Global Config store, or to restore one of its backups, can lower it (the same trust as the project settings): a one-time lowering (a restored backup, a single stray write) carries a refresh time that ages out, and the refresher refuses to refresh the lowered item and alerts, so instances fail closed within the freshness bound rather than accept it; but the refresh time is stored in that same item, so a party that keeps writing the store with fresh refresh times can sustain a lowered minimum for as long as it keeps writing, and then only the refresher's alert at every run, the 24-hour check within its window, and the operator's minimum repair stand against it; and a Global Config outage, exhausted read quota or a stalled refresher (a refresh time outside the 15-minute freshness bound) is a failed read, so instances fail closed to factory-only rather than serve without it; and for the freshness bound after each raise (which the operator waits out before clearing the hold) an instance may still accept the previous value, longer if an instance's clock is off by more than the 60 s skew allowance (the status route reports its clock and the 24-hour check alerts on it, but a drift between checks is undetected); a party controlling the provider broker or the mark writer, or holding the dedicated Vercel user's sign-in, the GitHub App's key or the database credential either of them holds, isn't fenced by the executor (the mark writer's credential can change the whole record, since MongoDB grants `update` per collection, not per field); a broker outage blocks deployment changes, GitHub writes and the refresher's writes (not the mark) until it recovers or the break-glass path runs, so in normal operation every instance fails closed to factory-only about 16 minutes after the last refresh, and a broker outage together with a refused mark write leaves the abandoned policy served until one of them recovers or, if sooner, until instances fail closed that way; and, if the job completes before the gate build is drained or the hold-mark write is rejected, a record restored from a backup taken after that publication can be served without the hold until the drain; a record restored from an earlier backup is below the build's minimum and gives factory-only responses from each instance's next recovery-state read. A drain, cleanup or prune has no unconditional time bound: with the team's deletion quota free it takes one ten-minute window per 150 outstanding non-current deployments, the count a complete listing shows (more than 100 when deployments accumulated between pruner runs or during a recovery), and the team's other projects, which share the quota, can lengthen it for as long as they keep deleting; a gate isn't logged drained meanwhile, so this costs time, not safety. A write to `LAUNCH_MIN_GENERATION` that lands even after its call timeout can lower the persisted variable until the refresher's next read (within 5 minutes) alerts and the operator raises it again; a build started meanwhile still compiles in the runtime minimum, which is never lower, so only the defense in depth is weakened. During break-glass closing, GitHub-side recovery steps (a hook rotation, the interlock's workflow disable and run cancellation, workflow and ruleset changes) wait until break-glass ends, logged pending, while the gate can still be deployed, drained and certified on the interlock's Vercel half (a run meanwhile posts only to a revoked hook, but pull requests keep getting CI checks until the workflow is disabled); and after a broker failure GitHub writes wait until the old host is confirmed terminated, which an unreachable host makes a manual deletion at its hosting provider. While another project of the team exhausts Vercel's deletion quota, an unexpected deployment the monitor or the post-release check must remove stays reachable, alerted on, until the window resets. An unacknowledged workflow-disable request that lands even after the release audit's last workflow re-read can leave publishing through that workflow off after the audit completed, an availability cost only (no policy is served from it; likewise, while a promotion interlock is held the frontend's pull requests get no CI checks), caught by the 24-hour follow-up check the release record schedules if it lands before that check; one landing after the follow-up can stay unnoticed until someone sees publishing stopped. A restore insert delayed past a later recovery and a second loss of the record recreates it at an older generation, which every instance refuses as below its minimum (and a delayed generation-0 bootstrap insert recreates it inactive, which every instance refuses too), so instances stay factory-only until the operator's record-loss procedure completes, an availability cost only. A re-created database user doesn't cut the old instance's open connections at a known time (a router's user cache refreshes every 30 s by default, and a failed refresh keeps the old privileges), so retirement bounds the credential, not its open connections, and only the write ID keeps their late record writes out. While Vercel's rolling-release read has an unknown outcome (it fails, or answers null with the listing incomplete or a `READY` production deployment's substate unshown), the gate is still promoted but not certified and nothing is removed; while a rollout is known in progress the gate isn't promoted until a maintainer aborts it or it ends; either way a recovery waits on its certification. While a rolling-release configuration merely shows, even with a conclusive answer, or a promote or rollback job is pending, no role removes anything, so an unexpected deployment stays until a named maintainer turns the configuration off or the job ends; the monitor alerts throughout. A first substate sweep over many deployments without a listed substate delays the first removal by about one minute per 400 of them. A dashboard promote or rollback started in the moment between a removal's final project read and its send can target the deployment being removed; production promotes and rollbacks are kept to named maintainers, and the read after each removal alerts on it as an availability incident. If a recovery's fencing write on an existing mark or hold fails, a delayed clearance from an earlier attempt can remove that mark, and instances can refresh, and offer `commit`, under the abandoned policy until a replacement mark is confirmed and has propagated (the operator re-reads every 10 s, plus about 19 s) or the gate's drain is certified, whichever is first, and quotes and signatures from a snapshot held at that point stay possible while its `age ≤ 60 s` and `elapsed ≤ stateValidFor`, unless the drain or a new generation ends them sooner; the gate isn't the boundary on deployment, since earlier deployments serve until they are removed and drained. The gate fallback starts at once (with the broker down its deploy waits for the broker or break-glass, and every instance fails closed about 16 minutes after the last refresh). After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
+| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` at most 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible while each snapshot is at most 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it costs availability (factory-only responses); every legitimate factory stays classified through the deployment record, and only a factory that a removed registry commit listed in breach of the recorded-factories rule (Lists#119) can lose launch classification when the store can't be read and GitHub's activity record doesn't reach back; its tokens get F-LOCKS' flow with its import warning. A ref change made by lifting the recovery's ref freeze, or a push already in flight when the freeze was enabled that lands after the writer-quiescence check (section 8, "The ref freeze"), can be served from the hold's clearance until the operator's checks start another recovery and instances read its mark (a change listed at once is caught by step (d) or by the check right after the disable; one listed late, even timestamped before the checkpoint, is caught by the second activity read, at least 10 minutes after the disable, within the 24-hour lookback window), within about 19 s of its publication, or, if that mark write is rejected, until the gate fallback is in place and drained (the gate is deployed at once, not delayed by the promotion interlock, which completes alongside it). A ref change during the release that GitHub's activity API lists only after the release audit's second read (at least 10 minutes after the operator's disable) can be served until the next recovery, which reconciles it if it is listed within its 24-hour lookback; one listed later than that, after a later checkpoint has passed it, can be missed for good. When a resumed restore or step (a) of releasing the hold finds a restore job pending after the generation was published (with the hold cleared or still in force), instances can keep serving that published generation's policy until each reads the operator's hold mark (about 19 s, none when the hold is still in force) and then from `fallback` snapshots while each is at most 60 s old (and at the ticket while `elapsed ≤ stateValidFor`), and a production deployment someone promotes or deploys (Staged included, reachable at its unique and generated production URLs) during a restore, despite the promotion interlock, can serve whatever the record supports until the operator's once-a-minute check finds it and its removal or the re-gate drains, and one created and deleted between two checks can serve undetected for at most one check interval plus the drain, extended by any period in which deployment listings fail or the monitor is down (each of which alerts and blocks progress until a complete listing) and by any time a found deployment's removal or re-gate takes to verify; a deployment from a hook request accepted just before revocation can first appear after the gate record is logged (Vercel returns only a pending job), and is served until the next monitor check removes it, within the same bound; one that first appears after the monitor stops at release (the release's final listing catches one that appeared before the stop) is served after the generation is published, so it reads the published, recovered record and no gate is needed against it; but its first visibility doesn't show when its build input was captured, and Vercel doesn't document whether a job accepted before the build input changed uses the old or the new value (existing deployments "keep their original values"), so it may carry the older compiled-in minimum; it still enforces the runtime minimum, which every deployment reads at runtime with a refresh time proving it at most about 16 minutes old (the 15-minute freshness bound plus the 60 s skew allowance), so once the operator's 970 s wait has passed since the raise it refuses a record below the recovered generation, and the minimum-verification obligation's 24-hour check removes or replaces it as defense in depth; the same holds for a recovery that held no interlock, whose hooks and push builds stayed live, so a push build in flight when the setting is raised can become current with the older minimum; the check lists every production deployment, so one reachable only by its unique or generated URL is removed too (those URLs are behind Deployment Protection, so meanwhile, while it stays on, only those it admits reach it: team members, bypass-secret holders and any configured exception such as a shareable link or trusted source, which the rehearsal records); one that first appears after those 24 hours (Vercel documents no limit on how long an accepted hook job stays pending) keeps the older compiled-in minimum but still enforces the runtime minimum; what remains is the runtime minimum's own trust: a team member able to write the Global Config store, or to restore one of its backups, can lower it (the same trust as the project settings): a one-time lowering (a restored backup, a single stray write) carries a refresh time that ages out, and the refresher refuses to refresh the lowered item and alerts, so instances fail closed within the freshness bound rather than accept it; but the refresh time is stored in that same item, so a party that keeps writing the store with fresh refresh times can sustain a lowered minimum for as long as it keeps writing, and then only the refresher's alert at every run, the 24-hour check within its window, and the operator's minimum repair stand against it; and a Global Config outage, exhausted read quota or a stalled refresher (a refresh time outside the 15-minute freshness bound) is a failed read, so instances fail closed to factory-only rather than serve without it; and for the freshness bound after each raise (which the operator waits out before clearing the hold) an instance may still accept the previous value, longer if an instance's clock is off by more than the 60 s skew allowance (the status route reports its clock and the 24-hour check alerts on it, but a drift between checks is undetected); a party controlling the provider broker or the mark writer, or holding the dedicated Vercel user's sign-in, the GitHub App's key or the database credential either of them holds, isn't fenced by the executor (the mark writer's credential can change the whole record, since MongoDB grants `update` per collection, not per field); a broker outage blocks deployment changes, GitHub writes and the refresher's writes (not the mark) until it recovers or the break-glass path runs, so in normal operation every instance fails closed to factory-only about 16 minutes after the last refresh, and a broker outage together with a refused mark write leaves the abandoned policy served until one of them recovers or, if sooner, until instances fail closed that way; and, if the job completes before the gate build is drained or the hold-mark write is rejected, a record restored from a backup taken after that publication can be served without the hold until the drain; a record restored from an earlier backup is below the build's minimum and gives factory-only responses from each instance's next recovery-state read. A drain, cleanup or prune has no unconditional time bound: with the team's deletion quota free it takes one ten-minute window per 150 outstanding non-current deployments, the count a complete listing shows (more than 100 when deployments accumulated between pruner runs or during a recovery), and the team's other projects, which share the quota, can lengthen it for as long as they keep deleting; a gate isn't logged drained meanwhile, so this costs time, not safety. A write to `LAUNCH_MIN_GENERATION` that lands even after its call timeout can lower the persisted variable until the refresher's next read (within 5 minutes) alerts and the operator raises it again; a build started meanwhile still compiles in the runtime minimum, which is never lower, so only the defense in depth is weakened. During break-glass closing, GitHub-side recovery steps (a hook rotation, the interlock's workflow disable and run cancellation, workflow and ruleset changes) wait until break-glass ends, logged pending, while the gate can still be deployed, drained and certified on the interlock's Vercel half (a run meanwhile posts only to a revoked hook, but pull requests keep getting CI checks until the workflow is disabled); and after a broker failure GitHub writes wait until the old host is confirmed terminated, which an unreachable host makes a manual deletion at its hosting provider. While another project of the team exhausts Vercel's deletion quota, an unexpected deployment the monitor or the post-release check must remove stays reachable, alerted on, until the window resets. An unacknowledged workflow-disable request that lands even after the release audit's last workflow re-read can leave publishing through that workflow off after the audit completed, an availability cost only (no policy is served from it; likewise, while a promotion interlock is held the frontend's pull requests get no CI checks), caught by the 24-hour follow-up check the release record schedules if it lands before that check; one landing after the follow-up can stay unnoticed until someone sees publishing stopped. A restore insert delayed past a later recovery and a second loss of the record recreates it at an older generation, which every instance refuses as below its minimum (and a delayed generation-0 bootstrap insert recreates it inactive, which every instance refuses too), so instances stay factory-only until the operator's record-loss procedure completes, an availability cost only. A re-created database user doesn't cut the old instance's open connections at a known time (a router's user cache refreshes every 30 s by default, and a failed refresh keeps the old privileges), so retirement bounds the credential, not its open connections, and only the write ID keeps their late record writes out. While Vercel's rolling-release read has an unknown outcome (it fails, or answers null with the listing incomplete or a `READY` production deployment's substate unshown), the gate is still promoted but not certified and nothing is removed; while a rollout is known in progress the gate isn't promoted until a maintainer aborts it or it ends; either way a recovery waits on its certification. While a rolling-release configuration merely shows, even with a conclusive answer, or a promote or rollback job is pending or in progress, no role removes anything, so an unexpected deployment stays until a named maintainer turns the configuration off or the job ends; the monitor alerts throughout. A first substate sweep over many deployments without a listed substate delays the first removal by about one minute per 300 of them, and a sweep discarded by a rolling-release configuration starts again. A promote or rollback job still running 3 minutes after it was requested is stale: removals stay held and it is alerted on until the gate's promotion supersedes it or a named maintainer resolves it, and a promote Vercel refuses with `409 Conflict` is retried for at least that long. Dashboard promotes and rollbacks are kept to named maintainers behind the promotion fence; one made without it can race a removal and target the deployment being removed, which the repeated read after each removal alerts on as an availability incident. If a recovery's fencing write on an existing mark or hold fails, a delayed clearance from an earlier attempt can remove that mark, and instances can refresh, and offer `commit`, under the abandoned policy until a replacement mark is confirmed and has propagated (the operator re-reads every 10 s, plus about 19 s) or the gate's drain is certified, whichever is first, and quotes and signatures from a snapshot held at that point stay possible while its `age ≤ 60 s` and `elapsed ≤ stateValidFor`, unless the drain or a new generation ends them sooner; the gate isn't the boundary on deployment, since earlier deployments serve until they are removed and drained. The gate fallback starts at once (with the broker down its deploy waits for the broker or break-glass, and every instance fails closed about 16 minutes after the last refresh). After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -4704,7 +4747,7 @@ F-LAUNCH (FE#147) tests section 8:
   into a registry outage: its tokens stay launch tokens, and its sale page
   is served with `commit` withheld;
 - a factory added between quote and signing while the quote's policy
-  response is still under 60 s old: with a successful refresh, the fresh
+  response is still at most 60 s old: with a successful refresh, the fresh
   response fetched before signing recognises it (when listed at least
   15 s before); with the refresh failing, the `fallback` doesn't, the
   token gets F-LOCKS' flow (the T17 residual), and after recovery the
@@ -4720,8 +4763,10 @@ F-LAUNCH (FE#147) tests section 8:
 - the policy route unreachable after the ticket stored a positive: the
   token stays a launch token, and its quote and signature are withheld as
   for any failed policy read;
-- a failed refresh served with a fallback snapshot under 60 s old:
-  `source: fallback`, so the sale page withholds `commit`;
+- a failed refresh served with a fallback snapshot at most 60 s old:
+  `source: fallback`, so the sale page withholds `commit`, while the
+  ticket still quotes on a snapshot exactly 60,000 ms old and not on
+  one 60,001 ms old;
 - a factory added to the registry after a tab opened: consecutive checks
   across the route's refresh boundary, where the check before the refresh
   doesn't see it and the first check after it does; from then the ticket
@@ -4836,7 +4881,7 @@ F-LAUNCH (FE#147) tests section 8:
   refresh in that generation fails, including a same-SHA observation
   and a lagging read of `C` from the abandoned `A → B → C` history, held
   snapshots are served as `fallback` with their `readAt` frozen (so
-  `commit` is withheld) and age out at 60 s, also when another instance
+  `commit` is withheld) and age out once more than 60 s old, also when another instance
   that hasn't detected the rewrite stores a later `readAt`; that
   instance stops accepting refreshes once it reads the mark; a new
   generation clears the mark; a lagging read of a fenced SHA never sets
@@ -5580,7 +5625,7 @@ F-LAUNCH (FE#147) tests section 8:
   deployment still reachable, then a delayed removal: `commit` stops
   once the replacement mark propagates or the drain is certified, not
   when the gate deployed, while a snapshot read 2 s before the
-  replacement mark still serves a quote 25 s after it (its age under
+  replacement mark still serves a quote 25 s after it (its age at most
   60 s, its recovery state renewed), at an age of exactly 60,000 ms
   still one and at 60,001 ms none, and none once the drain is
   certified; the same during
@@ -5616,9 +5661,35 @@ F-LAUNCH (FE#147) tests section 8:
   `COMPLETE` while a promotion completes in between, the project read
   then naming the newly promoted deployment: no removal of it is sent;
   a dashboard rollback to a removal candidate pending at the final
-  project read: no removal sent; a rollback requested after that read
-  and targeting the removed deployment: the read after the removal
-  alerts; a queued v1 deployment targeted by a promotion made outside
+  project read: no removal sent; a maintainer's dashboard rollback
+  behind the promotion fence, with a removal of X logged just before
+  it: the maintainer doesn't target X, and no removal is sent after the
+  fence until it is released; a rollback made without
+  the fence after that read and targeting the removed deployment,
+  still `pending` at the first read after the removal and `succeeded`
+  later, with that first read failing once, and with a newer job
+  replacing it: each case alerts; a `failed` and a `skipped` promote or
+  rollback to a non-current X with the gate current and no later job:
+  X removed and the drain certified; a `succeeded` promote of R later
+  replaced: R pruned; a `succeeded` promote of the current deployment:
+  refused as current; `lastAliasRequest` `null` on a never-promoted
+  project: the prune proceeds; `null` after a logged promotion, the key
+  absent, a missing `jobStatus` or an unknown one: nothing removed; a
+  job stuck `in-progress` past 3 minutes, in a recovery (the gate's
+  promotion supersedes it) and outside one (alerted until a maintainer
+  resolves it); a gate promote answered `409` during a dashboard
+  rollback, then accepted; a gate promotion seen `in-progress`
+  mid-sweep with no configuration: removals pause and the sweep
+  resumes from its journaled results; a sweep that read a deployment
+  `ROLLING` with the configuration off, the rollout then `ABORTED` and
+  the listing still omitting the substate: the entry is read again,
+  `STAGED`, and the drain is certified; exactly 400 missing substates
+  with a monitor removal queued in the same check, and a sweep running
+  when the gate is ready: the removal's metadata read and the
+  pre-promotion read are sent from the kept share without waiting; a
+  predecessor's timed-out removal of X during a listing outage, then a
+  takeover: the successor promotes its gate Y at once, certification
+  waits for X's settlement; a queued v1 deployment targeted by a promotion made outside
   the broker while the previous deployment is still current: the
   outcome unknown and nothing removed until the job ends; a monitor
   removal of X timed out while listings fail, and a removal answered
@@ -5656,7 +5727,13 @@ F-LAUNCH (FE#147) tests section 8:
   expiry set; a creation answer without `expiresAt`, with a later one,
   already expired, or less than 24 hours ahead: refused and retired; a
   lost answer with no effective expiry and a first name lookup finding
-  nothing: the tracking stays open and alerted; a replacement passing
+  nothing: the tracking stays open and alerted; a first broker token
+  with valid metadata refused on its first in-scope read: never
+  accepted, and retired; a broker token returned with 24 hours, 13
+  days or 15 days left: refused; one with 31 days: accepted, its alert
+  due 14 days before that expiry; a two-hour break-glass estimate: a
+  25-hour expiry requested, the provider returning exactly it:
+  accepted, and retired at handback; a replacement passing
   every metadata check but refused on its first in-scope read: the
   working token kept and the replacement retired; a creation answer whose scope isn't exactly
   the team, with its baseline probe denied: the token deletes itself
@@ -6487,7 +6564,7 @@ F-LAUNCH (FE#147) tests section 8:
   during the sleep (so it contains the change), it blocks the swap; when
   it is a reused read or a `fallback` from before the change, the swap is
   judged on that policy, within the 60 s bound; and with the policy
-  unchanged and under 60 s old it allows signing;
+  unchanged and at most 60 s old it allows signing;
 - a ref-advertisement response with a non-zero `Age` counts as a failed
   read: with a last good snapshot at most 60 s old the route returns it as
   `fallback` (accepted as above), and otherwise the result is rejected; a
@@ -6571,8 +6648,8 @@ F-LAUNCH (FE#147) tests section 8:
   mark, within about 19 s of publication (their cached state's 15 s
   validity plus a 4 s refresh in flight); while publication fails,
   others can continue, and the detecting instance has raised an alert. Held snapshots still allow launch-token quotes and
-  signing, as `fallback`, until they are 60 s old or the response's
-  `stateValidFor` runs out, whichever comes first. After recovery, an instance can serve the old
+  signing, as `fallback`, while they are at most 60 s old and until the
+  response's `stateValidFor` runs out, whichever ends first. After recovery, an instance can serve the old
   generation for up to about 19 s (section 8, "Policy source and
   freshness").
 - **F-LOCKS (VinuSwap-Frontend#132)**: nothing changes. Section 8 leaves
