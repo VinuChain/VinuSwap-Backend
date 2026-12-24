@@ -13,7 +13,7 @@ One-click means no wallet prompt per trade. A transaction the trader sends is si
 | The trader's EOA, wallet asks each time | **yes** | the trader | the trader | yes |
 | The trader's EOA, the wallet approves by rules the trader set | no | the trader | the trader | yes, but it is a wallet feature; none found on chain 207 |
 | A session key: an app-held EOA calling the trader's delegated account or a session contract | no | **the session key** | **the session key** | **no**: the session key, not the trader, sends |
-| A relayer or bundler | no | the relayer or bundler | the relayer or bundler | **no** (ADR 0002 forbids it) |
+| A relayer or bundler | no with a pre-authorized session; otherwise it depends on how the account authorizes each action | the relayer or bundler | the relayer or bundler | **no** (ADR 0002 forbids it) |
 
 **Wallet-side automatic signing.** It keeps everything with the trader, but VinuSwap cannot deliver it:
 
@@ -61,7 +61,7 @@ The ticket asks for a design for one-click trading: a reviewed account implement
 
 From [EIP-7702](https://github.com/ethereum/EIPs/blob/bbc3f95844c37612a2f1b9e7477990bb717ecfa0/EIPS/eip-7702.md?plain=1) (status Final; file at commit `bbc3f958`):
 
-- A type-4 transaction carries `authorization_list = [[chain_id, address, nonce, y_parity, r, s], ...]` (L68). Each tuple's signer, the `authority`, gets the code "`0xef0100 || address`. This is a delegation indicator" (L118-L119). Delegating to the zero address clears the code (L120-L123).
+- A type-4 transaction carries `authorization_list = [[chain_id, address, nonce, y_parity, r, s], ...]` (L68). For each tuple that passes validation (chain ID, nonce, signature, and the authority's code being empty or already delegated), the signer, the `authority`, gets the code "`0xef0100 || address`. This is a delegation indicator" (L118-L119); delegating to the zero address clears the code instead (L120-L123). A tuple that fails a check is skipped, and when one authority has several tuples, the last valid one wins (L126-L128).
 - The outer transaction keeps its own secp256k1 signature (L76-L78). A delegated EOA may still originate transactions itself (L193-L196, "Transaction origination"), which is case B below. The EIP's rationale calls the case where the sender delegates its own account "self-sponsoring: allowing `tx.origin` to set code", which "allows users to take advantage of EIP-7702 without relying on any third party infrastructure" (L299-L303).
 - "Applications **must not** expect that they can suggest the user sign an authorization, and therefore it is the duty of the wallet to not provide an interface to do so. **There is no safe way to provide this interface**." (L265-L269). If applications need custom wallet functionality, "they must use standardized extension / module systems built on top of the delegated code" (L275-L277).
 
