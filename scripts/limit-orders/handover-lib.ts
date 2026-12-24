@@ -123,12 +123,37 @@ export async function preDeployComparison(r: StrictReader, deployer: string) {
 
 // ------------------------------------------------------------------------------------------- step 2: deploy
 
+/// Once the deployment is sent, send mode cannot resume: a rerun deploys a new contract (README step 1).
+export const STEP2_ABANDON = 'This run sent no nomination. Do not run send mode again to retry: it deploys a new contract. Abandon this deployment, which the Deployer EOA still owns, and restart from step 1. If the deployment\'s state is unknown, or the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks paused() == true, and any order follows spec §9.4 steps 2-3.'
+/// Once the nomination is sent.
+export const STEP3_CHECK = 'Do not run send mode again: it deploys a new contract. Check this nomination on an explorer: if it succeeded, continue with safe-acceptance.ts (step 4), whose checks require it; if not, abandon this deployment and restart from step 1.'
+
+/// Waits for a sent transaction's receipt. A failure names the transaction, the step's evidence, and what to do next.
+export async function waitSent<T>(tx: { hash: string; wait(): Promise<T> }, sent: string, next: string): Promise<T> {
+  try {
+    return await tx.wait()
+  } catch (e: any) {
+    throw Object.assign(new Error(`${sent} in ${tx.hash}, but waiting for its receipt failed: ${e?.message ?? e}. ${next}`), { code: e?.code, cause: e })
+  }
+}
+
 export async function deploy(deployer: Signer) {
   const from = await deployer.getAddress()
   const Settlement = await ethers.getContractFactory('LimitOrderSettlement', deployer)
   const c = await Settlement.deploy(EXPECTED.router, EXPECTED.wvc, EXPECTED.factory, from)
-  const receipt = await c.deployTransaction.wait()
+  const receipt = await waitSent(c.deployTransaction, `deployed ${c.address}`, STEP2_ABANDON)
   return { address: c.address, txHash: receipt.transactionHash, block: receipt.blockNumber }
+}
+
+/// Step 2's reads after the deployment, passed to `show`. A failed read or any problem throws, naming the deployment
+/// and STEP2_ABANDON.
+export async function checkDeployment(r: StrictReader, d: { address: string; txHash: string; block: number }, deployer: string, show: (reads: Record<string, unknown>) => void) {
+  const post = await postDeployReads(r, d.address, deployer, d.block).catch((e) => {
+    throw Object.assign(new Error(`step 2 reads failed after deploying ${d.address} in ${d.txHash}: ${e?.message ?? e}. ${STEP2_ABANDON}`), { code: e?.code, cause: e })
+  })
+  show(post.reads)
+  if (post.problems.length) throw new Error(`step 2 checks failed for ${d.address} (${d.txHash}): ${post.problems.join('; ')}. ${STEP2_ABANDON}`)
+  return post
 }
 
 // Runtime code equals the artifact once the immutables' byte ranges are masked out in both (§9.3 step 2), and every
@@ -258,13 +283,13 @@ export async function nominate(deployer: Signer, address: string, r: StrictReade
   const data = (await settlementInterface()).encodeFunctionData('transferOwnership', [EXPECTED.vinuSafe])
   if (data.slice(0, 10) !== SELECTORS.transferOwnership) throw new Error('transferOwnership selector')
   checkAddress('nominee', utils.getAddress('0x' + data.slice(34, 74)), EXPECTED.vinuSafe)
-  const receipt = await (await deployer.sendTransaction({ to: address, data })).wait()
+  const receipt = await waitSent(await deployer.sendTransaction({ to: address, data }), `nominated ${EXPECTED.vinuSafe}`, STEP3_CHECK)
   try {
     const at = await r.block(receipt.blockNumber)
     checkAddress('pendingOwner()', (await r.view(await settlementInterface(), address, 'pendingOwner', [], at.hash))[0], EXPECTED.vinuSafe)
   } catch (e: any) {
     // The nomination is sent: its hash is §9.3 step 3's evidence, so it goes with the failure.
-    throw Object.assign(new Error(`nominated in ${receipt.transactionHash} (block ${receipt.blockNumber}), but the check after it failed: ${e?.message ?? e}`), { code: e?.code, cause: e })
+    throw Object.assign(new Error(`nominated in ${receipt.transactionHash} (block ${receipt.blockNumber}), but the check after it failed: ${e?.message ?? e}. ${STEP3_CHECK}`), { code: e?.code, cause: e })
   }
   return { txHash: receipt.transactionHash, block: receipt.blockNumber }
 }
@@ -392,15 +417,6 @@ export async function stateChecks(r: StrictReader, settlement: string, deployTx:
   const topic = (e: string) => lo.getEventTopic(e)
   const is = (l: LogRecord, event: string) => l.topics[0].toLowerCase() === topic(event)
   const ownership = (l: LogRecord) => is(l, 'OwnershipTransferStarted') || is(l, 'OwnershipTransferred')
-  let checked = 0
-  // Each chunk's logs are checked as soon as it returns, so a later failed chunk cannot hide a bad log already read.
-  const checkReturned = () => {
-    for (; checked < logs.length; checked++) {
-      const l = logs[checked]
-      if (is(l, 'Unpaused') || is(l, 'OrderPlaced')) problems.push(`${is(l, 'Unpaused') ? 'Unpaused' : 'OrderPlaced'} log in block ${l.blockNumber} (tx ${l.transactionHash})`)
-      else if (l.topics.length !== 3 || l.data !== '0x') problems.push(`malformed ownership log in block ${l.blockNumber} (tx ${l.transactionHash}): ${l.topics.length} topics, data ${l.data.slice(0, 18)}`)
-    }
-  }
   try {
     const created = await deployTxChecks(r, settlement, deployTx, problems)
     const snap = typeof at === 'object' ? at : await r.block(at)
@@ -430,13 +446,6 @@ export async function stateChecks(r: StrictReader, settlement: string, deployTx:
     if (nextOrderId !== 1) problems.push(`nextOrderId() == ${nextOrderId}, expected 1`)
 
     // The logs, which corroborate.
-    const from = Math.min(deployBlock, created.block ?? deployBlock) // the earlier of the two if they disagree
-    const topic0s = ['Unpaused', 'OrderPlaced', 'OwnershipTransferStarted', 'OwnershipTransferred'].map(topic)
-    for (let start = from; start <= snap.number; start += LOG_CHUNK) {
-      logs.push(...(await r.logs(settlement, topic0s, start, Math.min(start + LOG_CHUNK - 1, snap.number))))
-      checkReturned()
-    }
-    reads.unpausedOrPlacedLogs = logs.filter((l) => is(l, 'Unpaused') || is(l, 'OrderPlaced')).length
     const word = (a: string) => utils.hexZeroPad(a, 32).toLowerCase()
     const same = (a: string, b: string | undefined) => b === undefined || a.toLowerCase() === b.toLowerCase()
     type Want = { event: string; from: string; to: string; problem: string; tx?: string; blockHash?: string; block?: number }
@@ -447,30 +456,56 @@ export async function stateChecks(r: StrictReader, settlement: string, deployTx:
     ]
     const matches = (l: LogRecord, w: Want) =>
       is(l, w.event) && l.topics.length === 3 && l.topics[1].toLowerCase() === word(w.from) && l.topics[2].toLowerCase() === word(w.to) && same(l.transactionHash, w.tx) && same(l.blockHash, w.blockHash) && (w.block === undefined || l.blockNumber === w.block)
-    const got = logs.filter(ownership).sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex)
     const arg = (t: string | undefined) => (t === undefined ? '?' : utils.getAddress(utils.hexDataSlice(t, 12)))
     const name = (l: LogRecord) => `${is(l, 'OwnershipTransferred') ? 'OwnershipTransferred' : 'OwnershipTransferStarted'}(${arg(l.topics[1])}, ${arg(l.topics[2])}) in block ${l.blockNumber}`
-    // A block has one log at each index, and a transaction is in one block: anything else is an inconsistent answer.
+    // Each chunk's logs are checked as soon as it returns, so a later failed chunk cannot hide a problem already seen:
+    // a trading log, a malformed or unexpected ownership log, two logs at one position, a transaction in two blocks, or
+    // two ownership logs from one transaction (the constructor, the nomination and the acceptance are three).
     const seenAt = new Set<string>()
     const txBlock = new Map<string, LogRecord>()
-    for (const l of logs) {
-      const at = `${l.blockNumber}:${l.logIndex}`
-      if (seenAt.has(at)) problems.push(`two logs in block ${l.blockNumber} share log index ${l.logIndex}`)
-      seenAt.add(at)
-      const first = txBlock.get(l.transactionHash.toLowerCase())
-      if (first && (first.blockNumber !== l.blockNumber || first.blockHash.toLowerCase() !== l.blockHash.toLowerCase())) problems.push(`transaction ${l.transactionHash} has logs in blocks ${first.blockNumber} and ${l.blockNumber}`)
-      if (!first) txBlock.set(l.transactionHash.toLowerCase(), l)
+    const ownershipTx = new Set<string>()
+    let checked = 0
+    const checkReturned = () => {
+      for (; checked < logs.length; checked++) {
+        const l = logs[checked]
+        if (is(l, 'Unpaused') || is(l, 'OrderPlaced')) problems.push(`${is(l, 'Unpaused') ? 'Unpaused' : 'OrderPlaced'} log in block ${l.blockNumber} (tx ${l.transactionHash})`)
+        else {
+          if (l.topics.length !== 3 || l.data !== '0x') problems.push(`malformed ownership log in block ${l.blockNumber} (tx ${l.transactionHash}): ${l.topics.length} topics, data ${l.data.slice(0, 18)}`)
+          if (!want.some((w) => matches(l, w))) problems.push(`unexpected ownership log since the deploy block: ${name(l)}`)
+          const tx = l.transactionHash.toLowerCase()
+          if (ownershipTx.has(tx)) problems.push(`two ownership logs come from transaction ${l.transactionHash}`)
+          ownershipTx.add(tx)
+        }
+        const at = `${l.blockNumber}:${l.logIndex}`
+        if (seenAt.has(at)) problems.push(`two logs in block ${l.blockNumber} share log index ${l.logIndex}`)
+        seenAt.add(at)
+        const first = txBlock.get(l.transactionHash.toLowerCase())
+        if (first && (first.blockNumber !== l.blockNumber || first.blockHash.toLowerCase() !== l.blockHash.toLowerCase())) problems.push(`transaction ${l.transactionHash} has logs in blocks ${first.blockNumber} and ${l.blockNumber}`)
+        if (!first) txBlock.set(l.transactionHash.toLowerCase(), l)
+      }
     }
-    // The constructor, the nomination and the acceptance are separate transactions.
-    if (new Set(got.map((l) => l.transactionHash.toLowerCase())).size !== got.length) problems.push('two ownership logs come from one transaction')
+    const from = Math.min(deployBlock, created.block ?? deployBlock) // the earlier of the two if they disagree
+    const topic0s = ['Unpaused', 'OrderPlaced', 'OwnershipTransferStarted', 'OwnershipTransferred'].map(topic)
+    for (let start = from; start <= snap.number; start += LOG_CHUNK) {
+      logs.push(...(await r.logs(settlement, topic0s, start, Math.min(start + LOG_CHUNK - 1, snap.number))))
+      checkReturned()
+    }
+    reads.unpausedOrPlacedLogs = logs.filter((l) => is(l, 'Unpaused') || is(l, 'OrderPlaced')).length
+    const got = logs.filter(ownership).sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex)
+    // After the whole scan: the required logs that are missing. Unexpected logs were reported as they came, so a stop
+    // is never mistaken for a log list that is only incomplete.
     const missing = want.filter((w) => !got.some((l) => matches(l, w)))
-    const unexpected = got.filter((l) => !want.some((w) => matches(l, w)))
     for (const w of missing) problems.push(w.problem)
-    // Reported even when an expected log is missing, so a stop is never mistaken for a log list that is only incomplete.
-    if (unexpected.length) problems.push(`unexpected ownership log(s) since the deploy block: ${unexpected.map(name).join('; ')}`)
-    else if (!missing.length && (got.length !== want.length || got.some((l, i) => !matches(l, want[i])))) {
-      problems.push(`the ownership logs since the deploy block are not exactly the expected sequence: ${got.map(name).join('; ')}`)
-    }
+    // Each expected log once, also when another is missing.
+    const found = want.map((w) => got.filter((l) => matches(l, w)))
+    found.forEach((m, i) => m.length > 1 && problems.push(`${m.length} ownership logs match ${want[i].event}(${want[i].from}, ${want[i].to}): ${m.map(name).join('; ')}`))
+    // Each step is a later block than the one before: deploy.ts nominates only after the deployment's receipt and
+    // checks, and the Safe accepts only after the pre-accept checks.
+    const [ctor, start, acceptance] = found.map((m) => m[0])
+    if (ctor && start && start.blockNumber <= ctor.blockNumber) problems.push(`the nomination's block ${start.blockNumber} is not after the deployment's block ${ctor.blockNumber}`)
+    if (start && acceptance && acceptance.blockNumber <= start.blockNumber) problems.push(`the acceptance's block ${acceptance.blockNumber} is not after the nomination's block ${start.blockNumber}`)
+    // Together: no unexpected ownership log (reported as it came), each expected one exactly once, and each in a later
+    // block than the one before. So with no problem here, the ownership logs are exactly the expected ordered list.
     // After acceptance: the acceptance found, for the explorer comparison before step 5 (handover README).
     const accepted = pre ? undefined : got.find((l) => matches(l, want[2]))
     if (accepted) reads.acceptance = { transactionHash: accepted.transactionHash, blockNumber: accepted.blockNumber, blockHash: accepted.blockHash }
@@ -533,7 +568,7 @@ export async function simulateAcceptance(r: StrictReader, settlement: string, at
   try {
     const ret = await r.call({ from: EXPECTED.vinuSafe, to: settlement, data: SELECTORS.acceptOwnership, value: '0x0' }, at.hash)
     if (ret === '0x') return { callOk: true }
-    return { callOk: false, problem: `${what} returned ${ret.slice(0, 74)}, expected 0x` }
+    return { callOk: false, problem: `${what} returned data (${utils.hexDataLength(ret)} bytes), expected none` } // never the bytes: they can echo the URL
   } catch (e: any) {
     return { callOk: false, problem: `${what} failed (${String(e?.code ?? 'error')}): ${String(e?.message ?? e).slice(0, 120)}` }
   }

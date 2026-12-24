@@ -103,6 +103,21 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, result: { number: '0x10', hash: hexKey } }) })
       const e: any = await new StrictReader(httpTransport(`${url}/${hexKey}`)).block(16).then(() => expect.fail('hex key resolved'), (x) => x)
       expect(e.message).to.equal('eth_getBlockByNumber.hash: a string of 16 characters is not a 32-byte hash')
+      // A hex key echoed as an oversized quantity, as return data that does not decode, or as non-canonical data.
+      const bigKey = '0x' + '9f'.repeat(16)
+      reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, result: bigKey }) })
+      await leakFree(new StrictReader(httpTransport(`${url}/${bigKey}`)).chainId(), /^eth_chainId: a string of 34 characters is too large$/, 'oversized')
+      const rawKey = 'deadbeef5ec2e7'
+      const keyLeak = new RegExp(rawKey)
+      const paused = new utils.Interface(['function paused() view returns (bool)'])
+      for (const [result, re] of [
+        ['0x' + rawKey, /^eth_call: paused\(\) returned data that does not decode \(7 bytes\)$/],
+        ['0x' + rawKey.padStart(64, '0'), /^eth_call: paused\(\) returned non-canonical data \(32 bytes\)$/],
+      ] as [string, RegExp][]) {
+        reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, result }) })
+        const k: any = await new StrictReader(httpTransport(`${url}/${rawKey}`)).view(paused, ADDR, 'paused', [], HASH).then(() => expect.fail('resolved'), (x) => x)
+        expect(k.message).to.match(re).and.not.match(keyLeak)
+      }
       // A transport failure (nothing listens on port 9) names neither the host nor the key.
       const down = 'http://user:s3cret@127.0.0.1:9/key-abc123?token=t0k3n'
       await leakFree(httpTransport(down).request('eth_blockNumber', []), /^eth_blockNumber: request failed: /, 'refused')
@@ -140,12 +155,12 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       expect((await view(word('0x01'), 'paused'))[0]).to.equal(true)
       expect((await view(word('0x00'), 'paused'))[0]).to.equal(false)
       expect((await view(word(ADDR), 'owner'))[0]).to.equal(utils.getAddress(ADDR))
-      await rejects(view(word('0x02'), 'paused'), /paused\(\) returned non-canonical data/, 'bool 2')
+      await rejects(view(word('0x02'), 'paused'), /^eth_call: paused\(\) returned non-canonical data \(32 bytes\)$/, 'bool 2')
       await rejects(view(word('0x' + 'ff'.repeat(32)), 'paused'), /non-canonical/, 'bool all ones')
       await rejects(view('0x' + 'ff'.repeat(12) + '11'.repeat(20), 'owner'), /owner\(\) returned non-canonical data/, 'dirty address')
       await rejects(view(word('0x01') + '00'.repeat(32), 'nextOrderId'), /non-canonical/, 'oversized')
-      await rejects(view('0x', 'paused'), /paused\(\) returned 0x, which does not decode/, 'empty')
-      await rejects(view('0x01', 'paused'), /does not decode/, 'short')
+      await rejects(view('0x', 'paused'), /^eth_call: paused\(\) returned data that does not decode \(0 bytes\)$/, 'empty')
+      await rejects(view('0x01', 'paused'), /does not decode \(1 bytes\)$/, 'short')
     })
 
     it('names the block of every state read by hash with requireCanonical, and refuses a malformed hash', async () => {
@@ -175,9 +190,32 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       await rejects(fake({ eth_getTransactionByHash: 'yes' }).r.tx(HASH), /not an object/)
       const receipt = { transactionHash: HASH, contractAddress: ADDR, status: '0x1', blockNumber: '0x10', blockHash: HASH }
       expect(await fake({ eth_getTransactionReceipt: receipt }).r.receipt(HASH)).to.deep.equal({ ...receipt, contractAddress: utils.getAddress(ADDR), status: 1, blockNumber: 16 })
+      await rejects(fake({ eth_getTransactionReceipt: { ...receipt, status: '0x2' } }).r.receipt(HASH), /^eth_getTransactionReceipt: status is neither 0 nor 1$/)
       for (const bad of [{ status: '0x2' }, { status: 1 }, { contractAddress: '0x' }, { blockHash: null }]) {
         await rejects(fake({ eth_getTransactionReceipt: { ...receipt, ...bad } }).r.receipt(HASH), /status|is not/, JSON.stringify(bad))
       }
+    })
+
+    it('refuses one block hash at two heights, whichever method names them', async () => {
+      const at = (p: any[]) => ({ number: p[0], hash: HASH })
+      const blocks = fake({ eth_getBlockByNumber: at }).r
+      expect(await blocks.block(16)).to.deep.equal({ number: 16, hash: HASH })
+      expect(await blocks.block(16)).to.deep.equal({ number: 16, hash: HASH }) // the same height again
+      await rejects(blocks.block(17), new RegExp(`^eth_getBlockByNumber: block hash ${HASH} names both block 16 and block 17$`))
+      const upper = fake({ eth_getBlockByNumber: (p: any[]) => ({ number: p[0], hash: p[0] === '0x10' ? HASH : '0x' + HASH.slice(2).toUpperCase() }) }).r
+      await upper.block(16)
+      await rejects(upper.block(17), /names both block 16 and block 17$/) // compared without case
+      const log = { address: ADDR, topics: [HASH], data: '0x', blockNumber: '0x11', blockHash: HASH, logIndex: '0x0', transactionHash: HASH, removed: false }
+      const tx = { hash: HASH, from: ADDR, to: null, input: '0x', blockNumber: '0x11', blockHash: HASH }
+      const receipt = { transactionHash: HASH, contractAddress: ADDR, status: '0x1', blockNumber: '0x11', blockHash: HASH }
+      const after16 = async (call: (r: StrictReader) => Promise<unknown>, re: RegExp) => {
+        const f = fake({ eth_getBlockByNumber: at, eth_getLogs: [log], eth_getTransactionByHash: tx, eth_getTransactionReceipt: receipt }).r
+        await f.block(16)
+        await rejects(call(f), re)
+      }
+      await after16((r) => r.logs(ADDR, [HASH], 16, 32), /^eth_getLogs: block hash .* names both block 16 and block 17$/)
+      await after16((r) => r.tx(HASH), /^eth_getTransactionByHash: block hash .* names both block 16 and block 17$/)
+      await after16((r) => r.receipt(HASH), /^eth_getTransactionReceipt: block hash .* names both block 16 and block 17$/)
     })
 
     it('refuses a log answer that is not an array of this address\'s logs inside the range', async () => {

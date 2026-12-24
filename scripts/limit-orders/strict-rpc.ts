@@ -20,8 +20,9 @@ export interface Transport {
 
 /// A JSON-RPC endpoint over HTTP(S). The URL can hold credentials, so errors never include it or any part of it, even
 /// when the endpoint echoes it back: a body that is not a JSON-RPC answer is never shown, a node's error and a
-/// transport error are shown with every part of the URL redacted, and any other endpoint-supplied string is shown only
-/// as its length (see shown()).
+/// transport error are shown with every part of the URL redacted, and a malformed or out-of-range endpoint-supplied
+/// value is shown only as its kind or length (see shown()). Well-formed values (hashes, addresses, return data) can
+/// appear in a check's problems: they are the diagnostics.
 export function httpTransport(url: string, timeoutMs = 30_000): Transport {
   let u: URL
   try {
@@ -144,6 +145,15 @@ export interface LogRecord {
 export class StrictReader {
   constructor(readonly transport: Transport) {}
 
+  // Every block hash this reader has seen, with its height. One hash names one block, so an answer that gives a hash
+  // a second height is inconsistent and stops the run, whichever method gave it.
+  private readonly heights = new Map<string, number>()
+  private sawBlock(what: string, blockHash: string, n: number) {
+    const was = this.heights.get(blockHash.toLowerCase())
+    if (was !== undefined && was !== n) throw rpcError(what, `block hash ${blockHash} names both block ${was} and block ${n}`)
+    this.heights.set(blockHash.toLowerCase(), n)
+  }
+
   private async get(method: string, params: unknown[]): Promise<unknown> {
     return this.transport.request(method, params)
   }
@@ -163,7 +173,9 @@ export class StrictReader {
     if (!b || typeof b !== 'object') throw rpcError('eth_getBlockByNumber', `block ${at} not found`)
     const number = quantity('eth_getBlockByNumber.number', b.number)
     if (number !== at) throw rpcError('eth_getBlockByNumber', `asked for block ${at}, got ${number}`)
-    return { number, hash: hash('eth_getBlockByNumber.hash', b.hash) }
+    const h = hash('eth_getBlockByNumber.hash', b.hash)
+    this.sawBlock('eth_getBlockByNumber', h, number)
+    return { number, hash: h }
   }
 
   async code(address: string, blockHash: string): Promise<string> {
@@ -181,7 +193,7 @@ export class StrictReader {
     try {
       decoded = iface.decodeFunctionResult(fn, ret)
     } catch {
-      throw rpcError('eth_call', `${fn}() returned ${ret.slice(0, 74)}, which does not decode`)
+      throw rpcError('eth_call', `${fn}() returned data that does not decode (${utils.hexDataLength(ret)} bytes)`) // never the bytes: they can echo the URL
     }
     // ethers v5 defers some decode errors (an address with high bits set) until the value is read: re-encoding reads
     // every value, so those throw here too.
@@ -191,7 +203,7 @@ export class StrictReader {
     } catch {
       canonical = false
     }
-    if (!canonical) throw rpcError('eth_call', `${fn}() returned non-canonical data ${ret.slice(0, 140)}`)
+    if (!canonical) throw rpcError('eth_call', `${fn}() returned non-canonical data (${utils.hexDataLength(ret)} bytes)`)
     return decoded
   }
 
@@ -201,6 +213,7 @@ export class StrictReader {
     if (!t || typeof t !== 'object') throw rpcError('eth_getTransactionByHash', 'result is not an object')
     const blockNumber = t.blockNumber === null ? null : quantity('tx.blockNumber', t.blockNumber)
     const blockHash = t.blockHash === null ? null : hash('tx.blockHash', t.blockHash)
+    if (blockHash !== null && blockNumber !== null) this.sawBlock('eth_getTransactionByHash', blockHash, blockNumber)
     return { hash: hash('tx.hash', t.hash), from: address('tx.from', t.from), to: t.to === null ? null : address('tx.to', t.to), input: data('tx.input', t.input), blockNumber, blockHash }
   }
 
@@ -209,14 +222,16 @@ export class StrictReader {
     if (r === null) return null
     if (!r || typeof r !== 'object') throw rpcError('eth_getTransactionReceipt', 'result is not an object')
     const status = quantity('receipt.status', r.status)
-    if (status > 1) throw rpcError('eth_getTransactionReceipt', `status ${r.status}`)
-    return {
+    if (status > 1) throw rpcError('eth_getTransactionReceipt', 'status is neither 0 nor 1')
+    const rec = {
       transactionHash: hash('receipt.transactionHash', r.transactionHash),
       contractAddress: r.contractAddress === null ? null : address('receipt.contractAddress', r.contractAddress),
       status,
       blockNumber: quantity('receipt.blockNumber', r.blockNumber),
       blockHash: hash('receipt.blockHash', r.blockHash),
     }
+    this.sawBlock('eth_getTransactionReceipt', rec.blockHash, rec.blockNumber)
+    return rec
   }
 
   /// Logs of one address over [fromBlock, toBlock] whose first topic is one of `topic0s`. Each log must be from that
@@ -242,6 +257,7 @@ export class StrictReader {
       if (log.address.toLowerCase() !== addr.toLowerCase()) throw rpcError('eth_getLogs', `a log from ${log.address}, not ${addr}`)
       if (log.blockNumber < fromBlock || log.blockNumber > toBlock) throw rpcError('eth_getLogs', `a log in block ${log.blockNumber}, outside ${fromBlock}-${toBlock}`)
       if (!wanted.includes(log.topics[0].toLowerCase())) throw rpcError('eth_getLogs', `a log with topic ${log.topics[0]}, which was not asked for`)
+      this.sawBlock('eth_getLogs', log.blockHash, log.blockNumber)
       return log
     })
   }
@@ -260,7 +276,7 @@ const pin = (blockHash: string) => ({ blockHash: hash('blockHash', blockHash), r
 function quantity(what: string, v: unknown): number {
   if (typeof v !== 'string' || !QUANTITY.test(v)) throw rpcError(what, `${shown(v)} is not a quantity`)
   const n = Number(v)
-  if (!Number.isSafeInteger(n)) throw rpcError(what, `${v} is too large`)
+  if (!Number.isSafeInteger(n)) throw rpcError(what, `${shown(v)} is too large`)
   return n
 }
 function data(what: string, v: unknown): string {

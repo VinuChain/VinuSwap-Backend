@@ -9,13 +9,13 @@ How to run the scripts behind spec §9.3 ([`limit-order-settlement.md`](../limit
 
 ## Steps
 
-1. **Steps 1 to 3** (compare, deploy, nominate): `scripts/limit-orders/deploy.ts`. Its header lists the commands. It prints the deploy transaction hash, which every later step needs as `LO_DEPLOY_TX`. If its step-2 checks stop or fail after the deployment, nothing was nominated: do not run send mode again to retry, because it deploys a new contract. Abandon that deployment (it is paused and empty) and restart from step 1.
+1. **Steps 1 to 3** (compare, deploy, nominate): `scripts/limit-orders/deploy.ts`. Its header lists the commands. It prints the deploy transaction hash, which every later step needs as `LO_DEPLOY_TX`. Once it has sent the deployment, never run send mode again: it deploys a new contract. Every failure after a send names the transaction and the next step. After the deployment and before the nomination (step 2: its receipt or its checks), nothing was nominated: abandon that deployment, which the Deployer EOA still owns, and restart from step 1. If its state is unknown, or the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks `paused() == true`, and any order follows spec §9.4 steps 2-3. After the nomination is sent (step 3), check that transaction on an explorer: if it succeeded, continue with step 4; if not, abandon the deployment and restart from step 1.
 2. **Step 4, generate and validate** the Safe file:
    `LO_SETTLEMENT=0x... LO_DEPLOY_TX=0x... npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu`
 3. **Step 4, validate again** immediately before the owners sign, and before owner 2 executes:
    the same command with `LO_SAFE_TX=<file>`. An empty `LO_SAFE_TX` is refused.
 4. **After execution**, run the post-acceptance checks:
-   the same command with `LO_PHASE=post-accept`.
+   the same command with `LO_PHASE=post-accept`. Then compare the `state.acceptance` it prints with an independent explorer ([Before step 5](#before-step-5)). Step 5 (unpause) and publishing wait until both pass.
 
 ## Outcomes
 
@@ -74,9 +74,9 @@ No pre-accept check can fully close this window: the Deployer EOA owns the contr
 
 ## Before step 5
 
-The post-acceptance output prints `state.acceptance`: the acceptance transaction hash, its block number and its block hash. Compare all three with an independent explorer. If any differs, or the explorer cannot find them, STOP: do not publish or unpause.
+The post-acceptance output prints `state.acceptance`: the acceptance transaction hash, its block number and its block hash. On an independent explorer, check that this is the Safe transaction owner 2 executed (the hash #45 recorded), in that block with that block hash, and that its receipt shows `ExecutionSuccess` from VinuSafe and `OwnershipTransferred(Deployer EOA, VinuSafe)` from the settlement. If anything differs, or the explorer cannot find it, STOP: do not publish or unpause. The comparison shows that the acceptance is in the network's history; it does not attest to the state reads (see below).
 
-This rests on chain 207's finality (spec §2, F14): a block the network has decided is final as long as no more than 1/3 of the validator stake is Byzantine, so the acceptance's block cannot be replaced by a competing history. An RPC that serves a history the network never decided is the lying RPC described under the trust boundary below; the explorer comparison is the check against it.
+This rests on chain 207's finality (spec §2, F14): a block the network has decided is final as long as no more than 1/3 of the validator stake is Byzantine, so the acceptance's block cannot be replaced by a competing history. The explorer comparison catches an RPC that serves a history without the real acceptance (a history the network never decided). It does not check the state reads: an RPC that shows the real acceptance but lies about `paused()` or `nextOrderId()` is the consistently lying RPC described under the trust boundary below.
 
 ## Trust boundary
 
@@ -84,4 +84,4 @@ The checks stop on an RPC answer that is erroring or malformed, on a node that i
 
 To cover that, repeat the read-only validation against a second, independently run chain-207 RPC with `LO_RPC_URL=<url>`: `safe-acceptance.ts` with `LO_SAFE_TX` set to the same file, and again with `LO_PHASE=post-accept` after execution. Act only if both pass. Never generate a second file this way. `deploy.ts` refuses `LO_RPC_URL` in send mode, so its checks read the network its signer sends to. An RPC node that #45 runs itself qualifies as the second RPC.
 
-**Stated limit:** on 2026-12-25, no second public chain-207 RPC served reads. The other endpoints in public chain lists did not answer, required a sign-up, or failed `eth_blockNumber`. Unless #45 runs its own node, a consistently lying RPC is not detected.
+**Stated limit:** on 2026-12-25, no second public chain-207 RPC served reads. The other endpoints in public chain lists did not answer, required a sign-up, or failed `eth_blockNumber`. Unless #45 runs its own node, a consistently lying RPC is not detected, except one whose history lacks the real acceptance, which the explorer comparison before step 5 catches.

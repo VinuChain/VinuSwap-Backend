@@ -10,9 +10,9 @@ import { expect } from 'chai'
 import { artifacts, ethers, network } from 'hardhat'
 import { utils } from 'ethers'
 import { OUT, standardInput } from '../../scripts/limit-orders/verify-input'
-import { TEMPLATE_PATH, SELECTORS, EXPECTED, SAFE_ABI, LOG_CHUNK, LOG_PROBLEMS, artifactInfo, creationData, deployTxChecks, nominate, postDeployReads, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
+import { TEMPLATE_PATH, SELECTORS, EXPECTED, SAFE_ABI, LOG_CHUNK, LOG_PROBLEMS, STEP2_ABANDON, STEP3_CHECK, artifactInfo, checkDeployment, deploy, waitSent, creationData, deployTxChecks, nominate, postDeployReads, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
 import { advice, errorAdvice, runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
-import { STEP2_ABANDON, refuseSend } from '../../scripts/limit-orders/deploy'
+import { refuseSend } from '../../scripts/limit-orders/deploy'
 import { StrictReader, Transport, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
 import { ProviderError } from 'hardhat/internal/core/providers/errors'
 import { deployStack } from './shared/fixture'
@@ -167,8 +167,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(await simulateAcceptance(local(), at, await local().block())).to.deep.equal({ callOk: true })
     // Return data, a malformed answer, or any error stops it; it ran at the snapshot block, by hash.
     const cases: [unknown, RegExp][] = [
-      ['0x01', /returned 0x01, expected 0x$/],
-      ['0x00', /returned 0x00, expected 0x$/],
+      ['0x01', /returned data \(1 bytes\), expected none$/],
+      ['0x00', /returned data \(1 bytes\), expected none$/],
       ...[null, '0x1', '', 'reverted', 1, {}].map((bad) => [bad, /failed \(RPC_MALFORMED\): eth_call: .* is not byte data/] as [unknown, RegExp]),
       ...[new ProviderError('execution reverted', -32000), new ProviderError('Too Many Requests', -32005), timeout()].map((e) => [() => { throw e }, / failed \(/] as [unknown, RegExp]),
     ]
@@ -270,7 +270,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ DEPLOY_BLOCK: 99 }, ["DEPLOY_BLOCK() 99 != the deploy transaction's block 100"]],
       [{ DEPLOY_BLOCK: 151 }, ["DEPLOY_BLOCK() 151 != the deploy transaction's block 100", 'DEPLOY_BLOCK() 151 is after the snapshot block 150']],
       // The other phase's ownership, or no nomination yet, stops the pre-accept checks.
-      [ACCEPTED, ['owner() != Deployer EOA', 'pendingOwner() != VinuSafe', `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}) in block 140`]],
+      [ACCEPTED, ['owner() != Deployer EOA', 'pendingOwner() != VinuSafe', `unexpected ownership log since the deploy block: OwnershipTransferred(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}) in block 140`]],
       [{ pendingOwner: zero, events: EVENTS.slice(0, 1) }, ['pendingOwner() != VinuSafe', noStart]],
       [{ owner: EXPECTED.router }, ['owner() != Deployer EOA']],
       [{ blockNumber: 100 + 2 * LOG_CHUNK, events: [...EVENTS, placed] }, [`OrderPlaced log in block ${100 + LOG_CHUNK + 5} (tx ${H(77)})`]],
@@ -278,22 +278,26 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ logs: () => [] }, [noCtor, noStart]],
       [{ events: EVENTS.slice(1) }, [noCtor]],
       // The constructor's log must come from the deploy transaction, in its block, with the receipt's block hash.
-      [{ events: [{ ...CTOR, transactionHash: H(8) }, EVENTS[1]] }, [noCtor, `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 100`]],
-      [{ events: [{ ...CTOR, blockNumber: '0x65', blockHash: H(101) }, EVENTS[1]] }, [noCtor, `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 101`]],
-      [{ events: [{ ...CTOR, blockHash: H(100100) }, EVENTS[1]] }, [noCtor, `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 100`, `1 log(s) name block hash ${H(100100)} for block 100, whose canonical hash is ${H(100)}`]],
+      [{ events: [{ ...CTOR, transactionHash: H(8) }, EVENTS[1]] }, [`unexpected ownership log since the deploy block: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 100`, noCtor]],
+      [{ events: [{ ...CTOR, blockNumber: '0x65', blockHash: H(101) }, EVENTS[1]] }, [`unexpected ownership log since the deploy block: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 101`, noCtor]],
+      [{ events: [{ ...CTOR, blockHash: H(100100) }, EVENTS[1]] }, [`unexpected ownership log since the deploy block: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 100`, noCtor, `1 log(s) name block hash ${H(100100)} for block 100, whose canonical hash is ${H(100)}`]],
       // Every returned log's block must be canonical at its height; here the receipt's block is not either.
       [{ blockHash: (n: number) => (n === 100 ? H(100100) : H(n)) }, ["the deploy transaction's block 100 is not the canonical block at that height", `1 log(s) name block hash ${H(100)} for block 100, whose canonical hash is ${H(100100)}`]],
       // A malformed ownership log is a problem, even one that otherwise matches.
       [{ events: [{ ...CTOR, data: '0x01' }, EVENTS[1]] }, ['malformed ownership log in block 100 (tx ' + TX + '): 3 topics, data 0x01']],
-      [{ events: [{ ...CTOR, topics: CTOR.topics.slice(0, 2) }, EVENTS[1]] }, ['malformed ownership log in block 100 (tx ' + TX + '): 2 topics, data 0x', noCtor, `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${zero}, ?) in block 100`]],
+      [{ events: [{ ...CTOR, topics: CTOR.topics.slice(0, 2) }, EVENTS[1]] }, ['malformed ownership log in block 100 (tx ' + TX + '): 2 topics, data 0x', `unexpected ownership log since the deploy block: OwnershipTransferred(${zero}, ?) in block 100`, noCtor]],
       // The ownership logs must be exactly the expected sequence: no other nomination, before or after.
-      [{ events: [CTOR, nominatedTo(EXPECTED.router, 110), EVENTS[1]] }, [`unexpected ownership log(s) since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.router}) in block 110`]],
+      [{ events: [CTOR, nominatedTo(EXPECTED.router, 110), EVENTS[1]] }, [`unexpected ownership log since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.router}) in block 110`]],
       // An unexpected nomination is reported even when the expected one is missing (Neon S19).
-      [{ events: [CTOR, nominatedTo(EXPECTED.router, 120)] }, [noStart, `unexpected ownership log(s) since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.router}) in block 120`]],
-      // A duplicate nomination matches an expected entry: the sequence is wrong.
-      [{ events: [...EVENTS, nominatedTo(EXPECTED.vinuSafe, 130)] }, [/^the ownership logs since the deploy block are not exactly the expected sequence: /]],
-      // A malformed extra ownership log is reported, and named in the sequence problem without failing the run.
-      [{ events: [...EVENTS, { ...nominatedTo(EXPECTED.vinuSafe, 130), topics: [topic('OwnershipTransferStarted'), utils.hexZeroPad(EXPECTED.deployer, 32)] }] }, [`malformed ownership log in block 130 (tx ${H(9130)}): 2 topics, data 0x`, `unexpected ownership log(s) since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ?) in block 130`]],
+      [{ events: [CTOR, nominatedTo(EXPECTED.router, 120)] }, [`unexpected ownership log since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.router}) in block 120`, noStart]],
+      // A duplicate nomination matches an expected entry: each expected log must appear once.
+      [{ events: [...EVENTS, nominatedTo(EXPECTED.vinuSafe, 130)] }, [`2 ownership logs match OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}): OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}) in block 120; OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}) in block 130`]],
+      // ... also when another expected log is missing (Astra S23, astra-loop S49).
+      [{ events: [EVENTS[1], nominatedTo(EXPECTED.vinuSafe, 130)] }, [noCtor, `2 ownership logs match OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}): OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}) in block 120; OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}) in block 130`]],
+      // The nomination is in a later block than the deployment (astra-loop S56): the constructor also emits Paused.
+      [{ events: [CTOR, nominatedTo(EXPECTED.vinuSafe, 100, { logIndex: '0x1' })] }, ["the nomination's block 100 is not after the deployment's block 100"]],
+      // A malformed extra ownership log is reported, and named as an unexpected ownership log.
+      [{ events: [...EVENTS, { ...nominatedTo(EXPECTED.vinuSafe, 130), topics: [topic('OwnershipTransferStarted'), utils.hexZeroPad(EXPECTED.deployer, 32)] }] }, [`malformed ownership log in block 130 (tx ${H(9130)}): 2 topics, data 0x`, `unexpected ownership log since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ?) in block 130`]],
       // A log at the snapshot height must carry the snapshot's hash, even when a fresh lookup of that height agrees with the log.
       [{ at: true, blockHash: (n: number) => (n === 150 ? H(150150) : H(n)), events: [CTOR, nominatedTo(EXPECTED.vinuSafe, 150, { blockHash: H(150150) })] }, [`1 log(s) name block hash ${H(150150)} for block 150, whose canonical hash is ${H(150)}`, `block 150 changed hash during the checks (${H(150)} then ${H(150150)})`]],
       // The snapshot block changed hash while the checks ran (a reorg, or a second backend on another branch).
@@ -313,11 +317,12 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ ...ACCEPTED, paused: false, events: [...ACCEPTED.events, log([topic('Unpaused')], 141, { transactionHash: H(77), data: H(0) })] }, ['paused() != true', `Unpaused log in block 141 (tx ${H(77)})`]],
       // The nomination is required after acceptance too, and the acceptance must follow it.
       [{ ...ACCEPTED, events: [CTOR, ACCEPTED.events[2]] }, [noStart]],
-      [{ ...ACCEPTED, events: [CTOR, { ...ACCEPTED.events[2], blockNumber: '0x6e', blockHash: H(110) }, EVENTS[1]] }, [/^the ownership logs since the deploy block are not exactly the expected sequence: /]],
+      [{ ...ACCEPTED, events: [CTOR, { ...ACCEPTED.events[2], blockNumber: '0x6e', blockHash: H(110) }, EVENTS[1]] }, ["the acceptance's block 110 is not after the nomination's block 120"]],
+      [{ ...ACCEPTED, events: [CTOR, EVENTS[1], { ...ACCEPTED.events[2], blockNumber: '0x78', blockHash: H(120), logIndex: '0x1' }] }, ["the acceptance's block 120 is not after the nomination's block 120"]],
       // One transaction is in one block, and the three ownership steps are three transactions (astra-loop S47).
-      [{ ...ACCEPTED, events: [CTOR, { ...EVENTS[1], transactionHash: TX }, ACCEPTED.events[2]] }, [`transaction ${TX} has logs in blocks 100 and 120`, 'two ownership logs come from one transaction']],
+      [{ ...ACCEPTED, events: [CTOR, { ...EVENTS[1], transactionHash: TX }, ACCEPTED.events[2]] }, [`two ownership logs come from transaction ${TX}`, `transaction ${TX} has logs in blocks 100 and 120`]],
       // Two logs in one block cannot share a log index (Neon S18).
-      [{ ...ACCEPTED, events: [CTOR, EVENTS[1], { ...ACCEPTED.events[2], blockNumber: '0x78', blockHash: H(120) }] }, ['two logs in block 120 share log index 0']],
+      [{ ...ACCEPTED, events: [CTOR, EVENTS[1], { ...ACCEPTED.events[2], blockNumber: '0x78', blockHash: H(120) }] }, ['two logs in block 120 share log index 0', "the acceptance's block 120 is not after the nomination's block 120"]],
       [{ ...ACCEPTED, tx: { hash: TX, from: EXPECTED.deployer, to: null, input: '0x00', blockNumber: '0x64', blockHash: H(100) } }, ['deploy transaction input != audited creation code + expected constructor arguments']],
       [{ ...ACCEPTED, logs: () => [] }, [noCtor, noStart, noAccept]],
     ]
@@ -384,6 +389,16 @@ describe('LimitOrderSettlement handover artefacts', function () {
         { blockNumber: 100 + 2 * LOG_CHUNK, logs: (f: any) => { if (Number(f.fromBlock) > 100) throw timeout(); return [CTOR, log([topic('Unpaused')], 105, { data: H(0) })] } },
         `Unpaused log in block 105 (tx ${H(9105)})`,
       ],
+      // An unexpected ownership log and two logs at one position are reported as their chunk returns (Neon S24,
+      // Astra S22, astra-loop S59).
+      [
+        { blockNumber: 100 + 2 * LOG_CHUNK, logs: (f: any) => { if (Number(f.fromBlock) > 100) throw timeout(); return [CTOR, ownership('OwnershipTransferStarted', EXPECTED.deployer, EXPECTED.router, 110)] } },
+        `unexpected ownership log since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.router}) in block 110`,
+      ],
+      [
+        { blockNumber: 100 + 2 * LOG_CHUNK, logs: (f: any) => { if (Number(f.fromBlock) > 100) throw timeout(); return [CTOR, ownership('OwnershipTransferStarted', EXPECTED.deployer, EXPECTED.vinuSafe, 100)] } },
+        'two logs in block 100 share log index 0',
+      ],
     ]
     for (const [over, found] of carried) {
       const e = await stateChecks((await chain(over)).r, AT, TX, 'pre-accept').then(() => expect.fail('passed'), (x) => x)
@@ -416,6 +431,11 @@ describe('LimitOrderSettlement handover artefacts', function () {
     let heads = 0
     const back = await validateSafeTx((await chain({ blockNumber: () => (heads++ < 1 ? 150 : 149) })).r, file(), template(), AT, { deployTx: TX })
     expect(back).to.deep.include({ ok: false, problems: ['the node went back: its latest block 149 precedes the snapshot block 150'] })
+    // One block hash at two heights stops the run (astra-loop S55, Astra S21): the snapshot is (150, A), and the latest
+    // block then says (151, A).
+    let later = 0
+    const twice = await validateSafeTx((await chain({ blockNumber: () => (later++ < 1 ? 150 : 151), blockHash: (n: number) => H(n === 151 ? 150 : n) })).r, file(), template(), AT, { deployTx: TX }).then(() => expect.fail('passed'), (x) => x)
+    expect(twice.message).to.equal(`eth_getBlockByNumber: block hash ${H(150)} names both block 150 and block 151`)
     // Block 150 is read four times: the snapshot, the state checks' end, the latest block, and the final recheck.
     const at = (k: number) => {
       let reads = 0
@@ -463,8 +483,44 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const failing = new StrictReader({ async request() { throw timeout() } })
     const e = await nominate(s.owner, s.settlement.address, failing).then(() => expect.fail('passed'), (x) => x)
     expect(e.code).to.equal('TIMEOUT')
-    expect(e.message).to.match(/^nominated in 0x[0-9a-f]{64} \(block \d+\), but the check after it failed: timeout$/)
+    expect(e.message).to.equal(`nominated in ${e.cause && e.message.slice(13, 79)} (block ${e.message.match(/\(block (\d+)\)/)[1]}), but the check after it failed: timeout. ${STEP3_CHECK}`)
+    expect(e.message).to.match(/^nominated in 0x[0-9a-f]{64} \(block \d+\), but the check after it failed: timeout\. Do not run send mode again/)
     expect(await s.settlement.pendingOwner()).to.equal(EXPECTED.vinuSafe)
+  })
+
+  it('every failure after a send names the transaction and the next step, so send mode is never rerun', async () => {
+    const fail = <T>(p: Promise<T>) => p.then(() => expect.fail('passed'), (x) => x)
+    // Step 2's receipt: the deployment is sent, its receipt request fails.
+    const [real] = await ethers.getSigners()
+    // The signer answers the send with a hash and no receipt, as a node that accepted the transaction would.
+    const flaky = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
+      sendTransaction: async () => ({ hash: H(5), from: real.address, nonce: 0, wait: async () => { throw timeout() } }),
+    })
+    const d = await fail(deploy(flaky))
+    expect(d.code).to.equal('TIMEOUT')
+    expect(d.message).to.equal(`deployed ${utils.getContractAddress({ from: real.address, nonce: 0 })} in ${H(5)}, but waiting for its receipt failed: timeout. ${STEP2_ABANDON}`)
+    expect(STEP2_ABANDON).to.match(/^This run sent no nomination\. Do not run send mode again to retry: it deploys a new contract\./)
+    // It claims nothing about the deployment's state, which the problems report, and sends a used one to incident handling.
+    expect(STEP2_ABANDON).to.not.match(/paused and empty/)
+    expect(STEP2_ABANDON).to.match(/handle it as an incident first: the Deployer EOA pauses it and checks paused\(\) == true, and any order follows spec §9\.4 steps 2-3\.$/)
+    // Step 3's receipt: the nomination is sent, its receipt request fails.
+    const sender = { sendTransaction: async () => ({ hash: H(6), wait: async () => { throw timeout() } }) } as any
+    const n = await fail(nominate(sender, AT, (await chain()).r))
+    expect(n.message).to.equal(`nominated ${EXPECTED.vinuSafe} in ${H(6)}, but waiting for its receipt failed: timeout. ${STEP3_CHECK}`)
+    expect(await waitSent({ hash: H(7), wait: async () => 'receipt' }, 'sent', 'next')).to.equal('receipt')
+    // Step 2's checks: a failed read, and a problem, both name the deployment; the reads are shown first.
+    const dep = { address: AT, txHash: TX, block: 100 }
+    const shown: unknown[] = []
+    const read = await fail(checkDeployment((await chain({ pendingOwner: zero, paused: false, owner: () => { throw timeout() } })).r, dep, EXPECTED.deployer, (x) => shown.push(x)))
+    expect(read.code).to.equal('TIMEOUT')
+    expect(read.message).to.equal(`step 2 reads failed after deploying ${AT} in ${TX}: timeout [problems found before this failure: paused() != true]. ${STEP2_ABANDON}`)
+    expect(shown).to.deep.equal([])
+    const bad = await fail(checkDeployment((await chain()).r, dep, EXPECTED.deployer, (x) => shown.push(x)))
+    expect(bad.message).to.equal(`step 2 checks failed for ${AT} (${TX}): pendingOwner() != 0. ${STEP2_ABANDON}`)
+    expect(shown).to.have.length(1)
+    const ok = await checkDeployment((await chain({ pendingOwner: zero })).r, dep, EXPECTED.deployer, (x) => shown.push(x))
+    expect(ok.problems).to.deep.equal([])
+    expect(shown[1]).to.deep.equal(ok.reads)
   })
 
   it('deploy.ts send mode refuses LO_RPC_URL, any chain but 207 on the reader or the signer, and an unapproved bytecode hash', () => {
@@ -479,8 +535,6 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(refuseSend({ ...ok, approved: undefined })).to.match(/^creation bytecode hash 0x0+c0de != LO_APPROVED_BYTECODE_HASH \(unset\)$/)
     expect(refuseSend({ ...ok, approved: '' })).to.match(/\(unset\)$/)
     expect(refuseSend({ ...ok, approved: utils.hexZeroPad('0x01', 32) })).to.match(/^creation bytecode hash /)
-    // A step-2 STOP after deploying says not to retry send mode, which would deploy again.
-    expect(STEP2_ABANDON).to.match(/^Nothing was nominated\. Do not run send mode again to retry: it deploys a new contract\. Abandon this deployment .* restart from step 1\.$/)
   })
 
   it('the CLI checks its inputs and the Safe file before its first RPC request, then the chain id', async () => {
@@ -528,9 +582,9 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const reverting = () => { throw new ProviderError('execution reverted', -32000) }
     const cases: [Record<string, any>, RegExp[]][] = [
       [{ acceptance: reverting }, [/^eth_call of acceptOwnership\(\) from VinuSafe failed \(-32000\)/]],
-      [{ acceptance: '0x01' }, [/returned 0x01, expected 0x$/]],
+      [{ acceptance: '0x01' }, [/returned data \(1 bytes\), expected none$/]],
       [{ pendingOwner: zero, events: EVENTS.slice(0, 1), acceptance: reverting }, [/failed \(-32000\)/, /^pendingOwner\(\) != VinuSafe$/, /^no OwnershipTransferStarted/]],
-      [{ ...ACCEPTED, acceptance: reverting }, [/failed \(-32000\)/, /^owner\(\) != Deployer EOA$/, /^pendingOwner\(\) != VinuSafe$/, /^unexpected ownership log\(s\) since the deploy block: /]],
+      [{ ...ACCEPTED, acceptance: reverting }, [/failed \(-32000\)/, /^owner\(\) != Deployer EOA$/, /^pendingOwner\(\) != VinuSafe$/, /^unexpected ownership log since the deploy block: /]],
       [{ receipt: { transactionHash: TX, contractAddress: EXPECTED.router, status: '0x1', blockNumber: '0x64', blockHash: H(100) } }, [/^deploy transaction created /]],
       [{ code: '0x6000', acceptance: reverting }, [/failed \(-32000\)/, /^runtime code differs/]],
       [{ nonce: 6 }, [/^nonce 5 != VinuSafe\.nonce\(\) 6: regenerate the file$/]],
