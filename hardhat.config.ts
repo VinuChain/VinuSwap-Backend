@@ -1,12 +1,33 @@
 const fs = require("fs")
 require("@nomiclabs/hardhat-ethers")
 require('solidity-docgen');
-import { HardhatUserConfig } from "hardhat/config";
+import { HardhatUserConfig, subtask } from "hardhat/config";
+import { TASK_COMPILE_SOLIDITY_COMPILE_JOBS } from "hardhat/builtin-tasks/task-names";
 import "@nomiclabs/hardhat-ethers"
 import "./scripts/hardhat-tracer-guarded" // hardhat-tracer, with its provider start guarded (#72)
 import "@nomicfoundation/hardhat-toolbox"
 
 import "hardhat-contract-sizer"
+
+// hardhat-tracer re-reads every artifact after each compilation job, without waiting for the read. Hardhat compiles
+// jobs in parallel (the limit-order build adds one 0.8.26 job per source override), so that read can catch another
+// job's artifact half-written and leave the tracer's decoder rejected. Park the decoder while the jobs compile and
+// refresh it once, after every artifact is on disk.
+subtask(TASK_COMPILE_SOLIDITY_COMPILE_JOBS).setAction(async (args, hre: any, runSuper) => {
+    const decoder = hre.tracer?.decoder
+    if (!decoder) {
+        return runSuper(args)
+    }
+    hre.tracer.decoder = undefined
+    try {
+        return await runSuper(args)
+    } finally {
+        hre.tracer.decoder = decoder
+        await decoder.updateArtifacts(hre.artifacts)
+        // The decoder only names contracts in traces: a failed refresh must not mask the compile result.
+        await decoder.ready.catch((e: Error) => console.warn(`[hardhat-tracer] decoder refresh failed: ${e.message}`))
+    }
+})
 
 function loadLocalEnv(path: string = ".env") {
     if (!fs.existsSync(path)) {
@@ -55,6 +76,42 @@ function normalizePrivateKey(value?: string) {
 }
 
 loadLocalEnv()
+
+// Limit-order settlement (spec docs/limit-orders/limit-order-settlement.md §5.1): Solidity 0.8.26 targeting
+// shanghai, because chain 207 rejects BLOBBASEFEE and so must not be targeted as cancun. Only the files under
+// contracts/limit-orders and the OpenZeppelin 5.x sources they import (npm alias @openzeppelin/contracts-v5) use
+// it, through per-file overrides. It is deliberately not in the compilers list, where Hardhat would move every
+// open-pragma source (such as ISwapRouter at >=0.7.5) off its 0.7.6 build.
+const LIMIT_ORDER_COMPILER = {
+    version: "0.8.26",
+    settings: {
+        evmVersion: "shanghai",
+        optimizer: { enabled: true, runs: 200 },
+    },
+}
+
+function solidityOverrides(dir: string, sourceName: string): Record<string, typeof LIMIT_ORDER_COMPILER> {
+    const overrides: Record<string, typeof LIMIT_ORDER_COMPILER> = {}
+    if (!fs.existsSync(dir)) {
+        return overrides
+    }
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+            Object.assign(overrides, solidityOverrides(`${dir}/${entry.name}`, `${sourceName}/${entry.name}`))
+        } else if (entry.name.endsWith(".sol")) {
+            overrides[`${sourceName}/${entry.name}`] = LIMIT_ORDER_COMPILER
+        }
+    }
+    return overrides
+}
+
+function limitOrderOverrides(): Record<string, typeof LIMIT_ORDER_COMPILER> {
+    return {
+        // Anchored to this file, so the overrides are the same whatever directory Hardhat is run from.
+        ...solidityOverrides(`${__dirname}/contracts/limit-orders`, "contracts/limit-orders"),
+        ...solidityOverrides(`${__dirname}/node_modules/@openzeppelin/contracts-v5`, "@openzeppelin/contracts-v5"),
+    }
+}
 
 const vinuOwnerPrivateKey = normalizePrivateKey(
     process.env.VINUSWAP_OWNER_PRIVATE_KEY || process.env.PRIVATE_KEY
@@ -128,7 +185,8 @@ export default{
                     details: { yul: false },
                     },
                 }
-            }
+            },
+            ...limitOrderOverrides()
         }
         
     },

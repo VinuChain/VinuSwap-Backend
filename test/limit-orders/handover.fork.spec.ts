@@ -1,0 +1,229 @@
+// Handover rehearsal on a chain-207 fork (spec §9.3, T8; ticket #27). The live VinuSafe (Safe v1.4.1, 2-of-3) and the
+// Deployer EOA are impersonated on a local Hardhat fork; nothing is signed with a real key and nothing reaches chain 207.
+// Every step uses scripts/limit-orders/handover-lib.ts and safe-acceptance.ts, the code #45 runs.
+// Opt-in: LO_FORK=1.
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { expect } from 'chai'
+import { ethers } from 'hardhat'
+import { BigNumber, Contract, utils } from 'ethers'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
+import { FORK_ENABLED, LIVE, forkLatest, impersonate, now, unfork } from './shared/fork'
+import {
+  EXPECTED, SAFE_ABI, SELECTORS, SafeTxFile, approvedHashSignatures, deploy, nominate, postDeployReads,
+  preDeployComparison, runtimeMatches, safeTxHash, stateChecks,
+} from '../../scripts/limit-orders/handover-lib'
+import { runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
+
+const describeFork = FORK_ENABLED ? describe : describe.skip
+
+describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3, T8)', function () {
+  this.timeout(600_000)
+  this.retries(2) // the public RPC keeps ~10 blocks (about 90 s) of state; a retry forks afresh
+
+  let deployer: SignerWithAddress
+  let safe: Contract
+  let owners: SignerWithAddress[]
+  let tmp: string
+
+  beforeEach(async () => {
+    await forkLatest()
+    deployer = await impersonate(EXPECTED.deployer)
+    safe = new ethers.Contract(EXPECTED.vinuSafe, SAFE_ABI, ethers.provider)
+    const ownerAddrs: string[] = await safe.getOwners()
+    expect(ownerAddrs.length).to.equal(3)
+    expect(await safe.getThreshold()).to.equal(2)
+    expect(await safe.VERSION()).to.equal('1.4.1')
+    owners = await Promise.all(ownerAddrs.map((a) => impersonate(a)))
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lo-handover-'))
+  })
+  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  after(async () => unfork())
+
+  // §9.3 steps 1-3 as #45 runs them.
+  async function stepsOneToThree() {
+    const cmp = await preDeployComparison(ethers.provider, deployer.address)
+    expect(cmp.constructorArgs).to.deep.equal([LIVE.ROUTER, LIVE.WVC, LIVE.FACTORY, EXPECTED.deployer])
+    const d = await deploy(deployer)
+    const post = await postDeployReads(ethers.provider, d.address, deployer.address)
+    expect(post.problems).to.deep.equal([])
+    const n = await nominate(deployer, d.address)
+    const settlement = await ethers.getContractAt('LimitOrderSettlement', d.address)
+    const r = await ethers.provider.getTransactionReceipt(n.txHash)
+    const started = r.logs.filter((x) => x.topics[0] === settlement.interface.getEventTopic('OwnershipTransferStarted'))
+    expect(started.length).to.equal(1)
+    const ev = settlement.interface.parseLog(started[0]).args
+    expect([ev.previousOwner, ev.newOwner]).to.deep.equal([EXPECTED.deployer, EXPECTED.vinuSafe])
+    return { cmp, d, settlement }
+  }
+
+  // A Safe transaction executed the way the 2-of-3 signs it: owner 1 approves the hash, owner 2 executes.
+  async function safeExec(tx: SafeTxFile, beforeExecute?: () => Promise<void>) {
+    const hash = await safeTxHash(ethers.provider, tx)
+    await (await safe.connect(owners[0]).approveHash(hash)).wait()
+    expect(await safe.approvedHashes(owners[0].address, hash)).to.equal(1)
+    if (beforeExecute) await beforeExecute()
+    const sigs = approvedHashSignatures([owners[0].address, owners[1].address])
+    const r = await (
+      await safe.connect(owners[1]).execTransaction(tx.to, tx.value, tx.data, tx.operation, tx.safeTxGas, tx.baseGas, tx.gasPrice, tx.gasToken, tx.refundReceiver, sigs)
+    ).wait()
+    const success = r.logs.filter((x: any) => x.address === safe.address && x.topics[0] === safe.interface.getEventTopic('ExecutionSuccess'))
+    expect(success.length, 'ExecutionSuccess').to.equal(1)
+    expect(safe.interface.parseLog(success[0]).args.txHash).to.equal(hash)
+    return r
+  }
+
+  function plainSafeTx(base: SafeTxFile, data: string, nonce: BigNumber): SafeTxFile {
+    return { ...base, data, nonce: nonce.toString(), safeTxHash: undefined }
+  }
+
+  it('runs §9.3 steps 1-5 end to end: deploy, reads, nominate, validated Safe acceptance, role reads, unpause', async () => {
+    const { d, settlement } = await stepsOneToThree()
+
+    // Immutables recovered from the runtime code are the step-1 constructor arguments.
+    const rt = await runtimeMatches(ethers.provider, d.address)
+    expect(rt.ok).to.equal(true)
+    const words = Object.values(rt.immutables).map((w) => utils.hexDataSlice(w, 12).toLowerCase())
+    for (const a of [LIVE.ROUTER, LIVE.WVC, LIVE.FACTORY]) expect(words).to.include(a.toLowerCase())
+
+    // Step 4: generate the Safe file from the committed template, then validate it as #45 would.
+    const out = path.join(tmp, 'accept.json')
+    const gen = await runSafeAcceptance(ethers.provider, { settlement: d.address, out })
+    expect(gen.problems).to.deep.equal([])
+    expect(gen.ok).to.equal(true)
+    expect(gen.callOk).to.equal(true) // eth_call of acceptOwnership() from VinuSafe
+    const file: SafeTxFile = JSON.parse(fs.readFileSync(out, 'utf8'))
+    expect(file).to.include({ to: d.address, value: '0', data: SELECTORS.acceptOwnership, operation: 0, nonce: (await safe.nonce()).toString() })
+    const again = await runSafeAcceptance(ethers.provider, { settlement: d.address, safeTx: out })
+    expect(again.ok).to.equal(true)
+
+    // Pre-accept check (T8) immediately before owner 2 executes, then the acceptance itself.
+    let preAccept: any
+    const r = await safeExec(file, async () => {
+      preAccept = await stateChecks(ethers.provider, d.address, 'pre-accept')
+      expect(preAccept.problems).to.deep.equal([])
+    })
+    const transferred = r.logs.filter((x: any) => x.address === d.address && x.topics[0] === settlement.interface.getEventTopic('OwnershipTransferred'))
+    expect(transferred.length).to.equal(1)
+    const ev = settlement.interface.parseLog(transferred[0]).args
+    expect([ev.previousOwner, ev.newOwner]).to.deep.equal([EXPECTED.deployer, EXPECTED.vinuSafe])
+
+    // Post-acceptance reads through the acceptance block.
+    const post = await stateChecks(ethers.provider, d.address, 'post-accept', r.blockNumber)
+    expect(post.problems).to.deep.equal([])
+    expect((await runSafeAcceptance(ethers.provider, { settlement: d.address, phase: 'post-accept' })).ok).to.equal(true)
+
+    // Ownership and role reads: the Safe owns it, the deployer has no power left, renounce stays disabled.
+    expect(await settlement.owner()).to.equal(EXPECTED.vinuSafe)
+    expect(await settlement.pendingOwner()).to.equal(ethers.constants.AddressZero)
+    await expect(settlement.connect(deployer).unpause()).to.be.revertedWithCustomError(settlement, 'OwnableUnauthorizedAccount')
+    await expect(settlement.connect(deployer).transferOwnership(deployer.address)).to.be.revertedWithCustomError(settlement, 'OwnableUnauthorizedAccount')
+    const safeSigner = await impersonate(EXPECTED.vinuSafe)
+    await expect(settlement.connect(safeSigner).renounceOwnership()).to.be.revertedWithCustomError(settlement, 'RenounceDisabled')
+
+    // Step 5: unpause, as a separate Safe transaction with the next nonce.
+    const r5 = await safeExec(plainSafeTx(file, SELECTORS.unpause, await safe.nonce()))
+    expect(r5.logs.some((x: any) => x.address === d.address && x.topics[0] === settlement.interface.getEventTopic('Unpaused'))).to.equal(true)
+    expect(await settlement.paused()).to.equal(false)
+  })
+
+  it('aborts before acceptance when the deployer unpaused and re-paused: the validator fails and the Safe never executes', async () => {
+    const { d, settlement } = await stepsOneToThree()
+    const out = path.join(tmp, 'accept.json')
+    expect((await runSafeAcceptance(ethers.provider, { settlement: d.address, out })).ok).to.equal(true)
+
+    // A compromised deployer toggles pause; the reads look clean again, only the log betrays it.
+    await (await settlement.connect(deployer).unpause()).wait()
+    await (await settlement.connect(deployer).pause()).wait()
+    expect(await settlement.paused()).to.equal(true)
+    expect(await settlement.nextOrderId()).to.equal(1)
+
+    const check = await runSafeAcceptance(ethers.provider, { settlement: d.address, safeTx: out })
+    expect(check.ok).to.equal(false)
+    expect(check.problems.join('; ')).to.match(/Unpaused\/OrderPlaced log/)
+
+    // Abort: nothing executes. The deployment is abandoned (owner still the deployer, Safe nonce unchanged).
+    const nonce = await safe.nonce()
+    expect(await settlement.owner()).to.equal(EXPECTED.deployer)
+    expect(await safe.nonce()).to.equal(nonce)
+  })
+
+  it('aborts before acceptance on a stale Safe nonce: the file must be regenerated', async () => {
+    const { d } = await stepsOneToThree()
+    const out = path.join(tmp, 'accept.json')
+    const gen = await runSafeAcceptance(ethers.provider, { settlement: d.address, out })
+    expect(gen.ok).to.equal(true)
+    // Another Safe transaction executes first (a no-op self-call with value 0).
+    await safeExec({ ...gen.tx!, to: EXPECTED.vinuSafe, data: '0x', safeTxHash: undefined })
+    const stale = await runSafeAcceptance(ethers.provider, { settlement: d.address, safeTx: out })
+    expect(stale.ok).to.equal(false)
+    expect(stale.problems.join('; ')).to.match(/regenerate/)
+    expect((await runSafeAcceptance(ethers.provider, { settlement: d.address, out })).ok).to.equal(true)
+  })
+
+  it('catches a state change injected between the pre-accept check and acceptance, then recovers: Safe pause, owner cancels, abandon', async () => {
+    const { d, settlement } = await stepsOneToThree()
+    const out = path.join(tmp, 'accept.json')
+    const gen = await runSafeAcceptance(ethers.provider, { settlement: d.address, out })
+    expect(gen.ok).to.equal(true)
+
+    // The compromised deployer acts after the pre-accept check passes, before owner 2's execution is mined: it
+    // unpauses and an order is placed (here by a victim trader who saw the contract live).
+    const [victim] = await ethers.getSigners()
+    const amountIn = utils.parseEther('1')
+    const fee = utils.parseEther('0.01')
+    const r = await safeExec(gen.tx!, async () => {
+      const pre = await stateChecks(ethers.provider, d.address, 'pre-accept')
+      expect(pre.problems).to.deep.equal([])
+      await (await settlement.connect(deployer).unpause()).wait()
+      await (
+        await settlement.connect(victim).placeOrder(
+          {
+            tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient: victim.address, amountIn, minAmountOut: 1,
+            minFillIn: 0, keeperFee: fee, deadline: (await now()) + 86400, nativeIn: true,
+          },
+          { value: amountIn.add(fee) }
+        )
+      ).wait()
+    })
+
+    // The acceptance went through, but the post-acceptance check over deploy block..acceptance block catches it.
+    expect(await settlement.owner()).to.equal(EXPECTED.vinuSafe)
+    const post = await stateChecks(ethers.provider, d.address, 'post-accept', r.blockNumber)
+    expect(post.problems).to.include('paused() != true')
+    expect(post.problems).to.include('nextOrderId() == 2, expected 1')
+    expect(post.problems.join('; ')).to.match(/2 Unpaused\/OrderPlaced log\(s\)/)
+    const cli = await runSafeAcceptance(ethers.provider, { settlement: d.address, phase: 'post-accept' })
+    expect(cli.ok).to.equal(false)
+
+    // Recovery: the Safe executes pause() and it is verified...
+    const rp = await safeExec(plainSafeTx(gen.tx!, SELECTORS.pause, await safe.nonce()))
+    expect(rp.logs.some((x: any) => x.address === d.address && x.topics[0] === settlement.interface.getEventTopic('Paused'))).to.equal(true)
+    expect(await settlement.paused()).to.equal(true)
+    // ...the injected order's owner cancels while paused and gets every wei back (§9.4 step 2)...
+    const vcBefore = await ethers.provider.getBalance(victim.address)
+    const rc = await (await settlement.connect(victim).cancelOrder(1)).wait()
+    expect((await ethers.provider.getBalance(victim.address)).sub(vcBefore).add(rc.gasUsed.mul(rc.effectiveGasPrice))).to.equal(amountIn.add(fee))
+    expect(await settlement.escrowedToken(LIVE.WVC)).to.equal(0)
+    expect(await settlement.escrowedNative()).to.equal(0)
+    expect(await (await ethers.getContractAt('WETH9', LIVE.WVC)).balanceOf(d.address)).to.equal(0)
+    // ...and the deployment is abandoned: paused, empty, owned by the Safe, nothing left to publish.
+    expect(await settlement.paused()).to.equal(true)
+    expect(await settlement.statusOf(1)).to.equal(3) // Cancelled
+  })
+
+  it('catches an unpause alone injected before acceptance (no order placed)', async () => {
+    const { d, settlement } = await stepsOneToThree()
+    const gen = await runSafeAcceptance(ethers.provider, { settlement: d.address, out: path.join(tmp, 'accept.json') })
+    const r = await safeExec(gen.tx!, async () => {
+      expect((await stateChecks(ethers.provider, d.address, 'pre-accept')).problems).to.deep.equal([])
+      await (await settlement.connect(deployer).unpause()).wait()
+    })
+    const post = await stateChecks(ethers.provider, d.address, 'post-accept', r.blockNumber)
+    expect(post.problems).to.include('paused() != true')
+    expect(post.problems).to.not.include('nextOrderId() == 2, expected 1')
+    await safeExec(plainSafeTx(gen.tx!, SELECTORS.pause, await safe.nonce()))
+    expect(await settlement.paused()).to.equal(true)
+  })
+})

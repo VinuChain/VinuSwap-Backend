@@ -1,0 +1,104 @@
+// Chain-207 fork helpers. A fork is read-only: it reads live state through the public RPC and never sends
+// anything to the chain. The RPC keeps only ~10 blocks of state (spec F13), so every scenario forks the latest
+// block afresh and finishes within about a minute.
+import { ethers, network } from 'hardhat'
+import { BigNumber, Contract, utils } from 'ethers'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
+
+export const RPC = process.env.VINUSWAP_RPC_URL || 'https://rpc.vinuchain.org'
+export const FORK_ENABLED = process.env.LO_FORK === '1'
+
+export const LIVE = {
+  ROUTER: '0x48f450475a8b501A7480C1Fd02935a7327F713Ad',
+  WVC: '0xEd8c5530a0A086a12f57275728128a60DFf04230',
+  FACTORY: '0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe',
+  CONTROLLER: '0x47fF80713b1d66DdA47237AB374F3080E2075528',
+  OVERRIDABLE_FEE_MANAGER: '0xA15770c5692646667c195446996e1fE9D210374c',
+  DEPLOYER_EOA: '0x12BD0b15D5010De455DCe7944265Fe1D35a84023',
+  VINUSAFE: '0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a',
+  USDT: '0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41',
+  VINU: '0x00c1E515EA9579856304198EFb15f525A0bb50f6',
+  VIR: '', // read from the VIR/USDT pool at fork time
+  POOL_USDT_WVC: '0x2f50d5E141A5B9F148187008DE4795A4Be407112', // fee 3000
+  POOL_VINU_WVC: '0x5174703D6Ae67c044459bC41E55019A03b52B9cC', // fee 10000
+  POOL_VIR_USDT: '0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A', // fee 3000
+  POOL_VINU_VIR: '0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A', // fee 3000
+}
+
+export async function forkLatest(): Promise<number> {
+  const remote = new ethers.providers.StaticJsonRpcProvider(RPC, 207)
+  const block = await remote.getBlockNumber()
+  await network.provider.request({ method: 'hardhat_reset', params: [{ forking: { jsonRpcUrl: RPC, blockNumber: block } }] })
+  // Execute in a new local block: Hardhat has no hardfork history for chain 207's own blocks.
+  await network.provider.send('evm_mine', [])
+  return block
+}
+
+export async function unfork() {
+  await network.provider.request({ method: 'hardhat_reset', params: [] })
+}
+
+export async function impersonate(addr: string, fund = utils.parseEther('100')): Promise<SignerWithAddress> {
+  await network.provider.send('hardhat_impersonateAccount', [addr])
+  await network.provider.send('hardhat_setBalance', [addr, utils.hexValue(fund)])
+  return ethers.getSigner(addr)
+}
+
+export function path(tokens: string[], fees: number[]): string {
+  return utils.solidityPack(
+    tokens.flatMap((_, i) => (i < fees.length ? ['address', 'uint24'] : ['address'])),
+    tokens.flatMap((t, i) => (i < fees.length ? [t, fees[i]] : [t]))
+  ).toLowerCase()
+}
+
+export interface Live {
+  owner: SignerWithAddress
+  trader: SignerWithAddress
+  keeper: SignerWithAddress
+  stranger: SignerWithAddress
+  others: SignerWithAddress[]
+  router: Contract
+  wvc: Contract
+  usdt: Contract
+  vinu: Contract
+  vir: string
+  settlement: Contract
+}
+
+// Deploys a fresh settlement against the live router, WVC and factory, unpaused, owned by signer 0.
+export async function liveStack(): Promise<Live> {
+  const [owner, trader, keeper, stranger, ...others] = await ethers.getSigners()
+  const router = await ethers.getContractAt('SwapRouter', LIVE.ROUTER)
+  const wvc = await ethers.getContractAt('WETH9', LIVE.WVC)
+  const usdt = await ethers.getContractAt('LOTestToken', LIVE.USDT)
+  const vinu = await ethers.getContractAt('LOTestToken', LIVE.VINU)
+  const virPool = await ethers.getContractAt('VinuSwapPool', LIVE.POOL_VIR_USDT)
+  const t0 = await virPool.token0()
+  const vir = t0.toLowerCase() === LIVE.USDT.toLowerCase() ? await virPool.token1() : t0
+  const Settlement = await ethers.getContractFactory('LimitOrderSettlement')
+  const settlement = await Settlement.connect(owner).deploy(LIVE.ROUTER, LIVE.WVC, LIVE.FACTORY, owner.address)
+  await settlement.connect(owner).unpause()
+  return { owner, trader, keeper, stranger, others, router, wvc, usdt, vinu, vir, settlement }
+}
+
+export async function now(): Promise<number> {
+  return (await ethers.provider.getBlock('latest')).timestamp
+}
+
+// Buys `token` with `vc` VC through the live router (WVC -> token along `p`), for `who`.
+export async function buy(l: Live, who: SignerWithAddress, p: string, vc: BigNumber) {
+  await l.wvc.connect(who).deposit({ value: vc })
+  await l.wvc.connect(who).approve(l.router.address, vc)
+  await l.router.connect(who).exactInput({ path: p, recipient: who.address, deadline: (await now()) + 600, amountIn: vc, amountOutMinimum: 0 })
+}
+
+// What the live router would deliver for `amountIn` of `tokenIn` along `p` right now, simulated from `who`, which
+// must hold the tokens (WVC is wrapped for it first).
+export async function quote(l: Live, who: SignerWithAddress, p: string, tokenIn: string, amountIn: BigNumber): Promise<BigNumber> {
+  if (tokenIn.toLowerCase() === LIVE.WVC.toLowerCase()) await l.wvc.connect(who).deposit({ value: amountIn })
+  const token = await ethers.getContractAt('LOTestToken', tokenIn)
+  await token.connect(who).approve(l.router.address, amountIn)
+  const out = await l.router.connect(who).callStatic.exactInput({ path: p, recipient: who.address, deadline: (await now()) + 600, amountIn, amountOutMinimum: 0 })
+  await token.connect(who).approve(l.router.address, 0)
+  return out
+}

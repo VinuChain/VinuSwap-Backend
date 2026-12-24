@@ -1,0 +1,386 @@
+// Property and invariant tests for LimitOrderSettlement (spec §5.2 I1-I6, §5.4 arithmetic).
+//
+// 1. The §5.4 property test, ported from docs/limit-orders/evidence/fill_math_model.py: 200,000 random orders with
+//    random legal fills, checked in BigInt exactly as the model does; then the contract's own LimitOrderMath is
+//    checked against the model on 20,000 of those fill points, and the property loop also runs in the EVM on a
+//    sample. (A 200,000-order loop inside the EVM is not run here: Hardhat records every EVM step for its tracer.)
+// 2. Stateful invariant fuzzing: seeded random sequences of placements, fills (legal and illegal amounts, one- and
+//    two-hop paths), cancels (owner and stranger, before and after the deadline), pauses, ownership moves, time
+//    jumps, forced VC and token donations, checked against a ghost model after every step.
+//    LO_FUZZ_RUNS and LO_FUZZ_STEPS scale it (defaults 4 x 50); LO_FUZZ_SEED picks the first seed.
+import { expect } from 'chai'
+import { ethers, network } from 'hardhat'
+import { BigNumber, Contract, utils } from 'ethers'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
+import { E18, Stack, createPool, deployStack, encodePath, latestTimestamp } from './shared/fixture'
+
+const Status = { None: 0, Open: 1, Filled: 2, Cancelled: 3, Expired: 4 }
+
+describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', function () {
+  this.timeout(3_600_000)
+
+  it('ports the §5.4 property test: 200,000 random orders, every fill rule and rounding property holds', async () => {
+    // Exact port of fill_math_model.py (same distributions, same assertions), in BigInt.
+    const { orders, fills, points } = mathModel(Number(process.env.LO_MATH_TRIALS ?? 200_000), 207n, 20_000)
+    expect(orders).to.equal(Number(process.env.LO_MATH_TRIALS ?? 200_000))
+    expect(fills).to.be.gt(orders) // partial-fill orders take more than one fill
+    // The explicit cases of the model.
+    expect(legal(100n, 0n, 50n)).to.equal(false)
+    expect(legal(100n, 30n, 20n)).to.equal(false)
+    expect(legal(100n, 30n, 80n)).to.equal(false)
+    expect(legal(30n, 30n, 30n)).to.equal(true)
+    expect(legal(100n, 30n, 0n) || legal(100n, 30n, 101n)).to.equal(false)
+
+    // Differential: the contract's LimitOrderMath gives the model's legality, req and fee on 20,000 of those fill
+    // points (legal and illegal amounts), sampled across the whole uint128 range.
+    const h = await (await ethers.getContractFactory('LimitOrderMathHarness')).deploy()
+    expect(await h.explicitCases()).to.equal(true)
+    for (let i = 0; i < points.length; i += 500) {
+      const chunk = points.slice(i, i + 500)
+      const out = await h.evaluate(chunk.map((p) => p.input))
+      chunk.forEach((p, j) => {
+        expect(out[j].legal, `point ${i + j} legal`).to.equal(p.legal)
+        if (p.legal) {
+          expect(out[j].req.toString(), `point ${i + j} req`).to.equal(p.req.toString())
+          expect(out[j].fee.toString(), `point ${i + j} fee`).to.equal(p.fee.toString())
+        }
+      })
+    }
+    // And the same property loop run in the EVM itself on a sample of orders.
+    const r = await h.callStatic.run(207, 200, { gasLimit: 30_000_000 })
+    expect(r.orders).to.equal(200)
+    console.log(`      model: ${orders} orders, ${fills} fills; contract math matched on ${points.length} points; in-EVM loop: 200 orders, ${r.fills} fills`)
+  })
+
+  const runs = Number(process.env.LO_FUZZ_RUNS ?? 4)
+  const steps = Number(process.env.LO_FUZZ_STEPS ?? 50)
+  const seed0 = Number(process.env.LO_FUZZ_SEED ?? 20261224)
+  for (let run = 0; run < runs; run++) {
+    it(`keeps I1-I6 and the ghost model through a random sequence (seed ${seed0 + run}, ${steps} steps)`, async () => {
+      await fuzzRun(seed0 + run, steps)
+    })
+  }
+})
+
+// ----------------------------------------------------------------------------------------------- §5.4 model
+
+const U128 = (1n << 128n) - 1n
+
+interface Point {
+  input: { amountIn: bigint; minAmountOut: bigint; keeperFee: bigint; keeperFeePaid: bigint; rem: bigint; minFillIn: bigint; fillIn: bigint }
+  legal: boolean
+  req: bigint
+  fee: bigint
+}
+
+// fill_math_model.py, line for line: random orders filled by random legal chunks; asserts per-fill price >= limit,
+// fees sum exactly to keeperFee, the sum of minimums stays in [minOut, minOut + fills - 1], and an open remainder
+// never drops below minFillIn. Collects up to `keep` fill points (each tried candidate, legal or not).
+function mathModel(trials: number, seed: bigint, keep: number) {
+  const rnd = new Rng(seed)
+  const randint = (lo: bigint, hi: bigint) => rnd.big(lo, hi)
+  const choice = <T>(xs: T[]) => xs[rnd.int(xs.length)]
+  const points: Point[] = []
+  const record = (amountIn: bigint, minOut: bigint, fee: bigint, paid: bigint, rem: bigint, minFill: bigint, fillIn: bigint) => {
+    if (points.length >= keep) return
+    const ok = legal(rem, minFill, fillIn)
+    points.push({
+      input: { amountIn, minAmountOut: minOut, keeperFee: fee, keeperFeePaid: paid, rem, minFillIn: minFill, fillIn },
+      legal: ok,
+      req: ok ? ceilDiv(minOut * fillIn, amountIn) : 0n,
+      fee: ok ? (fillIn === rem ? fee - paid : (fee * fillIn) / amountIn) : 0n,
+    })
+  }
+  let fillsTotal = 0
+  for (let t = 0; t < trials; t++) {
+    const amountIn = choice([randint(1n, 10n ** 6n), randint(1n, U128)])
+    const minOut = choice([randint(1n, 10n ** 6n), randint(1n, U128)])
+    const fee = choice([0n, randint(1n, 10n ** 4n), randint(1n, U128)])
+    const minFill = choice([0n, randint(1n, amountIn)])
+    let filled = 0n
+    let paid = 0n
+    let outSum = 0n
+    let n = 0
+    if (!(minOut * amountIn < 1n << 256n)) throw new Error('uint128*uint128 overflowed uint256')
+    while (filled < amountIn) {
+      const rem = amountIn - filled
+      if (!(minFill === 0n || rem >= minFill)) throw new Error('open remainder below minFillIn')
+      const cands = [rem, randint(1n, rem), randint(1n, rem), randint(1n, rem)]
+      for (const c of cands.slice(1)) record(amountIn, minOut, fee, paid, rem, minFill, c)
+      const fillIn = cands.slice(1).find((c) => legal(rem, minFill, c)) ?? rem
+      if (!legal(rem, minFill, fillIn)) throw new Error('whole remainder must be legal')
+      record(amountIn, minOut, fee, paid, rem, minFill, fillIn)
+      const req = ceilDiv(minOut * fillIn, amountIn)
+      const f = fillIn === rem ? fee - paid : (fee * fillIn) / amountIn
+      if (!(req * amountIn >= minOut * fillIn)) throw new Error('price below limit')
+      if (!(f >= 0n && paid + f <= fee)) throw new Error('fees exceed keeperFee')
+      filled += fillIn
+      paid += f
+      outSum += req
+      n++
+    }
+    if (paid !== fee) throw new Error('fees must sum exactly to keeperFee')
+    if (!(minOut <= outSum && outSum <= minOut + BigInt(n) - 1n)) throw new Error('sum of minimums out of range')
+    fillsTotal += n
+  }
+  return { orders: trials, fills: fillsTotal, points }
+}
+
+// ----------------------------------------------------------------------------------------------- fuzzing
+
+class Rng {
+  constructor(private s: bigint) {}
+  next(): bigint {
+    // xorshift64*
+    let x = this.s
+    x ^= x >> 12n
+    x ^= (x << 25n) & 0xffffffffffffffffn
+    x ^= x >> 27n
+    this.s = x
+    return (x * 0x2545f4914f6cdd1dn) & 0xffffffffffffffffn
+  }
+  int(n: number): number {
+    return Number(this.next() % BigInt(n))
+  }
+  big(lo: bigint, hi: bigint): bigint {
+    const span = hi - lo + 1n
+    let r = 0n
+    for (let i = 0; i < 4; i++) r = (r << 64n) | this.next()
+    return lo + (r % span)
+  }
+  pick<T>(xs: T[]): T {
+    return xs[this.int(xs.length)]
+  }
+}
+
+interface Ghost {
+  id: number
+  owner: string
+  recipient: string
+  tokenIn: string
+  tokenOut: string
+  amountIn: bigint
+  minAmountOut: bigint
+  minFillIn: bigint
+  keeperFee: bigint
+  deadline: number
+  nativeIn: boolean
+  filledIn: bigint
+  feePaid: bigint
+  received: bigint // sum of OrderFilled.amountOut
+  status: number
+}
+
+const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b
+const legal = (rem: bigint, minFill: bigint, f: bigint) =>
+  f > 0n && f <= rem && (minFill === 0n ? f === rem : f >= minFill && (rem - f === 0n || rem - f >= minFill))
+
+async function fuzzRun(seed: number, steps: number) {
+  const s: Stack = await deployStack()
+  // Fund every actor explicitly: each run's pools take 2,000 VC from the LP, and default balances differ between
+  // networks (10,000 VC on Hardhat, 1,000 VC under solidity-coverage).
+  for (const a of [s.lp, s.trader, s.keeper, s.stranger, s.owner, ...s.others.slice(0, 4)]) {
+    await network.provider.send('hardhat_setBalance', [a.address, utils.hexValue(E18.mul(1_000_000))])
+  }
+  const rng = new Rng(BigInt(seed) * 0x9e3779b97f4a7c15n + 1n)
+  await createPool(s, s.tokenA, s.tokenB)
+  await createPool(s, s.tokenA, s.wvc)
+  await createPool(s, s.tokenB, s.wvc)
+  const tokens: Contract[] = [s.tokenA, s.tokenB, s.wvc]
+  const traders: SignerWithAddress[] = [s.trader, s.others[0], s.others[1]]
+  const keepers: SignerWithAddress[] = [s.keeper, s.others[2]]
+  let owner: SignerWithAddress = s.owner
+  const c = s.settlement
+  const ghosts: Ghost[] = []
+
+  const sym = (a: string) => tokens.find((t) => t.address === a)!
+  const pathFor = (g: Ghost): string => {
+    const other = tokens.find((t) => t.address !== g.tokenIn && t.address !== g.tokenOut)!
+    return rng.int(3) === 0
+      ? encodePath([g.tokenIn, other.address, g.tokenOut])
+      : encodePath([g.tokenIn, g.tokenOut])
+  }
+
+  async function check(label: string) {
+    // I1 and exact escrow accounting against the ghost model.
+    for (const t of tokens) {
+      const expected = ghosts.filter((g) => g.status === Status.Open && g.tokenIn === t.address).reduce((a, g) => a + g.amountIn - g.filledIn, 0n)
+      const escrow = BigInt((await c.escrowedToken(t.address)).toString())
+      expect(escrow, `${label}: escrowedToken`).to.equal(expected)
+      expect(BigInt((await t.balanceOf(c.address)).toString()) >= escrow, `${label}: I1 ${t.address}`).to.equal(true)
+    }
+    // I2.
+    const native = ghosts.filter((g) => g.status === Status.Open).reduce((a, g) => a + g.keeperFee - g.feePaid, 0n)
+    expect(BigInt((await c.escrowedNative()).toString()), `${label}: escrowedNative`).to.equal(native)
+    expect(BigInt((await ethers.provider.getBalance(c.address)).toString()) >= native, `${label}: I2`).to.equal(true)
+    // I3 and I5 per order, and the stored order equals the ghost.
+    const now = await latestTimestamp()
+    for (const g of ghosts) {
+      const o = await c.getOrder(g.id)
+      expect(o.status, `${label}: status ${g.id}`).to.equal(g.status)
+      expect(BigInt(o.filledIn.toString()), `${label}: filledIn ${g.id}`).to.equal(g.filledIn)
+      expect(BigInt(o.keeperFeePaid.toString()), `${label}: feePaid ${g.id}`).to.equal(g.feePaid)
+      expect(g.filledIn <= g.amountIn && g.feePaid <= g.keeperFee, `${label}: I3 bounds ${g.id}`).to.equal(true)
+      if (g.status === Status.Filled) {
+        expect(g.filledIn === g.amountIn && g.feePaid === g.keeperFee, `${label}: I3 filled ${g.id}`).to.equal(true)
+        expect(g.received >= g.minAmountOut, `${label}: I5 filled ${g.id}`).to.equal(true)
+      }
+      expect(g.received >= ceilDiv(g.minAmountOut * g.filledIn, g.amountIn), `${label}: I5 ${g.id}`).to.equal(true)
+      const st = await c.statusOf(g.id)
+      expect(st, `${label}: statusOf ${g.id}`).to.equal(g.status === Status.Open && now > g.deadline ? Status.Expired : g.status)
+    }
+    expect((await c.nextOrderId()).toNumber(), `${label}: nextOrderId`).to.equal(ghosts.length + 1)
+  }
+
+  // A reverted action must leave every observable unchanged (§5.8: "no partial state is written").
+  async function snapshotAll(): Promise<string> {
+    const parts: string[] = []
+    for (const t of tokens) parts.push((await t.balanceOf(c.address)).toString(), (await c.escrowedToken(t.address)).toString())
+    parts.push((await c.escrowedNative()).toString(), (await ethers.provider.getBalance(c.address)).toString())
+    for (const g of ghosts) parts.push(JSON.stringify((await c.getOrder(g.id)).map((x: any) => x.toString())))
+    parts.push(String(await c.paused()), await c.owner(), await c.pendingOwner())
+    return parts.join('|')
+  }
+
+  async function expectRevertUnchanged(label: string, send: () => Promise<any>) {
+    const before = await snapshotAll()
+    let reverted = false
+    try {
+      await (await send()).wait()
+    } catch {
+      reverted = true
+    }
+    expect(reverted, `${label}: expected a revert`).to.equal(true)
+    expect(await snapshotAll(), `${label}: state changed by a revert`).to.equal(before)
+  }
+
+  for (let step = 0; step < steps; step++) {
+    const action = rng.int(100)
+    const label = `seed ${seed} step ${step}`
+    const paused = await c.paused()
+    const open = ghosts.filter((g) => g.status === Status.Open)
+
+    if (action < 30) {
+      // ---- place
+      const trader = rng.pick(traders)
+      const tIn = rng.pick(tokens)
+      const tOut = rng.pick(tokens.filter((t) => t !== tIn))
+      const nativeIn = tIn === s.wvc && rng.int(2) === 0
+      const amountIn = rng.int(4) === 0 ? rng.big(1n, 1000n) : rng.big(10n ** 12n, 10n ** 18n)
+      const minAmountOut = rng.big(1n, amountIn / 2n + 1n) // at most ~0.5 price: fillable on 1:1 pools
+      const minFillIn = rng.int(2) === 0 ? 0n : rng.big(1n, amountIn)
+      const keeperFee = rng.pick([0n, rng.big(1n, 10n ** 15n)])
+      const deadline = (await latestTimestamp()) + 60 + rng.int(30 * 86400)
+      const params = { tokenIn: tIn.address, tokenOut: tOut.address, recipient: rng.pick([trader.address, s.stranger.address]), amountIn, minAmountOut, minFillIn, keeperFee, deadline, nativeIn }
+      const value = nativeIn ? amountIn + keeperFee : keeperFee
+      if (!nativeIn) {
+        if (tIn === s.wvc) await s.wvc.connect(trader).deposit({ value: amountIn })
+        else await tIn.mint(trader.address, amountIn)
+        await tIn.connect(trader).approve(c.address, amountIn)
+      }
+      if (paused) {
+        await expectRevertUnchanged(`${label} place while paused`, () => c.connect(trader).placeOrder(params, { value }))
+        if (!nativeIn) await tIn.connect(trader).approve(c.address, 0)
+      } else {
+        await (await c.connect(trader).placeOrder(params, { value })).wait()
+        ghosts.push({ id: ghosts.length + 1, owner: trader.address, recipient: params.recipient, tokenIn: tIn.address, tokenOut: tOut.address, amountIn, minAmountOut, minFillIn, keeperFee, deadline, nativeIn, filledIn: 0n, feePaid: 0n, received: 0n, status: Status.Open })
+        expect(await tIn.allowance(trader.address, c.address)).to.equal(0)
+      }
+    } else if (action < 65 && ghosts.length > 0) {
+      // ---- fill (an open order most of the time; legal or illegal amount)
+      const g = open.length > 0 && rng.int(5) !== 0 ? rng.pick(open) : rng.pick(ghosts)
+      const keeper = rng.pick(keepers)
+      const rem = g.amountIn - g.filledIn
+      const cands = [rem, g.minFillIn, rem - g.minFillIn, rem / 2n, rng.big(0n, rem + 1n)].filter((x) => x >= 0n)
+      const fillIn = rng.pick(cands)
+      const path = pathFor(g)
+      const now = (await latestTimestamp()) + 1
+      const ok = !paused && g.status === Status.Open && now <= g.deadline && legal(rem, g.minFillIn, fillIn)
+      if (!ok) {
+        await expectRevertUnchanged(`${label} illegal fill`, () => c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 }))
+      } else {
+        const tIn = sym(g.tokenIn)
+        const tOut = sym(g.tokenOut)
+        const inBefore = BigInt((await tIn.balanceOf(c.address)).toString())
+        const outBefore = BigInt((await tOut.balanceOf(c.address)).toString())
+        const expectFee = fillIn === rem ? g.keeperFee - g.feePaid : (g.keeperFee * fillIn) / g.amountIn
+        const req = ceilDiv(g.minAmountOut * fillIn, g.amountIn)
+        // The views compute exactly what fill uses.
+        expect(BigInt((await c.requiredOut(g.id, fillIn)).toString()), `${label}: requiredOut`).to.equal(req)
+        expect(BigInt((await c.feeFor(g.id, fillIn)).toString()), `${label}: feeFor`).to.equal(expectFee)
+        let receipt
+        try {
+          receipt = await (await c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 })).wait()
+        } catch {
+          receipt = undefined // the pool could not deliver req; a revert must change nothing (checked below)
+        }
+        if (receipt) {
+          const ev = receipt.events!.find((e: any) => e.event === 'OrderFilled')!
+          expect(BigInt(ev.args!.fee.toString())).to.equal(expectFee)
+          expect(BigInt(ev.args!.amountOut.toString()) >= req, `${label}: amountOut >= req`).to.equal(true)
+          // I4: exact debit of tokenIn, no debit of tokenOut.
+          expect(inBefore - BigInt((await tIn.balanceOf(c.address)).toString()), `${label}: I4 debit`).to.equal(fillIn)
+          expect(BigInt((await tOut.balanceOf(c.address)).toString()) >= outBefore, `${label}: I4 tokenOut`).to.equal(true)
+          g.filledIn += fillIn
+          g.feePaid += expectFee
+          g.received += BigInt(ev.args!.amountOut.toString())
+          if (g.filledIn === g.amountIn) g.status = Status.Filled
+        }
+      }
+    } else if (action < 82 && ghosts.length > 0) {
+      // ---- cancel (owner or stranger)
+      const g = open.length > 0 && rng.int(4) !== 0 ? rng.pick(open) : rng.pick(ghosts)
+      const byOwner = rng.int(2) === 0
+      const caller = byOwner ? traders.find((t) => t.address === g.owner)! : s.stranger
+      const now = (await latestTimestamp()) + 1
+      const ok = g.status === Status.Open && (byOwner || now > g.deadline)
+      if (!ok) {
+        await expectRevertUnchanged(`${label} illegal cancel`, () => c.connect(caller).cancelOrder(g.id))
+      } else {
+        const tIn = sym(g.tokenIn)
+        const balBefore = BigInt((await tIn.balanceOf(c.address)).toString())
+        const receipt = await (await c.connect(caller).cancelOrder(g.id)).wait()
+        const ev = receipt.events!.find((e: any) => e.event === 'OrderCancelled')!
+        expect(BigInt(ev.args!.refundedIn.toString())).to.equal(g.amountIn - g.filledIn)
+        expect(BigInt(ev.args!.refundedFee.toString())).to.equal(g.keeperFee - g.feePaid)
+        expect(balBefore - BigInt((await tIn.balanceOf(c.address)).toString()), `${label}: I4 cancel debit`).to.equal(g.amountIn - g.filledIn)
+        g.status = Status.Cancelled
+      }
+    } else if (action < 88) {
+      // ---- admin: pause / unpause / ownership, by the owner or a stranger (I6: nothing else changes)
+      const before = await snapshotAll()
+      const which = rng.int(4)
+      const byOwner = rng.int(3) !== 0
+      const who = byOwner ? owner : s.stranger
+      try {
+        if (which === 0) await (await c.connect(who).pause()).wait()
+        else if (which === 1) await (await c.connect(who).unpause()).wait()
+        else if (which === 2) {
+          const next = rng.pick([s.others[3], s.others[4]])
+          await (await c.connect(who).transferOwnership(next.address)).wait()
+          await (await c.connect(next).acceptOwnership()).wait()
+          owner = next
+        } else await (await c.connect(who).renounceOwnership()).wait()
+      } catch {
+        // unauthorised, already paused/unpaused, or renounce: all revert
+      }
+      const after = await snapshotAll()
+      // Only paused / owner / pendingOwner may differ.
+      expect(after.split('|').slice(0, -3).join('|'), `${label}: I6`).to.equal(before.split('|').slice(0, -3).join('|'))
+    } else if (action < 93) {
+      // ---- time jump (orders expire)
+      await network.provider.send('evm_increaseTime', [rng.int(10 * 86400)])
+      await network.provider.send('evm_mine', [])
+    } else if (action < 96) {
+      // ---- forced VC into the settlement and the router (ignored by the accounting)
+      const target = rng.pick([c.address, s.router.address])
+      const bal = await ethers.provider.getBalance(target)
+      await network.provider.send('hardhat_setBalance', [target, utils.hexValue(bal.add(rng.big(1n, 10n ** 15n)))])
+    } else {
+      // ---- token donation to the settlement (unrecoverable, ignored by the accounting)
+      const t = rng.pick([s.tokenA, s.tokenB])
+      await t.mint(c.address, rng.big(1n, 10n ** 15n))
+    }
+    await check(label)
+  }
+}
