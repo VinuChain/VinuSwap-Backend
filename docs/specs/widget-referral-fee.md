@@ -155,7 +155,7 @@ Step order inside the `multicall`:
 3. For native VC input, `refundETH()`.
 4. The fee step, or plain `unwrapWETH9(netMin, trader)` for zero-fee native output.
 
-The fee step always comes last, after every balance that belongs to the trader has been returned. The fee step pays the payee, and a payee contract can re-enter the router (for example through `refundETH` or `sweepToken`, which pay whoever calls them). Run last, it finds nothing left to take.
+The fee step always comes last, after the refund and every intermediate balance have been returned to the trader. The fee step pays the payee before the trader, and a payee contract can re-enter the router (for example through `refundETH` or `sweepToken`, which pay whoever calls them). Run last, it finds only the trader's remaining output. The router must deliver that output right after the fee (`PeripheryPaymentsWithFee`), so if a re-entering payee takes it, the delivery fails and the whole transaction reverts.
 
 The fee step:
 
@@ -203,7 +203,7 @@ This is the smallest gross for which `gross − floor(gross × feeBips / 10000) 
 
 The rate it shows is the rate after the fee. The rows are present whenever `feeBips` is above 0, and the integrator can't hide them through configuration.
 
-**Quotes and simulation from the trader's address.** The quoter executes `pool.swap`, and a `tx.origin`-keyed fee manager prices that swap for whoever `tx.origin` is. So every quoter call, initial and refreshed, is an `eth_call` from the trader's address. An anonymous quote would disagree with the trader's simulation once the discount pilot is on.
+**Quotes and simulation from the trader's address.** The quoter executes `pool.swap`, and a `tx.origin`-keyed fee manager prices that swap for whoever `tx.origin` is. So every quoter call, initial and refreshed, is an `eth_call` from the trader's address. Once the discount pilot is on, an anonymous quote can disagree with the trader's simulation for a trader who is eligible for a discount.
 
 **Simulation.** Before asking the wallet to sign, the widget runs `eth_call` on the exact transaction it will send, from the trader's address, with the same value.
 
@@ -212,7 +212,7 @@ The rate it shows is the rate after the fee. The rows are present whenever `feeB
 - The widget compares the swap step's return value, from the `multicall` results, with the matching quoted figure:
   - an exact-input method returns its output, so the widget compares it with the quoted gross output;
   - an exact-output method returns its input (`amountIn`), so the widget compares it with the quoted input. Its output is the signed `amountOut`.
-- It also reads the router's balance of the output token (WVC for native output) before the swap, because the fee step splits the router's whole balance and any pre-existing balance raises both shares (see **Fee amount**).
+- It also reads the router's balance of the output token (WVC for native output) before the swap, because the fee step splits the router's whole balance: a pre-existing balance never lowers either share, and can raise either one (see **Fee amount**).
 - If the simulated figures differ from the displayed ones, or the quote is a stale quote, the widget refreshes the figures and asks the trader to confirm again.
 
 **`tx.origin` and the VINU discount.** The trader's EOA sends the transaction, so `tx.origin` is the trader. Any `tx.origin`-keyed fee manager (TieredDiscount, if the pilot enables it) prices the pool fee exactly as on VinuSwap's own swap route. The referral fee is computed by the router on the output and is never discounted.
