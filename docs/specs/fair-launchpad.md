@@ -73,7 +73,7 @@ verified quotes are in the PR description.
 |---|---|---|---|---|
 | Who can launch | anyone, or third-party platforms with their own fees | curated: projects pass Pancake's due diligence | anyone (permissionless) | anyone, while the factory is unpaused |
 | Sale mechanism | bonding curve (three shapes supported; constant-product is the "default and most-used"); buyers can buy **and sell** on it | one fixed price per event; overflow (pro-rata) commitments, no individual cap | continuous clearing auction: bids spread over blocks, one clearing price per block | **fixed price, overflow pro-rata**, no individual cap (section 5.2) |
-| Does being first help? | yes: the curve price rises with each buy | no: pro-rata at one price | somewhat: one clearing price per block, but "early bidders tend to get a better average price" | **no**: one price, pro-rata |
+| Does being first help? | yes on the default constant-product curve (and the linear one): the price rises with each buy; the fixed-price curve, which Raydium also defines ("Every buy/sell happens at a constant price"), doesn't reward being first, but Raydium calls constant-product "the only live type" | no: pro-rata at one price | somewhat: one clearing price per block, but "early bidders tend to get a better average price" | **no**: one price, pro-rata |
 | Below target | stays on the curve with no pool ("never graduating if demand is insufficient"); no refund, but buyers can sell back into the curve | the sale still proceeds | `exitBid` refunds everything | **refund all** below `softCap`, or if not graduated within 7 days |
 | Pool after the sale | migration to CPMM, signed by a permissioned migration wallet | "seeded and listed on Pancake as soon as the event ends" (who seeds it and whether it's locked: not documented) | anyone can `migrate` into a v4 pool at the clearing price | **permissionless atomic graduation**: deploys the token and always creates a fresh VinuSwap v3 pool at exactly `P`; if it can't graduate within 7 days, everyone refunds (sections 5.3, 5.5) |
 | LP lock | 90% of LP burned, 10% locked under a platform Fee Key (Raydium config); fees through Burn & Earn | not documented | not enforced by default: "a `positionRecipient` who will withdraw the liquidity position immediately" is a listed risk; an optional timelocked recipient exists | **always locked** in an ownerless vault: permanent by default, ≥ 365 days if timed; fees go to the creator |
@@ -358,7 +358,7 @@ so there are no unbounded loops.
   straight to `feeRecipient`.
 - `setFeeRecipient(tokenId, newRecipient)` can only be called by the current
   `feeRecipient`, only while the position isn't released, and the new value
-  must be non-zero.
+  must be non-zero and not the vault itself.
 - `release(tokenId)` works only for a timed lock, only once, and only when
   `block.timestamp >= unlockTime`. In order, it:
   1. collects all outstanding fees to the current `feeRecipient` (a final
@@ -415,8 +415,8 @@ constants: changing a bound needs a new factory, and no owner can change it.
 | `teamBeneficiary`, `cliff`, `vestingDuration` | vesting | when `T > 0`: beneficiary non-zero, `cliff` ≥ 90 days, `vestingDuration` ≥ 365 days and ≤ 4 years, `cliff < vestingDuration` |
 | `startTime`, `endTime` | commit window | `startTime` ≥ creation + 1 hour and ≤ creation + 30 days; `endTime − startTime` from 1 to 14 days |
 | `lpLock` | `PERMANENT` (default) or `TIMED(lockDuration)` | timed: `lockDuration` from 365 days to 10 years, so `graduationTime + lockDuration` can't overflow or reach the permanent sentinel `type(uint256).max` |
-| `lpBeneficiary` | receives a timed Launch LP NFT on release | non-zero when timed |
-| `feeRecipient` | receives the Launch LP's trading fees | non-zero |
+| `lpBeneficiary` | receives a timed Launch LP NFT on release | non-zero and not the `LaunchLpVault` when timed (an NFT "released" to the vault itself would stay there, marked released, with fee collection off and no way out: ERC-721 allows a self-transfer) |
+| `feeRecipient` | receives the Launch LP's trading fees | non-zero and not the `LaunchLpVault` (the vault can't move ERC-20s, so fees sent to it would be stuck) |
 | `proceedsRecipient` | receives the raise not paired into the LP | non-zero |
 
 Fixed in v1: the quote token is **WVC**, the pool fee is **10,000 (1%)**,
@@ -1653,7 +1653,7 @@ audited contracts, not from the indexer.
   done after step (a) and before step (b) clears the hold mark (so for
   every ordinary recovery, restore and no-write resume), and only once
   a linearizable read confirms the record shows the published
-  generation, its fence and floor, and, until step (b) is logged, the
+  generation, its fence and floor, and, until the clearance is logged, the
   hold mark still in place, on the first attempt and on every resume
   (a raise before an unlanded publication would put every instance on
   factory-only): the operator logs a raise intent for the generation,
@@ -1698,7 +1698,7 @@ audited contracts, not from the indexer.
   and redo the raise if it is missing or lower; the minimum-
   verification check's alert on a lower value, and the refresher's
   alert on a missing or lowered item at any time (after the 24 hours
-  included), get the same repair. A repair after step (b) is logged
+  included), get the same repair. A repair after the clearance is logged
   is a minimum repair by the operator holding the executor lease: it
   requires a linearizable read showing the published generation, its
   fence and floor with no hold mark, and no newer recovery active; it
@@ -2156,82 +2156,87 @@ audited contracts, not from the indexer.
   the deployment's metadata and the logged monitor phase immediately
   before each removal (as above), and they never deploy or promote.
   Lease expiry alone can't fence a paused session, which could wake
-  after its last check and still send a request, so the provider
-  enforces the fence. Every Vercel credential the executor sessions
-  and the scheduled jobs use belongs to one dedicated Vercel user,
-  used for nothing else, and is created by a token issuer: a separate
-  component outside the sessions and jobs (in the recovery runbook's
-  custody) that alone holds that user's sign-in and alone creates,
-  lists and revokes its tokens, logging each token's ID, role and
-  scope with the user's ID (never the secret). Vercel scopes each
-  token ("A project-scoped token denies any request to another
-  project, to a user-level resource, or to a team-level resource"),
-  and each role gets the narrowest scope its calls need: each
-  monitor run a token scoped to the frontend project (listing and
-  removing its deployments); each executor session, each
-  post-release check run and the refresher a token for the team, since
-  they also read or write the Global Config store, which Vercel lets
-  a team "share ... across projects"; the rehearsal runs each role's
-  every call with its real token and confirms one outside its role is
-  refused. No session or job lists or revokes tokens itself. Because
-  a team token might still create other tokens, the fence doesn't
-  rely on sessions being unable to: at every takeover, before it
-  mints each scheduled run's token (so a crashed run's token is swept
-  before the next run starts), and when each run ends, the issuer
-  revokes every token of the dedicated
-  user, of every kind, that isn't on its allowlist (its own sign-in,
-  the refresher's current token, the successor's new token and the
-  current monitor and check runs' tokens), with Vercel's "Delete an
-  authentication token" (`DELETE /v3/user/tokens/{tokenId}`:
-  "Invalidate an authentication token, such that it will no longer be
-  valid for future HTTP requests"). Revocation counts as confirmed
-  only from a DELETE answered 200, or from the token's own entry in
-  Vercel's token listing (`GET /v6/user/tokens`, read with `status`
-  and `kind` both `all`, following `pagination.next` through every
-  page, which the rehearsal confirms since Vercel's pages describe the
-  paging parameter differently) showing `revokedAt` set; a 404 for a
-  token the issuer never listed, or a first page alone, confirms
-  nothing. A successor takes the lease only after every
-  non-allowlisted token of that user is confirmed revoked and its own
-  token is confirmed to be that user's, issued by the issuer, whether
-  or not the predecessor's lease has expired, so a predecessor that
-  wakes afterwards is refused by Vercel; while the issuer is
-  unavailable, or a revocation is refused or unconfirmed, no lease is
-  taken and nothing proceeds (alerted), and the scheduled jobs keep
-  their current tokens until the issuer can sweep. Every GitHub write (the
-  catch-up's dispatch and re-runs, workflow disables and enables, run
-  cancellations, the deploy-hook secret and the freeze ruleset) uses
-  a GitHub App installation token minted only by the same issuer,
-  which alone holds the App's private key (so no session or job can
-  mint or renew one itself) and logs each token's expiry as GitHub
-  returns it (GitHub lists the dispatch endpoint under the "Actions"
-  repository permission, write, for installation tokens); a token
-  "will expire after 1 hour". The issuer issues a token only to the
-  session holding the current lease epoch, re-reading the log before
-  it mints and again before it delivers, and records the token's
-  expiry before delivering it; a token minted while a takeover lands
-  isn't delivered, and is revoked. It keeps each delivered token in
-  its custody until the token expires, since GitHub revokes a token
-  only through a request authenticated with that token. At every
-  takeover it revokes every installation token it delivered to an
-  earlier epoch (GitHub's
-  `DELETE /installation/token`: "Once an installation token is
-  revoked, the token is invalidated and cannot be used", answered
-  204), and keeps a barrier for any whose revocation isn't confirmed: the latest expiry of every installation
-  token it has issued to any session of an earlier epoch, raised with
-  each issue and inherited through every takeover (so a successor of a
-  successor that crashed before taking its own token still waits for
-  the first predecessor's). A successor therefore makes no new
-  dispatch or re-run until every earlier token is confirmed revoked or
-  that barrier has passed, and treats any predecessor dispatch logged without a settled outcome
-  as a possibly accepted submission (the catch-up's rules, below);
-  reads, the freeze, workflow disables and run cancellations proceed
-  at once, so a gate isn't delayed. Once every earlier token is
-  revoked or the barrier has passed, and before it publishes or
-  releases the hold, the successor re-reads the workflow states and the freeze
-  ruleset and re-installs the deploy-hook secret, reversing any late
-  predecessor write (meanwhile the interlock's Ignored Build Step and
-  revoked hooks, and the monitor, cover a workflow enabled late). Before it logs or relies on its own
+  after its last check and still send a request, and a provider token
+  handed to a session can't be fenced reliably either (a team-scoped
+  Vercel token can mint more: "A team-scoped token can create only
+  project-scoped tokens for projects in its team", and a sweep that
+  lists and revokes them is never atomic with issuance). So no
+  executor session or scheduled job holds a provider credential at
+  all. Every Vercel and GitHub call goes through a provider broker: a
+  separate component outside the sessions and jobs (in the recovery
+  runbook's custody) that alone holds the credentials, namely one
+  team-scoped token of a dedicated Vercel user used for nothing else,
+  and the GitHub App's private key, from which it mints its own
+  installation tokens, narrowed per call to the repository and the
+  permission the call needs (administration for the freeze ruleset;
+  actions for workflows, runs and dispatch; secrets for the
+  deploy-hook secret; the App installed on the Lists and frontend
+  repositories only). Those credentials never leave the broker. The
+  CLI commands this section names (`vercel deploy`, `deploy wait`,
+  `list`, `promote`, `promote status`) run inside the broker, from a
+  checkout of the frontend at the commit the request names. Sessions
+  and jobs authenticate to the broker with their own identities (each
+  scheduled job its own; each operator session one the broker binds to
+  the lease epoch it holds), and for every request the broker
+  enforces:
+  - the role's operation allowlist: the deployment monitor may list
+    deployments and remove one; the post-release check may list
+    deployments, read status routes, read the runtime minimum and
+    remove a deployment; the refresher may read and conditionally
+    write the runtime-minimum item; the executor may make every other
+    call the recovery names. Anything else is refused, so role
+    boundaries don't rest on Vercel's token scopes (a team token
+    reaches every project in the team); the rehearsal runs the whole
+    allowed and refused matrix for each role;
+  - for the executor, that the request carries the current lease
+    epoch, checked against the recovery log when the broker sends the
+    call, not when it was asked.
+  Runs of each scheduled job never overlap: a run starts only while
+  holding the job's single-run lock in the recovery log, which expires,
+  so a crashed run doesn't block the next one, and the re-reads before
+  each removal stay.
+  The broker carries out each takeover itself, as one serialized step:
+  it stops forwarding the old epoch's requests, waits until every call
+  it already sent has returned or timed out, journals each call with
+  its originating epoch, request and outcome (a timeout or a lost
+  answer is journaled as uncertain), and only then appends the new
+  lease epoch and accepts the successor's requests. A request from a
+  superseded session that arrives later is refused, and every call
+  sent before the takeover is in the journal, so the successor
+  settles it (below) instead of discovering it; a journaled dispatch
+  with an uncertain outcome counts as a possibly accepted submission
+  (the catch-up's rules, below). GitHub writes are
+  serialized per resource and journaled with their epoch: every write
+  is attributed to the App ("API requests made by an app installation
+  are attributed to the app"), so a ruleset version in the history is
+  matched to a journaled write by its time and resulting state; a
+  version no journaled write explains (a human's) starts another
+  recovery, and an uncertain write stays outstanding until a re-read
+  decides it, before publication or the hold's clearance. The broker
+  uses one long-lived team-scoped Vercel token, so Vercel's limit on
+  token creation ("Token creation per hour", 32 per 3,600 s) never
+  comes into play. A named maintainer creates it on the dedicated
+  user's Account Tokens page (creating a team-scoped token through the
+  API would need a full-account token, which nothing here holds) and
+  rotates it the same way, on a schedule or on suspicion, deleting the
+  old token there; the rotation counts as done only once a request
+  with the old token is refused, logged. Every permission boundary
+  between roles is the broker's own allowlist, not a provider scope:
+  the team token itself reaches every project in the team. While the
+  broker is unavailable no deployment change or GitHub write proceeds
+  (alerted); publishing a mark (recovery step 1, a MongoDB write) needs
+  neither the lease nor the broker, so a broker outage never delays
+  it. The broker has a rehearsed break-glass path: a second named
+  maintainer holding the dedicated Vercel user's sealed recovery codes
+  and the App key's escrow makes the needed calls by hand, each
+  journaled as the broker would. Once a successor has settled its
+  predecessor's journaled calls, and before it publishes or releases
+  the hold, it re-reads the workflow states and the freeze ruleset.
+  While an interlock is held it verifies every hook still revoked and
+  the workflow still disabled; a replacement hook's URL is installed
+  as the deploy-hook secret, and verified, only during the release,
+  before the workflow is re-enabled; with no interlock held it
+  re-installs the secret from the listed live hook's URL. Before it logs or relies on its own
   gate record, or makes any deployment change, it settles every
   predecessor call logged without a final outcome: no outcome, a
   timeout (a `vercel promote` that times out keeps running) or an
@@ -2258,9 +2263,11 @@ audited contracts, not from the indexer.
   restores the auto-assignment setting from the predecessor's logged
   "promotion started" entry, verifies the current deployment's status
   route shows at least the recovered minimum, and deploys a fresh build
-  with it only on deployment-specific evidence (a lower or missing
-  minimum, a wrong commit or a malformed answer from the deployment's
-  own route), as the minimum-verification check's repair does; an
+  with it only on deployment-specific evidence, judged exactly as the
+  minimum-verification check judges it: a valid answer reporting a
+  lower or missing minimum at once, a malformed answer or a wrong
+  commit only after three consecutive such answers over at least three
+  minutes; an
   unavailable read (a 5xx, a 429, a platform error, a transport or
   authentication failure) keeps the verification outstanding and
   retried, and the successor doesn't certify or release anything on
@@ -2411,8 +2418,9 @@ audited contracts, not from the indexer.
   included, at least once a minute, and the operator runs the same
   check immediately before submission, before step 3 and before
   publication. The monitor runs independently of the operator's
-  session (a scheduled job outside the frontend project, holding a
-  token scoped to that project, started and verified before the gate
+  session (a scheduled job outside the frontend project, calling
+  through the provider broker with its own identity, limited to
+  listing and removing deployments, started and verified before the gate
   record is logged); it logs each check's result and spares the
   deployment the gate record names and any deployment whose ID is
   logged under, or whose metadata names, an open expected-deployment
@@ -2803,7 +2811,11 @@ audited contracts, not from the indexer.
      mark;
   c. confirms with a linearizable read of the record, which also
      decides a write that matched nothing or whose acknowledgement was
-     lost. The generation with no mark means the hold is cleared. The
+     lost. The generation with no mark means the hold is cleared, and
+     the operator appends the clearance to the log (idempotently, so it
+     is recorded even when step (b)'s acknowledgement was lost before
+     its entry), then verifies the runtime minimum, repairing it as
+     above if it is missing or lower, before step (d). The
      hold mark still there means step (b) is retried, after a fresh
      pass of every step (a) check (the verified raise is reused). A mark other than
      the hold comes from a `diverged` detection after the hold was
@@ -2822,16 +2834,25 @@ audited contracts, not from the indexer.
      runs the gate fallback), and publication stays paused;
   e. only then logs the release confirmed for that generation, step
      (d)'s activity cursor (the IDs of every activity entry its read
-     returned in the lookback window, and the last one's time) and the disable intent (its time and the operator's
-     GitHub actor ID),
+     returned in the lookback window, and the last one's time) and the disable intent (its time, the
+     expected GitHub actor, which is the GitHub App, since the disable
+     uses its installation token and GitHub says "API requests made by
+     an app installation are attributed to the app", by `actor.id` and
+     `actor.type` as the freeze rehearsal recorded them for the App,
+     kept separate from the human operator and the lease epoch, which
+     are also logged),
      closes the reconciled incidents and resumes publication to `main`
      by disabling the freeze's ruleset and re-enabling the logged
      workflows (a held promotion interlock, its own or inherited, is
      released only after the audit and the final redeploy, below), then reads the ruleset's history
      and the activity API. The history entries carry `actor` (`id`,
      `type`) and `updated_at`; the first version after the logged one
-     must be the operator's own (its `actor.id` the logged one, its
-     `updated_at` not before the intent), and the activity record must
+     must be the App's (its `actor.id` and `actor.type` the logged
+     ones, its `updated_at` not before the intent, and matched by time
+     and resulting state to this recovery's disable in the broker's
+     journal; sessions aren't told apart by the actor, all being the
+     App, but by the journal's epochs, and a human's edit shows another
+     actor and starts another recovery), and the activity record must
      show no entry in the lookback window, timestamped up to that
      version's time, that neither step (d)'s read nor any logged
      reconciled set already contains (compared by entry ID against the
@@ -2884,8 +2905,8 @@ audited contracts, not from the indexer.
      one, hooks and the deploy workflow stayed live, so a `main` build
      that captured the old setting can finish after the final redeploy
      and become current). A post-release check covers it: a scheduled
-     job outside the frontend project, each run holding a team token
-     from the token issuer (above), that at least once a minute lists every production
+     job outside the frontend project, calling through the provider
+     broker (above) with its own identity, that at least once a minute lists every production
      deployment (all pages, Staged included, as the monitor does) and
      reads each one's compiled-in minimum from its status route by its
      unique URL. A non-current deployment with a lower minimum is
@@ -2899,12 +2920,14 @@ audited contracts, not from the indexer.
      terminal and removed; a `QUEUED`, `INITIALIZING` or `BUILDING` one
      is pending, re-checked each minute, and must settle before the
      obligation closes; a non-current `READY` one whose status route
-     answers the deployment's own 404 through the bypass (not a Vercel
-     platform error: Vercel says "a missing deployment and a missing
-     route can both return 404", and its platform errors name a code
-     such as `DEPLOYMENT_NOT_FOUND`, which on 2026-12-24 came back in
-     an `X-Vercel-Error` header; a platform error is a provider
-     failure, resolved by the listing) or reports no minimum (such as a
+     answers a 404 that is about the deployment through the bypass
+     (its own application 404, or Vercel's `NOT_FOUND`, which Vercel
+     "returns ... when the requested URL doesn't match a file, function,
+     or route in your deployment"; but not `DEPLOYMENT_NOT_FOUND`:
+     Vercel says "a missing deployment and a missing route can both
+     return 404", and on 2026-12-24 its platform errors came back with
+     the code in an `X-Vercel-Error` header; `DEPLOYMENT_NOT_FOUND` is a
+     provider failure, resolved by the listing) or reports no minimum (such as a
      build from before the route existed, which an ordinary recovery
      with no interlock never removed) is treated as below the minimum
      and removed (this also removes Instant Rollback targets that would
@@ -2944,12 +2967,16 @@ audited contracts, not from the indexer.
      can be restored, which could lower it). Before stopping the
      deployment monitor (at once after the final redeploy when no
      interlock was held), the operator logs a check-start intent,
-     starts this check, verifies a first complete run (a complete
-     listing with every deployment either judged or recorded
-     outstanding; outstanding failures it records carry into the
-     obligation and are bound by its deadline, so an outage before the
-     first run doesn't block the start) and its heartbeat, and logs it
-     started; a resume finds a logged intent
+     starts this check, verifies that it is scheduled and that its
+     heartbeat runs, and logs it started; a failure it meets is logged
+     outstanding at once, whether a listing failure or a status-route
+     failure, and is bound by the obligation's deadline. Its first
+     complete inventory (a complete listing with every deployment
+     judged or recorded outstanding) is a separate, logged milestone:
+     with an interlock held, the interlock isn't released before it
+     (status-route failures recorded outstanding don't block that, a
+     listing that can't complete does); with none held, a listing
+     failure stays outstanding and alerted until a listing completes; a resume finds a logged intent
      without "started", or a started check whose scheduler entry or
      heartbeat is missing, and starts or repairs it before anything
      else. The deadline is an absolute time logged in the entry it
@@ -2991,9 +3018,8 @@ audited contracts, not from the indexer.
        reconciliation below on the first attempt and on every resume;
        before the first dispatch it applies the same
        outstanding-submission check as a re-dispatch (no active run,
-       no run whose deploy step started since the workflow was
-       restored without a ready deployment listed since, no active
-       production build), waiting for any such run under the rules
+       no run whose deploy step started, in any attempt, since the
+       workflow was restored, no active production build), waiting for any such run under the rules
        below instead; it dispatches the workflow for `main`'s
        tip with the `X-GitHub-Api-Version: 2026-03-10` header pinned
        (requests without the header "default to use the `2022-11-28`
@@ -3018,16 +3044,20 @@ audited contracts, not from the indexer.
        for the same Deploy Hook will be canceled"), so it re-dispatches
        only on positive evidence that no submission is outstanding: the
        earlier dispatch's run is identified by its logged run ID and
-       failed or was canceled before its deploy step started (read from
-       the run's jobs and steps), the workflow has no run whose status
+       failed or was canceled before its deploy step started, in every
+       attempt (read from the run's jobs and steps with `filter=all`
+       through every page, since GitHub's default `latest` "returns jobs
+       from the most recent execution of the workflow run" only, so an
+       earlier attempt that posted to the hook isn't missed), the workflow has no run whose status
        isn't `completed` (GitHub lists `queued`, `in_progress`,
        `requested`, `waiting` and `pending` among run states, all
        treated as active), no run of the workflow, whatever its
-       trigger, has started its deploy step since the workflow was
-       restored unless a ready deployment of the tip or a later one has
-       since been listed (a completed manual run may have an accepted
-       hook job not yet listed; the workflow's deploy job ends right
-       after its POST), and the project has no `QUEUED`,
+       trigger, has started its deploy step in any attempt since the
+       workflow was restored (a completed manual run may have an
+       accepted hook job not yet listed, since the workflow's deploy job
+       ends right after its POST, and an unrelated ready deployment
+       doesn't settle it: such a run is waited for under the 30-minute
+       rule below, after which the part either completes or hands off), and the project has no `QUEUED`,
        `INITIALIZING` or `BUILDING` production deployment. Two kinds of
        deadline are logged as absolute times and survive a crash: a
        visibility deadline, 10 minutes after each dispatch, by which its
@@ -3157,8 +3187,8 @@ audited contracts, not from the indexer.
   logged actor's, not before the logged intent, and the bracketed read
   shows it as the disable, it doesn't disable again and runs the
   checks; if the logged version is still the latest (no disable
-  landed), it logs a fresh intent (the time and the current operator's
-  actor ID) beside the original, then disables; otherwise, including a
+  landed), it logs a fresh intent (the time, the App as the expected
+  actor and its own epoch) beside the original, then disables; otherwise, including a
   successor it can't attribute to a logged intent, it starts another
   recovery. Then, after a restore or an ordinary recovery alike, the
   final redeploy (above) unless it is logged done, then releasing a
@@ -3436,7 +3466,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible until each snapshot is 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it costs availability (factory-only responses); every legitimate factory stays classified through the deployment record, and only a factory that a removed registry commit listed in breach of the recorded-factories rule (Lists#119) can lose launch classification when the store can't be read and GitHub's activity record doesn't reach back; its tokens get F-LOCKS' flow with its import warning. A ref change made by lifting the recovery's ref freeze, or a push already in flight when the freeze was enabled that lands after the writer-quiescence check (section 8, "The ref freeze"), can be served from the hold's clearance until the operator's checks start another recovery and instances read its mark (a change listed at once is caught by step (d) or by the check right after the disable; one listed late, even timestamped before the checkpoint, is caught by the second activity read, at least 10 minutes after the disable, within the 24-hour lookback window), within about 19 s of its publication, or, if that mark write is rejected, until the gate fallback is in place and drained (the gate is deployed at once, not delayed by the promotion interlock, which completes alongside it). A ref change during the release that GitHub's activity API lists only after the release audit's second read (at least 10 minutes after the operator's disable) can be served until the next recovery, which reconciles it if it is listed within its 24-hour lookback; one listed later than that, after a later checkpoint has passed it, can be missed for good. When a resumed restore or step (a) of releasing the hold finds a restore job pending after the generation was published (with the hold cleared or still in force), instances can keep serving that published generation's policy until each reads the operator's hold mark (about 19 s, none when the hold is still in force) and then from `fallback` snapshots until each is 60 s old (and at the ticket while `elapsed ≤ stateValidFor`), and a production deployment someone promotes or deploys (Staged included, reachable at its unique and generated production URLs) during a restore, despite the promotion interlock, can serve whatever the record supports until the operator's once-a-minute check finds it and its removal or the re-gate drains, and one created and deleted between two checks can serve undetected for at most one check interval plus the drain, extended by any period in which deployment listings fail or the monitor is down (each of which alerts and blocks progress until a complete listing) and by any time a found deployment's removal or re-gate takes to verify; a deployment from a hook request accepted just before revocation can first appear after the gate record is logged (Vercel returns only a pending job), and is served until the next monitor check removes it, within the same bound; one that first appears after the monitor stops at release (the release's final listing catches one that appeared before the stop) is served after the generation is published, so it reads the published, recovered record and no gate is needed against it; but its first visibility doesn't show when its build input was captured, and Vercel doesn't document whether a job accepted before the build input changed uses the old or the new value (existing deployments "keep their original values"), so it may carry the older compiled-in minimum; it still enforces the runtime minimum, which every deployment reads at runtime with a refresh time proving it at most about 16 minutes old (the 15-minute freshness bound plus the 60 s skew allowance), so once that bound has passed since the raise it refuses a record below the recovered generation, and the minimum-verification obligation's 24-hour check removes or replaces it as defense in depth; the same holds for a recovery that held no interlock, whose hooks and push builds stayed live, so a push build in flight when the setting is raised can become current with the older minimum; the check lists every production deployment, so one reachable only by its unique or generated URL is removed too (those URLs are behind Deployment Protection, so meanwhile, while it stays on, only those it admits reach it: team members, bypass-secret holders and any configured exception such as a shareable link or trusted source, which the rehearsal records); one that first appears after those 24 hours (Vercel documents no limit on how long an accepted hook job stays pending) keeps the older compiled-in minimum but still enforces the runtime minimum; what remains is the runtime minimum's own trust: a team member able to write the Global Config store, or to restore one of its backups, can lower it (the same trust as the project settings): a one-time lowering (a restored backup, a single stray write) carries a refresh time that ages out, and the refresher refuses to refresh the lowered item and alerts, so instances fail closed within the freshness bound rather than accept it; but the refresh time is stored in that same item, so a party that keeps writing the store with fresh refresh times can sustain a lowered minimum for as long as it keeps writing, and then only the refresher's alert at every run, the 24-hour check within its window, and the operator's minimum repair stand against it; and a Global Config outage, exhausted read quota or a stalled refresher (a refresh time outside the 15-minute freshness bound) is a failed read, so instances fail closed to factory-only rather than serve without it; and for the freshness bound after each raise (which the operator waits out before clearing the hold) an instance may still accept the previous value, longer if an instance's clock is off by more than the 60 s skew allowance (the status route reports its clock and the 24-hour check alerts on it, but a drift between checks is undetected); a party holding the dedicated Vercel user's sign-in (kept only by the token issuer) or the GitHub App's key isn't fenced by the executor, and a predecessor's GitHub installation token whose revocation the issuer can't confirm stays valid for up to an hour after takeover (its late writes are re-checked and reversed before publication); and, if the job completes before the gate build is drained or the hold-mark write is rejected, a record restored from a backup taken after that publication can be served without the hold until the drain; a record restored from an earlier backup is below the build's minimum and gives factory-only responses from each instance's next recovery-state read. An unacknowledged workflow-disable request that lands even after the release audit's last workflow re-read can leave publishing through that workflow off after the audit completed, an availability cost only (no policy is served from it; likewise, while a promotion interlock is held the frontend's pull requests get no CI checks), caught by the 24-hour follow-up check the release record schedules if it lands before that check; one landing after the follow-up can stay unnoticed until someone sees publishing stopped. After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
+| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible until each snapshot is 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it costs availability (factory-only responses); every legitimate factory stays classified through the deployment record, and only a factory that a removed registry commit listed in breach of the recorded-factories rule (Lists#119) can lose launch classification when the store can't be read and GitHub's activity record doesn't reach back; its tokens get F-LOCKS' flow with its import warning. A ref change made by lifting the recovery's ref freeze, or a push already in flight when the freeze was enabled that lands after the writer-quiescence check (section 8, "The ref freeze"), can be served from the hold's clearance until the operator's checks start another recovery and instances read its mark (a change listed at once is caught by step (d) or by the check right after the disable; one listed late, even timestamped before the checkpoint, is caught by the second activity read, at least 10 minutes after the disable, within the 24-hour lookback window), within about 19 s of its publication, or, if that mark write is rejected, until the gate fallback is in place and drained (the gate is deployed at once, not delayed by the promotion interlock, which completes alongside it). A ref change during the release that GitHub's activity API lists only after the release audit's second read (at least 10 minutes after the operator's disable) can be served until the next recovery, which reconciles it if it is listed within its 24-hour lookback; one listed later than that, after a later checkpoint has passed it, can be missed for good. When a resumed restore or step (a) of releasing the hold finds a restore job pending after the generation was published (with the hold cleared or still in force), instances can keep serving that published generation's policy until each reads the operator's hold mark (about 19 s, none when the hold is still in force) and then from `fallback` snapshots until each is 60 s old (and at the ticket while `elapsed ≤ stateValidFor`), and a production deployment someone promotes or deploys (Staged included, reachable at its unique and generated production URLs) during a restore, despite the promotion interlock, can serve whatever the record supports until the operator's once-a-minute check finds it and its removal or the re-gate drains, and one created and deleted between two checks can serve undetected for at most one check interval plus the drain, extended by any period in which deployment listings fail or the monitor is down (each of which alerts and blocks progress until a complete listing) and by any time a found deployment's removal or re-gate takes to verify; a deployment from a hook request accepted just before revocation can first appear after the gate record is logged (Vercel returns only a pending job), and is served until the next monitor check removes it, within the same bound; one that first appears after the monitor stops at release (the release's final listing catches one that appeared before the stop) is served after the generation is published, so it reads the published, recovered record and no gate is needed against it; but its first visibility doesn't show when its build input was captured, and Vercel doesn't document whether a job accepted before the build input changed uses the old or the new value (existing deployments "keep their original values"), so it may carry the older compiled-in minimum; it still enforces the runtime minimum, which every deployment reads at runtime with a refresh time proving it at most about 16 minutes old (the 15-minute freshness bound plus the 60 s skew allowance), so once the operator's 970 s wait has passed since the raise it refuses a record below the recovered generation, and the minimum-verification obligation's 24-hour check removes or replaces it as defense in depth; the same holds for a recovery that held no interlock, whose hooks and push builds stayed live, so a push build in flight when the setting is raised can become current with the older minimum; the check lists every production deployment, so one reachable only by its unique or generated URL is removed too (those URLs are behind Deployment Protection, so meanwhile, while it stays on, only those it admits reach it: team members, bypass-secret holders and any configured exception such as a shareable link or trusted source, which the rehearsal records); one that first appears after those 24 hours (Vercel documents no limit on how long an accepted hook job stays pending) keeps the older compiled-in minimum but still enforces the runtime minimum; what remains is the runtime minimum's own trust: a team member able to write the Global Config store, or to restore one of its backups, can lower it (the same trust as the project settings): a one-time lowering (a restored backup, a single stray write) carries a refresh time that ages out, and the refresher refuses to refresh the lowered item and alerts, so instances fail closed within the freshness bound rather than accept it; but the refresh time is stored in that same item, so a party that keeps writing the store with fresh refresh times can sustain a lowered minimum for as long as it keeps writing, and then only the refresher's alert at every run, the 24-hour check within its window, and the operator's minimum repair stand against it; and a Global Config outage, exhausted read quota or a stalled refresher (a refresh time outside the 15-minute freshness bound) is a failed read, so instances fail closed to factory-only rather than serve without it; and for the freshness bound after each raise (which the operator waits out before clearing the hold) an instance may still accept the previous value, longer if an instance's clock is off by more than the 60 s skew allowance (the status route reports its clock and the 24-hour check alerts on it, but a drift between checks is undetected); a party controlling the provider broker, or holding the dedicated Vercel user's sign-in or the GitHub App's key, isn't fenced by the executor; a broker outage blocks deployment changes and GitHub writes (not the mark) until it recovers or the break-glass path runs, so a broker outage together with a refused mark write leaves the abandoned policy served until one of them recovers; and, if the job completes before the gate build is drained or the hold-mark write is rejected, a record restored from a backup taken after that publication can be served without the hold until the drain; a record restored from an earlier backup is below the build's minimum and gives factory-only responses from each instance's next recovery-state read. An unacknowledged workflow-disable request that lands even after the release audit's last workflow re-read can leave publishing through that workflow off after the audit completed, an availability cost only (no policy is served from it; likewise, while a promotion interlock is held the frontend's pull requests get no CI checks), caught by the 24-hour follow-up check the release record schedules if it lands before that check; one landing after the follow-up can stay unnoticed until someone sees publishing stopped. After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -3496,7 +3526,11 @@ threat T1–T16 and T21 above. At minimum:
   at most 49,152 bytes with its arguments;
 - the vault: no approve, no ERC-1271, fee collection, `setFeeRecipient`, and
   `release` only for a timed lock after it expires, including to a contract
-  beneficiary that has no `onERC721Received`;
+  beneficiary that has no `onERC721Received`; `createLaunch` with a timed
+  `lpBeneficiary` or a `feeRecipient` equal to the factory's
+  `LaunchLpVault` reverts, and `setFeeRecipient` to the vault reverts,
+  while release to a distinct beneficiary succeeds and moves the NFT out
+  of the vault;
 - vesting: the schedule at the cliff, at the middle and at the end, and
   `start(token)` callable only by the launch's sale;
 - ownership: the constructor leaves `owner() == 0` and
@@ -4008,8 +4042,12 @@ F-LAUNCH (FE#147) tests section 8:
   cursor's entry set, and starts no
   recovery; a crash between the intent and the disable, resumed by a
   different operator: no later version exists, so it logs a fresh
-  intent with its own actor ID and disables; a resume that finds
-  someone else's version first starts another recovery; a resume after a restore with a
+  intent with its own epoch and the App as the expected actor, and
+  disables; a resume that finds a version by another actor (a human's
+  disable) first starts another recovery; a normal release: the App's
+  disable passes the history check; a second session resuming after
+  the first's disable: the App's version, after the logged intent,
+  passes; a resume after a restore with a
   restore job pending and the hold already cleared: the provider check
   comes first and re-establishes the gate;
 - the ref freeze: the ruleset exists, disabled, before policy reads
@@ -4264,8 +4302,9 @@ F-LAUNCH (FE#147) tests section 8:
   restore during the 24 hours: alerted on; a failed read of it or a
   missing item: a failed recovery-state read, factory-only once the
   cached state expires; a database restored to a record below the
-  runtime minimum, after the freshness bound has passed since the
-  raise: refused by every instance at its next read; the runtime
+  runtime minimum, once the operator's 970 s wait (the freshness bound
+  plus the skew allowance plus 10 s) has passed since the raise:
+  refused by every instance at its next read; the runtime
   minimum raised only after a linearizable read confirms the record,
   and step (b) only after the freshness bound plus the skew allowance
   plus 10 s; a warm Staged
@@ -4329,7 +4368,33 @@ F-LAUNCH (FE#147) tests section 8:
   step (b): the same repair, with the hold cleared; `G + 1` reserved,
   or its raise intent logged, while the item holds `G`: the refresher
   keeps refreshing `G`; several pre-route builds answering 404 in one
-  check: each is removed; a missing item
+  check: each is removed; a completed manual run whose hook job is
+  accepted but unlisted, beside an unrelated ready Staged deployment:
+  no re-dispatch, the run is waited for under the 30-minute rule; the
+  broker's token rotated: logged done only once a request with the old
+  token is refused; a clear whose acknowledgement is lost before
+  step (b)'s entry, followed by a missing or lowered item: step (c)'s
+  read logs the clearance, then the minimum repair restores the item
+  before step (d); a run whose first attempt posted to the hook with no
+  deployment listed yet and whose second attempt failed before the
+  POST: found with `filter=all`, no re-dispatch; an unavailable first
+  listing: the check is started and the failure logged outstanding,
+  and with an interlock held the release waits for a complete
+  inventory; unavailable status routes on the first run: logged
+  outstanding, and the release isn't blocked by them; a successor
+  seeing one malformed 200 and then a valid answer: the current
+  deployment stays in service; both scheduled jobs running for 24 hours
+  with a takeover inside: no token is created; the broker down with
+  MongoDB healthy: the mark is still published; the broker down and
+  the mark write refused: alerted, and the exposure matches T17; the
+  break-glass path: rehearsed; a listed
+  `READY` deployment answering Vercel's `NOT_FOUND`: a missing route,
+  removed if non-current; one answering `DEPLOYMENT_NOT_FOUND`: a
+  provider failure; a takeover during the gate, after publication, and
+  midway through a hook rotation, with the interlock held: hooks
+  verified revoked and the workflow disabled, and no deploy-hook
+  secret installed until the release installs and verifies the
+  replacement before re-enabling the workflow; a missing item
   after the 24 hours: the same; a ref change landing during the
   raise's wait: step (a)'s repeated checks catch it with the hold in
   place; the deployment monitor removing a deployment while an
@@ -4338,22 +4403,19 @@ F-LAUNCH (FE#147) tests section 8:
   within the same recovery: its log append is refused and it makes no
   provider call; a paused session that wakes after its last ownership
   check, including one paused between logging a CLI deploy's intent
-  and sending it, once the issuer has revoked its token: Vercel
-  refuses its request (the successor keeps that logged intent
-  outstanding and settles it from a complete listing); a successor
-  signed in as a different Vercel user: refused the lease, since its
-  token isn't the dedicated user's; a predecessor that minted an extra
-  token with its team token: the issuer's allowlist sweep revokes it;
-  a revoked token still listed with `revokedAt`: counts as revoked; a
-  non-allowlisted token on the listing's second page: found and
-  revoked; a DELETE answered 404 for a token never listed: not
-  confirmation; each role's token: succeeds on its own calls and is
-  refused on another role's; the issuer unavailable, or a revocation
-  refused: no lease is taken, alerted; overlapping scheduled runs:
-  the issuer's sweep at each run's end leaves only allowlisted tokens;
-  takeovers A to B to C with B crashing before taking an installation
-  token, and A waking after C holds the lease: C waits for the
-  issuer's barrier, which still covers A's token; a crash right after
+  and sending it, after a takeover: the broker refuses its request
+  (the successor keeps that logged intent outstanding and settles it
+  from a complete listing); a request the broker sent just before the
+  takeover: the takeover waits for it and journals its outcome, and
+  the successor settles it; each role through the broker: the whole
+  allowed and refused matrix, including the post-release check refused
+  a deploy and the refresher refused a deployment removal; the broker
+  unavailable: no lease is taken and no deployment change or GitHub
+  write proceeds, alerted; a second run of a job
+  starting while one holds the job's single-run lock: it doesn't run;
+  takeovers A to B to C with B crashing, and A waking after C holds
+  the lease: A's request is refused, and every call A or B sent is in
+  the journal for C to settle; a crash right after
   the third dispatch is counted and before it is sent: no fourth
   dispatch, the part hands off once the bound passes; a pre-deploy
   failure of the identified dispatch alongside a completed manual run
@@ -4362,10 +4424,14 @@ F-LAUNCH (FE#147) tests section 8:
   check: the minimum repair, with the hold clear; a missing item and a
   lowered item after a crash between the hold's clearance and step
   (e): the resume's minimum repair restores it without a new hold; a
-  takeover by a different operator: the issuer's tokens, not the
-  operator's own, so the sweep works; a crashed monitor run: its token
-  is swept before the next run's is minted; an installation-token
-  response arriving during a takeover: not delivered, and revoked; a
+  takeover by a different operator: there is no credential to revoke,
+  and the broker binds the new epoch to the successor's identity; a
+  crashed monitor run: the next run takes the single-run lock once it
+  expires; a predecessor's ruleset disable sent before the takeover
+  whose answer is lost: journaled uncertain, and the successor
+  re-reads before publication and never adopts a version it can't
+  match to a journaled write; a ruleset version no journaled write
+  explains: another recovery; a
   queued publisher appearing during the freshness wait, and a restore
   job appearing between two clear attempts: each found by the fresh
   step (a) pass, with the hold in place; a provider `DEPLOYMENT_NOT_FOUND`
@@ -4373,9 +4439,7 @@ F-LAUNCH (FE#147) tests section 8:
   missing route; a completed same-tip run whose accepted hook job is
   invisible before the first dispatch: no dispatch until it settles or
   hands off; a dispatch with no run or deployment visible on resume:
-  handed off at its logged 45-minute cutoff; a lost revocation
-  acknowledgement: confirmed only from the token's listed `revokedAt`;
-  a conforming deployment answering 429 across the obligation's
+  handed off at its logged 45-minute cutoff; a conforming deployment answering 429 across the obligation's
   deadline, and during a takeover with no interlock: never replaced,
   the verification stays outstanding; an outage that begins before the
   24-hour check's first run: the check starts with the failures
@@ -4827,7 +4891,7 @@ F-LAUNCH (FE#147) tests section 8:
 
 | Decision | Alternatives considered | Why |
 |---|---|---|
-| A fixed-price sale with pro-rata overflow (CakePad-style) | A bonding curve (LaunchLab); a continuous clearing auction (Uniswap CCA) | A fixed price makes being first worthless, which is the core of anti-sniper. A bonding curve rewards the first buyer by design. CCA discovers the price but needs much more contract logic, and it is built around Uniswap v4 pool seeding, which a v3 fork doesn't have. A fixed price is the smallest audit surface that meets the goal. Price discovery happens in the pool after graduation |
+| A fixed-price sale with pro-rata overflow (CakePad-style) | A bonding curve (LaunchLab); a continuous clearing auction (Uniswap CCA) | A fixed price makes being first worthless, which is the core of anti-sniper. An increasing-price bonding curve (LaunchLab's default constant-product curve) rewards the first buyer by design. CCA discovers the price but needs much more contract logic, and it is built around Uniswap v4 pool seeding, which a v3 fork doesn't have. A fixed price is the smallest audit surface that meets the goal. Price discovery happens in the pool after graduation |
 | Buyers hold claims, not tokens, until graduation | Transferable tokens during the sale | It makes pre-graduation trading and launch-token LP impossible, without any trading code in the token |
 | Deploy the token inside graduation, at one of five per-block CREATE2 addresses | Deploy it at `createLaunch` and correct the price of a pool someone created early (an earlier draft) | With a known address, anyone can create the pool first. Cheap liquidity there can block the full-range mint (`maxLiquidityPerTick`), push the price correction past the gas limit, or buy tokens around the pro-rata sale. A new pool at exactly `P` has none of these problems, and needs no swap or callback |
 | Locked LP in an ownerless vault, permanent by default | The creator holds a time-locked NFT | A creator-held NFT can be withdrawn the moment its lock expires. The vault keeps fee income (like Raydium's "Burn & Earn") without custody |
@@ -4922,7 +4986,11 @@ F-LAUNCH (FE#147) tests section 8:
   forwarded function log, is a release step before policy reads are
   enabled), the ref-freeze rehearsal (section 8, "The ref freeze": the
   full freeze verification passes on the real Lists repository with the
-  operator's credentials, including `ruleset_id` on all three rules and
+  GitHub App's installation token, through the provider broker (the App installed on the Lists and
+  frontend repositories only, each token narrowed to the repositories
+  and permissions its call needs: administration for the ruleset,
+  actions for workflows, runs and dispatch, secrets for the deploy-hook
+  secret), including `ruleset_id` on all three rules and
   a readable, empty `bypass_actors` on every other active ruleset
   targeting `main`, and an update held across freeze activation is
   rejected or listed by the next activity read; its recorded result is
@@ -4937,8 +5005,8 @@ F-LAUNCH (FE#147) tests section 8:
   refused after removal, the custom domains answer only from the gate, and at release the monitor is stopped first and both settings, the hooks, the secret and the workflow's state are restored;
   its recorded result is also a condition for enabling policy reads),
   the deployment monitor (section 8: a scheduled job outside the
-  frontend project with a project-scoped token, its heartbeat alert,
-  and a rehearsed operator-session crash and listing failure), the 24-hour post-release minimum check (section 8: a scheduled job outside the frontend project, its heartbeat, and a rehearsed test alert), the runtime minimum (section 8: a Global Config item in a store connected to the frontend project, initialized at generation 0 when policy reads are enabled, read with every recovery-state read and reported on the status route, written only by the operator and the refresher, each with its own token held outside the project (all Vercel tokens of the executor sessions and scheduled jobs belong to one dedicated Vercel user and are created, listed and revoked only by a token issuer outside them, which at every takeover and at each run's end revokes every token of that user not on its allowlist, confirmed by a 200 or an entry showing `revokedAt` in a complete listing; each role gets the narrowest scope its calls need, rehearsed call by call; and every GitHub write uses a one-hour GitHub App installation token from the same issuer), with a missing item or failed read treated as a failed recovery-state read; the item holds the minimum and a refresh time, rewritten every 5 minutes, with retries, by a scheduled refresher outside the frontend project (with its own heartbeat alert after 7 minutes without a successful refresh, and refusing to refresh a missing or lowered item), and an instance accepts it only within the 15-minute freshness bound and the 60 s skew allowance, reading with `staleIfError: false` and the SDK version pinned; writers, the read-back and the minimum check read through the management API, digest first; every write, the operator's and the refresher's, is a conditional batch update with `If-Match` carrying the higher of the current and intended minimum, rehearsed with a warm instance holding an older value, a forced 5xx and a stale-digest 412; and policy reads are enabled only on a Vercel plan whose Global Config reads continue on demand beyond the included amount (Hobby includes a fixed 50,000 reads; on-demand reads cost $3.00 per 1,000,000; the refresher adds 288 writes a day, and Hobby includes the first 250 writes, then $1.00 per 100), with a usage and spend alert, since one busy instance refreshing every 8 s makes about 10,800 reads a day), a dedicated Protection Bypass for Automation secret for the operator's and that job's status-route reads (held outside the frontend project, not the one exposed to deployments, with an alert when it is missing or revoked), the build's minimum generation (a project-level production setting in the frontend's Vercel project that the operator only ever raises, read at build time, combined by taking the higher with a separate operator minimum that the operator's gate, restore, re-gate and recovery builds pass with `vercel deploy --build-env`, so those builds carry their generation before the setting is raised in step (e); the check fails closed: a build fails unless either the setting is a valid generation or it runs in an explicit non-production build mode, a build variable that the frontend's CI workflow, preview builds and local scripts set and that is never set for the Vercel project's production environment (the `quality` job's `npm run build --ignore-scripts` on a GitHub runner at `afcdb38` sets no env today, so F-LAUNCH adds it there); a build in that mode serves no policy reads (factory-only) wherever it runs, and reports the mode on its status route; `VERCEL_ENV` alone isn't relied on, because Vercel's "Enable access to System Environment Variables" setting can be off and Vercel doesn't say whether `VERCEL_ENV` is then set, so a production build that sees neither a valid setting nor the explicit mode fails; tests cover a production build without the setting failing, a production build with system-variable access disabled failing without the setting, and a CI build in the explicit mode passing and serving factory-only; and each build reports its compiled-in minimum and its source commit on a status route so the operator can verify the current deployment's values (the route answers 200 with its schema, reporting the compiled-in minimum, source commit, build mode, the instance's clock and whether the recovery state and runtime minimum could be read, including when they couldn't, so a shared outage isn't taken for a deployment defect), and the rehearsal confirms both for a hook-triggered build; Vercel applies a changed variable to the next production deployment, and "Existing deployments keep their original values"), the recovery log with each
+  frontend project, calling through the provider broker, its heartbeat alert,
+  and a rehearsed operator-session crash and listing failure), the 24-hour post-release minimum check (section 8: a scheduled job outside the frontend project, its heartbeat, and a rehearsed test alert), the runtime minimum (section 8: a Global Config item in a store connected to the frontend project, initialized at generation 0 when policy reads are enabled, read with every recovery-state read and reported on the status route, written only by the operator and the refresher, each through the provider broker (section 8: a component outside the frontend project, the executor sessions and the scheduled jobs that alone holds the dedicated Vercel user's team token and the GitHub App's key, makes every Vercel and GitHub call for them under a per-role operation allowlist and, for the executor, the current lease epoch checked when it sends, carries out takeovers as a serialized step that journals every sent call with its epoch and outcome, rotates its token with the old one's revocation confirmed, and has a rehearsed break-glass path; the rehearsal runs each role's whole allowed and refused matrix), with a missing item or failed read treated as a failed recovery-state read; the item holds the minimum and a refresh time, rewritten every 5 minutes, with retries, by a scheduled refresher outside the frontend project (with its own heartbeat alert after 7 minutes without a successful refresh, and refusing to refresh a missing or lowered item), and an instance accepts it only within the 15-minute freshness bound and the 60 s skew allowance, reading with `staleIfError: false` and the SDK version pinned; writers, the read-back and the minimum check read through the management API, digest first; every write, the operator's and the refresher's, is a conditional batch update with `If-Match` carrying the higher of the current and intended minimum, rehearsed with a warm instance holding an older value, a forced 5xx and a stale-digest 412; and policy reads are enabled only on a Vercel plan whose Global Config reads continue on demand beyond the included amount (Hobby includes a fixed 50,000 reads; on-demand reads cost $3.00 per 1,000,000; the refresher adds 288 writes a day, and Hobby includes the first 250 writes, then $1.00 per 100), with a usage and spend alert, since one busy instance refreshing every 8 s makes about 10,800 reads a day), a dedicated Protection Bypass for Automation secret for the operator's and that job's status-route reads (held outside the frontend project, not the one exposed to deployments, with an alert when it is missing or revoked), the build's minimum generation (a project-level production setting in the frontend's Vercel project that the operator only ever raises, read at build time, combined by taking the higher with a separate operator minimum that the operator's gate, restore, re-gate and recovery builds pass with `vercel deploy --build-env`, so those builds carry their generation before the setting is raised in step (e); the check fails closed: a build fails unless either the setting is a valid generation or it runs in an explicit non-production build mode, a build variable that the frontend's CI workflow, preview builds and local scripts set and that is never set for the Vercel project's production environment (the `quality` job's `npm run build --ignore-scripts` on a GitHub runner at `afcdb38` sets no env today, so F-LAUNCH adds it there); a build in that mode serves no policy reads (factory-only) wherever it runs, and reports the mode on its status route; `VERCEL_ENV` alone isn't relied on, because Vercel's "Enable access to System Environment Variables" setting can be off and Vercel doesn't say whether `VERCEL_ENV` is then set, so a production build that sees neither a valid setting nor the explicit mode fails; tests cover a production build without the setting failing, a production build with system-variable access disabled failing without the setting, and a CI build in the explicit mode passing and serving factory-only; and each build reports its compiled-in minimum and its source commit on a status route so the operator can verify the current deployment's values (the route answers 200 with its schema, reporting the compiled-in minimum, source commit, build mode, the instance's clock and whether the recovery state and runtime minimum could be read, including when they couldn't, so a shared outage isn't taken for a deployment defect), and the rehearsal confirms both for a hook-triggered build; Vercel applies a changed variable to the next production deployment, and "Existing deployments keep their original values"), the recovery log with each
   generation's fence and starting floor, fenced commits' factory lists
   and open rewrite incidents, and the restore procedure, a
   server-side GitHub token
