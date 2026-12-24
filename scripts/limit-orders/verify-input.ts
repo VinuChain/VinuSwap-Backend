@@ -2,8 +2,9 @@
 //
 //   npx hardhat run scripts/limit-orders/verify-input.ts
 //       writes docs/limit-orders/handover/LimitOrderSettlement.standard-input.json: the solc 0.8.26 input that
-//       Hardhat compiled, cut down to the settlement's import closure, with the compiler version and the ABI-encoded
-//       constructor arguments for the chain-207 deployment beside it.
+//       Hardhat compiled, cut down to the settlement's import closure, with the compiler version and contract name.
+//       The verifier also needs the ABI-encoded constructor arguments, which are not in this file: deploy.ts prints
+//       them in its step-1 comparison (encodedConstructorArgs).
 //
 // test/limit-orders/handover.spec.ts recompiles that file with solc 0.8.26 and checks the bytecode is identical to the
 // artifact, and that the committed file is what this script generates.

@@ -100,7 +100,8 @@ export async function deploy(deployer: Signer) {
   return { address: c.address, txHash: receipt.transactionHash, block: receipt.blockNumber }
 }
 
-// Runtime code equals the artifact once the immutables' byte ranges are masked out in both (§9.3 step 2).
+// Runtime code equals the artifact once the immutables' byte ranges are masked out in both (§9.3 step 2), and every
+// reference to an immutable carries the same bytes, so the getter checks on one occurrence cover all of them.
 export async function runtimeMatches(provider: providers.Provider, address: string): Promise<{ ok: boolean; immutables: Record<string, string> }> {
   const info = await artifactInfo()
   const onchain = utils.arrayify(await provider.getCode(address))
@@ -108,17 +109,33 @@ export async function runtimeMatches(provider: providers.Provider, address: stri
   if (onchain.length !== local.length) return { ok: false, immutables: {} }
   const masked = new Uint8Array(onchain)
   const immutables: Record<string, string> = {}
+  let consistent = true
   for (const [id, refs] of Object.entries(info.immutableReferences)) {
     for (const r of refs) {
-      immutables[id] = utils.hexlify(onchain.slice(r.start, r.start + r.length))
+      const value = utils.hexlify(onchain.slice(r.start, r.start + r.length))
+      if (immutables[id] !== undefined && immutables[id] !== value) consistent = false
+      immutables[id] = value
       for (let i = r.start; i < r.start + r.length; i++) masked[i] = local[i]
     }
   }
-  return { ok: utils.hexlify(masked) === utils.hexlify(local), immutables }
+  return { ok: consistent && utils.hexlify(masked) === utils.hexlify(local), immutables }
+}
+
+/// The deployed code is the audited artifact wired to the expected router, WVC and factory. Returns problems, empty
+/// when it is.
+export async function codeChecks(provider: providers.Provider, address: string): Promise<string[]> {
+  if (!(await runtimeMatches(provider, address)).ok) return ['runtime code differs from the artifact']
+  const c = await settlementAt(address, provider)
+  const problems: string[] = []
+  if (utils.getAddress(await c.ROUTER()) !== EXPECTED.router) problems.push('ROUTER()')
+  if (utils.getAddress(await c.WVC()) !== EXPECTED.wvc) problems.push('WVC()')
+  if (utils.getAddress(await c.FACTORY()) !== EXPECTED.factory) problems.push('FACTORY()')
+  return problems
 }
 
 /// §9.3 step 2 reads.
 export async function postDeployReads(provider: providers.Provider, address: string, deployer: string) {
+  const code = await codeChecks(provider, address)
   const c = await settlementAt(address, provider)
   const reads = {
     paused: await c.paused(),
@@ -129,17 +146,13 @@ export async function postDeployReads(provider: providers.Provider, address: str
     FACTORY: await c.FACTORY(),
     DEPLOY_BLOCK: (await c.DEPLOY_BLOCK()).toNumber(),
     nextOrderId: (await c.nextOrderId()).toNumber(),
-    runtimeMatches: (await runtimeMatches(provider, address)).ok,
+    runtimeMatches: !code.includes('runtime code differs from the artifact'),
   }
-  const problems: string[] = []
+  const problems: string[] = [...code]
   if (reads.paused !== true) problems.push('paused() != true')
   if (utils.getAddress(reads.owner) !== utils.getAddress(deployer)) problems.push('owner() != deployer')
   if (reads.pendingOwner !== ethers.constants.AddressZero) problems.push('pendingOwner() != 0')
-  if (utils.getAddress(reads.ROUTER) !== EXPECTED.router) problems.push('ROUTER()')
-  if (utils.getAddress(reads.WVC) !== EXPECTED.wvc) problems.push('WVC()')
-  if (utils.getAddress(reads.FACTORY) !== EXPECTED.factory) problems.push('FACTORY()')
   if (reads.nextOrderId !== 1) problems.push('nextOrderId() != 1')
-  if (!reads.runtimeMatches) problems.push('runtime code differs from the artifact')
   return { reads, problems }
 }
 
@@ -203,10 +216,12 @@ async function scanLogs(provider: providers.Provider, address: string, topics: s
   return out
 }
 
-/// The §9.3 step 4 state checks: before acceptance (owner = deployer, pendingOwner = VinuSafe) or after it
-/// (owner = VinuSafe, pendingOwner = 0); in both, paused, nextOrderId == 1 and no Unpaused or OrderPlaced log from the
-/// deploy block through `toBlock` (latest by default).
+/// The §9.3 step 4 state checks: the code is the audited artifact with the expected wiring (codeChecks); before
+/// acceptance owner = Deployer EOA and pendingOwner = VinuSafe, after it owner = VinuSafe and pendingOwner = 0; in both,
+/// paused, nextOrderId == 1 and no Unpaused or OrderPlaced log from the deploy block through `toBlock` (latest by default).
 export async function stateChecks(provider: providers.Provider, settlement: string, phase: 'pre-accept' | 'post-accept', toBlock?: number) {
+  const code = await codeChecks(provider, settlement)
+  if (code.length) return { reads: { codeMatches: false }, problems: code }
   const c = await settlementAt(settlement, provider)
   const latest = toBlock ?? (await provider.getBlockNumber())
   const deployBlock = (await c.DEPLOY_BLOCK()).toNumber()
@@ -222,6 +237,7 @@ export async function stateChecks(provider: providers.Provider, settlement: stri
   }
   const problems: string[] = []
   if (phase === 'pre-accept') {
+    if (utils.getAddress(reads.owner) !== EXPECTED.deployer) problems.push('owner() != Deployer EOA')
     if (utils.getAddress(reads.pendingOwner) !== EXPECTED.vinuSafe) problems.push('pendingOwner() != VinuSafe')
   } else {
     if (utils.getAddress(reads.owner) !== EXPECTED.vinuSafe) problems.push('owner() != VinuSafe')
@@ -235,37 +251,44 @@ export async function stateChecks(provider: providers.Provider, settlement: stri
 
 /// Validates a Safe acceptance file against a deployed settlement (§9.3 step 4, the ticket's acceptance criterion):
 /// every field, the nonce rule, the safeTxHash, the pre-accept state checks, and an eth_call of the call from the Safe.
-export async function validateSafeTx(provider: providers.Provider, tx: SafeTxFile, settlement: string, opts: { chainId?: number } = {}) {
-  const problems: string[] = []
+/// `fileProblems` mean the file is wrong or stale: regenerate it. `stateProblems` mean the deployment is not in the
+/// state §9.3 requires: abandon it.
+export async function validateSafeTx(provider: providers.JsonRpcProvider, tx: SafeTxFile, settlement: string, opts: { chainId?: number } = {}) {
+  const fileProblems: string[] = []
   const expectChain = opts.chainId ?? CHAIN_ID
-  if (tx.chainId !== expectChain) problems.push(`chainId ${tx.chainId} != ${expectChain}`)
+  if (tx.chainId !== expectChain) fileProblems.push(`chainId ${tx.chainId} != ${expectChain}`)
   const eq = (label: string, a: string, b: string) => {
-    if (a.toLowerCase() !== b.toLowerCase()) problems.push(`${label}: ${a} != ${b}`)
+    if (a.toLowerCase() !== b.toLowerCase()) fileProblems.push(`${label}: ${a} != ${b}`)
   }
   eq('safe', tx.safe, EXPECTED.vinuSafe)
   eq('to', tx.to, settlement)
   eq('value', tx.value, '0')
   eq('data', tx.data, SELECTORS.acceptOwnership)
-  if (tx.operation !== 0) problems.push('operation != 0 (CALL)')
+  if (tx.operation !== 0) fileProblems.push('operation != 0 (CALL)')
   for (const k of ['safeTxGas', 'baseGas', 'gasPrice'] as const) eq(k, tx[k], '0')
   eq('gasToken', tx.gasToken, ethers.constants.AddressZero)
   eq('refundReceiver', tx.refundReceiver, ethers.constants.AddressZero)
-  const safe = new ethers.Contract(tx.safe, SAFE_ABI, provider)
+  const safe = new ethers.Contract(EXPECTED.vinuSafe, SAFE_ABI, provider)
   const nonce = (await safe.nonce()).toString()
-  if (tx.nonce !== nonce) problems.push(`nonce ${tx.nonce} != VinuSafe.nonce() ${nonce}: regenerate the file`)
-  const hash = await safeTxHash(provider, tx)
-  if (tx.safeTxHash && tx.safeTxHash !== hash) problems.push(`safeTxHash ${tx.safeTxHash} != ${hash}`)
+  if (tx.nonce !== nonce) fileProblems.push(`nonce ${tx.nonce} != VinuSafe.nonce() ${nonce}: regenerate the file`)
+  const hash = await safeTxHash(provider, { ...tx, safe: EXPECTED.vinuSafe })
+  if (!tx.safeTxHash) fileProblems.push('safeTxHash missing')
+  else if (tx.safeTxHash.toLowerCase() !== hash.toLowerCase()) fileProblems.push(`safeTxHash ${tx.safeTxHash} != ${hash}`)
+
   const state = await stateChecks(provider, settlement, 'pre-accept')
-  problems.push(...state.problems)
-  // The call itself, from the Safe.
-  let callOk = true
+  const stateProblems = [...state.problems]
+  // The acceptance itself, from the Safe, against the settlement (not the file's `to`). A raw eth_call: ethers v5's
+  // provider.call() returns revert data instead of throwing, so success means no error and exactly empty return data.
+  let callOk = false
   try {
-    await provider.call({ from: tx.safe, to: tx.to, data: tx.data, value: 0 })
+    const ret: string = await provider.send('eth_call', [{ from: EXPECTED.vinuSafe, to: settlement, data: SELECTORS.acceptOwnership, value: '0x0' }, 'latest'])
+    callOk = ret === '0x'
+    if (!callOk) stateProblems.push(`eth_call of acceptOwnership() from VinuSafe returned ${ret.slice(0, 74)}, expected 0x`)
   } catch (e: any) {
-    callOk = false
-    problems.push(`eth_call of acceptOwnership() from VinuSafe reverts: ${e.message?.slice(0, 120)}`)
+    stateProblems.push(`eth_call of acceptOwnership() from VinuSafe reverts: ${String(e?.message ?? e).slice(0, 120)}`)
   }
-  return { ok: problems.length === 0, problems, safeTxHash: hash, safeNonce: nonce, callOk, state: state.reads }
+  const problems = [...fileProblems, ...stateProblems]
+  return { ok: problems.length === 0, problems, fileProblems, stateProblems, safeTxHash: hash, safeNonce: nonce, callOk, state: state.reads }
 }
 
 /// Signatures for a Safe transaction whose hash every listed owner approved with approveHash, or that one of them

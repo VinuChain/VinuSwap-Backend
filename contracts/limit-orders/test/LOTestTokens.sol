@@ -123,6 +123,10 @@ contract LOExpensiveBalanceToken is LOTestToken {
         burn = burn_;
     }
 
+    function setBurn(uint256 burn_) external {
+        burn = burn_;
+    }
+
     function balanceOf(address account) public view override returns (uint256) {
         uint256 target = burn;
         uint256 start = gasleft();

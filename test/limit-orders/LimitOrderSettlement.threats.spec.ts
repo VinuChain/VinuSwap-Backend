@@ -112,7 +112,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
       await createPool(s, s.tokenA, evil, { liquidity: 1_000_000 })
       await createPool(s, evil, s.tokenB, { liquidity: 1_000_000 })
       await expect(s.settlement.connect(s.keeper).fill(1, E18, encodePath([s.tokenA.address, evil.address, s.tokenB.address])))
-        .to.be.reverted
+        .to.be.revertedWith('Too little received')
       expect(await s.tokenA.balanceOf(s.settlement.address)).to.equal(E18)
       expect(await s.settlement.remainingIn(1)).to.equal(E18)
     })

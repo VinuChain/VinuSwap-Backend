@@ -1,6 +1,6 @@
 // solidity-coverage options for the limit-order coverage report: instrument the limit-order contracts only.
 // Used with scripts/limit-orders/coverage.config.ts (see there for the command and why the wrapper is needed).
-// Gas-exact suites (payout.spec.ts, the opcode scan in abi.spec.ts) are left out: instrumentation changes gas and code.
+// Gas-exact suites (payout.spec.ts, fee-floor.spec.ts, the opcode scan in abi.spec.ts) are left out: instrumentation changes gas and code.
 const fs = require('fs')
 const path = require('path')
 

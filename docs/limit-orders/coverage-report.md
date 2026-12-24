@@ -1,6 +1,6 @@
 # LimitOrderSettlement coverage report
 
-Measured for ticket #27 with solidity-coverage 0.8.17 on 2026-12-24. The run passed 69 tests.
+Measured for ticket #27 with solidity-coverage 0.8.17, last on 2026-12-24 at 13:26 UTC after the round-1 review fixes. The run passed 69 tests.
 
 | File | Statements | Branches | Functions | Lines |
 | --- | ---: | ---: | ---: | ---: |
@@ -26,6 +26,7 @@ The command needs two pieces:
 Some suites depend on exact gas or exact bytecode, which instrumentation changes. They run in the normal suite instead:
 
 - `payout.spec.ts`: the §5.9 lowest-gas payout cases. The gas-independent WVC-fallback checks are also in `LimitOrderSettlement.spec.ts`, so the fallback branch is covered here.
+- `fee-floor.spec.ts`: the §8.1 fee-floor checks at the 1,000,000 gas cap. They compare charged gas with the keeper's cost and need a fill to run out of gas at an exact limit. Coverage is 100% without them, so the instrumented suites already reach every branch these tests reach.
 - `LimitOrderSettlement.abi.spec.ts`: the ABI and opcode checks.
 - `handover.spec.ts`: the standard-JSON reproduction.
 

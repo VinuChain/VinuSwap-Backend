@@ -1,6 +1,6 @@
 {
   "generated": "2026-12-24T10:44:43.292Z",
-  "method": "est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over uncapped plain fills with h hops) rounded up to 1,000; PAYOUT_SLACK = max(est - x)",
+  "method": "est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over real-token plain fills with h hops) rounded up to 1,000 (the capped synthetic-token row checks the formula at the cap and is not in FILL_GAS); PAYOUT_SLACK = min(est - x)",
   "fills": [
     {
       "name": "h1 native WVC->USDT, 1 VC, full",
@@ -153,7 +153,7 @@
       "2": 413000,
       "3": 536000
     },
-    "PAYOUT_SLACK": 102087,
-    "PAYOUT_SLACK_MIN": 99872
+    "PAYOUT_SLACK": 99872,
+    "PAYOUT_SLACK_MAX": 102087
   }
 }

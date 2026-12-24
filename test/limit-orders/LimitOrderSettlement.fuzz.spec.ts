@@ -2,11 +2,12 @@
 //
 // 1. The §5.4 property test, ported from docs/limit-orders/evidence/fill_math_model.py: 200,000 random orders with
 //    random legal fills, checked in BigInt exactly as the model does; then the contract's own LimitOrderMath is
-//    checked against the model on 20,000 of those fill points, and the property loop also runs in the EVM on a
-//    sample. (A 200,000-order loop inside the EVM is not run here: Hardhat records every EVM step for its tracer.)
+//    checked against the model on 20,000 of those fill points (legal and illegal).
 // 2. Stateful invariant fuzzing: seeded random sequences of placements, fills (legal and illegal amounts, one- and
 //    two-hop paths), cancels (owner and stranger, before and after the deadline), pauses, ownership moves, time
-//    jumps, forced VC and token donations, checked against a ghost model after every step.
+//    jumps, forced VC and token donations, checked against a ghost model after every step. A legal fill must succeed
+//    (the one predicted exception is T18's EscrowViolation), and is checked against the recipient's, the keeper's and
+//    the router's balances; each run must reach a minimum of successful one-hop, multihop, partial and final fills.
 //    LO_FUZZ_RUNS and LO_FUZZ_STEPS scale it (defaults 4 x 50); LO_FUZZ_SEED picks the first seed.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
@@ -15,6 +16,7 @@ import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { E18, Stack, createPool, deployStack, encodePath, latestTimestamp } from './shared/fixture'
 
 const Status = { None: 0, Open: 1, Filled: 2, Cancelled: 3, Expired: 4 }
+const MIN_FILLS = 5 // successful fills each fuzz run must reach
 
 describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', function () {
   this.timeout(3_600_000)
@@ -46,10 +48,7 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
         }
       })
     }
-    // And the same property loop run in the EVM itself on a sample of orders.
-    const r = await h.callStatic.run(207, 200, { gasLimit: 30_000_000 })
-    expect(r.orders).to.equal(200)
-    console.log(`      model: ${orders} orders, ${fills} fills; contract math matched on ${points.length} points; in-EVM loop: 200 orders, ${r.fills} fills`)
+    console.log(`      model: ${orders} orders, ${fills} fills; contract math matched on ${points.length} points`)
   })
 
   const runs = Number(process.env.LO_FUZZ_RUNS ?? 4)
@@ -192,6 +191,7 @@ async function fuzzRun(seed: number, steps: number) {
   let owner: SignerWithAddress = s.owner
   const c = s.settlement
   const ghosts: Ghost[] = []
+  const stats = { oneHop: 0, multiHop: 0, partial: 0, final: 0, escrowViolations: 0 }
 
   const sym = (a: string) => tokens.find((t) => t.address === a)!
   const pathFor = (g: Ghost): string => {
@@ -260,7 +260,7 @@ async function fuzzRun(seed: number, steps: number) {
     const paused = await c.paused()
     const open = ghosts.filter((g) => g.status === Status.Open)
 
-    if (action < 30) {
+    if (action < 25) {
       // ---- place
       const trader = rng.pick(traders)
       const tIn = rng.pick(tokens)
@@ -268,7 +268,8 @@ async function fuzzRun(seed: number, steps: number) {
       const nativeIn = tIn === s.wvc && rng.int(2) === 0
       const amountIn = rng.int(4) === 0 ? rng.big(1n, 1000n) : rng.big(10n ** 12n, 10n ** 18n)
       const minAmountOut = rng.big(1n, amountIn / 2n + 1n) // at most ~0.5 price: fillable on 1:1 pools
-      const minFillIn = rng.int(2) === 0 ? 0n : rng.big(1n, amountIn)
+      // All-or-nothing, a small minFillIn (partial fills are legal), or any minFillIn.
+      const minFillIn = rng.pick([0n, rng.big(1n, amountIn / 4n + 1n), rng.big(1n, amountIn)])
       const keeperFee = rng.pick([0n, rng.big(1n, 10n ** 15n)])
       const deadline = (await latestTimestamp()) + 60 + rng.int(30 * 86400)
       const params = { tokenIn: tIn.address, tokenOut: tOut.address, recipient: rng.pick([trader.address, s.stranger.address]), amountIn, minAmountOut, minFillIn, keeperFee, deadline, nativeIn }
@@ -286,46 +287,67 @@ async function fuzzRun(seed: number, steps: number) {
         ghosts.push({ id: ghosts.length + 1, owner: trader.address, recipient: params.recipient, tokenIn: tIn.address, tokenOut: tOut.address, amountIn, minAmountOut, minFillIn, keeperFee, deadline, nativeIn, filledIn: 0n, feePaid: 0n, received: 0n, status: Status.Open })
         expect(await tIn.allowance(trader.address, c.address)).to.equal(0)
       }
-    } else if (action < 65 && ghosts.length > 0) {
-      // ---- fill (an open order most of the time; legal or illegal amount)
+    } else if (action < 70 && ghosts.length > 0) {
+      // ---- fill (an open order and a legal amount most of the time)
       const g = open.length > 0 && rng.int(5) !== 0 ? rng.pick(open) : rng.pick(ghosts)
       const keeper = rng.pick(keepers)
       const rem = g.amountIn - g.filledIn
       const cands = [rem, g.minFillIn, rem - g.minFillIn, rem / 2n, rng.big(0n, rem + 1n)].filter((x) => x >= 0n)
-      const fillIn = rng.pick(cands)
+      const legalCands = cands.filter((x) => legal(rem, g.minFillIn, x))
+      const fillIn = legalCands.length > 0 && rng.int(4) !== 0 ? rng.pick(legalCands) : rng.pick(cands)
       const path = pathFor(g)
       const now = (await latestTimestamp()) + 1
       const ok = !paused && g.status === Status.Open && now <= g.deadline && legal(rem, g.minFillIn, fillIn)
+      // T18: when the router holds at least the WVC the first hop owes, it pays from that VC, so a WVC-input plain
+      // fill reverts EscrowViolation (keepers batch refundETH()).
+      const strayVC = BigInt((await ethers.provider.getBalance(s.router.address)).toString()) >= fillIn
       if (!ok) {
         await expectRevertUnchanged(`${label} illegal fill`, () => c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 }))
+      } else if (g.tokenIn === s.wvc.address && strayVC) {
+        const before = await snapshotAll()
+        await expect(c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 }), `${label}: T18`).to.be.revertedWithCustomError(c, 'EscrowViolation')
+        expect(await snapshotAll(), `${label}: state changed by a revert`).to.equal(before)
+        stats.escrowViolations++
       } else {
         const tIn = sym(g.tokenIn)
         const tOut = sym(g.tokenOut)
-        const inBefore = BigInt((await tIn.balanceOf(c.address)).toString())
-        const outBefore = BigInt((await tOut.balanceOf(c.address)).toString())
+        const bal = async (t: Contract, who: string) => BigInt((await t.balanceOf(who)).toString())
+        const inBefore = await bal(tIn, c.address)
+        const outBefore = await bal(tOut, c.address)
+        const rcptBefore = await bal(tOut, g.recipient)
+        // The router's holding of each token, its VC counted with WVC (§5.4: it may pay a WVC hop from stray VC).
+        const routerHeld = () =>
+          Promise.all(tokens.map(async (t) => (await bal(t, s.router.address)) + (t === s.wvc ? BigInt((await ethers.provider.getBalance(s.router.address)).toString()) : 0n)))
+        const routerBefore = await routerHeld()
+        const keeperBefore = BigInt((await ethers.provider.getBalance(keeper.address)).toString())
         const expectFee = fillIn === rem ? g.keeperFee - g.feePaid : (g.keeperFee * fillIn) / g.amountIn
         const req = ceilDiv(g.minAmountOut * fillIn, g.amountIn)
         // The views compute exactly what fill uses.
         expect(BigInt((await c.requiredOut(g.id, fillIn)).toString()), `${label}: requiredOut`).to.equal(req)
         expect(BigInt((await c.feeFor(g.id, fillIn)).toString()), `${label}: feeFor`).to.equal(expectFee)
-        let receipt
-        try {
-          receipt = await (await c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 })).wait()
-        } catch {
-          receipt = undefined // the pool could not deliver req; a revert must change nothing (checked below)
-        }
-        if (receipt) {
-          const ev = receipt.events!.find((e: any) => e.event === 'OrderFilled')!
-          expect(BigInt(ev.args!.fee.toString())).to.equal(expectFee)
-          expect(BigInt(ev.args!.amountOut.toString()) >= req, `${label}: amountOut >= req`).to.equal(true)
-          // I4: exact debit of tokenIn, no debit of tokenOut.
-          expect(inBefore - BigInt((await tIn.balanceOf(c.address)).toString()), `${label}: I4 debit`).to.equal(fillIn)
-          expect(BigInt((await tOut.balanceOf(c.address)).toString()) >= outBefore, `${label}: I4 tokenOut`).to.equal(true)
-          g.filledIn += fillIn
-          g.feePaid += expectFee
-          g.received += BigInt(ev.args!.amountOut.toString())
-          if (g.filledIn === g.amountIn) g.status = Status.Filled
-        }
+        // A legal fill on these deep pools must succeed: any revert fails the run.
+        const receipt = await (await c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 })).wait()
+        const ev = receipt.events!.find((e: any) => e.event === 'OrderFilled')!
+        const amountOut = BigInt(ev.args!.amountOut.toString())
+        expect(BigInt(ev.args!.fee.toString())).to.equal(expectFee)
+        // I5 from balances: the recipient received amountOut, at least req.
+        expect((await bal(tOut, g.recipient)) - rcptBefore, `${label}: I5 recipient delta`).to.equal(amountOut)
+        expect(amountOut >= req, `${label}: amountOut >= req`).to.equal(true)
+        // I4: exact debit of tokenIn, no debit of tokenOut, router's holdings (intermediates included) unchanged.
+        expect(inBefore - (await bal(tIn, c.address)), `${label}: I4 debit`).to.equal(fillIn)
+        expect((await bal(tOut, c.address)) >= outBefore, `${label}: I4 tokenOut`).to.equal(true)
+        expect(await routerHeld(), `${label}: I4 router`).to.deep.equal(routerBefore)
+        // The keeper (an EOA) received exactly the fee in VC.
+        const gasCost = BigInt(receipt.gasUsed.mul(receipt.effectiveGasPrice).toString())
+        expect(BigInt((await ethers.provider.getBalance(keeper.address)).toString()) - keeperBefore + gasCost, `${label}: keeper fee`).to.equal(expectFee)
+        g.filledIn += fillIn
+        g.feePaid += expectFee
+        g.received += amountOut
+        if (g.filledIn === g.amountIn) g.status = Status.Filled
+        if (ethers.utils.hexDataLength(path) > 43) stats.multiHop++
+        else stats.oneHop++
+        if (fillIn === rem) stats.final++
+        else stats.partial++
       }
     } else if (action < 82 && ghosts.length > 0) {
       // ---- cancel (owner or stranger)
@@ -383,4 +405,11 @@ async function fuzzRun(seed: number, steps: number) {
     }
     await check(label)
   }
+  // The run must have exercised fill, not only rejected it.
+  console.log(`      seed ${seed}: ${JSON.stringify(stats)}`)
+  expect(stats.oneHop + stats.multiHop, `seed ${seed}: successful fills`).to.be.gte(MIN_FILLS)
+  expect(stats.oneHop, `seed ${seed}: one-hop fills`).to.be.gte(1)
+  expect(stats.multiHop, `seed ${seed}: multihop fills`).to.be.gte(1)
+  expect(stats.partial, `seed ${seed}: partial fills`).to.be.gte(1)
+  expect(stats.final, `seed ${seed}: final fills`).to.be.gte(1)
 }

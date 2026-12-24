@@ -114,6 +114,7 @@ http
       }
     })
   })
-  .listen(PORT, '127.0.0.1', () => console.log(`fork RPC proxy on http://127.0.0.1:${PORT} -> ${UPSTREAM.href}`))
+  // Only the upstream's scheme and host: its path or query can hold credentials.
+  .listen(PORT, '127.0.0.1', () => console.log(`fork RPC proxy on http://127.0.0.1:${PORT} -> ${UPSTREAM.protocol}//${UPSTREAM.host}`))
 
 setInterval(() => console.log(`[proxy] ${new Date().toISOString()} ${JSON.stringify({ ...stats, cached: cache.size })}`), 30_000).unref()

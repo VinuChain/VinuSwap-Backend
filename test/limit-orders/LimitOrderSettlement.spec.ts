@@ -419,12 +419,18 @@ describe('LimitOrderSettlement', function () {
     it('skips the payout for a zero fee and sends all price improvement to the recipient', async () => {
       const s = await loadFixture(stackWithPools)
       await place(s, await defaultParams(s, { minAmountOut: 1, keeperFee: 0 }))
+      // The filler is a contract whose receive() reverts: any payout call, even of 0 VC, would fail and be wrapped
+      // (NativePayoutWrapped), so no wrap and no WVC proves no call was made.
+      const filler = await (await ethers.getContractFactory('LOActor')).deploy()
+      await filler.setMode(1) // Reject
       const before = await s.tokenB.balanceOf(s.trader.address)
-      const tx = await s.settlement.connect(s.keeper).fill(1, E18, encodePath([s.tokenA.address, s.tokenB.address]))
+      const data = s.settlement.interface.encodeFunctionData('fill', [1, E18, encodePath([s.tokenA.address, s.tokenB.address])])
+      const tx = await filler.connect(s.keeper).exec(s.settlement.address, data)
       const out = (await s.tokenB.balanceOf(s.trader.address)).sub(before)
       expect(out).to.be.gt(E18.mul(99).div(100)) // ~0.997e18, far above req = 1
-      await expect(tx).to.emit(s.settlement, 'OrderFilled').withArgs(1, s.keeper.address, E18, out, 0, 0)
+      await expect(tx).to.emit(s.settlement, 'OrderFilled').withArgs(1, filler.address, E18, out, 0, 0)
       await expect(tx).to.not.emit(s.settlement, 'NativePayoutWrapped')
+      expect(await s.wvc.balanceOf(filler.address)).to.equal(0)
     })
   })
 
@@ -745,4 +751,3 @@ describe('LimitOrderSettlement', function () {
     })
   })
 })
-

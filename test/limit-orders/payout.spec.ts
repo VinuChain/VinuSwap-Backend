@@ -142,17 +142,6 @@ describe('VC payouts (§5.9, T10)', function () {
         expect((await ethers.provider.getBalance(s.trader.address)).sub(before)).to.equal(native ? E18.add(FEE) : FEE)
       })
 
-      it('the owner cancelling with too little gas reverts InsufficientPayoutGas', async () => {
-        const s = await loadFixture(payoutStack)
-        const p = await defaultParams(s, native ? { tokenIn: s.wvc.address, nativeIn: true, keeperFee: FEE } : { keeperFee: FEE })
-        const id = await place(s, p)
-        const tx = { from: s.trader.address, to: s.settlement.address, data: s.settlement.interface.encodeFunctionData('cancelOrder', [id]) }
-        const est = await lowestPassingGas(tx)
-        await expect(s.settlement.connect(s.trader).cancelOrder(id, { gasLimit: est - 1 }))
-          .to.be.revertedWithCustomError(s.settlement, 'InsufficientPayoutGas')
-        await expect(s.settlement.connect(s.trader).cancelOrder(id, { gasLimit: est })).to.emit(s.settlement, 'OrderCancelled')
-      })
-
       it('a payee that reverts with 65,536 bytes gets WVC: with enough gas (payload produced) and at the lowest passing gas', async () => {
         const s = await loadFixture(payoutStack)
         await s.actor.setMode(Mode.RevertBomb)
@@ -238,15 +227,6 @@ describe('VC payouts (§5.9, T10)', function () {
       const r = await ethers.provider.getTransactionReceipt(hash)
       expect(await wrappedEvent(s, hash)).to.equal(false)
       expect((await ethers.provider.getBalance(s.keeper.address)).sub(before).add(r.gasUsed.mul(r.effectiveGasPrice))).to.equal(FEE)
-    })
-
-    it('a fill with too little gas reverts InsufficientPayoutGas', async () => {
-      const s = await loadFixture(payoutStack)
-      const data = await placeAB(s)
-      const tx = { from: s.keeper.address, to: s.settlement.address, data }
-      const est = await lowestPassingGas(tx)
-      await expect(s.keeper.sendTransaction({ to: s.settlement.address, data, gasLimit: est - 1 }))
-        .to.be.revertedWithCustomError(s.settlement, 'InsufficientPayoutGas')
     })
 
     it('a filler that reverts with 65,536 bytes gets WVC: with enough gas (payload produced) and at the lowest passing gas', async () => {

@@ -5,7 +5,8 @@
 // For every plain fill: est = the exact lowest passing gas limit (binary search with eth_call), L = the keeper's
 // limit min(ceil(1.25 est), 1,000,000), the fill is mined at L, and x = the executed gas from the trace (the limit
 // minus the gas left when execution ends, before refunds; never the receipt's gasUsed). charged = x + floor((L-x)/10).
-// The fill is also mined at est to prove est passes, and PAYOUT_SLACK = est - x.
+// The fill is also mined at est to prove est passes, and PAYOUT_SLACK = the smallest est - x (so the keeper's
+// x = est - PAYOUT_SLACK never understates the executed gas).
 import fs from 'fs'
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
@@ -237,7 +238,7 @@ describeFork('Gas report: a fill whose limit is capped at MAX_FILL_GAS (§8.1)',
     await createPool(s, s.tokenA, exp)
     const p = await defaultParams(s, { tokenOut: exp.address, minAmountOut: 1 })
     const id = await place(s, p)
-    const row = await measureFillLocal(s, id, p.amountIn, [s.tokenA.address, exp.address])
+    const row = await measureFillLocal(s, id, BigNumber.from(p.amountIn), [s.tokenA.address, exp.address])
     expect(row.est).to.be.gt(800_000)
     expect(row.est).to.be.lte(MAX_FILL_GAS)
     expect(row.L).to.equal(MAX_FILL_GAS)
@@ -257,6 +258,8 @@ describeFork('Gas report: a fill whose limit is capped at MAX_FILL_GAS (§8.1)',
 function writeReport() {
   const out = process.env.LO_GAS_REPORT
   if (!out) return
+  // FILL_GAS(h) comes from real-token plain fills (§8.1). The capped row uses a synthetic gas-burning token and only
+  // checks the formula at L = MAX_FILL_GAS: expensive tokens are priced by the floor's charged term, not by FILL_GAS.
   const byHops = (h: number) => fills.filter((f) => f.hops === h && !f.capped)
   const fillGas: Record<string, number> = {}
   for (const h of [1, 2, 3]) {
@@ -266,13 +269,13 @@ function writeReport() {
   const slackRows = fills.filter((f) => !f.capped)
   const report = {
     generated: new Date().toISOString(),
-    method: 'est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over uncapped plain fills with h hops) rounded up to 1,000; PAYOUT_SLACK = max(est - x)',
+    method: 'est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over real-token plain fills with h hops) rounded up to 1,000 (the capped synthetic-token row checks the formula at the cap and is not in FILL_GAS); PAYOUT_SLACK = min(est - x)',
     fills,
     others,
     derived: {
       FILL_GAS: fillGas,
-      PAYOUT_SLACK: Math.max(...slackRows.map((r) => r.slack)),
-      PAYOUT_SLACK_MIN: Math.min(...slackRows.map((r) => r.slack)),
+      PAYOUT_SLACK: Math.min(...slackRows.map((r) => r.slack)),
+      PAYOUT_SLACK_MAX: Math.max(...slackRows.map((r) => r.slack)),
     },
   }
   fs.writeFileSync(out, JSON.stringify(report, null, 2) + '\n')
