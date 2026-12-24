@@ -1406,11 +1406,15 @@ audited contracts, not from the indexer.
   confirmed independently (from the Lists repository's own history and
   the ref changes in GitHub's repository activity API, below), never
   from a 404 alone:
-  1. first, the operator writes the new generation (one above the
-     highest the recovery log, below, shows as ever issued) and the full
-     cumulative fence, including the commits about to be fenced, to the
-     recovery log, with each newly fenced commit's factory list, and
-     closes the rewrite's open incident once the update below succeeds. Logging comes before the database update, so an
+  1. first, the operator reconciles every ref change since the
+     activity checkpoint (below), not only this rewrite's, so a removal
+     nobody noticed (an unseen `A → C → A`) is fenced too, then writes
+     the new generation (one above the highest the recovery log, below,
+     shows as ever issued), the full cumulative fence, including every
+     commit about to be fenced, each newly fenced commit's factory list,
+     the starting floor and the last activity entry reconciled to the
+     recovery log, marks that entry finalized, and closes the rewrite's
+     open incident once the update below succeeds. Logging comes before the database update, so an
      interruption between the two can only leave a logged generation
      that was never published, which is harmless because generation
      numbers can be skipped; it never leaves a published generation the
@@ -1419,7 +1423,8 @@ audited contracts, not from the indexer.
      fence (every commit removed from `main`), the generation's starting
      floor and the rewrite mark, the
      operator adds the removed commits (the abandoned tip and any
-     commits between it and the new history) to the fence, sets the
+     commits between it and the new history, and every other removed
+     commit the reconciliation found) to the fence, sets the
      generation to the one just logged, sets the generation's starting
      floor to the new history's tip as confirmed (also logged), and
      clears the mark. Fence and
@@ -1527,7 +1532,7 @@ audited contracts, not from the indexer.
      The current history can't show what a reset removed (`C` reset to
      `A` leaves no trace of `C`, and the route saw only `behind`, so no
      incident exists), so the evidence is every change to `main`'s ref
-     since the last finalized recovery or provisioning, from GitHub's
+     after the activity checkpoint (below), from GitHub's
      repository activity API (`GET /repos/{owner}/{repo}/activity` with
      `ref=refs/heads/main`, which lists each change with its `before`
      and `after` SHAs and its type, such as `push`, `pr_merge` or
@@ -1538,8 +1543,7 @@ audited contracts, not from the indexer.
      write or further deployment, its fence (the cumulative fence plus every
      commit removed by such an unrecovered reset or rewrite), those
      commits' factory lists and its starting floor (that tip). If the
-     activity record doesn't reach back to the last finalized recovery or
-     provisioning, the fence is logged as provisional, marked
+     activity record doesn't reach back to the checkpoint, the fence is logged as provisional, marked
      incomplete, and the procedure continues through step 2, but step 3
      doesn't publish `G` until the removed revisions are verified
      another way and the final fence is logged; policy reads stay off
@@ -1548,9 +1552,19 @@ audited contracts, not from the indexer.
      generation `G`, whose compiled-in factory list holds every factory
      listed at that tip (an append-only list, so it holds every factory
      `main`'s current history has listed), every factory in the log's
-     lists for fenced commits (the abandoned histories) and the union
-     copy, so a factory the route learned from a removed commit nobody
-     has identified yet stays classified too, and removes every earlier
+     lists for fenced commits (the abandoned histories), the union copy,
+     and every `LaunchFactory` in this repository's deployment record
+     (`docs/deployments/vinuchain-207.json`, where BE#49 records each
+     factory it deploys, section 12). The registry lists only recorded
+     factories (section 12, Lists#119), so the deployment record covers
+     every legitimate factory even when the store can't be read (no
+     union copy) and the activity record doesn't reach back: a factory
+     the route learned from a removed commit nobody has identified stays
+     classified. Only a factory that a removed commit listed in breach
+     of that rule, absent from the record, can't be reconstructed then;
+     its tokens get F-LOCKS' flow with F-LOCKS' own import warning, like
+     any token whose `launchOf` read fails before a positive result, a
+     disclosed residual (T17). The operator removes every earlier
      production deployment of the frontend (`vercel remove`): promoting
      a deployment doesn't disable the one before it, and Vercel's skew
      protection serves a request for a deployment that no longer exists
@@ -1566,15 +1580,18 @@ audited contracts, not from the indexer.
      and 3 can't open an incident (every refresh fails, so nothing
      compares `diverged`), and the final tip can equal step 1's tip
      after changes in between (`A → C → A`). So, whether or not the tip
-     moved, the operator reconciles every ref change since the last
-     finalized recovery or provisioning and every open incident again:
+     moved, the operator reconciles every ref change after the
+     checkpoint and every open incident again, and logs the last
+     activity entry reconciled:
      every removed commit joins the fence, its factory list is logged,
      and the starting floor is the final confirmed tip. The final fence
      and floor for `G` are logged and `G`'s entry is marked finalized. The pre-restore
      factory set is every factory listed at the new tip, every factory
-     in the log's lists for fenced commits and the union copy from step
-     1, so it holds every factory any registry read could have
-     returned. The operator merges that set into the restored factory
+     in the log's lists for fenced commits, the union copy from step 1
+     and every `LaunchFactory` in the deployment record, so it holds
+     every factory any registry read could have returned (outside the
+     disclosed breach of the recorded-factories rule). The operator
+     merges that set into the restored factory
      union, and only once that merge has succeeded (the union and the
      recovery state are separate documents, and MongoDB makes a write
      atomic only within one document), in one upsert (a plain update
@@ -1589,32 +1606,51 @@ audited contracts, not from the indexer.
   missing) follows the same procedure, skipping step 2, because an
   unrecovered mark is lost with it.
 
-  Each log entry has a state: reserved (the generation only, logged
-  before the gate build), provisional (a fence and floor from
-  incomplete evidence) or finalized (the final fence and floor,
-  published or about to be). The last finalized entry is the verified
-  activity checkpoint: evidence gathering always starts from it, never
-  from a reserved or provisional one, and it advances only once a
-  complete reconciliation is logged, so retries and provisional
-  entries never move it. A recovery
-  interrupted after logging and before the database update resumes
-  from the log: the operator first reads the record. If it
-  already shows the logged generation with the logged fence and floor,
-  `G` was published: the operator doesn't write the record again (a
-  repeated upsert could clear a mark set since in `G`), only closes the
-  reconciled incidents and resumes publication to `main`. Otherwise
-  (the record is missing or older) the operator can't rule out that
-  `G` was published and then lost, which would make a `G` snapshot
-  stored meanwhile eligible again, and the database may have been lost
-  or restored again, rolling back the union merge too. So `G` is never
-  republished: the operator logs a strictly higher generation as
-  reserved, with a fence at least the logged one when `G`'s entry has
-  one, redeploys the restore build with it
-  as the minimum, waits at least 20 s, and reruns step 3 from its start
-  with it (a fresh activity and tip re-read, which catches a reset
-  during `G`, then the final fence and floor, the union merge and the
-  upsert). So a published generation is never reused and its fence
-  never shrinks.
+  Each log entry has a state: reserved (the generation, and any fence
+  inherited from an earlier entry, logged before the gate build),
+  provisional (a fence and floor from restore step 1's evidence,
+  complete or not, until restore step 3 finalizes them; incomplete
+  evidence is marked so) or finalized (the final fence and floor,
+  published or about to be). A finalized entry also records the last
+  activity entry it reconciled (its ID and `after` SHA); generation 0
+  records the activity entry current at provisioning. That activity
+  entry is the checkpoint: evidence gathering always starts right after
+  the one in the last finalized entry, never from a reserved or
+  provisional entry or from when an entry was written, so a ref change
+  that lands after a re-read but before the entry is finalized is
+  reconciled by the next recovery, and retries and provisional entries
+  never move the checkpoint. The restore also logs each step's
+  completion: gate live and drained, union copied, restore build live,
+  database restored (or skipped, for a lost record).
+
+  An interrupted restore resumes from the log. The operator first reads
+  the record. If it already shows the logged generation with the logged
+  fence and floor, `G` was published: the operator doesn't write the
+  record again (a repeated upsert could clear a mark set since in `G`),
+  only closes the reconciled incidents and resumes publication to
+  `main`. Otherwise (the record is missing or older) the operator can't
+  rule out that `G` was published and then lost, which would make a `G`
+  snapshot stored meanwhile eligible again, and the database may have
+  been lost or restored again, rolling back the union merge too, so `G`
+  is never republished: the operator reserves a strictly higher
+  generation, with a fence at least the logged one when `G`'s entry has
+  one, and resumes by the last completed step. If restore step 1 or 2
+  isn't complete, the operator restarts from restore step 1 with the
+  new generation (keeping a union copy already logged) and then runs
+  restore steps 2 and 3. Once restore step 2 is done or doesn't apply,
+  the operator redeploys the restore build with the new generation as
+  the minimum, removes every earlier production deployment as in
+  restore step 1, waits at least 20 s and reruns restore step 3 from its
+  start (a fresh activity and tip re-read, which catches a reset during
+  `G`, then the final fence and floor, the union merge and the upsert).
+
+  An interrupted ordinary recovery resumes the same way: if the record
+  already shows the logged generation, fence and floor, the operator
+  finishes its step 3 (the redeploy with that generation as the build's
+  minimum) without writing the record; otherwise the operator logs a
+  strictly higher generation and reruns its steps from step 1. In every
+  case a published generation is never reused and its fence never
+  shrinks.
 
   Each refresh is bound to its own recovery-state
   read: its registry read is accepted, served and written only after that
@@ -1879,7 +1915,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible until each snapshot is 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it only costs availability (factory-only responses). After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
+| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot, unless the tab already received it: one listed after that snapshot was read, or any factory newer than the build when nothing was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Also disclosed: after a registry rewrite that breaks the fast-forward-only rule, a lagging replica can keep the abandoned policy current, with refreshes accepted and served as `read` (so `commit` stays available), until the operator recovers or, on each instance, until it detects the rewrite (a `diverged` result) or reads the published mark, within about 19 s of publication (while publication fails, other instances can continue; the detecting instance raises an alert at once). From then on that instance withholds `commit`, but snapshots it already held are still served as `fallback`, so launch-token quotes and signatures under the abandoned policy stay possible until each snapshot is 60 s old and, at the ticket, while `elapsed ≤ stateValidFor`. A database restore is handled as a recovery (section 8), with policy reads off from before the restore until the repaired record is in place, so it costs availability (factory-only responses); every legitimate factory stays classified through the deployment record, and only a factory that a removed registry commit listed in breach of the recorded-factories rule (Lists#119) can lose launch classification when the store can't be read and GitHub's activity record doesn't reach back; its tokens get F-LOCKS' flow with its import warning. After recovery an instance can serve the abandoned policy for up to about 19 s, including during a MongoDB outage; the ticket enforces the same bound at the point of use through `stateValidFor`. In exchange, a MongoDB outage longer than about 16 s puts every instance on factory-only responses: `commit` and launch-token quotes are withheld, and newly generated or regenerated pages for known launch tokens return 503 or lose the graduated sale label and swap link, unless the compiled-in blacklist decides the token or the launch pool is on F-LOCKS' pool-address blacklist (404 regardless); already cached pages can be served for up to 360 s (section 8, "Policy source and freshness"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -2243,8 +2279,29 @@ F-LAUNCH (FE#147) tests section 8:
   and publication, through the restore build's compiled-in union copy;
 - an operator interrupted right after reserving `G`, before any
   reconciliation, and one interrupted while `G` is provisional: the
-  resume reserves a higher generation and gathers evidence from the
-  last finalized entry, so nothing is skipped;
+  resume reserves a higher generation, gathers evidence from the
+  checkpoint, and runs the gate, the drain, the union copy and the
+  restore before publishing, so nothing is skipped;
+- an operator interrupted between the restore build and restore step
+  2: the resume restarts from restore step 1, restores, and doesn't
+  publish over the unrestored database;
+- `A → C → A` unseen, then `A → B → A` noticed and recovered: the
+  ordinary recovery reconciles every ref change since the checkpoint,
+  so `C` is fenced too and a lagging `C` is refused although it would
+  compare `ahead` of the floor `A`;
+- an ordinary recovery interrupted after its database update and
+  before its redeploy: the resume finishes the redeploy with the
+  build's minimum raised, without writing the record;
+- an unreadable store (the union copy fails) with an activity record
+  that doesn't reach back, a backup older than a factory, and that
+  factory listed only in a removed commit the evidence can't identify
+  but present in the deployment record: a fresh tab between the
+  restore and publication, and after it, still classifies its tokens
+  as launch tokens; a factory absent from the record gets F-LOCKS' flow
+  with its import warning (the disclosed residual);
+- a ref change landing after restore step 3's activity re-read and
+  before the entry is finalized: the next recovery starts after the
+  logged activity entry and reconciles it;
 - the database restored again after the union merge, before the
   upsert: resuming finds the record older, logs `G + 1`, reruns step 3
   (re-read, merge, upsert), and publishes over a merged union;
@@ -2462,13 +2519,18 @@ F-LAUNCH (FE#147) tests section 8:
   property against lachesis-base v0.1.6-elemont. This is a deployment
   gate: without it, the spec is amended to make liveness conditional
   before deployment.
-- **Deploy (#49)**: section 6, steps 0–4.
+- **Deploy (#49)**: section 6, steps 0–4, and recording each
+  `LaunchFactory` it deploys, with its `LaunchLpVault`, in
+  `docs/deployments/vinuchain-207.json` (section 8's restore relies on
+  that record).
 - **Registry package (Lists#108)**: the runtime blacklist and the verified
   list must be published in `@vinu/registry` on `main`. Today the
   blacklist exists only on the unmerged `phase0/registry-package` branch.
   F-LAUNCH's policy route depends on it.
 - **Registry (Lists#119)**: list the `LaunchFactory` addresses as an
-  append-only list, plus each factory's `LaunchLpVault`, in
+  append-only list, only factories recorded in VinuSwap-Backend's
+  `docs/deployments/vinuchain-207.json`, plus each factory's
+  `LaunchLpVault`, in
   `@vinu/registry` on `main`, readable at the same commit SHA as the
   verified list and the blacklist. F-LAUNCH's policy route depends on it.
   The frontend's eligibility reads use only the registry's addresses.
