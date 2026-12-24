@@ -128,7 +128,7 @@ evidence file records two re-runs.
 | `VinuSwapFactory.owner()` at block 15,716,879 | the Controller, as above | `createStandardPool` works only while this holds |
 | **VinuSafe** `0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a` | `VERSION()` = `1.4.1`, `getThreshold()` = 2, `getOwners()` = 3 owners, `nonce()` = 22 | Safe proxy |
 | VinuSafe internals at block 15,716,879 | singleton (storage slot 0) `0x4C8E030234284C3A857cFA413b0D793aB8844429`; `getModulesPaginated(0x1, 10)` = no modules; guard slot = 0; fallback handler `0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850` | a module or guard would bypass or change the 2-of-3 rule |
-| `vc_getRules` (current epoch, read at block 15,716,879) | `Blocks.MaxBlockGas` = **20,500,000**; `Economy.Gas.MaxEventGas` = **10,028,000**; `EventGas` = 28,000 | In [VinuChain/VinuChain](https://github.com/VinuChain/VinuChain) at `183d158`: the node enforces `MaxBlockGas` per block, dropping events past the limit (`gossip/c_block_callbacks.go`, `spillBlockEvents`). It counts each transaction's gas **limit**, not the gas used (`eventcheck/epochcheck/epoch_check.go`, `CalcGasPowerUsed`). An event may use at most `MaxEventGas`, including its own `EventGas`, so one transaction's gas limit can't exceed 10,000,000, minus any parent and extra-data gas |
+| `vc_getRules` (current epoch, read at block 15,716,879; `Upgrades.Shanghai` read at block 15,717,053) | `Blocks.MaxBlockGas` = **20,500,000**; `Economy.Gas.MaxEventGas` = **10,028,000**; `EventGas` = 28,000; `Upgrades.Shanghai` = **true** (EIP-3860's initcode limit applies, section 4) | In [VinuChain/VinuChain](https://github.com/VinuChain/VinuChain) at `183d158`: the node enforces `MaxBlockGas` per block, dropping events past the limit (`gossip/c_block_callbacks.go`, `spillBlockEvents`). It counts each transaction's gas **limit**, not the gas used (`eventcheck/epochcheck/epoch_check.go`, `CalcGasPowerUsed`). An event may use at most `MaxEventGas`, including its own `EventGas`, so one transaction's gas limit can't exceed 10,000,000, minus any parent and extra-data gas |
 | Runtime size of a VinuSwap pool (VINU/WVC 10000) at block 15,716,879 | **22,158 bytes**, so deploying one costs at least 22,158 × 200 = **4,431,600 gas** in code deposit alone | every pool's runtime has the same **length**. The bytes differ only in the immutables the constructor embeds (`factory`, `token0`, `token1`, `fee`, `tickSpacing`, …; `VinuSwapPool.sol:44–53`), which don't change the length. This is the lower bound section 5.5 uses |
 | `eth_estimateGas` of `createStandardPool(factory, A, B, 10000, 2^96)` from a random address, three fresh pairs | 4,681,924 – 4,681,936 gas across runs (4,681,926 at block 15,716,879) | corroborates the lower bound. An estimate can overstate the cost, so the bound rests on the code deposit |
 
@@ -783,7 +783,7 @@ itself guarantees that the deployer key never runs a live launchpad.
 
 | # | Who | Action | Check afterwards |
 |---|---|---|---|
-| 0 | anyone | Preflight reads. **VinuSafe:** `VERSION() == "1.4.1"`, `getThreshold() == 2`, `getOwners()` equal to the three owners recorded in the rehearsal, singleton (storage slot 0) equal to the one in section 3, `getModulesPaginated(0x1, 10)` empty, and the guard slot zero. **VinuSwap:** `VinuSwapFactory.owner() == controller`, `Controller.defaultFeeManager(factory) != 0`, `Controller.defaultTickSpacing(factory, 10000) == 200`, `NPM.factory() == factory`, `NPM.WETH9() == WVC`. **Chain:** from `vc_getRules`, `MaxBlockGas` < 5 × 200 × the runtime size of a live VinuSwap pool (22,158 bytes today, so 22,158,000; section 5.5), with a fresh-pair `eth_estimateGas` of `createStandardPool(…, 10000, …)` as corroboration; and `MaxEventGas − EventGas − (MaxParents − MaxFreeParents) × ParentGas − MaxExtraData × ExtraDataGas` > 9,000,000 (9,980,000 today) | all hold, or stop |
+| 0 | anyone | Preflight reads. **VinuSafe:** `VERSION() == "1.4.1"`, `getThreshold() == 2`, `getOwners()` equal to the three owners recorded in the rehearsal, singleton (storage slot 0) equal to the one in section 3, `getModulesPaginated(0x1, 10)` empty, and the guard slot zero. **VinuSwap:** `VinuSwapFactory.owner() == controller`, `Controller.defaultFeeManager(factory) != 0`, `Controller.defaultTickSpacing(factory, 10000) == 200`, `NPM.factory() == factory`, `NPM.WETH9() == WVC`. **Chain:** from `vc_getRules`, `MaxBlockGas` < 5 × 200 × the runtime size of a live VinuSwap pool (22,158 bytes today, so 22,158,000; section 5.5), with a fresh-pair `eth_estimateGas` of `createStandardPool(…, 10000, …)` as corroboration; and `MaxEventGas − EventGas − (MaxParents − MaxFreeParents) × ParentGas − MaxExtraData × ExtraDataGas` > 9,000,000 (9,980,000 today). **Ordering property:** the audit (#33) has established section 5.5's ordering property, or the reviewed amendment that makes liveness conditional is merged; the step records a link to that result | all hold, or stop |
 | 1 | deployer | Deploy `LaunchFactory(controller, factory, npm, wvc, pendingOwner_ = VinuSafe)` from the audited commit | `owner() == 0`, `pendingOwner() == VinuSafe`, `paused() == true`, `vault() != 0`; runtime bytecode matches the audited build (immutables accounted for) |
 | 2a | anyone | Run the acceptance-file validation script. It doesn't trust the file: it rebuilds the transaction from independent inputs, with `to` = the `LaunchFactory` address from step 1's deployment receipt, `value` 0, operation `CALL`, all gas and refund fields 0, and `data` = exactly `0x79ba5097` (`acceptOwnership()`, no arguments). It computes VinuSafe's `getTransactionHash(…)` at the **current** `nonce()`, and rejects the file if its `to`, `data`, operation or hash differ in any way. Each signing owner checks that hash on their signer's screen. Then an `eth_call` of `acceptOwnership()` **from VinuSafe** must succeed | passes, or stop |
 | 2b | VinuSafe | Execute `acceptOwnership()` from the acceptance file, as its own Safe transaction: owner 1 `approveHash`, owner 2 executes | receipt has `ExecutionSuccess`; `owner() == VinuSafe`; `pendingOwner() == 0`; `paused() == true`; no `LaunchCreated` event exists |
@@ -1133,7 +1133,7 @@ Actors:
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
-| T21 | The chain's rules change after deployment so that one block can hold five pool creations, or the ordering property in section 5.5 doesn't hold | Section 6's preflight checks the rules before deployment. The ordering property is an unproven assumption, and its audit is a deployment gate (section 5.5). If either fails, an attacker who takes all five candidates in every block until the window closes can stop a launch from graduating. Buyers then refund in full. The owner pauses new launches until a factory with more candidates is deployed, and running sales graduate or refund | a test of repeated failed graduations through `endTime + 7 days`, then `Failed` and full refunds; BE#49 re-runs step 0's chain reads; residual, disclosed |
+| T21 | The chain's rules change after deployment so that one block can hold five pool creations, or the ordering property in section 5.5 doesn't hold | Section 6's preflight checks the rules before deployment. The ordering property is an unproven assumption, and its audit is a deployment gate (section 5.5). If either fails, an attacker who takes all five candidates in every block until the window closes can stop a launch from graduating. Buyers then refund in full. Running sales graduate or refund. The owner pauses new launches. If the gas rules changed, they stay paused until a factory with more candidates is deployed. If the ordering property fails, more candidates only raise the cost, because the attacker can spread pool creations over several blocks: new launches stay paused until a reviewed redesign, or the conditional-liveness amendment, is merged | a test of repeated failed graduations through `endTime + 7 days`, then `Failed` and full refunds; BE#49 re-runs step 0's chain reads; residual, disclosed |
 | T22 | A validator or block producer reorders transactions to take every candidate | One block can't hold five pool creations, whoever orders it (T5). Taking candidates across blocks needs the ordering property to fail (T21) | covered by T5 and T21 |
 
 ## 10. Test obligations handed to LP-CONTRACT (#32)
@@ -1144,8 +1144,11 @@ threat T1–T16 and T21 above. At minimum:
 - bounds: each bound in section 5.1 is accepted at its limit and rejected
   just beyond it, using limits that are jointly feasible with the other
   bounds. `S` has no bound of its own: test the `T` bound at its smallest
-  value (`T = 0`, or 1 token-wei when `totalSupply ≡ 2 mod 3`, with a
-  supply of each residue mod 3) and at `T = 20%` (accepted), and at the nearest `S` values that push `T` below 0
+  value and at `T = 20%` (accepted). The smallest `T` depends on
+  `lpQuoteBps`: at 5,000 it is 0, or 1 token-wei when
+  `totalSupply ≡ 2 mod 3` (test a supply of each residue mod 3); at 10,000,
+  `T = totalSupply − 2S`, so it is `totalSupply mod 2` (test an odd and an
+  even supply). Also test the nearest `S` values that push `T` below 0
   or above 20% (rejected, without underflow), at `lpQuoteBps` 5,000 and
   10,000. The timed lock is accepted at 10 years and rejected one second
   beyond. A commit below 0.001 WVC is rejected;
@@ -1228,8 +1231,10 @@ F-LAUNCH (FE#147) tests section 8:
   fails or `servedAt − readAt > 60 s`. That includes a fresh HTTP response
   carrying an old `readAt`, and a degraded response that still lists a
   token as verified after the registry dropped it;
-- a `launchOf` or policy read that fails between the quote and the
-  signature: nothing is submitted for an unverified launch token;
+- a policy read that fails between the quote and the signature: nothing is
+  submitted for any launch token, verified or not;
+- a `launchOf` read that fails between the quote and the signature, after
+  a positive result: nothing is submitted for an unverified launch token;
 - the swap ticket's checks before quoting and before signing, including
   verified-to-unverified changes and a blacklist update seen by an open
   tab.
@@ -1310,7 +1315,7 @@ quote appears on its page.
   - Whether the LP is locked depends on the strategy and the recipient. The
     default `positionRecipient` can withdraw at once.
 - **VinuSwap, read live:** the read-only `eth_call` script and its output
-  (block 15,716,285, plus re-runs at blocks 15,716,879 and 15,716,985) are in
+  (block 15,716,285, plus re-runs at blocks 15,716,879 and 15,717,053) are in
   [`fair-launchpad-evidence.md`](fair-launchpad-evidence.md), and section 3
   lists every value. `rpc.vinuchain.org` prunes history, so a replay at the
   original block needs an archive node. Source

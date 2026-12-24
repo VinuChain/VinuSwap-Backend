@@ -111,7 +111,7 @@ let BLOCK;
   // Added for the graduation design (section 5.5) and the handover preflight (section 6)
   // vc_getRules takes an epoch, not a block, so this reads the current epoch's rules
   const rules = await p.send('vc_getRules', ['latest']);
-  console.log('[current epoch] vc_getRules MaxBlockGas', rules.Blocks.MaxBlockGas, 'MaxEventGas', rules.Economy.Gas.MaxEventGas);
+  console.log('[current epoch] vc_getRules MaxBlockGas', rules.Blocks.MaxBlockGas, 'MaxEventGas', rules.Economy.Gas.MaxEventGas, 'Upgrades.Shanghai', rules.Upgrades.Shanghai);
   const cs = new ethers.utils.Interface(['function createStandardPool(address,address,address,uint24,uint160) returns (address)']);
   for (let k = 0; k < 3; k++) {
     const a = ethers.Wallet.createRandom().address, c = ethers.Wallet.createRandom().address;
@@ -233,14 +233,15 @@ Safe modules []
 [mutable] blockhash(number-1) via eth_call 0x0000218c000004aee85d455dc7307c64450712edb29982c301755d67ce46ff09
 ```
 
-## Re-run at block 15,716,985 (2026-12-24 05:11:53 UTC)
+## Re-run at block 15,717,053 (2026-12-24 05:20:44 UTC)
 
-This run used the script above. Every configuration value is the same as at
-block 15,716,879. Only `[mutable]` lines, the random token addresses and
-the gas estimates differ.
+This run used the script above, which also prints `Upgrades.Shanghai`.
+Every configuration value is the same as at block 15,716,879. Only
+`[mutable]` lines, the random token addresses and the gas estimates
+differ.
 
 ```text
-block 15716985 ts 1798089113 2026-12-24T05:11:53.000Z chainId 207
+block 15717053 ts 1798089644 2026-12-24T05:20:44.000Z chainId 207
 Controller.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
 Factory.owner 0x47fF80713b1d66DdA47237AB374F3080E2075528
 OFM.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
@@ -264,7 +265,7 @@ Controller has transferFactoryOwnership(address,address) true
 Controller has renounceOwnership() true
 Controller has transferOwnership(address) true
 NPM has lock(uint256,uint256,uint256) true
-eth_call createStandardPool(new,new,3000) from random 0x22D66ff4398bfeA239e0B9431D5136eA734C3063
+eth_call createStandardPool(new,new,3000) from random 0xba3799b672f9B26D33Bf30E939f62D8FFE0b6746
 eth_call createStandardPool(new,new,2500) from random REVERT "Tick spacing not set"
 eth_call createPool from random (owner-only) REVERT "Ownable: caller is not the owner"
 getPool(VINU,WVC,10000) 0x5174703D6Ae67c044459bC41E55019A03b52B9cC
@@ -272,9 +273,9 @@ eth_call createStandardPool(VINU,WVC,10000) again REVERT (no reason string)
 [mutable] NPM.ownerOf(1) 0x12BD0b15D5010De455DCe7944265Fe1D35a84023 positions(1) 11 fields; liquidity 4676108860058 ; lockedUntil 0
 eth_call lock(1, now+1d) from random REVERT "Not approved"
 Controller.pendingOwner REVERT (no reason string)
-[current epoch] vc_getRules MaxBlockGas 20500000 MaxEventGas 10028000
+[current epoch] vc_getRules MaxBlockGas 20500000 MaxEventGas 10028000 Upgrades.Shanghai true
 estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
-estimateGas createStandardPool(new,new,10000) from random 4681936 (an estimate; corroboration only)
+estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
 estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
 VINU/WVC pool runtime bytes 22158 | code deposit gas 4431600 | x5 22158000 > MaxBlockGas: true
 effective tx gas-limit cap 9980000
@@ -282,10 +283,11 @@ Safe singleton (slot 0) 0x4C8E030234284C3A857cFA413b0D793aB8844429
 Safe guard slot 0x0000000000000000000000000000000000000000000000000000000000000000
 Safe fallback handler 0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850
 Safe modules []
-[mutable] blockhash(number-1) via eth_call 0x0000218c00000876873262a8f10ec875ed2cf8c200e74caafa430f57e7dd6a84
+[mutable] blockhash(number-1) via eth_call 0x0000218c00000aa8f63c9056dfe70aecfa0120549697456f874aacf9cf6da352
 ```
 
 On VinuChain a block hash is the ID of the block's Atropos event. Its first
 8 bytes encode the epoch and the Lamport time, and the remaining 24 bytes
 are a hash. Spec section 5.5 explains why a transaction computed from it
-can't land in that block or an earlier one.
+can't land in that block, and why it can't land in an earlier one only if
+the ordering property holds (section 5.5; unproven, and a deployment gate).
