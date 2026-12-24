@@ -17,7 +17,7 @@ The only implementation work is in F-WIDGET, which this spec constrains.
 | Fee cap | 1% (100 bips). Each router enforces it on the fee step with `require(feeBips > 0 && feeBips <= 100)`. The widget accepts 0 to 100 bips, and 0 means no fee. The cap protects the trader when the transaction has the shape this spec defines (see **Guarantees and their scope**). |
 | Fee unit and side | Whole basis points, taken from the swap's **output** token, rounded down. |
 | Payee | One address per integrator, set in the widget's configuration and paid in the same transaction. VinuSwap takes no share. |
-| Shown before signing | The fee as a percentage and as an estimated amount of the output token, the payee address, the net amount the trader receives, and the signed limit: the net minimum received, or for exact-output swaps the maximum sold. The figures come from simulating the exact transaction. |
+| Shown before signing | The fee as a percentage and as an estimated amount of the output token, the payee address, the net amount the trader receives, and the signed limit: the net minimum received, or for exact-output swaps the maximum sold ("maximum VC sent" for native input). For native input, a note warns when an existing WVC allowance to the router could let the swap also draw WVC (see **Native VC input**). The figures come from simulating the exact transaction. |
 | `tx.origin` and VINU discount | The trader's own wallet sends the `multicall`, so `tx.origin` stays the trader, and the VINU discount (live today on the legacy pools) keeps applying to the pool's swap fee. The referral fee itself is never discounted. One edge case is balance-dependent (see **`tx.origin` and the VINU discount**). |
 
 ## Problem Statement
