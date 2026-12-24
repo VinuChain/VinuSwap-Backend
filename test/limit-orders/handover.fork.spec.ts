@@ -204,7 +204,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     // The right settlement with the wrong transaction (here the nomination).
     const wrongTx = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: n.txHash })
     expect(wrongTx.ok).to.equal(false)
-    expect(wrongTx.stateProblems).to.include('deploy transaction is not a contract creation')
+    expect(wrongTx.inputProblems).to.include('deploy transaction is not a contract creation')
 
     // A contract that is not the artifact at all.
     const notIt = await runSafeAcceptance(ethers.provider, { chainId, settlement: LIVE.ROUTER, deployTx: d.txHash })

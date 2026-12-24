@@ -17,7 +17,7 @@ import fs from 'fs'
 import path from 'path'
 import { ethers } from 'hardhat'
 import { providers } from 'ethers'
-import { CHAIN_ID, SafeTxFile, TEMPLATE_PATH as TEMPLATE, buildSafeTx, stateChecks, validateSafeTx } from './handover-lib'
+import { CHAIN_ID, SafeTxFile, TEMPLATE_PATH as TEMPLATE, buildSafeTx, isTxHash, stateChecks, validateSafeTx } from './handover-lib'
 
 export interface RunOptions {
   settlement: string
@@ -32,6 +32,7 @@ export interface RunResult {
   ok: boolean
   problems: string[]
   fileProblems?: string[] // the file is wrong or stale: regenerate it
+  inputProblems?: string[] // LO_DEPLOY_TX does not name this settlement's creation: check it and run again
   stateProblems?: string[] // the deployment is not in the §9.3 state: abandon it
   rpcProblems?: string[] // a check could not run (timeout, rate limit): nothing was decided, run it again
   file?: string // the Safe transaction file validated, or written after it passed
@@ -46,11 +47,12 @@ export interface RunResult {
 export async function runSafeAcceptance(provider: providers.JsonRpcProvider, opts: RunOptions): Promise<RunResult> {
   const { settlement } = opts
   if (!settlement || !ethers.utils.isAddress(settlement)) throw new Error('set LO_SETTLEMENT to the deployed settlement address')
+  if (!isTxHash(opts.deployTx)) throw new Error('set LO_DEPLOY_TX to the deployment transaction hash that deploy.ts printed')
   const chainId = opts.chainId ?? CHAIN_ID
 
   if (opts.phase === 'post-accept') {
     const post = await stateChecks(provider, settlement, opts.deployTx, 'post-accept')
-    return { ok: post.problems.length === 0, problems: post.problems, stateProblems: post.problems, state: post.reads }
+    return { ok: post.problems.length === 0, problems: post.problems, inputProblems: post.inputProblems, stateProblems: post.stateProblems, state: post.reads }
   }
 
   let tx: SafeTxFile
@@ -71,7 +73,21 @@ export async function runSafeAcceptance(provider: providers.JsonRpcProvider, opt
   return { ...result, file, tx }
 }
 
-const RETRY = 'A CHECK COULD NOT RUN (an RPC call failed): nothing was decided. Do not sign or publish. Run it again, and act only on a run that completes.'
+const RETRY = 'A CHECK COULD NOT RUN (an RPC call failed): it decided nothing. Do not sign or publish. Run it again, and act only on a run that completes.'
+/// What the operator must do after a failed run, or undefined if it passed. A decided state problem wins: a failed RPC
+/// call or a wrong LO_DEPLOY_TX elsewhere in the same run does not undo it.
+export function advice(result: RunResult, post: boolean): string | undefined {
+  if (result.ok) return undefined
+  if (result.stateProblems?.length && post) {
+    return 'POST-ACCEPTANCE CHECK FAILED: do not publish. Pause from the Safe if unpaused, let owners cancel any order (§9.4), and abandon this deployment (§9.3 step 4).'
+  }
+  if (result.stateProblems?.length) return 'PRE-ACCEPT CHECK FAILED: do not execute. Abandon this deployment and restart from §9.3 step 1.'
+  if (result.inputProblems?.length) return CHECK_INPUT
+  if (result.rpcProblems?.length) return RETRY
+  return 'THE SAFE FILE IS WRONG OR STALE: do not sign it. Regenerate it (run again without LO_SAFE_TX), then validate the new file.'
+}
+
+const CHECK_INPUT = 'LO_DEPLOY_TX DOES NOT NAME THIS SETTLEMENT\'S CREATION TRANSACTION: that proves nothing about the deployment. Do not sign or publish. Check LO_DEPLOY_TX against what deploy.ts printed (or wait for the node to catch up) and run again.'
 
 async function main() {
   const { chainId } = await ethers.provider.getNetwork()
@@ -85,16 +101,9 @@ async function main() {
     phase: post ? 'post-accept' : 'pre-accept',
   })
   console.log(JSON.stringify(result, null, 2))
-  if (!result.ok) {
-    if (result.rpcProblems?.length) {
-      console.error(RETRY)
-    } else if (post) {
-      console.error('POST-ACCEPTANCE CHECK FAILED: do not publish. Pause from the Safe if unpaused, let owners cancel any order (§9.4), and abandon this deployment (§9.3 step 4).')
-    } else if (result.stateProblems?.length) {
-      console.error('PRE-ACCEPT CHECK FAILED: do not execute. Abandon this deployment and restart from §9.3 step 1.')
-    } else {
-      console.error('THE SAFE FILE IS WRONG OR STALE: do not sign it. Regenerate it (run again without LO_SAFE_TX), then validate the new file.')
-    }
+  const a = advice(result, post)
+  if (a) {
+    console.error(a)
     process.exitCode = 1
   }
 }

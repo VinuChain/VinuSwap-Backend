@@ -9,7 +9,9 @@
 //    MIN_EXEC must succeed (the one predicted exception is T18's EscrowViolation), and is checked against the
 //    recipient's, the keeper's and the router's balances. Each run opens with a fixed sequence (a partial and a final
 //    fill on a one-hop and on a two-hop order) through the same checked path, so every seed exercises each fill kind.
-//    LO_FUZZ_RUNS and LO_FUZZ_STEPS scale it (defaults 4 x 50); LO_FUZZ_SEED picks the first seed.
+//    With the default seeds, a final check requires the random sequences (beyond the opening) to add every fill kind,
+//    so a candidate-selection bug that stops them filling fails. LO_FUZZ_RUNS and LO_FUZZ_STEPS scale it (defaults
+//    4 x 50); LO_FUZZ_SEED picks the first seed; setting any of the three skips that final check.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
 import { BigNumber, Contract, utils } from 'ethers'
@@ -58,11 +60,19 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
   const runs = Number(process.env.LO_FUZZ_RUNS ?? 4)
   const steps = Number(process.env.LO_FUZZ_STEPS ?? 50)
   const seed0 = Number(process.env.LO_FUZZ_SEED ?? 20261224)
+  const random = { oneHop: 0, multiHop: 0, partial: 0, final: 0, runs: 0 }
   for (let run = 0; run < runs; run++) {
     it(`keeps I1-I6 and the ghost model through a random sequence (seed ${seed0 + run}, ${steps} steps)`, async () => {
-      await fuzzRun(seed0 + run, steps)
+      const { stats, opening } = await fuzzRun(seed0 + run, steps)
+      for (const k of ['oneHop', 'multiHop', 'partial', 'final'] as const) random[k] += stats[k] - opening[k]
+      random.runs++
     })
   }
+  const customised = ['LO_FUZZ_RUNS', 'LO_FUZZ_STEPS', 'LO_FUZZ_SEED'].some((k) => process.env[k] !== undefined)
+  ;(customised ? it.skip : it)('the default seeds\' random sequences, beyond the opening, add every fill kind', () => {
+    expect(random.runs, 'every default seed ran').to.equal(runs)
+    for (const k of ['oneHop', 'multiHop', 'partial', 'final'] as const) expect(random[k], `random ${k} fills`).to.be.gt(0)
+  })
 })
 
 // ----------------------------------------------------------------------------------------------- §5.4 model
@@ -440,10 +450,7 @@ async function fuzzRun(seed: number, steps: number) {
     }
     await check(label)
   }
-  // The opening guarantees every fill kind; the log shows how many the random sequence added.
+  // The opening covers every fill kind on every seed (it throws otherwise); the final check above covers the random part.
   console.log(`      seed ${seed}: ${JSON.stringify(stats)} (opening ${JSON.stringify(opening)})`)
-  expect(stats.oneHop, `seed ${seed}: one-hop fills`).to.be.gte(1)
-  expect(stats.multiHop, `seed ${seed}: multihop fills`).to.be.gte(1)
-  expect(stats.partial, `seed ${seed}: partial fills`).to.be.gte(1)
-  expect(stats.final, `seed ${seed}: final fills`).to.be.gte(1)
+  return { stats, opening }
 }

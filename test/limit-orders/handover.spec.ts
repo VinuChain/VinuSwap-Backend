@@ -1,13 +1,15 @@
 // Handover artefacts that need no fork (spec §9.3): the committed standard-JSON verification input reproduces the
 // artifact's bytecode under solc 0.8.26, the Safe acceptance template has the fields step 4 requires, and the
-// acceptance simulation tells a revert (abandon) from an RPC failure (run again).
+// acceptance simulation tells a revert (abandon) from an RPC failure (run again), the deploy-transaction check tells a
+// wrong LO_DEPLOY_TX (check it) from a wrong deployment (abandon), and the operator advice follows that order.
 // The fork rehearsal of the whole handover is handover.fork.spec.ts.
 import fs from 'fs'
 import { expect } from 'chai'
 import { artifacts, ethers } from 'hardhat'
 import { utils } from 'ethers'
 import { OUT, standardInput } from '../../scripts/limit-orders/verify-input'
-import { TEMPLATE_PATH, SELECTORS, EXPECTED, simulateAcceptance } from '../../scripts/limit-orders/handover-lib'
+import { TEMPLATE_PATH, SELECTORS, EXPECTED, deployTxChecks, simulateAcceptance } from '../../scripts/limit-orders/handover-lib'
+import { advice } from '../../scripts/limit-orders/safe-acceptance'
 import { deployStack } from './shared/fixture'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -76,5 +78,41 @@ describe('LimitOrderSettlement handover artefacts', function () {
       expect(r.stateProblem, (e as any).code).to.equal(undefined)
       expect(r.rpcProblem).to.match(new RegExp(`could not run \\(${(e as any).code}\\)`))
     }
+  })
+
+  it('a deploy transaction that is not this settlement\'s creation is an input problem; a wrong creation is a state problem', async () => {
+    const s = await deployStack()
+    const at = s.settlement.address
+    // Its own creation: shown to have created `at`, so the sender and the input (local addresses and owner, not the
+    // chain-207 constructor arguments) are state problems, and the block is known.
+    const own = await deployTxChecks(ethers.provider, at, s.settlement.deployTransaction.hash)
+    expect(own.inputProblems).to.deep.equal([])
+    expect(own.block).to.equal((await s.settlement.deployTransaction.wait()).blockNumber)
+    expect(own.problems).to.include(`deploy transaction sent by ${s.owner.address}, not the Deployer EOA`)
+    expect(own.problems).to.include('deploy transaction input != audited creation code + expected constructor arguments')
+    // Another contract's creation, a call, and an unknown hash prove nothing about `at`.
+    const other = await deployTxChecks(ethers.provider, at, s.tokenA.deployTransaction.hash)
+    expect(other).to.deep.equal({ problems: [], inputProblems: [`deploy transaction created ${s.tokenA.address}, not ${at}`] })
+    const call = (await (await s.settlement.connect(s.owner).pause()).wait()).transactionHash
+    expect((await deployTxChecks(ethers.provider, at, call)).inputProblems).to.deep.equal(['deploy transaction is not a contract creation'])
+    const unknown = utils.hexZeroPad('0x01', 32)
+    expect((await deployTxChecks(ethers.provider, at, unknown)).inputProblems).to.deep.equal([`deploy transaction ${unknown} not found`])
+    // A missing or malformed hash is refused before any check runs.
+    for (const bad of [undefined, '', '0x1234']) {
+      await deployTxChecks(ethers.provider, at, bad as any).then(
+        () => expect.fail(`accepted ${bad}`),
+        (e) => expect(e.message).to.match(/set LO_DEPLOY_TX/)
+      )
+    }
+  })
+
+  it('the operator advice puts a decided state problem before input, RPC and file problems', () => {
+    const r = (x: object) => ({ ok: false, problems: ['x'], ...x })
+    expect(advice({ ok: true, problems: [] }, false)).to.equal(undefined)
+    expect(advice(r({ stateProblems: ['1 Unpaused/OrderPlaced log(s)'], rpcProblems: ['429'] }), false)).to.match(/^PRE-ACCEPT CHECK FAILED/)
+    expect(advice(r({ stateProblems: ['paused() != true'], inputProblems: ['not found'] }), true)).to.match(/^POST-ACCEPTANCE CHECK FAILED/)
+    expect(advice(r({ inputProblems: ['not found'], rpcProblems: ['429'], fileProblems: ['nonce'] }), false)).to.match(/^LO_DEPLOY_TX DOES NOT NAME/)
+    expect(advice(r({ rpcProblems: ['429'], fileProblems: ['nonce'] }), false)).to.match(/^A CHECK COULD NOT RUN/)
+    expect(advice(r({ fileProblems: ['nonce'] }), false)).to.match(/^THE SAFE FILE IS WRONG OR STALE/)
   })
 })
