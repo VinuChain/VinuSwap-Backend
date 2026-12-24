@@ -8,7 +8,7 @@ const TXS={full:'0x0cc7fefebf7a310768a5256f5f8239ff30e7047489b3202032f855d43fb93
  const fails=[];
  for (const [k,h] of Object.entries(TXS)) {
   const r=await p.send('eth_getTransactionReceipt',[h]);
-  const fee=BigInt(r.gasUsed)*BigInt(r.effectiveGasPrice); const fr=r.feeRefund===undefined?0n:BigInt(r.feeRefund);
+  const fee=BigInt(r.gasUsed)*BigInt(r.effectiveGasPrice); if(r.feeRefund===undefined||r.feeRefund===null){fails.push(k+' (feeRefund field missing)');continue;} const fr=BigInt(r.feeRefund);
   const good={full:fr===fee,partial:fr>0n&&fr<fee,reverted:r.status==='0x0'&&fr>0n,zero:fr===0n}[k]; if(!good) fails.push(k);
   console.log(k.padEnd(8),h,'block',parseInt(r.blockNumber,16),'from',r.from,'to',r.to,'status',r.status,'fee',fee.toString(),'feeRefund',r.feeRefund===undefined?'absent':BigInt(r.feeRefund).toString(),'| sender stake now',ethers.utils.formatEther(await q.getStake(r.from)),'VC');
  }
