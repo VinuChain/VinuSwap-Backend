@@ -9,7 +9,7 @@ How to run the scripts behind spec §9.3 ([`limit-order-settlement.md`](../limit
 
 ## Steps
 
-1. **Steps 1 to 3** (compare, deploy, nominate): `scripts/limit-orders/deploy.ts`. Its header lists the commands. It prints the deploy transaction hash, which every later step needs as `LO_DEPLOY_TX`.
+1. **Steps 1 to 3** (compare, deploy, nominate): `scripts/limit-orders/deploy.ts`. Its header lists the commands. It prints the deploy transaction hash, which every later step needs as `LO_DEPLOY_TX`. If its step-2 checks stop or fail after the deployment, nothing was nominated: do not run send mode again to retry, because it deploys a new contract. Abandon that deployment (it is paused and empty) and restart from step 1.
 2. **Step 4, generate and validate** the Safe file:
    `LO_SETTLEMENT=0x... LO_DEPLOY_TX=0x... npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu`
 3. **Step 4, validate again** immediately before the owners sign, and before owner 2 executes:
@@ -54,10 +54,10 @@ The public chain-207 RPC serves state only about 10 blocks back (blocks come onl
 In [`LimitOrderSettlement.sol`](../../../contracts/limit-orders/LimitOrderSettlement.sol):
 
 - `nextOrderId` is written only by its initialiser, `= 1` (line 70), and by `nextOrderId++` in `placeOrder` (line 102). It never goes down.
-- `fill` and `cancelOrder` revert `UnknownOrder` for an order that does not exist (`_knownOrder`, lines 307-310; `fill` reaches it through `_fillableOrder`, line 314).
+- `fill` and `cancelOrder` revert `UnknownOrder` for an order that does not exist (`_knownOrder`, lines 307-310; `fill` reaches it through `_fillableOrder`, line 314, and before that reverts while paused, `whenNotPaused` at line 152).
 - `pause` and `unpause` change only the paused flag (lines 268-275).
 
-So the audited runtime at the address, `owner()`, `pendingOwner()`, `paused() == true` and `nextOrderId() == 1`, all read at one block hash, show that no order was ever placed and that the contract is paused at that block. That holds whatever the node's log answer says, so safety does not depend on the log list being complete. A node that leaves out an `OrderPlaced` log still answers `nextOrderId() == 2`, and one that leaves out an `Unpaused` log still answers `paused() == false`: both stop the run (tested in `handover.spec.ts`).
+So, for a contract created by the verified deploy transaction (the Deployer EOA's successful creation from the audited creation code and constructor arguments, so the audited constructor set the initial state: matching runtime code alone does not prove that), the audited runtime at the address, `owner()`, `pendingOwner()`, `paused() == true` and `nextOrderId() == 1`, all read at one block hash, show that no order was ever placed and that the contract is paused at that block. That holds whatever the node's log answer says, so safety does not depend on the log list being complete. A node that leaves out an `OrderPlaced` log still answers `nextOrderId() > 1` (2 after one placement), and one that leaves out the `Unpaused` log of a contract that is still unpaused still answers `paused() == false`: both stop the run (tested in `handover.spec.ts`).
 
 The log checks stay. A bad or unexpected log that a node does return is still a STOP. An unpause followed by a re-pause with no order placed leaves the state clean; its `Unpaused` log is evidence of a compromised deployer and stops the handover (rehearsed in `handover.fork.spec.ts`).
 
@@ -71,6 +71,12 @@ Optional extra evidence, not needed for the claim:
 A node that is behind the chain head, but past the deployment, answers a consistent older state, and the checks cannot tell. Before owner 2 executes, compare the run's snapshot block (`state.block` in the output) with the chain head from an independent source, such as a block explorer, and run again if the head is further ahead than the time since the run allows.
 
 No pre-accept check can fully close this window: the Deployer EOA owns the contract until acceptance and can act after any check. The post-acceptance run is the deciding check. It reads at the latest block, and `owner() == VinuSafe` with `pendingOwner() == 0` can hold only at or after the acceptance block, so it cannot pass on a state from before acceptance. Nothing is published or unpaused until it passes.
+
+## Before step 5
+
+The post-acceptance output prints `state.acceptance`: the acceptance transaction hash, its block number and its block hash. Compare all three with an independent explorer. If any differs, or the explorer cannot find them, STOP: do not publish or unpause.
+
+This rests on chain 207's finality (spec §2, F14): a block the network has decided is final as long as no more than 1/3 of the validator stake is Byzantine, so the acceptance's block cannot be replaced by a competing history. An RPC that serves a history the network never decided is the lying RPC described under the trust boundary below; the explorer comparison is the check against it.
 
 ## Trust boundary
 

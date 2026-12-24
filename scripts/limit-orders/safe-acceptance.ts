@@ -53,8 +53,10 @@ export async function runSafeAcceptance(r: StrictReader, opts: RunOptions): Prom
   if (!isTxHash(opts.deployTx)) throw new Error('set LO_DEPLOY_TX to the deployment transaction hash that deploy.ts printed')
   if (opts.safeTx === '') throw new Error('LO_SAFE_TX is set but empty: name the file to validate, or unset it to generate one')
   const chainId = opts.chainId ?? CHAIN_ID
-  const template: SafeTxFile = JSON.parse(fs.readFileSync(TEMPLATE, 'utf8'))
-  const validating = opts.safeTx !== undefined && opts.phase !== 'post-accept'
+  const post = opts.phase === 'post-accept'
+  // Only the Safe file needs the template: the deciding post-accept checks never depend on it.
+  const template: SafeTxFile | undefined = post ? undefined : JSON.parse(fs.readFileSync(TEMPLATE, 'utf8'))
+  const validating = opts.safeTx !== undefined && !post
   let tx: SafeTxFile | undefined
   let file: string | undefined
   if (validating) {
@@ -69,13 +71,15 @@ export async function runSafeAcceptance(r: StrictReader, opts: RunOptions): Prom
     if (connected !== opts.requireChainId) throw new Error(`connected to chain ${connected}; this script runs against chain ${opts.requireChainId} only`)
   }
 
-  if (opts.phase === 'post-accept') {
-    const post = await stateChecks(r, settlement, opts.deployTx, 'post-accept')
-    return { ok: post.problems.length === 0, mode: 'post-accept', problems: post.problems, state: post.reads }
+  if (post) {
+    const checked = await stateChecks(r, settlement, opts.deployTx, 'post-accept')
+    return { ok: checked.problems.length === 0, mode: 'post-accept', problems: checked.problems, state: checked.reads }
   }
 
-  if (!validating) tx = await buildSafeTx(r, template, settlement, chainId)
-  const result = await validateSafeTx(r, tx, template, settlement, { chainId, deployTx: opts.deployTx })
+  // A generated file is validated at the snapshot it was built at, so a latest block that goes back stops it too.
+  const snapshot = validating ? undefined : await r.block()
+  if (!validating) tx = await buildSafeTx(r, template, settlement, chainId, snapshot)
+  const result = await validateSafeTx(r, tx, template, settlement, { chainId, deployTx: opts.deployTx, snapshot })
   if (!validating && result.ok) {
     // Written only once it passes, so signers never see a file that failed validation.
     file = opts.out || path.join(path.dirname(TEMPLATE), `accept-ownership.${ethers.utils.getAddress(settlement)}.json`)

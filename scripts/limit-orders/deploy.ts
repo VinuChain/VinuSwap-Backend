@@ -28,6 +28,9 @@ export function refuseSend(o: { rpcUrl?: string; chainId?: number; signerChainId
   return undefined
 }
 
+/// What a step-2 STOP after a successful deployment means: send mode cannot resume, so a rerun would deploy again.
+export const STEP2_ABANDON = 'Nothing was nominated. Do not run send mode again to retry: it deploys a new contract. Abandon this deployment (it is paused and empty) and restart from step 1.'
+
 function stopIf(why: string | undefined) {
   if (why) throw new Error(`refusing to send: ${why}`)
 }
@@ -62,9 +65,11 @@ async function main() {
 
   const d = await deploy(signer)
   console.log(`step 2: deployed ${d.address} in ${d.txHash} (block ${d.block})`)
-  const post = await postDeployReads(reader, d.address, deployer, d.block)
+  const post = await postDeployReads(reader, d.address, deployer, d.block).catch((e) => {
+    throw Object.assign(new Error(`step 2 reads failed after deploying ${d.address} in ${d.txHash}: ${e?.message ?? e}. ${STEP2_ABANDON}`), { code: e?.code, cause: e })
+  })
   console.log(JSON.stringify(post.reads, null, 2))
-  if (post.problems.length) throw new Error(`step 2 checks failed, do not nominate: ${post.problems.join('; ')}`)
+  if (post.problems.length) throw new Error(`step 2 checks failed for ${d.address} (${d.txHash}): ${post.problems.join('; ')}. ${STEP2_ABANDON}`)
 
   const n = await nominate(signer, d.address, reader)
   console.log(`step 3: nominated ${EXPECTED.vinuSafe} in ${n.txHash} (block ${n.block})`)

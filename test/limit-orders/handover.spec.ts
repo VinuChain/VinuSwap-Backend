@@ -12,7 +12,7 @@ import { utils } from 'ethers'
 import { OUT, standardInput } from '../../scripts/limit-orders/verify-input'
 import { TEMPLATE_PATH, SELECTORS, EXPECTED, SAFE_ABI, LOG_CHUNK, LOG_PROBLEMS, artifactInfo, creationData, deployTxChecks, nominate, postDeployReads, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
 import { advice, errorAdvice, runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
-import { refuseSend } from '../../scripts/limit-orders/deploy'
+import { STEP2_ABANDON, refuseSend } from '../../scripts/limit-orders/deploy'
 import { StrictReader, Transport, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
 import { ProviderError } from 'hardhat/internal/core/providers/errors'
 import { deployStack } from './shared/fixture'
@@ -239,10 +239,12 @@ describe('LimitOrderSettlement handover artefacts', function () {
   it('the state checks report every difference as a problem, in either phase', async () => {
     // The scripted chain passes as it stands, in each phase, so each case below changes only what it tests.
     expect((await stateChecks((await chain()).r, AT, TX, 'pre-accept')).problems).to.deep.equal([])
-    expect((await stateChecks((await chain(ACCEPTED)).r, AT, TX, 'post-accept')).problems).to.deep.equal([])
-    const placed = log([topic('OrderPlaced'), H(1), utils.hexZeroPad(EXPECTED.router, 32)], 100 + LOG_CHUNK + 5, { transactionHash: H(7), data: H(0) })
+    const accepted = await stateChecks((await chain(ACCEPTED)).r, AT, TX, 'post-accept')
+    expect(accepted.problems).to.deep.equal([])
+    expect(accepted.reads.acceptance).to.deep.equal({ transactionHash: H(9140), blockNumber: 140, blockHash: H(140) })
+    const placed = log([topic('OrderPlaced'), H(1), utils.hexZeroPad(EXPECTED.router, 32)], 100 + LOG_CHUNK + 5, { transactionHash: H(77), data: H(0) })
     const { noCtor, noStart, noAccept } = LOG_PROBLEMS
-    const nominatedTo = (who: string, block: number) => ownership('OwnershipTransferStarted', EXPECTED.deployer, who, block)
+    const nominatedTo = (who: string, block: number, extra: Record<string, unknown> = {}) => ownership('OwnershipTransferStarted', EXPECTED.deployer, who, block, extra)
     let hashReads = 0
     const pre: [Record<string, any>, (string | RegExp)[]][] = [
       [{ tx: { hash: TX, from: EXPECTED.deployer, to: null, input: '0x00', blockNumber: '0x64', blockHash: H(100) } }, ['deploy transaction input != audited creation code + expected constructor arguments']],
@@ -250,6 +252,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ tx: { hash: TX, from: EXPECTED.deployer, to: AT, input: await creationData(), blockNumber: '0x64', blockHash: H(100) } }, ['deploy transaction is not a contract creation']],
       [{ receipt: { transactionHash: TX, contractAddress: EXPECTED.router, status: '0x1', blockNumber: '0x64', blockHash: H(100) } }, [`deploy transaction created ${EXPECTED.router}, not ${AT}`]],
       [{ tx: null }, [`deploy transaction ${TX} not found`]],
+      [{ receipt: null }, [`no receipt for deploy transaction ${TX}`]],
       // A snapshot before the deployment: nothing after it can be judged.
       [{ blockNumber: 99 }, ["the node is behind: snapshot block 99 precedes the deploy transaction's block 100"]],
       // No code, or other code: the getters may not exist, so the checks stop there.
@@ -267,47 +270,54 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ DEPLOY_BLOCK: 99 }, ["DEPLOY_BLOCK() 99 != the deploy transaction's block 100"]],
       [{ DEPLOY_BLOCK: 151 }, ["DEPLOY_BLOCK() 151 != the deploy transaction's block 100", 'DEPLOY_BLOCK() 151 is after the snapshot block 150']],
       // The other phase's ownership, or no nomination yet, stops the pre-accept checks.
-      [ACCEPTED, ['owner() != Deployer EOA', 'pendingOwner() != VinuSafe', /^the ownership logs since the deploy block are not exactly the expected sequence: /]],
+      [ACCEPTED, ['owner() != Deployer EOA', 'pendingOwner() != VinuSafe', `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}) in block 140`]],
       [{ pendingOwner: zero, events: EVENTS.slice(0, 1) }, ['pendingOwner() != VinuSafe', noStart]],
       [{ owner: EXPECTED.router }, ['owner() != Deployer EOA']],
-      [{ paused: false }, ['paused() != true']],
-      [{ nextOrderId: 2 }, ['nextOrderId() == 2, expected 1']],
-      [{ blockNumber: 100 + 2 * LOG_CHUNK, events: [...EVENTS, placed] }, [`OrderPlaced log in block ${100 + LOG_CHUNK + 5} (tx ${H(7)})`]],
+      [{ blockNumber: 100 + 2 * LOG_CHUNK, events: [...EVENTS, placed] }, [`OrderPlaced log in block ${100 + LOG_CHUNK + 5} (tx ${H(77)})`]],
       // A node that answers [] for blocks it does not have: the logs that must exist are missing.
       [{ logs: () => [] }, [noCtor, noStart]],
       [{ events: EVENTS.slice(1) }, [noCtor]],
       // The constructor's log must come from the deploy transaction, in its block, with the receipt's block hash.
-      [{ events: [{ ...CTOR, transactionHash: H(8) }, EVENTS[1]] }, [noCtor]],
-      [{ events: [{ ...CTOR, blockNumber: '0x65', blockHash: H(101) }, EVENTS[1]] }, [noCtor]],
-      [{ events: [{ ...CTOR, blockHash: H(100100) }, EVENTS[1]] }, [noCtor, `1 log(s) name block hash ${H(100100)} for block 100, whose canonical hash is ${H(100)}`]],
+      [{ events: [{ ...CTOR, transactionHash: H(8) }, EVENTS[1]] }, [noCtor, `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 100`]],
+      [{ events: [{ ...CTOR, blockNumber: '0x65', blockHash: H(101) }, EVENTS[1]] }, [noCtor, `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 101`]],
+      [{ events: [{ ...CTOR, blockHash: H(100100) }, EVENTS[1]] }, [noCtor, `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 100`, `1 log(s) name block hash ${H(100100)} for block 100, whose canonical hash is ${H(100)}`]],
       // Every returned log's block must be canonical at its height; here the receipt's block is not either.
       [{ blockHash: (n: number) => (n === 100 ? H(100100) : H(n)) }, ["the deploy transaction's block 100 is not the canonical block at that height", `1 log(s) name block hash ${H(100)} for block 100, whose canonical hash is ${H(100100)}`]],
       // A malformed ownership log is a problem, even one that otherwise matches.
       [{ events: [{ ...CTOR, data: '0x01' }, EVENTS[1]] }, ['malformed ownership log in block 100 (tx ' + TX + '): 3 topics, data 0x01']],
-      [{ events: [{ ...CTOR, topics: CTOR.topics.slice(0, 2) }, EVENTS[1]] }, ['malformed ownership log in block 100 (tx ' + TX + '): 2 topics, data 0x', noCtor]],
+      [{ events: [{ ...CTOR, topics: CTOR.topics.slice(0, 2) }, EVENTS[1]] }, ['malformed ownership log in block 100 (tx ' + TX + '): 2 topics, data 0x', noCtor, `unexpected ownership log(s) since the deploy block: OwnershipTransferred(${zero}, ?) in block 100`]],
       // The ownership logs must be exactly the expected sequence: no other nomination, before or after.
-      [{ events: [CTOR, nominatedTo(EXPECTED.router, 110), EVENTS[1]] }, [`the ownership logs since the deploy block are not exactly the expected sequence: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 100; OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.router}) in block 110; OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}) in block 120`]],
+      [{ events: [CTOR, nominatedTo(EXPECTED.router, 110), EVENTS[1]] }, [`unexpected ownership log(s) since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.router}) in block 110`]],
+      // An unexpected nomination is reported even when the expected one is missing (Neon S19).
+      [{ events: [CTOR, nominatedTo(EXPECTED.router, 120)] }, [noStart, `unexpected ownership log(s) since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.router}) in block 120`]],
+      // A duplicate nomination matches an expected entry: the sequence is wrong.
       [{ events: [...EVENTS, nominatedTo(EXPECTED.vinuSafe, 130)] }, [/^the ownership logs since the deploy block are not exactly the expected sequence: /]],
       // A malformed extra ownership log is reported, and named in the sequence problem without failing the run.
-      [{ events: [...EVENTS, { ...nominatedTo(EXPECTED.vinuSafe, 130), topics: [topic('OwnershipTransferStarted'), utils.hexZeroPad(EXPECTED.deployer, 32)] }] }, [`malformed ownership log in block 130 (tx ${H(9130)}): 2 topics, data 0x`, /expected sequence: .*OwnershipTransferStarted\(0x12BD0b15D5010De455DCe7944265Fe1D35a84023, \?\) in block 130$/]],
+      [{ events: [...EVENTS, { ...nominatedTo(EXPECTED.vinuSafe, 130), topics: [topic('OwnershipTransferStarted'), utils.hexZeroPad(EXPECTED.deployer, 32)] }] }, [`malformed ownership log in block 130 (tx ${H(9130)}): 2 topics, data 0x`, `unexpected ownership log(s) since the deploy block: OwnershipTransferStarted(${EXPECTED.deployer}, ?) in block 130`]],
+      // A log at the snapshot height must carry the snapshot's hash, even when a fresh lookup of that height agrees with the log.
+      [{ at: true, blockHash: (n: number) => (n === 150 ? H(150150) : H(n)), events: [CTOR, nominatedTo(EXPECTED.vinuSafe, 150, { blockHash: H(150150) })] }, [`1 log(s) name block hash ${H(150150)} for block 150, whose canonical hash is ${H(150)}`, `block 150 changed hash during the checks (${H(150)} then ${H(150150)})`]],
       // The snapshot block changed hash while the checks ran (a reorg, or a second backend on another branch).
       [{ blockHash: (n: number) => (n === 150 && hashReads++ > 0 ? H(150150) : H(n)) }, [`block 150 changed hash during the checks (${H(150)} then ${H(150150)})`]],
     ]
     const same = (got: string[], want: (string | RegExp)[], label: string) => {
-      expect(got, label).to.have.length(want.length)
+      expect(got, `${JSON.stringify(got)} for ${label}`).to.have.length(want.length)
       want.forEach((w, i) => (typeof w === 'string' ? expect(got[i], label).to.equal(w) : expect(got[i], label).to.match(w)))
     }
     for (const [over, problems] of pre as [Record<string, any>, (string | RegExp)[]][]) {
       hashReads = 0
-      same((await stateChecks((await chain(over)).r, AT, TX, 'pre-accept')).problems, problems, JSON.stringify(over).slice(0, 300))
+      same((await stateChecks((await chain(over)).r, AT, TX, 'pre-accept', over.at ? snap150 : undefined)).problems, problems, JSON.stringify(over).slice(0, 300))
     }
     const post: [Record<string, any>, (string | RegExp)[]][] = [
       [{}, ['owner() != VinuSafe', 'pendingOwner() != 0', noAccept]], // the acceptance has not executed
       [{ ...ACCEPTED, owner: EXPECTED.deployer }, ['owner() != VinuSafe']],
-      [{ ...ACCEPTED, paused: false, events: [...ACCEPTED.events, log([topic('Unpaused')], 141, { transactionHash: H(7), data: H(0) })] }, ['paused() != true', `Unpaused log in block 141 (tx ${H(7)})`]],
+      [{ ...ACCEPTED, paused: false, events: [...ACCEPTED.events, log([topic('Unpaused')], 141, { transactionHash: H(77), data: H(0) })] }, ['paused() != true', `Unpaused log in block 141 (tx ${H(77)})`]],
       // The nomination is required after acceptance too, and the acceptance must follow it.
       [{ ...ACCEPTED, events: [CTOR, ACCEPTED.events[2]] }, [noStart]],
       [{ ...ACCEPTED, events: [CTOR, { ...ACCEPTED.events[2], blockNumber: '0x6e', blockHash: H(110) }, EVENTS[1]] }, [/^the ownership logs since the deploy block are not exactly the expected sequence: /]],
+      // One transaction is in one block, and the three ownership steps are three transactions (astra-loop S47).
+      [{ ...ACCEPTED, events: [CTOR, { ...EVENTS[1], transactionHash: TX }, ACCEPTED.events[2]] }, [`transaction ${TX} has logs in blocks 100 and 120`, 'two ownership logs come from one transaction']],
+      // Two logs in one block cannot share a log index (Neon S18).
+      [{ ...ACCEPTED, events: [CTOR, EVENTS[1], { ...ACCEPTED.events[2], blockNumber: '0x78', blockHash: H(120) }] }, ['two logs in block 120 share log index 0']],
       [{ ...ACCEPTED, tx: { hash: TX, from: EXPECTED.deployer, to: null, input: '0x00', blockNumber: '0x64', blockHash: H(100) } }, ['deploy transaction input != audited creation code + expected constructor arguments']],
       [{ ...ACCEPTED, logs: () => [] }, [noCtor, noStart, noAccept]],
     ]
@@ -368,6 +378,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
     // (a later chunk, after a bad log in an earlier one).
     const carried: [Record<string, any>, string][] = [
       [{ tx: { hash: TX, from: EXPECTED.router.toLowerCase(), to: null, input: await creationData(), blockNumber: '0x64', blockHash: H(100) }, blockHash: fail }, `deploy transaction sent by ${EXPECTED.router}, not the Deployer EOA`],
+      [{ tx: { hash: TX, from: EXPECTED.router.toLowerCase(), to: null, input: await creationData(), blockNumber: '0x64', blockHash: H(100) }, receipt: fail }, `deploy transaction sent by ${EXPECTED.router}, not the Deployer EOA`],
       [{ code: await runtime({ ...IMMUTABLES(), ROUTER: EXPECTED.wvc }), ROUTER: fail }, "the runtime's ROUTER immutable != the expected ROUTER"],
       [
         { blockNumber: 100 + 2 * LOG_CHUNK, logs: (f: any) => { if (Number(f.fromBlock) > 100) throw timeout(); return [CTOR, log([topic('Unpaused')], 105, { data: H(0) })] } },
@@ -389,10 +400,10 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ paused: false }, 'paused() != true'],
     ]
     for (const [over, problem] of cases) {
-      const pre = await chain(over)
-      expect((await stateChecks(pre.r, AT, TX, 'pre-accept')).problems, problem).to.deep.equal([problem])
+      const pre = await stateChecks((await chain(over)).r, AT, TX, 'pre-accept')
+      expect(pre.problems, problem).to.deep.equal([problem])
       // The logs returned held no OrderPlaced or Unpaused log.
-      expect(pre.seen.logs.length).to.be.greaterThan(0)
+      expect(pre.reads.unpausedOrPlacedLogs, problem).to.equal(0)
       const v = await validateSafeTx((await chain(over)).r, file(), template(), AT, { deployTx: TX })
       expect(v, problem).to.deep.include({ ok: false, problems: [problem] })
       const post = await runSafeAcceptance((await chain({ ...ACCEPTED, ...over })).r, { settlement: AT, deployTx: TX, phase: 'post-accept' })
@@ -424,11 +435,11 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const c = await chain({ pendingOwner: zero })
     const ok = await postDeployReads(c.r, AT, EXPECTED.deployer, 100)
     expect(ok.problems).to.deep.equal([])
-    expect(ok.reads).to.deep.include({ block: 150, blockHash: H(150), runtimeMatches: true, paused: true, DEPLOY_BLOCK: 100, nextOrderId: 1 })
+    expect(ok.reads).to.deep.include({ block: 150, blockHash: H(150), runtimeMatches: true, ROUTER: EXPECTED.router, WVC: EXPECTED.wvc, FACTORY: EXPECTED.factory, paused: true, DEPLOY_BLOCK: 100, nextOrderId: 1 })
     expect(c.seen.calls).to.equal(8) // ROUTER, WVC, FACTORY, then paused, owner, pendingOwner, DEPLOY_BLOCK, nextOrderId
     for (const b of c.seen.blocks) expect(b).to.deep.equal(PIN)
     const behind = await postDeployReads((await chain({ pendingOwner: zero })).r, AT, EXPECTED.deployer, 151)
-    expect(behind.problems).to.deep.equal(['the node is behind: its latest block 150 precedes the deploy block 151; run the reads again'])
+    expect(behind.problems).to.deep.equal(['the node is behind: its latest block 150 precedes the deploy block 151'])
     const wrong: [Record<string, any>, string[]][] = [
       [{ pendingOwner: zero, DEPLOY_BLOCK: 99 }, ['DEPLOY_BLOCK() 99 != the deploy block 100']],
       [{ pendingOwner: zero, code: await runtime({ ...IMMUTABLES(), DEPLOY_BLOCK: 99 }) }, ["the runtime's DEPLOY_BLOCK immutable != the expected deploy block"]],
@@ -437,6 +448,15 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ pendingOwner: zero, code: '0x6000' }, ['runtime code differs from the artifact']],
     ]
     for (const [over, problems] of wrong) expect((await postDeployReads((await chain(over)).r, AT, EXPECTED.deployer, 100)).problems, JSON.stringify(over).slice(0, 200)).to.deep.equal(problems)
+    // A problem found before a failed read goes with the failure.
+    for (const [over, found] of [
+      [{ pendingOwner: zero, ROUTER: EXPECTED.wvc, WVC: () => { throw timeout() } }, 'ROUTER()'],
+      [{ pendingOwner: zero, paused: false, owner: () => { throw timeout() } }, 'paused() != true'],
+    ] as [Record<string, any>, string][]) {
+      const e = await postDeployReads((await chain(over)).r, AT, EXPECTED.deployer, 100).then(() => expect.fail(found), (x) => x)
+      expect(e.code, found).to.equal('TIMEOUT')
+      expect(e.message, found).to.equal(`timeout [problems found before this failure: ${found}]`)
+    }
 
     // The nomination is sent; the check after it fails on a failed read: the error names the nomination's hash.
     const s = await deployStack()
@@ -459,6 +479,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(refuseSend({ ...ok, approved: undefined })).to.match(/^creation bytecode hash 0x0+c0de != LO_APPROVED_BYTECODE_HASH \(unset\)$/)
     expect(refuseSend({ ...ok, approved: '' })).to.match(/\(unset\)$/)
     expect(refuseSend({ ...ok, approved: utils.hexZeroPad('0x01', 32) })).to.match(/^creation bytecode hash /)
+    // A step-2 STOP after deploying says not to retry send mode, which would deploy again.
+    expect(STEP2_ABANDON).to.match(/^Nothing was nominated\. Do not run send mode again to retry: it deploys a new contract\. Abandon this deployment .* restart from step 1\.$/)
   })
 
   it('the CLI checks its inputs and the Safe file before its first RPC request, then the chain id', async () => {
@@ -508,7 +530,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ acceptance: reverting }, [/^eth_call of acceptOwnership\(\) from VinuSafe failed \(-32000\)/]],
       [{ acceptance: '0x01' }, [/returned 0x01, expected 0x$/]],
       [{ pendingOwner: zero, events: EVENTS.slice(0, 1), acceptance: reverting }, [/failed \(-32000\)/, /^pendingOwner\(\) != VinuSafe$/, /^no OwnershipTransferStarted/]],
-      [{ ...ACCEPTED, acceptance: reverting }, [/failed \(-32000\)/, /^owner\(\) != Deployer EOA$/, /^pendingOwner\(\) != VinuSafe$/, /^the ownership logs since the deploy block are not exactly the expected sequence: /]],
+      [{ ...ACCEPTED, acceptance: reverting }, [/failed \(-32000\)/, /^owner\(\) != Deployer EOA$/, /^pendingOwner\(\) != VinuSafe$/, /^unexpected ownership log\(s\) since the deploy block: /]],
       [{ receipt: { transactionHash: TX, contractAddress: EXPECTED.router, status: '0x1', blockNumber: '0x64', blockHash: H(100) } }, [/^deploy transaction created /]],
       [{ code: '0x6000', acceptance: reverting }, [/failed \(-32000\)/, /^runtime code differs/]],
       [{ nonce: 6 }, [/^nonce 5 != VinuSafe\.nonce\(\) 6: regenerate the file$/]],
@@ -520,6 +542,16 @@ describe('LimitOrderSettlement handover artefacts', function () {
       expect(r.problems, JSON.stringify(over)).to.have.length(res.length)
       res.forEach((re, i) => expect(r.problems[i], JSON.stringify(over)).to.match(re))
       expect(advice(r, false)).to.match(/^STOP/)
+    }
+    // A generated file is validated at the snapshot it was built at: a latest block that then goes back stops it.
+    let genHeads = 0
+    const tmpGen = fs.mkdtempSync(path.join(os.tmpdir(), 'lo-gen-'))
+    try {
+      const gen = await runSafeAcceptance((await chain({ blockNumber: () => (genHeads++ < 1 ? 151 : 150) })).r, { settlement: AT, deployTx: TX, out: path.join(tmpGen, 'f.json') })
+      expect(gen).to.deep.include({ ok: false, mode: 'generated', problems: ['the node went back: its latest block 150 precedes the snapshot block 151'] })
+      expect(fs.existsSync(path.join(tmpGen, 'f.json'))).to.equal(false)
+    } finally {
+      fs.rmSync(tmpGen, { recursive: true, force: true })
     }
     // A Safe transaction mined while the checks ran makes the file stale.
     let reads = 0
@@ -565,6 +597,21 @@ describe('LimitOrderSettlement handover artefacts', function () {
     }
     for (const notObject of [null, [], 'x', 1]) {
       expect((await validateSafeTx((await chain()).r, notObject, template(), AT, { deployTx: TX })).problems).to.deep.equal(['the Safe file is not a JSON object'])
+    }
+  })
+
+  it('the post-accept run does not read the Safe template', async () => {
+    const read = fs.readFileSync
+    ;(fs as any).readFileSync = (p: any, ...rest: any[]) => {
+      if (String(p) === TEMPLATE_PATH) throw new Error('template unreadable')
+      return (read as any)(p, ...rest)
+    }
+    try {
+      const post = await runSafeAcceptance((await chain(ACCEPTED)).r, { settlement: AT, deployTx: TX, phase: 'post-accept' })
+      expect(post).to.deep.include({ ok: true, mode: 'post-accept', problems: [] })
+      await runSafeAcceptance((await chain()).r, { settlement: AT, deployTx: TX }).then(() => expect.fail('generated without the template'), (e) => expect(e.message).to.equal('template unreadable'))
+    } finally {
+      ;(fs as any).readFileSync = read
     }
   })
 

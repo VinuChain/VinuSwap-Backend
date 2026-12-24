@@ -19,8 +19,9 @@ export interface Transport {
 }
 
 /// A JSON-RPC endpoint over HTTP(S). The URL can hold credentials, so errors never include it or any part of it, even
-/// when the endpoint echoes it back: a body that is not a JSON-RPC answer is never shown, and a node's error and a
-/// transport error are shown with every part of the URL redacted.
+/// when the endpoint echoes it back: a body that is not a JSON-RPC answer is never shown, a node's error and a
+/// transport error are shown with every part of the URL redacted, and any other endpoint-supplied string is shown only
+/// as its length (see shown()).
 export function httpTransport(url: string, timeoutMs = 30_000): Transport {
   let u: URL
   try {
@@ -75,7 +76,7 @@ export function httpTransport(url: string, timeoutMs = 30_000): Transport {
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw rpcError(method, 'response is not one JSON-RPC object')
       if (body.jsonrpc !== '2.0') throw rpcError(method, 'response is not JSON-RPC 2.0')
-      if (body.id !== id) throw rpcError(method, `response id ${JSON.stringify(body.id)} != request id ${id}`)
+      if (body.id !== id) throw rpcError(method, `response id ${shown(body.id)} != request id ${id}`)
       if ('error' in body) throw rpcError(method, `error ${scrub(JSON.stringify(body.error) ?? 'null')}`, typeof body.error?.code === 'number' ? body.error.code : 'RPC_ERROR')
       if (!('result' in body)) throw rpcError(method, 'response has no result')
       return body.result
@@ -227,7 +228,7 @@ export class StrictReader {
     const wanted = topic0s.map((t) => t.toLowerCase())
     return out.map((l: any) => {
       if (!l || typeof l !== 'object' || Array.isArray(l)) throw rpcError('eth_getLogs', 'a log is not an object')
-      if (l.removed !== false) throw rpcError('eth_getLogs', `a log has removed = ${JSON.stringify(l.removed)}, not false`)
+      if (l.removed !== false) throw rpcError('eth_getLogs', `a log has removed = ${shown(l.removed)}, not false`)
       if (!Array.isArray(l.topics) || l.topics.length === 0) throw rpcError('eth_getLogs', 'log.topics is not a non-empty array')
       const log: LogRecord = {
         address: address('log.address', l.address),
@@ -246,23 +247,31 @@ export class StrictReader {
   }
 }
 
+// An endpoint-supplied value for an error message. An endpoint can echo any part of the request URL in any string, hex
+// included, so a string shows only its length, and an object or array only its kind.
+function shown(v: unknown): string {
+  if (typeof v === 'string') return `a string of ${v.length} characters`
+  if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return String(v)
+  return Array.isArray(v) ? `an array of ${v.length}` : 'an object'
+}
+
 const pin = (blockHash: string) => ({ blockHash: hash('blockHash', blockHash), requireCanonical: true })
 
 function quantity(what: string, v: unknown): number {
-  if (typeof v !== 'string' || !QUANTITY.test(v)) throw rpcError(what, `${JSON.stringify(v)} is not a quantity`)
+  if (typeof v !== 'string' || !QUANTITY.test(v)) throw rpcError(what, `${shown(v)} is not a quantity`)
   const n = Number(v)
   if (!Number.isSafeInteger(n)) throw rpcError(what, `${v} is too large`)
   return n
 }
 function data(what: string, v: unknown): string {
-  if (typeof v !== 'string' || !DATA.test(v)) throw rpcError(what, `${JSON.stringify(v)?.slice(0, 80)} is not byte data`)
+  if (typeof v !== 'string' || !DATA.test(v)) throw rpcError(what, `${shown(v)} is not byte data`)
   return v
 }
 function hash(what: string, v: unknown): string {
-  if (typeof v !== 'string' || !HASH.test(v)) throw rpcError(what, `${JSON.stringify(v)} is not a 32-byte hash`)
+  if (typeof v !== 'string' || !HASH.test(v)) throw rpcError(what, `${shown(v)} is not a 32-byte hash`)
   return v
 }
 function address(what: string, v: unknown): string {
-  if (typeof v !== 'string' || !ADDRESS.test(v)) throw rpcError(what, `${JSON.stringify(v)} is not an address`)
+  if (typeof v !== 'string' || !ADDRESS.test(v)) throw rpcError(what, `${shown(v)} is not an address`)
   return utils.getAddress(v.toLowerCase())
 }

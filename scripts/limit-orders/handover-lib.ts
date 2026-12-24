@@ -156,7 +156,7 @@ export async function runtimeMatches(r: StrictReader, address: string, at: Snaps
 /// The code at `address` in block `at` is the audited artifact, its immutables are the expected router, WVC, factory
 /// and (when given) deploy block, and its getters agree. Pushes each problem into `problems` as it is found, so a later
 /// failed read cannot lose it, and returns them.
-export async function codeChecks(r: StrictReader, address: string, at: Snapshot, opts: { deployBlock?: number; problems?: string[] } = {}): Promise<string[]> {
+export async function codeChecks(r: StrictReader, address: string, at: Snapshot, opts: { deployBlock?: number; problems?: string[]; values?: Record<string, string> } = {}): Promise<string[]> {
   const problems = opts.problems ?? []
   const start = problems.length
   const rt = await runtimeMatches(r, address, at)
@@ -171,7 +171,9 @@ export async function codeChecks(r: StrictReader, address: string, at: Snapshot,
   }
   const lo = await settlementInterface()
   for (const [fn, value] of expected.slice(0, 3)) {
-    if (utils.getAddress((await r.view(lo, address, fn, [], at.hash))[0]) !== value) problems.push(`${fn}()`)
+    const got = utils.getAddress((await r.view(lo, address, fn, [], at.hash))[0])
+    if (opts.values) opts.values[fn] = got
+    if (got !== value) problems.push(`${fn}()`)
   }
   return problems.slice(start)
 }
@@ -199,19 +201,24 @@ export async function deployTxChecks(r: StrictReader, settlement: string, deploy
   const start = sink.length
   const problem = (p: string) => sink.push(p)
   const tx = await r.tx(deployTx)
-  const receipt = await r.receipt(deployTx)
-  if (!tx || !receipt) {
+  if (!tx) {
     problem(`deploy transaction ${deployTx} not found`)
     return { problems: sink.slice(start) }
   }
   const same = (a: string | null, b: string | null) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
+  // The transaction's own problems first, so a failed receipt read cannot hide them.
   if (!same(tx.hash, deployTx)) problem(`the transaction lookup for ${deployTx} returned ${tx.hash}`)
-  if (!same(receipt.transactionHash, deployTx)) problem(`the receipt lookup for ${deployTx} returned ${receipt.transactionHash}`)
-  if (tx.blockNumber !== receipt.blockNumber || !same(tx.blockHash, receipt.blockHash)) problem('the deploy transaction and its receipt disagree on the block')
   if (tx.to) problem('deploy transaction is not a contract creation')
-  if (!receipt.contractAddress || utils.getAddress(receipt.contractAddress) !== utils.getAddress(settlement)) problem(`deploy transaction created ${receipt.contractAddress}, not ${settlement}`)
   if (tx.from !== EXPECTED.deployer) problem(`deploy transaction sent by ${tx.from}, not the Deployer EOA`)
   if (tx.input.toLowerCase() !== (await creationData()).toLowerCase()) problem('deploy transaction input != audited creation code + expected constructor arguments')
+  const receipt = await r.receipt(deployTx)
+  if (!receipt) {
+    problem(`no receipt for deploy transaction ${deployTx}`)
+    return { problems: sink.slice(start) }
+  }
+  if (!same(receipt.transactionHash, deployTx)) problem(`the receipt lookup for ${deployTx} returned ${receipt.transactionHash}`)
+  if (tx.blockNumber !== receipt.blockNumber || !same(tx.blockHash, receipt.blockHash)) problem('the deploy transaction and its receipt disagree on the block')
+  if (!receipt.contractAddress || utils.getAddress(receipt.contractAddress) !== utils.getAddress(settlement)) problem(`deploy transaction created ${receipt.contractAddress}, not ${settlement}`)
   if (receipt.status !== 1) problem('deploy transaction reverted')
   // Last, the one further read, so a failure here cannot hide what was found above from the caller's list.
   if (!same((await r.block(receipt.blockNumber)).hash, receipt.blockHash)) problem(`the deploy transaction's block ${receipt.blockNumber} is not the canonical block at that height`)
@@ -220,28 +227,29 @@ export async function deployTxChecks(r: StrictReader, settlement: string, deploy
 
 /// §9.3 step 2 reads, at one block at or after the deployment's block `deployBlock`: each value is read once.
 export async function postDeployReads(r: StrictReader, address: string, deployer: string, deployBlock: number) {
-  const at = await r.block()
-  if (at.number < deployBlock) return { reads: { block: at.number }, problems: [`the node is behind: its latest block ${at.number} precedes the deploy block ${deployBlock}; run the reads again`] }
-  const problems = await codeChecks(r, address, at, { deployBlock })
-  if (problems.includes(RUNTIME_DIFFERS)) return { reads: { block: at.number, runtimeMatches: false }, problems }
-  const lo = await settlementInterface()
-  const v = async (fn: string) => (await r.view(lo, address, fn, [], at.hash))[0]
-  const reads = {
-    block: at.number,
-    blockHash: at.hash,
-    runtimeMatches: true,
-    paused: await v('paused'),
-    owner: await v('owner'),
-    pendingOwner: await v('pendingOwner'),
-    DEPLOY_BLOCK: (await v('DEPLOY_BLOCK')).toNumber(),
-    nextOrderId: (await v('nextOrderId')).toNumber(),
+  const problems: string[] = []
+  try {
+    const at = await r.block()
+    if (at.number < deployBlock) {
+      problems.push(`the node is behind: its latest block ${at.number} precedes the deploy block ${deployBlock}`)
+      return { reads: { block: at.number } as Record<string, unknown>, problems }
+    }
+    const wiring: Record<string, string> = {}
+    await codeChecks(r, address, at, { deployBlock, values: wiring, problems })
+    if (problems.includes(RUNTIME_DIFFERS)) return { reads: { block: at.number, runtimeMatches: false } as Record<string, unknown>, problems }
+    const lo = await settlementInterface()
+    const v = async (fn: string) => (await r.view(lo, address, fn, [], at.hash))[0]
+    // ROUTER, WVC and FACTORY as codeChecks read them; then each value is checked as soon as it is read.
+    const reads: Record<string, unknown> = { block: at.number, blockHash: at.hash, runtimeMatches: true, ...wiring }
+    if ((reads.paused = await v('paused')) !== true) problems.push('paused() != true')
+    if (utils.getAddress((reads.owner = await v('owner')) as string) !== utils.getAddress(deployer)) problems.push('owner() != deployer')
+    if ((reads.pendingOwner = await v('pendingOwner')) !== ethers.constants.AddressZero) problems.push('pendingOwner() != 0')
+    if ((reads.DEPLOY_BLOCK = (await v('DEPLOY_BLOCK')).toNumber()) !== deployBlock) problems.push(`DEPLOY_BLOCK() ${reads.DEPLOY_BLOCK} != the deploy block ${deployBlock}`)
+    if ((reads.nextOrderId = (await v('nextOrderId')).toNumber()) !== 1) problems.push('nextOrderId() != 1')
+    return { reads, problems }
+  } catch (e) {
+    throw withFound(e, problems)
   }
-  if (reads.paused !== true) problems.push('paused() != true')
-  if (utils.getAddress(reads.owner) !== utils.getAddress(deployer)) problems.push('owner() != deployer')
-  if (reads.pendingOwner !== ethers.constants.AddressZero) problems.push('pendingOwner() != 0')
-  if (reads.DEPLOY_BLOCK !== deployBlock) problems.push(`DEPLOY_BLOCK() ${reads.DEPLOY_BLOCK} != the deploy block ${deployBlock}`)
-  if (reads.nextOrderId !== 1) problems.push('nextOrderId() != 1')
-  return { reads, problems }
 }
 
 // ------------------------------------------------------------------------------------------- step 3: nominate
@@ -283,8 +291,8 @@ export interface SafeTxFile {
 
 /// Fills the committed template for a deployed settlement: `to` = the settlement, data = acceptOwnership(), and the
 /// nonce read from VinuSafe now (§9.3 step 4). Regenerate if another Safe transaction executes first.
-export async function buildSafeTx(r: StrictReader, template: SafeTxFile, settlement: string, chainId: number = CHAIN_ID): Promise<SafeTxFile> {
-  const at = await r.block()
+export async function buildSafeTx(r: StrictReader, template: SafeTxFile, settlement: string, chainId: number = CHAIN_ID, snapshot?: Snapshot): Promise<SafeTxFile> {
+  const at = snapshot ?? (await r.block())
   const nonce = (await r.view(SAFE, EXPECTED.vinuSafe, 'nonce', [], at.hash))[0].toString()
   const tx: SafeTxFile = { ...template, chainId, to: utils.getAddress(settlement), nonce }
   tx.safeTxHash = await safeTxHash(r, tx, at)
@@ -362,9 +370,10 @@ export const LOG_PROBLEMS = {
 //
 // Why the state carries safety (spec §9.3, handover README). In LimitOrderSettlement.sol, nextOrderId is written only
 // by its initialiser (= 1, line 70) and by `nextOrderId++` in placeOrder (line 102), and never goes down; fill and
-// cancelOrder revert UnknownOrder for an order that does not exist; pause and unpause change only the paused flag. So
-// the audited code at the address, owner, pendingOwner, paused() == true and nextOrderId() == 1, all read at one block
-// hash, show that no order was ever placed and that the contract is paused at that block, whatever the node's log
+// cancelOrder revert UnknownOrder for an order that does not exist (fill also reverts while paused); pause and unpause change only the paused flag. So,
+// for a contract that deployTxChecks shows was created by the verified deploy transaction (so the audited constructor set
+// the initial state; matching runtime code alone does not prove that), the audited code at the address, owner,
+// pendingOwner, paused() == true and nextOrderId() == 1, all read at one block hash, show that no order was ever placed and that the contract is paused at that block, whatever the node's log
 // answer says. The log checks corroborate: any returned log that is unexpected or malformed is still a stop.
 
 /// The §9.3 step 4 state checks, all at one snapshot block named by its hash (latest unless `at` gives a block number
@@ -439,16 +448,36 @@ export async function stateChecks(r: StrictReader, settlement: string, deployTx:
     const matches = (l: LogRecord, w: Want) =>
       is(l, w.event) && l.topics.length === 3 && l.topics[1].toLowerCase() === word(w.from) && l.topics[2].toLowerCase() === word(w.to) && same(l.transactionHash, w.tx) && same(l.blockHash, w.blockHash) && (w.block === undefined || l.blockNumber === w.block)
     const got = logs.filter(ownership).sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex)
+    const arg = (t: string | undefined) => (t === undefined ? '?' : utils.getAddress(utils.hexDataSlice(t, 12)))
+    const name = (l: LogRecord) => `${is(l, 'OwnershipTransferred') ? 'OwnershipTransferred' : 'OwnershipTransferStarted'}(${arg(l.topics[1])}, ${arg(l.topics[2])}) in block ${l.blockNumber}`
+    // A block has one log at each index, and a transaction is in one block: anything else is an inconsistent answer.
+    const seenAt = new Set<string>()
+    const txBlock = new Map<string, LogRecord>()
+    for (const l of logs) {
+      const at = `${l.blockNumber}:${l.logIndex}`
+      if (seenAt.has(at)) problems.push(`two logs in block ${l.blockNumber} share log index ${l.logIndex}`)
+      seenAt.add(at)
+      const first = txBlock.get(l.transactionHash.toLowerCase())
+      if (first && (first.blockNumber !== l.blockNumber || first.blockHash.toLowerCase() !== l.blockHash.toLowerCase())) problems.push(`transaction ${l.transactionHash} has logs in blocks ${first.blockNumber} and ${l.blockNumber}`)
+      if (!first) txBlock.set(l.transactionHash.toLowerCase(), l)
+    }
+    // The constructor, the nomination and the acceptance are separate transactions.
+    if (new Set(got.map((l) => l.transactionHash.toLowerCase())).size !== got.length) problems.push('two ownership logs come from one transaction')
     const missing = want.filter((w) => !got.some((l) => matches(l, w)))
+    const unexpected = got.filter((l) => !want.some((w) => matches(l, w)))
     for (const w of missing) problems.push(w.problem)
-    if (!missing.length && (got.length !== want.length || got.some((l, i) => !matches(l, want[i])))) {
-      const arg = (t: string | undefined) => (t === undefined ? '?' : utils.getAddress(utils.hexDataSlice(t, 12)))
-      const name = (l: LogRecord) => `${is(l, 'OwnershipTransferred') ? 'OwnershipTransferred' : 'OwnershipTransferStarted'}(${arg(l.topics[1])}, ${arg(l.topics[2])}) in block ${l.blockNumber}`
+    // Reported even when an expected log is missing, so a stop is never mistaken for a log list that is only incomplete.
+    if (unexpected.length) problems.push(`unexpected ownership log(s) since the deploy block: ${unexpected.map(name).join('; ')}`)
+    else if (!missing.length && (got.length !== want.length || got.some((l, i) => !matches(l, want[i])))) {
       problems.push(`the ownership logs since the deploy block are not exactly the expected sequence: ${got.map(name).join('; ')}`)
     }
+    // After acceptance: the acceptance found, for the explorer comparison before step 5 (handover README).
+    const accepted = pre ? undefined : got.find((l) => matches(l, want[2]))
+    if (accepted) reads.acceptance = { transactionHash: accepted.transactionHash, blockNumber: accepted.blockNumber, blockHash: accepted.blockHash }
     // Each returned log's block must be the canonical block at its height.
     for (const n of [...new Set(logs.map((l) => l.blockNumber))]) {
-      const canonical = (await r.block(n)).hash.toLowerCase()
+      // The snapshot height is compared with the snapshot's own hash, never with a fresh lookup.
+      const canonical = n === snap.number ? snap.hash.toLowerCase() : (await r.block(n)).hash.toLowerCase()
       const off = logs.filter((l) => l.blockNumber === n && l.blockHash.toLowerCase() !== canonical)
       if (off.length) problems.push(`${off.length} log(s) name block hash ${off[0].blockHash} for block ${n}, whose canonical hash is ${canonical}`)
     }
@@ -467,13 +496,13 @@ export async function stateChecks(r: StrictReader, settlement: string, deployTx:
 /// failed read throws. The Safe nonce is read again at the latest block last, so a Safe transaction mined while the
 /// checks ran makes the file stale instead of passing; a latest block that went back, or a snapshot block that changed
 /// hash meanwhile, is a problem too.
-export async function validateSafeTx(r: StrictReader, tx: unknown, template: SafeTxFile, settlement: string, opts: { chainId?: number; deployTx: string }) {
+export async function validateSafeTx(r: StrictReader, tx: unknown, template: SafeTxFile, settlement: string, opts: { chainId?: number; deployTx: string; snapshot?: Snapshot }) {
   const schema = safeFileProblems(tx, template, settlement, opts.chainId ?? CHAIN_ID)
   if (schema.length) return { ok: false, problems: schema, callOk: false }
   const file = tx as SafeTxFile
   const problems: string[] = []
   try {
-    const snap = await r.block()
+    const snap = opts.snapshot ?? (await r.block()) // a generated file passes the snapshot it was built at
     const nonce = (await r.view(SAFE, EXPECTED.vinuSafe, 'nonce', [], snap.hash))[0].toString()
     if (file.nonce !== nonce) problems.push(`nonce ${file.nonce} != VinuSafe.nonce() ${nonce}: regenerate the file`)
     const hash = await safeTxHash(r, file, snap)

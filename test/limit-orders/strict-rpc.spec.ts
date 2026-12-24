@@ -50,7 +50,7 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
         ['HTTP 429', (b) => ({ status: 429, text: ok(b) }), /HTTP 429/],
         ['HTTP 204', () => ({ status: 204, text: '' }), /HTTP 204/],
         ['another id', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id + 1, result: '0x' }) }), /response id \d+ != request id \d+/],
-        ['id as a string', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: String(b.id), result: '0x' }) }), /response id "\d+" != request id/],
+        ['id as a string', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: String(b.id), result: '0x' }) }), /response id a string of \d+ characters? != request id/],
         ['an error with a result', (b) => ({ text: ok(b, { error: { code: -32000, message: 'execution reverted' } }) }), /error \{"code":-32000/],
         ['no result', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id }) }), /has no result/],
         ['no jsonrpc', (b) => ({ text: JSON.stringify({ id: b.id, result: '0x' }) }), /not JSON-RPC 2\.0/],
@@ -79,15 +79,33 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
         ['non-JSON body', (b) => ({ text: echo(b) }), /^eth_blockNumber: response is not JSON \(\d+-byte body not shown\)$/],
         ['error member', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -1, message: echo(b) } }) }), /^eth_blockNumber: error \{.*<redacted>/],
       ]
+      // One request per case: its rejection must have the expected form and hold no part of the URL.
+      const leakFree = async (p: Promise<unknown>, re: RegExp, label: string) => {
+        const e: any = await p.then(
+          () => expect.fail(`${label} resolved`),
+          (x) => x
+        )
+        expect(e.message, label).to.match(re).and.not.match(leak)
+      }
       for (const [label, r, re] of cases) {
         reply = r
-        await rejects(httpTransport(secret).request('eth_blockNumber', []), re, label)
-        await httpTransport(secret).request('eth_blockNumber', []).catch((e) => expect(e.message, label).to.not.match(leak))
+        await leakFree(httpTransport(secret).request('eth_blockNumber', []), re, label)
       }
+      // An echoed id or result value is not shown either: only its length.
+      reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: echo(b), result: '0x1' }) })
+      await leakFree(httpTransport(secret).request('eth_chainId', []), /^eth_chainId: response id a string of \d+ characters != request id \d+$/, 'echoed id')
+      reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, result: echo(b) }) })
+      await leakFree(new StrictReader(httpTransport(secret)).chainId(), /^eth_chainId: a string of \d+ characters is not a quantity$/, 'echoed result')
+      reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, result: { url: echo(b) } }) })
+      await leakFree(new StrictReader(httpTransport(secret)).call({ to: ADDR, data: '0x' }, HASH), /^eth_call: an object is not byte data$/, 'echoed object')
+      // A key that is itself short hex, echoed as a malformed hash, is not shown either.
+      const hexKey = '0xdeadbeef5ec2e7'
+      reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, result: { number: '0x10', hash: hexKey } }) })
+      const e: any = await new StrictReader(httpTransport(`${url}/${hexKey}`)).block(16).then(() => expect.fail('hex key resolved'), (x) => x)
+      expect(e.message).to.equal('eth_getBlockByNumber.hash: a string of 16 characters is not a 32-byte hash')
       // A transport failure (nothing listens on port 9) names neither the host nor the key.
       const down = 'http://user:s3cret@127.0.0.1:9/key-abc123?token=t0k3n'
-      await rejects(httpTransport(down).request('eth_blockNumber', []), /^eth_blockNumber: request failed: /, 'refused')
-      await httpTransport(down).request('eth_blockNumber', []).catch((e) => expect(e.message).to.not.match(leak))
+      await leakFree(httpTransport(down).request('eth_blockNumber', []), /^eth_blockNumber: request failed: /, 'refused')
       // An unparsable URL or another scheme is refused without echoing the input.
       for (const bad of ['not a url key-abc123', 'ftp://user:s3cret@127.0.0.1/key-abc123', 'ws://127.0.0.1/key-abc123']) {
         let msg = ''
@@ -175,7 +193,7 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       // A removed log, or one whose removed flag is missing or not a boolean, is refused.
       await rejects(logs([{ ...log, removed: true }]), /removed = true, not false/)
       await rejects(logs([{ ...log, removed: undefined }]), /removed = undefined, not false/)
-      await rejects(logs([{ ...log, removed: 'false' }]), /removed = "false", not false/)
+      await rejects(logs([{ ...log, removed: 'false' }]), /removed = a string of 5 characters, not false/)
       await rejects(logs([{ ...log, topics: ['0x12'] }]), /is not a 32-byte hash/)
       await rejects(logs([{ ...log, topics: ['0X' + 'ab'.repeat(32)] }]), /is not a 32-byte hash/) // the prefix is literal 0x
       await rejects(logs([{ ...log, topics: 'x' }]), /topics is not a non-empty array/)
