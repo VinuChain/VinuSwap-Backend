@@ -7,7 +7,8 @@
 //       docs/limit-orders/handover/accept-ownership.<address>.json).
 //   LO_SETTLEMENT=0x... LO_DEPLOY_TX=0x... LO_SAFE_TX=<file> npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu
 //       validates an existing file only. Run it again immediately before the owners sign, and again after execution
-//       with LO_PHASE=post-accept for the post-acceptance checks.
+//       with LO_PHASE=post-accept for the post-acceptance checks. LO_PHASE is pre-accept (the default) or post-accept;
+//       any other value is refused.
 //
 // LO_DEPLOY_TX is the deployment's transaction hash, which deploy.ts prints: every phase checks that this transaction
 // created the settlement from the audited creation code (handover-lib's deployTxChecks).
@@ -32,7 +33,7 @@ export interface RunResult {
   ok: boolean
   problems: string[]
   fileProblems?: string[] // the file is wrong or stale: regenerate it
-  inputProblems?: string[] // LO_DEPLOY_TX does not name this settlement's creation: check it and run again
+  inputProblems?: string[] // an input does not match this deployment (LO_SETTLEMENT/LO_DEPLOY_TX, LO_PHASE): fix it and run again
   stateProblems?: string[] // the deployment is not in the §9.3 state: abandon it
   rpcProblems?: string[] // a check could not run (timeout, rate limit): nothing was decided, run it again
   file?: string // the Safe transaction file validated, or written after it passed
@@ -52,7 +53,7 @@ export async function runSafeAcceptance(provider: providers.JsonRpcProvider, opt
 
   if (opts.phase === 'post-accept') {
     const post = await stateChecks(provider, settlement, opts.deployTx, 'post-accept')
-    return { ok: post.problems.length === 0, problems: post.problems, inputProblems: post.inputProblems, stateProblems: post.stateProblems, state: post.reads }
+    return { ok: post.problems.length === 0, problems: post.problems, inputProblems: post.inputProblems, stateProblems: post.stateProblems, rpcProblems: post.rpcProblems, state: post.reads }
   }
 
   let tx: SafeTxFile
@@ -75,7 +76,7 @@ export async function runSafeAcceptance(provider: providers.JsonRpcProvider, opt
 
 const RETRY = 'A CHECK COULD NOT RUN (an RPC call failed): it decided nothing. Do not sign or publish. Run it again, and act only on a run that completes.'
 /// What the operator must do after a failed run, or undefined if it passed. A decided state problem wins: a failed RPC
-/// call or a wrong LO_DEPLOY_TX elsewhere in the same run does not undo it.
+/// call or a wrong input elsewhere in the same run does not undo it.
 export function advice(result: RunResult, post: boolean): string | undefined {
   if (result.ok) return undefined
   if (result.stateProblems?.length && post) {
@@ -87,18 +88,20 @@ export function advice(result: RunResult, post: boolean): string | undefined {
   return 'THE SAFE FILE IS WRONG OR STALE: do not sign it. Regenerate it (run again without LO_SAFE_TX), then validate the new file.'
 }
 
-const CHECK_INPUT = 'LO_DEPLOY_TX DOES NOT NAME THIS SETTLEMENT\'S CREATION TRANSACTION: that proves nothing about the deployment. Do not sign or publish. Check LO_DEPLOY_TX against what deploy.ts printed (or wait for the node to catch up) and run again.'
+const CHECK_INPUT = 'AN INPUT DOES NOT MATCH THIS DEPLOYMENT (see the input problems above): that proves nothing about the deployment. Do not sign or publish. Check LO_SETTLEMENT and LO_DEPLOY_TX against what deploy.ts printed and LO_PHASE against the handover step (or wait for the node to catch up), then run again.'
 
 async function main() {
   const { chainId } = await ethers.provider.getNetwork()
   if (chainId !== CHAIN_ID) throw new Error(`connected to chain ${chainId}; this script runs against chain ${CHAIN_ID} only`)
-  const post = process.env.LO_PHASE === 'post-accept'
+  const phase = process.env.LO_PHASE || 'pre-accept'
+  if (phase !== 'pre-accept' && phase !== 'post-accept') throw new Error(`LO_PHASE=${phase}: set pre-accept (the default) or post-accept`)
+  const post = phase === 'post-accept'
   const result = await runSafeAcceptance(ethers.provider, {
     settlement: process.env.LO_SETTLEMENT as string,
     deployTx: process.env.LO_DEPLOY_TX as string,
     safeTx: process.env.LO_SAFE_TX,
     out: process.env.LO_SAFE_TX_OUT,
-    phase: post ? 'post-accept' : 'pre-accept',
+    phase,
   })
   console.log(JSON.stringify(result, null, 2))
   const a = advice(result, post)

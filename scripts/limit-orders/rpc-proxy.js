@@ -4,8 +4,9 @@
 //   node scripts/limit-orders/rpc-proxy.js [port=8547]
 //   VINUSWAP_RPC_URL=http://127.0.0.1:8547 LO_FORK=1 npx hardhat test test/limit-orders/<suite>.fork.spec.ts
 //
-// Read-only by construction: it refuses every method that could send a transaction. The upstream defaults to
-// https://rpc.vinuchain.org (override with LO_UPSTREAM_RPC). A fork fetches storage in parallel bursts and the public
+// Read-only by construction: it forwards only the read methods in ALLOWED and refuses every other method, so what it
+// forwards never depends on what the upstream exposes. The upstream defaults to
+// https://rpc.vinuchain.org (override with LO_UPSTREAM_RPC, http or https). A fork fetches storage in parallel bursts and the public
 // RPC limits the request rate, so at most LO_UPSTREAM_CONCURRENCY (default 2) requests are in flight upstream at once.
 const http = require('http')
 const https = require('https')
@@ -14,9 +15,15 @@ const UPSTREAM = new URL(process.env.LO_UPSTREAM_RPC || 'https://rpc.vinuchain.o
 const PORT = Number(process.argv[2] || 8547)
 const MAX_TRIES = 12
 const CONCURRENCY = Math.max(1, Number(process.env.LO_UPSTREAM_CONCURRENCY) || 2)
-const REFUSED = new Set(['eth_sendRawTransaction', 'eth_sendTransaction', 'eth_sign', 'eth_signTransaction', 'personal_sign'])
+const MAX_DELAY_MS = 15_000 // every retry delay, a server's Retry-After included, is capped here
+// What a Hardhat fork, ethers' StaticJsonRpcProvider and the parity script read. Nothing here can change chain state.
+const ALLOWED = new Set([
+  'eth_blockNumber', 'eth_chainId', 'net_version', 'web3_clientVersion', 'eth_gasPrice', 'eth_feeHistory', 'eth_maxPriorityFeePerGas',
+  'eth_getBlockByNumber', 'eth_getBlockByHash', 'eth_getBalance', 'eth_getCode', 'eth_getStorageAt', 'eth_getTransactionCount',
+  'eth_getTransactionByHash', 'eth_getTransactionReceipt', 'eth_getLogs', 'eth_call', 'eth_estimateGas',
+])
 const cache = new Map()
-const stats = { requests: 0, cacheHits: 0, retries: 0, refused: 0, failures: 0 }
+const stats = { requests: 0, cacheHits: 0, retries: 0, refused: 0, failures: 0, refusedMethods: {} }
 
 const isHexBlock = (v) => typeof v === 'string' && /^0x[0-9a-f]+$/i.test(v) && v.length <= 18
 const isBlockObj = (v) => v && typeof v === 'object' && (isHexBlock(v.blockNumber) || typeof v.blockHash === 'string')
@@ -70,12 +77,19 @@ function post(body) {
 
 function postNow(body) {
   return new Promise((resolve, reject) => {
-    const req = https.request(
-      { hostname: UPSTREAM.hostname, port: UPSTREAM.port || 443, path: UPSTREAM.pathname + UPSTREAM.search, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }, timeout: 30_000 },
+    const req = (UPSTREAM.protocol === 'http:' ? http : https).request(
+      { hostname: UPSTREAM.hostname, port: UPSTREAM.port || (UPSTREAM.protocol === 'http:' ? 80 : 443), path: UPSTREAM.pathname + UPSTREAM.search, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }, timeout: 30_000 },
       (res) => {
         let data = ''
         res.on('data', (c) => (data += c))
-        res.on('end', () => resolve({ status: res.statusCode, data, retryAfter: Number(res.headers['retry-after']) || 0 }))
+        // A connection dropped mid-body reports on the response, not the request: without these the promise never
+        // settles and the upstream slot is never released.
+        res.on('error', reject)
+        res.on('aborted', () => reject(new Error('upstream aborted the response')))
+        res.on('end', () => {
+          if (res.complete) resolve({ status: res.statusCode, data, retryAfter: Number(res.headers['retry-after']) || 0 })
+          else reject(new Error('upstream response ended before it was complete'))
+        })
       }
     )
     req.on('timeout', () => req.destroy(new Error('upstream timeout')))
@@ -99,14 +113,16 @@ async function forward(single) {
       return JSON.stringify({ jsonrpc: '2.0', id: single.id, error: { code: -32603, message: `upstream ${res.status}: ${res.data.slice(0, 200)}` } })
     }
     stats.retries++
-    await sleep(res.retryAfter ? res.retryAfter * 1000 : Math.min(250 * 2 ** (attempt - 1), 15000))
+    const delay = res.retryAfter > 0 ? res.retryAfter * 1000 : 250 * 2 ** (attempt - 1)
+    await sleep(Math.min(delay, MAX_DELAY_MS))
   }
 }
 
 async function handle(single) {
   stats.requests++
-  if (REFUSED.has(single.method)) {
+  if (!ALLOWED.has(single.method)) {
     stats.refused++
+    stats.refusedMethods[single.method] = (stats.refusedMethods[single.method] || 0) + 1
     return { jsonrpc: '2.0', id: single.id, error: { code: -32601, message: `${single.method} refused by the read-only fork proxy` } }
   }
   const key = cacheable(single) ? JSON.stringify([single.method, single.params]) : null

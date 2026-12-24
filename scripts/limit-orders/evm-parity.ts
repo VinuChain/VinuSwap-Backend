@@ -9,19 +9,15 @@
 import { ethers, network } from 'hardhat'
 import { utils } from 'ethers'
 import { LIVE, RPC, path } from '../../test/limit-orders/shared/fork'
+import { lowestBy, probe } from '../../test/limit-orders/shared/gas'
 
 const FROM = LIVE.DEPLOYER_EOA // any account holding a little VC; eth_call needs no signature
 
-async function lowest(call: (gas: number) => Promise<boolean>, cap = 6_000_000): Promise<number> {
-  if (!(await call(cap))) throw new Error('fails at cap')
-  let lo = 21_000
-  let hi = cap
-  while (hi - lo > 1) {
-    const mid = Math.floor((lo + hi) / 2)
-    if (await call(mid)) hi = mid
-    else lo = mid
-  }
-  return hi
+// The exact lowest passing limit. Only a revert or out-of-gas moves the bounds: a timeout, rate limit or missing fork
+// state stops the run instead of inflating the figure (probe), and the result is confirmed at both sides (lowestBy).
+async function lowest(call: (gas: number) => Promise<boolean>, label: string, cap = 6_000_000): Promise<number> {
+  if (!(await call(cap))) throw new Error(`${label}: fails at cap`)
+  return lowestBy(call, cap, label)
 }
 
 async function main() {
@@ -55,14 +51,7 @@ async function main() {
   const onChain: number[] = []
   for (const t of txs) {
     onChain.push(
-      await lowest(async (gas) => {
-        try {
-          await remote.send('eth_call', [{ from: FROM, to: t.to, data: t.data, value: utils.hexValue(t.value), gas: utils.hexValue(gas) }, tag])
-          return true
-        } catch {
-          return false
-        }
-      })
+      await lowest((gas) => probe(() => remote.send('eth_call', [{ from: FROM, to: t.to, data: t.data, value: utils.hexValue(t.value), gas: utils.hexValue(gas) }, tag])), `${t.name} on chain 207`)
     )
   }
 
@@ -83,14 +72,7 @@ async function main() {
   const onFork: number[] = []
   for (const t of txs) {
     onFork.push(
-      await lowest(async (gas) => {
-        try {
-          await network.provider.send('eth_call', [{ from: FROM, to: t.to, data: t.data, value: utils.hexValue(t.value), gas: utils.hexValue(gas) }, 'latest'])
-          return true
-        } catch {
-          return false
-        }
-      })
+      await lowest((gas) => probe(() => network.provider.send('eth_call', [{ from: FROM, to: t.to, data: t.data, value: utils.hexValue(t.value), gas: utils.hexValue(gas) }, 'latest'])), `${t.name} on the fork`)
     )
   }
   const rows = txs.map((t, i) => ({ name: t.name, chain207: onChain[i], hardhatFork: onFork[i], diff: onFork[i] - onChain[i] }))

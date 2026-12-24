@@ -152,7 +152,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     expect(await safe.nonce()).to.equal(nonce)
   })
 
-  it('rejects a reverting acceptance, an altered or unhashed file, a wrong owner, a forged or wrong deploy transaction and a contract that is not the artifact', async () => {
+  it('rejects a reverting acceptance, an altered or unhashed file, a wrong owner, a forged or wrong deploy transaction, a wrong address and a contract that is not the artifact', async () => {
     // Before nomination acceptOwnership() reverts for the Safe: the raw eth_call must report it.
     const d = await deploy(deployer)
     const early = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out: path.join(tmp, 'early.json') })
@@ -206,9 +206,16 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     expect(wrongTx.ok).to.equal(false)
     expect(wrongTx.inputProblems).to.include('deploy transaction is not a contract creation')
 
-    // A contract that is not the artifact at all.
+    // Another contract's address with this deployment's transaction: nothing links the two, so its code is not judged
+    // and the operator is told to check the inputs, not to abandon the deployment.
     const notIt = await runSafeAcceptance(ethers.provider, { chainId, settlement: LIVE.ROUTER, deployTx: d.txHash })
-    expect(notIt.stateProblems).to.include('runtime code differs from the artifact')
+    expect(notIt.ok).to.equal(false)
+    expect(notIt.inputProblems).to.deep.equal([`deploy transaction created ${d.address}, not ${LIVE.ROUTER}`])
+    expect(notIt.stateProblems).to.deep.equal([])
+    // Code that is not the artifact at an address its own creation made, from the Deployer EOA: a state problem.
+    const junk = await (await deployer.sendTransaction({ data: '0x600160005360016000f3' })).wait()
+    const junkCheck = await runSafeAcceptance(ethers.provider, { chainId, settlement: junk.contractAddress, deployTx: junk.transactionHash })
+    expect(junkCheck.stateProblems).to.include('runtime code differs from the artifact')
   })
 
   it('aborts before acceptance on a stale Safe nonce: the file must be regenerated', async () => {

@@ -11,15 +11,52 @@ export interface Tx {
 
 const hexValue = (tx: Tx) => (tx.value ? utils.hexValue(tx.value) : undefined)
 
+// An eth_call that failed because the call itself failed at that gas limit: it reverted or ran out of gas. The
+// in-process Hardhat network throws a SolidityError with no `code` for a revert and a -32000 "Transaction ran out of
+// gas" for exhaustion; a geth-style node answers -32000 or 3 with an execution message. Anything else (a Hardhat or
+// ethers transport error, the fork proxy's -32603 "upstream ..." error, missing fork state) decides nothing about the
+// gas limit, so a gas search must stop rather than count it as a failure.
+const EXECUTION = /^(VM Exception while processing transaction|Transaction reverted|Transaction ran out of gas|reverted\b|revert\b|invalid opcode|execution reverted|out of gas|gas required exceeds allowance|intrinsic gas too low|contract creation code storage out of gas|stack (underflow|overflow))/i
+export function isExecutionFailure(e: any): boolean {
+  // ethers v5's fetchJson wraps a node's JSON-RPC error answer as SERVER_ERROR "processing response error" with the
+  // answer in `error`; a transport failure (an HTTP status, a timeout) carries no such numeric answer.
+  if (e?.code === 'SERVER_ERROR' && typeof e?.error?.code === 'number') e = e.error
+  if (!e || e._isHardhatError === true || typeof e.code === 'string') return false
+  if (e.code !== undefined && e.code !== -32000 && e.code !== 3) return false
+  return EXECUTION.test(String(e.message ?? ''))
+}
+
+// One gas-search probe: true if `send` returns byte data, false if the call failed at this limit, and it throws on
+// anything inconclusive (a transport failure or a malformed result).
+export async function probe(send: () => Promise<unknown>): Promise<boolean> {
+  let ret: unknown
+  try {
+    ret = await send()
+  } catch (e: any) {
+    if (isExecutionFailure(e)) return false
+    throw new Error(`gas search stopped: an eth_call failed for a reason other than gas (${String(e?.code ?? 'error')}): ${String(e?.message ?? e).slice(0, 160)}`)
+  }
+  if (typeof ret !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(ret)) throw new Error(`gas search stopped: malformed eth_call result ${JSON.stringify(ret)?.slice(0, 80)}`)
+  return true
+}
+
+// The exact lowest passing limit by binary search over `ok`, then confirmed: it passes again and one gas less fails.
+export async function lowestBy(ok: (gas: number) => Promise<boolean>, cap: number, label = 'transaction'): Promise<number> {
+  let lo = 21_000
+  let hi = cap
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (await ok(mid)) hi = mid
+    else lo = mid
+  }
+  if (!(await ok(hi)) || (await ok(hi - 1))) throw new Error(`${label}: the lowest passing limit ${hi} did not reproduce (passes at ${hi}, fails at ${hi - 1})`)
+  return hi
+}
+
 // eth_call against the pending block, so the simulated block context (timestamp, and with it any pool oracle write)
 // is the one the next mined transaction gets.
 export async function callOk(tx: Tx, gas: number): Promise<boolean> {
-  try {
-    await network.provider.send('eth_call', [{ ...tx, gas: utils.hexValue(gas), value: hexValue(tx) }, 'pending'])
-    return true
-  } catch {
-    return false
-  }
+  return probe(() => network.provider.send('eth_call', [{ ...tx, gas: utils.hexValue(gas), value: hexValue(tx) }, 'pending']))
 }
 
 export async function revertData(tx: Tx, gas: number): Promise<string> {
@@ -35,16 +72,10 @@ export async function revertData(tx: Tx, gas: number): Promise<string> {
 // The exact lowest gas limit at which `tx` succeeds, by binary search with eth_call. This is what
 // eth_estimateGas is meant to return; Hardhat's estimate is a passing limit, not always the lowest. The search
 // stays below `cap` because a gas-burning payee consumes whatever it is forwarded.
+// Only a revert or out-of-gas moves the bounds (probe); the result is confirmed at both sides (lowestBy).
 export async function lowestPassingGas(tx: Tx, cap = 2_000_000): Promise<number> {
   if (!(await callOk(tx, cap))) throw new Error(`transaction fails even at ${cap} gas: ${await revertData(tx, cap)}`)
-  let lo = 21_000
-  let hi = cap
-  while (hi - lo > 1) {
-    const mid = Math.floor((lo + hi) / 2)
-    if (await callOk(tx, mid)) hi = mid
-    else lo = mid
-  }
-  return hi
+  return lowestBy((gas) => callOk(tx, gas), cap)
 }
 
 // Sends `tx` from an unlocked or impersonated account with an exact gas limit. Returns the hash and status; a

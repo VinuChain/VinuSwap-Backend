@@ -1,6 +1,6 @@
 # LimitOrderSettlement coverage report
 
-Measured for ticket #27 with solidity-coverage 0.8.17, last on 2026-12-24 at 13:26 UTC after the round-1 review fixes. The run passed 69 tests.
+Measured for ticket #27 with solidity-coverage 0.8.17, last on 2026-12-24 at 16:02 UTC after the round-3 review fixes (the contracts are unchanged since the round-1 fixes). The run passed 70 tests: 126 of 126 branches and 100 of 100 statements in `LimitOrderSettlement.sol`, 12 of 12 branches in `LimitOrderMath.sol`.
 
 | File | Statements | Branches | Functions | Lines |
 | --- | ---: | ---: | ---: | ---: |

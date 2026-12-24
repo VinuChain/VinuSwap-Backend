@@ -1,15 +1,16 @@
 // Handover artefacts that need no fork (spec §9.3): the committed standard-JSON verification input reproduces the
 // artifact's bytecode under solc 0.8.26, the Safe acceptance template has the fields step 4 requires, and the
 // acceptance simulation tells a revert (abandon) from an RPC failure (run again), the deploy-transaction check tells a
-// wrong LO_DEPLOY_TX (check it) from a wrong deployment (abandon), and the operator advice follows that order.
+// wrong LO_DEPLOY_TX (check it) from a wrong deployment (abandon), the state checks keep what they decided through a
+// later RPC failure, and the operator advice follows that order.
 // The fork rehearsal of the whole handover is handover.fork.spec.ts.
 import fs from 'fs'
 import { expect } from 'chai'
 import { artifacts, ethers } from 'hardhat'
-import { utils } from 'ethers'
+import { BigNumber, utils } from 'ethers'
 import { OUT, standardInput } from '../../scripts/limit-orders/verify-input'
-import { TEMPLATE_PATH, SELECTORS, EXPECTED, deployTxChecks, simulateAcceptance } from '../../scripts/limit-orders/handover-lib'
-import { advice } from '../../scripts/limit-orders/safe-acceptance'
+import { TEMPLATE_PATH, SELECTORS, EXPECTED, SAFE_ABI, LOG_CHUNK, creationData, deployTxChecks, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
+import { advice, runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
 import { ProviderError } from 'hardhat/internal/core/providers/errors'
 import { HardhatError } from 'hardhat/internal/core/errors'
 import { ERRORS } from 'hardhat/internal/core/errors-list'
@@ -84,6 +85,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
       new HardhatError(ERRORS.NETWORK.INVALID_JSON_RESPONSE, { response: '<html>upstream: execution reverted</html>' }),
       new ProviderError('upstream request failed: execution reverted upstream', -32000),
       new ProviderError('Too Many Requests error received from rpc.example', -32005),
+      // A gateway's JSON-RPC error relayed by Hardhat's HTTP provider (so _isProviderError is set) in VM wording.
+      new ProviderError('revert: upstream gateway rejected the request', -32603),
     ]
     for (const e of notReverts) {
       const r = await simulateAcceptance(reject(e), at)
@@ -136,8 +139,110 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(advice({ ok: true, problems: [] }, false)).to.equal(undefined)
     expect(advice(r({ stateProblems: ['1 Unpaused/OrderPlaced log(s)'], rpcProblems: ['429'] }), false)).to.match(/^PRE-ACCEPT CHECK FAILED/)
     expect(advice(r({ stateProblems: ['paused() != true'], inputProblems: ['not found'] }), true)).to.match(/^POST-ACCEPTANCE CHECK FAILED/)
-    expect(advice(r({ inputProblems: ['not found'], rpcProblems: ['429'], fileProblems: ['nonce'] }), false)).to.match(/^LO_DEPLOY_TX DOES NOT NAME/)
+    expect(advice(r({ inputProblems: ['not found'], rpcProblems: ['429'], fileProblems: ['nonce'] }), false)).to.match(/^AN INPUT DOES NOT MATCH/)
     expect(advice(r({ rpcProblems: ['429'], fileProblems: ['nonce'] }), false)).to.match(/^A CHECK COULD NOT RUN/)
     expect(advice(r({ fileProblems: ['nonce'] }), false)).to.match(/^THE SAFE FILE IS WRONG OR STALE/)
+  })
+
+  // A scripted chain-207 view: the audited runtime at AT, created by TX from the Deployer EOA with the audited input in
+  // block 100, and read answers each test overrides. A function answer may throw, as an RPC failure would.
+  const AT = '0x00000000000000000000000000000000000000A7'
+  const TX = utils.hexZeroPad('0x07', 32)
+  const timeout = () => Object.assign(new Error('timeout'), { code: 'TIMEOUT' })
+  async function chain(over: Record<string, any> = {}) {
+    const art = await artifacts.readArtifact('LimitOrderSettlement')
+    const lo = new utils.Interface(art.abi)
+    const safeI = new utils.Interface(SAFE_ABI)
+    const a: Record<string, any> = {
+      tx: { hash: TX, from: EXPECTED.deployer, to: null, data: await creationData() },
+      receipt: { contractAddress: AT, status: 1, blockNumber: 100 },
+      code: art.deployedBytecode,
+      blockNumber: 150,
+      ROUTER: EXPECTED.router, WVC: EXPECTED.wvc, FACTORY: EXPECTED.factory, DEPLOY_BLOCK: 100,
+      owner: EXPECTED.deployer, pendingOwner: EXPECTED.vinuSafe, paused: true, nextOrderId: 1,
+      logs: () => [], nonce: 5, safeTxHash: utils.hexZeroPad('0x5afe', 32), acceptance: '0x',
+      ...over,
+    }
+    const v = (k: string, ...args: any[]) => (typeof a[k] === 'function' ? a[k](...args) : a[k])
+    const counts: Record<string, number> = {}
+    const provider: any = {
+      _isProvider: true,
+      counts,
+      getTransaction: async () => v('tx'),
+      getTransactionReceipt: async () => v('receipt'),
+      getCode: async () => ((counts.getCode = (counts.getCode ?? 0) + 1), v('code')),
+      getBlockNumber: async () => v('blockNumber'),
+      getLogs: async (f: any) => v('logs', f),
+      send: async () => v('acceptance'),
+      call: async (t: any) => {
+        if (utils.getAddress(t.to) === EXPECTED.vinuSafe) {
+          const f = safeI.getFunction(t.data.slice(0, 10))
+          return safeI.encodeFunctionResult(f, [v(f.name === 'nonce' ? 'nonce' : 'safeTxHash')])
+        }
+        const f = lo.getFunction(t.data.slice(0, 10))
+        return lo.encodeFunctionResult(f, [v(f.name)])
+      },
+    }
+    return provider
+  }
+
+  it('the state checks keep every decided problem through a later RPC failure, and the CLI advice acts on it', async () => {
+    // The scripted chain passes as it stands, so each case below changes only what it tests.
+    expect((await stateChecks(await chain(), AT, TX, 'pre-accept')).problems).to.deep.equal([])
+    // A creation-input mismatch, then a log scan that times out (post-accept, through the CLI): abandon and pause.
+    const accepted = { owner: EXPECTED.vinuSafe, pendingOwner: ethers.constants.AddressZero }
+    const forgedThenTimeout = await chain({ ...accepted, tx: { hash: TX, from: EXPECTED.deployer, to: null, data: '0x00' }, logs: () => { throw timeout() } })
+    const cli = await runSafeAcceptance(forgedThenTimeout, { settlement: AT, deployTx: TX, phase: 'post-accept' })
+    expect(cli.stateProblems).to.deep.equal(['deploy transaction input != audited creation code + expected constructor arguments'])
+    expect(cli.rpcProblems!.join('; ')).to.match(/a read failed.*\(TIMEOUT\)/)
+    expect(advice(cli, true)).to.match(/^POST-ACCEPTANCE CHECK FAILED/)
+    // An unpaused contract and a log in the first chunk, then the next chunk fails: both are kept (paused() is read
+    // before the scan).
+    const log = { address: AT, topics: [], data: '0x' }
+    const chunks = await chain({ ...accepted, blockNumber: 100 + 2 * LOG_CHUNK, paused: false, logs: (f: any) => { if (f.fromBlock === 100) return [log]; throw timeout() } })
+    const c = await stateChecks(chunks, AT, TX, 'post-accept')
+    expect(c.stateProblems).to.deep.equal(['paused() != true', '1 Unpaused/OrderPlaced log(s) since the deploy block'])
+    expect(c.rpcProblems).to.have.length(1)
+    // A getter that fails after a decided problem keeps it.
+    const lateGetter = await stateChecks(await chain({ DEPLOY_BLOCK: 99, owner: () => { throw timeout() } }), AT, TX, 'pre-accept')
+    expect(lateGetter.stateProblems).to.deep.equal(["DEPLOY_BLOCK() 99 != the deploy transaction's block 100"])
+    expect(lateGetter.rpcProblems).to.have.length(1)
+  })
+
+  it('the state checks link the address to its creation before judging its code, and name the phase', async () => {
+    // A wrong LO_SETTLEMENT: the creation made another address, so the code there proves nothing and is not read.
+    const other = await chain({ receipt: { contractAddress: EXPECTED.router, status: 1, blockNumber: 100 } })
+    const wrong = await stateChecks(other, AT, TX, 'pre-accept')
+    expect(wrong).to.deep.include({ stateProblems: [], rpcProblems: [], inputProblems: [`deploy transaction created ${EXPECTED.router}, not ${AT}`] })
+    expect(other.counts.getCode ?? 0).to.equal(0)
+    // No code yet after a good creation: the node is behind. After a reverted creation: a state problem.
+    const behind = await stateChecks(await chain({ code: '0x' }), AT, TX, 'pre-accept')
+    expect(behind.stateProblems).to.deep.equal([])
+    expect(behind.rpcProblems.join('; ')).to.match(/node is behind/)
+    const reverted = await stateChecks(await chain({ code: '0x', receipt: { contractAddress: AT, status: 0, blockNumber: 100 } }), AT, TX, 'pre-accept')
+    expect(reverted).to.deep.include({ stateProblems: ['deploy transaction reverted'], rpcProblems: [] })
+    // Other code at an address the creation is shown to have made: a state problem.
+    const notIt = await stateChecks(await chain({ code: '0x6000' }), AT, TX, 'pre-accept')
+    expect(notIt.stateProblems).to.deep.equal(['runtime code differs from the artifact'])
+    // Ownership showing the other phase is a wrong LO_PHASE (or a node that is behind), not a state problem.
+    const done = await stateChecks(await chain({ owner: EXPECTED.vinuSafe, pendingOwner: ethers.constants.AddressZero }), AT, TX, 'pre-accept')
+    expect(done.stateProblems).to.deep.equal([])
+    expect(done.inputProblems.join('; ')).to.match(/LO_PHASE=post-accept/)
+    const notYet = await stateChecks(await chain(), AT, TX, 'post-accept')
+    expect(notYet.stateProblems).to.deep.equal([])
+    expect(notYet.inputProblems.join('; ')).to.match(/has not executed/)
+    expect(advice({ ok: false, problems: ['x'], inputProblems: notYet.inputProblems }, true)).to.match(/LO_PHASE/)
+  })
+
+  it('validation fails with a regenerate-file problem when the Safe nonce moves while the checks run', async () => {
+    const safeTxHash = utils.hexZeroPad('0x5afe', 32)
+    const file = { ...JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8')), to: AT, nonce: '5', safeTxHash }
+    expect((await validateSafeTx(await chain(), file, AT, { deployTx: TX })).ok).to.equal(true)
+    let reads = 0
+    const moving = await chain({ nonce: () => BigNumber.from(reads++ === 0 ? 5 : 6) })
+    const r = await validateSafeTx(moving, file, AT, { deployTx: TX })
+    expect(r.ok).to.equal(false)
+    expect(r.fileProblems).to.deep.equal(['VinuSafe.nonce() moved from 5 to 6 during validation: regenerate the file'])
+    expect(advice(r, false)).to.match(/^THE SAFE FILE IS WRONG OR STALE/)
   })
 })

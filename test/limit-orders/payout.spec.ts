@@ -10,7 +10,10 @@ import { loadFixture } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, Contract, utils } from 'ethers'
 import fs from 'fs'
 import { E18, Stack, createPool, defaultParams, deployStack, encodePath, increaseTime, place } from './shared/fixture'
-import { Tx, frameSpare, lowestPassingGas, revertData, sendExact, structLogs } from './shared/gas'
+import { Tx, frameSpare, lowestBy, lowestPassingGas, probe, revertData, sendExact, structLogs } from './shared/gas'
+import { ProviderError } from 'hardhat/internal/core/providers/errors'
+import { HardhatError } from 'hardhat/internal/core/errors'
+import { ERRORS } from 'hardhat/internal/core/errors-list'
 
 const MIN_SPARE = 10_000
 const Mode = { Accept: 0, Reject: 1, Burn: 2, ReturnBomb: 3, RevertBomb: 4 }
@@ -271,3 +274,37 @@ async function copiesReturnDataAfterPayout(hash: string, depth: number): Promise
   expect(i).to.be.gte(0)
   return logs.slice(i + 1).some((l) => l.depth === depth && l.op === 'RETURNDATACOPY')
 }
+
+// The gas search behind every measurement here and in the gas report moves its bounds only on a conclusive answer.
+describe('Gas search probes (spec §8.1 measurements)', () => {
+  it('counts only a revert or out-of-gas as a failure at that limit, stops on anything else, and confirms the boundary', async () => {
+    const fails = (e: unknown) => probe(() => Promise.reject(e))
+    const web = new utils.Logger('web/5.8.0')
+    // Conclusive: the in-process network's revert (no code) and out-of-gas, and a node's answers (ethers wraps them).
+    for (const e of [
+      new Error('Transaction reverted without a reason string'),
+      new Error('VM Exception while processing transaction: invalid opcode'),
+      new ProviderError('Transaction ran out of gas', -32000),
+      web.makeError('processing response error', utils.Logger.errors.SERVER_ERROR, { error: { code: -32000, message: 'out of gas' } }),
+      web.makeError('processing response error', utils.Logger.errors.SERVER_ERROR, { error: { code: 3, message: 'execution reverted: x' } }),
+    ]) expect(await fails(e), (e as Error).message).to.equal(false)
+    // Inconclusive: the fork proxy's upstream failure, Hardhat's own error, an HTTP 429 and a timeout from ethers.
+    for (const e of [
+      new ProviderError('upstream 429: <html>429 Too Many Requests</html>', -32603),
+      new HardhatError(ERRORS.NETWORK.INVALID_JSON_RESPONSE, { response: '<html>out of gas</html>' }),
+      web.makeError('bad response', utils.Logger.errors.SERVER_ERROR, { status: 429, body: 'too many requests' }),
+      web.makeError('timeout', utils.Logger.errors.TIMEOUT, { timeout: 120000 }),
+    ]) await fails(e).then(() => expect.fail(`counted ${(e as Error).message}`), (err) => expect(err.message).to.match(/^gas search stopped/))
+    expect(await probe(async () => '0x')).to.equal(true)
+    await probe(async () => null).then(() => expect.fail('accepted null'), (err) => expect(err.message).to.match(/malformed/))
+    // The boundary is confirmed at both sides; an answer that does not reproduce stops the search.
+    expect(await lowestBy(async (g) => g >= 50_000, 1_000_000)).to.equal(50_000)
+    // The search ends at 50,000 only after probing it once, so the confirming call is the second probe of 50,000.
+    const asked = new Set<number>()
+    const flaky = async (g: number) => g >= 50_000 && !(g === 50_000 && asked.has(g)) && asked.add(g) !== undefined
+    await lowestBy(flaky, 1_000_000).then(
+      () => expect.fail('accepted a boundary that did not reproduce'),
+      (err) => expect(err.message).to.match(/did not reproduce/)
+    )
+  })
+})
