@@ -1,0 +1,364 @@
+// Offline tests of the owner-actions evidence holder (BE#56): which VINU holder the packet's evidence and
+// checks use, in synthetic chain states served by test/owner-actions/fake-chain.ts. No network. pickHolder and
+// evidenceHolderRecord run in this process; check.ts, pilot.ts and packet.ts run unchanged from a copy under cache/
+// with synthetic docs, so nothing in docs/owner-actions is read or written.
+import { spawnSync } from 'child_process'
+import * as fs from 'fs'
+import * as path from 'path'
+import { expect } from 'chai'
+import { ethers } from 'ethers'
+import { FakeChain, FakeState, install } from './fake-chain'
+
+const REPO = path.resolve(__dirname, '..', '..')
+const OA = path.join(REPO, 'scripts', 'owner-actions')
+const lib = require('../../scripts/owner-actions/lib')
+const { ADDR } = lib
+// pilot-constants parses PILOT_POOLS when it loads: loaded in before(), once the environment is cleared
+let FALLBACK_HOLDER: string, TIERS_A: any[], TIERS_B: any[], P1: string, P2: string, evidenceHolderRecord: (h: any, pin?: string) => any
+
+const at = (n: number) => ethers.utils.getAddress('0x' + n.toString(16).padStart(40, '0'))
+const vinu = (n: number) => ethers.utils.parseUnits(String(n), 18 + 9).toString() // n billion VINU
+const LOW = at(0xa01) // 0.5 B: below table B's first tier (1 B)
+const RICH = at(0xa02) // 20 B
+const QUIET = at(0xa03) // 3 B, never traded: only in VINU's Transfer history (in its second 100k-block log chunk)
+const BIG = at(0xa04) // never traded either
+const CONTRACT = at(0xc01) // the largest balance, but a contract: never an evidence holder
+const VIR = at(0xb01)
+const TD1 = ADDR.tieredLegacy
+const TD2 = ADDR.tieredUnreferenced
+const table = (t: { threshold: string; discountBps: number }[]) => ({ owner: ADDR.deployer, token: ADDR.VINU, thresholds: t.map(x => x.threshold), discounts: t.map(x => x.discountBps) })
+
+/** The pilot on for both approved pools under table B (`opts` overrides any field); `balances` are the live VINU balances. */
+function chain(balances: Record<string, string>, opts: Partial<FakeState> = {}): FakeState {
+    return {
+        block: 250_000,
+        later: { block: 250_100, vinu: {} },
+        addr: { VINU: ADDR.VINU, ofm: ADDR.ofm, noDiscount: ADDR.noDiscount, quoter: ADDR.quoter, controller: ADDR.controller, factory: ADDR.factory },
+        code: Object.fromEntries([TD1, TD2, ADDR.ofm, ADDR.quoter, ADDR.VINU, P1, P2, CONTRACT].map((a, i) => [a, '0x60' + (i + 1).toString(16).padStart(2, '0')])),
+        nonces: { [ADDR.factory]: 3 },
+        vinu: balances,
+        vinuSlot: 0,
+        transfers: [[20, ethers.constants.AddressZero, CONTRACT], [30, CONTRACT, LOW], [40, CONTRACT, RICH], [150_000, CONTRACT, QUIET], [200_000, CONTRACT, BIG]].map(([block, from, to]) => ({ block: block as number, from: from as string, to: to as string })),
+        tiered: { [TD1]: table(TIERS_A), [TD2]: table(TIERS_B) },
+        ofm: { owner: ADDR.deployer, defaultFeeManager: ADDR.noDiscount, overrides: { [P1]: TD2, [P2]: TD2 } },
+        controllerDefault: ADDR.ofm,
+        pools: {
+            [P1]: { token0: VIR, token1: ADDR.WVC, fee: 3000, liquidity: '1000000', feeManager: ADDR.ofm, createdBlock: 10 },
+            [P2]: { token0: ADDR.VINU, token1: ADDR.WVC, fee: 10000, liquidity: '1000000', feeManager: ADDR.ofm, createdBlock: 11 },
+        },
+        decimals: { [VIR]: 18, [ADDR.WVC]: 18 },
+        ...opts,
+    }
+}
+/** Before the canary: TieredDiscount #2 still holds table A and no pool is on (pilot.ts must still pick for table B). */
+const preCanary = () => ({ tiered: { [TD1]: table(TIERS_A), [TD2]: table(TIERS_A) }, ofm: { owner: ADDR.deployer, defaultFeeManager: ADDR.noDiscount, overrides: {} } })
+const BALANCES = { [LOW]: vinu(0.5), [RICH]: vinu(20), [QUIET]: vinu(3), [CONTRACT]: vinu(900) }
+// only QUIET, who never traded, reaches a tier
+const ONLY_QUIET = { [LOW]: vinu(0.5), [RICH]: vinu(0.2), [QUIET]: vinu(3), [CONTRACT]: vinu(900) }
+const NOBODY = { [LOW]: vinu(0.5), [RICH]: vinu(0.2), [QUIET]: vinu(0.1), [CONTRACT]: vinu(900) }
+
+const HOLDER_ENV = ['PILOT_HOLDER', 'HOLDER', 'PILOT_POOLS', 'TARGET_SAFE', 'EXPECT_OWNERS', 'EXPECT_THRESHOLD', 'PILOT_EXPECT', 'PILOT_ROUTING_ONLY', 'PILOT_ACTIVATE', 'PILOT_INTENT', 'OA_FAKE_CHAIN']
+
+/** check.ts showed the discount in each pool's section: the holder's TieredDiscount #2 fee below that pool's fee, and more out than the non-holder. */
+function discountShown(out: string) {
+    for (const [pool, fee] of [[P1, 3000], [P2, 10000]] as const) {
+        const sections = out.split(/\n(?=pool 0x)/).filter(sec => sec.startsWith(`pool ${pool} fee ${fee} (expected ON)`))
+        expect(sections.length, `${pool}\n${out}`).to.equal(1)
+        const fees = [...sections[0].matchAll(/ok {3}TD2\.computeFee\((\d+)\) from holder \([^)]*\) = (\d+), expected (\d+)/g)]
+        expect(fees.length, sections[0]).to.equal(1)
+        expect(Number(fees[0][1]) === fee && Number(fees[0][2]) < fee && fees[0][2] === fees[0][3], fees[0][0]).to.equal(true)
+        expect(sections[0].match(/ok {3}quoter 100 token1 -> token0: holder \d+ vs non-holder \d+ \(holder must get more\)/g)?.length, sections[0]).to.equal(1)
+    }
+}
+
+describe('owner-actions evidence holder (offline, synthetic chain)', function () {
+    this.timeout(180000)
+    const saved: Record<string, string | undefined> = {}
+    before(() => {
+        HOLDER_ENV.forEach(k => { saved[k] = process.env[k]; delete process.env[k] })
+        ;({ FALLBACK_HOLDER, TIERS_A, TIERS_B, APPROVED_PILOT_POOLS: [P1, P2] } = require('../../scripts/owner-actions/pilot-constants'))
+        ;({ evidenceHolderRecord } = require('../../scripts/owner-actions/plan-constants'))
+    })
+    after(() => HOLDER_ENV.forEach(k => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] }))
+
+    describe('pickHolder', () => {
+        let uninstall: () => void = () => {}
+        let fake: FakeChain
+        afterEach(() => { uninstall(); uninstall = () => {}; delete process.env.PILOT_HOLDER; delete process.env.HOLDER })
+        /** A fresh pilot-constants (its Transfer-scan and balance-slot caches start empty) on a fresh fake chain. */
+        const pick = (state: FakeState, traders: string[], tiers: any = TIERS_B, need = true) => {
+            uninstall() // one fake at a time: the previous case's, if any, goes first
+            fake = new FakeChain(state)
+            uninstall = install(fake)
+            for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
+            return require('../../scripts/owner-actions/pilot-constants').pickHolder(traders, tiers, need)
+        }
+        const scanned = () => fake.calls.some(c => c.method === 'eth_getLogs')
+
+        it('takes the largest live balance among the survey traders, without the Transfer scan, when it qualifies', async () => {
+            const h = await pick(chain(BALANCES), [LOW, RICH])
+            expect([h.address, h.source, h.qualifies, h.funding]).to.deep.equal([RICH, 'trader', true, null])
+            expect(scanned()).to.equal(false)
+            // balances are read live: the trader that holds more now wins
+            expect((await pick(chain({ ...BALANCES, [LOW]: vinu(30) }), [LOW, RICH])).address).to.equal(LOW)
+        })
+        it('finds a qualifying holder that never traded (the scan) when no trader qualifies or the sample is empty; contracts and 0x0 are never candidates', async () => {
+            // the contract and 0x0 (burned VINU) hold the most, and are skipped
+            for (const traders of [[LOW, RICH], []]) {
+                const h = await pick(chain({ ...ONLY_QUIET, [ethers.constants.AddressZero]: vinu(5000) }), traders)
+                expect([h.address, h.source, h.qualifies, h.vinu.toString()]).to.deep.equal([QUIET, 'scan', true, vinu(3)])
+            }
+        })
+        it('falls back to the fork-funded holder, funded by state override, when no live address qualifies', async () => {
+            const h = await pick(chain(NOBODY, { vinuSlot: 2 }), [LOW, RICH]) // the balances slot is probed, not assumed
+            expect([h.address, h.source, h.qualifies, h.requested]).to.deep.equal([FALLBACK_HOLDER, 'fork-funded', true, undefined])
+            expect(h.vinu.toString()).to.equal(TIERS_B[2].threshold)
+            const funded = await fake.send('eth_call', [{ from: FALLBACK_HOLDER, to: ADDR.VINU, data: lib.ABI.erc20.encodeFunctionData('balanceOf', [FALLBACK_HOLDER]) }, 'latest', h.funding])
+            expect(BigInt(funded).toString()).to.equal(TIERS_B[2].threshold)
+        })
+        it('keeps a qualifying PILOT_HOLDER as is', async () => {
+            process.env.PILOT_HOLDER = QUIET
+            const h = await pick(chain(BALANCES), [LOW, RICH])
+            expect([h.address, h.source, h.qualifies, h.betterLive]).to.deep.equal([QUIET, 'PILOT_HOLDER', true, undefined])
+        })
+        it('a PILOT_HOLDER that reaches no tier names a live address that does: a trader without the scan, else the scan', async () => {
+            process.env.PILOT_HOLDER = LOW
+            const h = await pick(chain(BALANCES), [LOW, RICH])
+            expect([h.address, h.source, h.qualifies, h.betterLive]).to.deep.equal([LOW, 'PILOT_HOLDER', false, RICH])
+            expect(scanned()).to.equal(false)
+            const s = await pick(chain(ONLY_QUIET), [LOW, RICH])
+            expect([s.address, s.qualifies, s.betterLive]).to.deep.equal([LOW, false, QUIET])
+        })
+        it('a PILOT_HOLDER that reaches no tier, with no live address that does, gives the fork-funded fallback naming the pin', async () => {
+            process.env.PILOT_HOLDER = LOW
+            const h = await pick(chain(NOBODY), [LOW, RICH])
+            expect([h.address, h.source, h.requested]).to.deep.equal([FALLBACK_HOLDER, 'fork-funded', LOW])
+        })
+        it('refuses a contract or the zero address as PILOT_HOLDER', async () => {
+            for (const [pin, why] of [[CONTRACT, 'is a contract'], [ethers.constants.AddressZero, 'zero address']]) {
+                process.env.PILOT_HOLDER = pin
+                let err: any = null
+                await pick(chain(BALANCES), [LOW]).catch((e: any) => (err = e))
+                expect(err?.message).to.contain(why)
+            }
+        })
+        it('needs no discount: the largest trader as is, or with no trader the fixed comparison address (no scan)', async () => {
+            const t = await pick(chain(BALANCES), [LOW], TIERS_B, false)
+            expect([t.address, t.source, t.qualifies]).to.deep.equal([LOW, 'trader', false])
+            const f = await pick(chain(BALANCES), [], TIERS_B, false)
+            expect([f.address, f.source]).to.deep.equal([FALLBACK_HOLDER, 'fixed'])
+            expect(scanned()).to.equal(false)
+        })
+        it('PILOT_HOLDER decides alone once set, even empty; HOLDER counts only while it is unset', async () => {
+            process.env.HOLDER = LOW
+            expect((await pick(chain(BALANCES), [RICH])).betterLive).to.equal(RICH)
+            process.env.PILOT_HOLDER = ''
+            expect((await pick(chain(BALANCES), [RICH])).source).to.equal('trader')
+        })
+    })
+
+    it('evidenceHolderRecord: the record migration.ts writes, with each requested rule and both refusals', () => {
+        // requested as pilot.ts recorded it (a pin the fork-funded fallback replaced, or none)
+        expect(evidenceHolderRecord({ address: FALLBACK_HOLDER, source: 'fork-funded', requested: LOW })).to.deep.equal({ address: FALLBACK_HOLDER, source: 'fork-funded', requested: LOW })
+        expect(evidenceHolderRecord({ address: RICH, source: 'trader', requested: null })).to.deep.equal({ address: RICH, source: 'trader', requested: null })
+        // no requested field: a PILOT_HOLDER source is its own pin, any other source has none
+        expect(evidenceHolderRecord({ address: QUIET, source: 'PILOT_HOLDER' })).to.deep.equal({ address: QUIET, source: 'PILOT_HOLDER', requested: QUIET })
+        expect(evidenceHolderRecord({ address: RICH, source: 'trader' })).to.deep.equal({ address: RICH, source: 'trader', requested: null })
+        // this run's PILOT_HOLDER may be the recorded pin or the holder; anything else is refused
+        expect(evidenceHolderRecord({ address: FALLBACK_HOLDER, source: 'fork-funded', requested: LOW }, LOW).address).to.equal(FALLBACK_HOLDER)
+        expect(evidenceHolderRecord({ address: RICH, source: 'trader', requested: null }, RICH).address).to.equal(RICH)
+        expect(() => evidenceHolderRecord({ address: RICH, source: 'trader', requested: null }, LOW)).to.throw(`PILOT_HOLDER is ${LOW}, but discount-pilot.json was generated for ${RICH} (no PILOT_HOLDER): re-run pilot.ts with the same PILOT_HOLDER`)
+        expect(() => evidenceHolderRecord({ address: FALLBACK_HOLDER, source: 'fork-funded', requested: LOW }, RICH)).to.throw(`PILOT_HOLDER is ${RICH}, but discount-pilot.json was generated for ${FALLBACK_HOLDER} (PILOT_HOLDER ${LOW})`)
+        for (const h of [undefined, { address: RICH }, { source: 'trader' }]) expect(() => evidenceHolderRecord(h)).to.throw('discount-pilot.json has no evidence holder: run pilot.ts first')
+    })
+
+    describe('scripts run against the synthetic chain', () => {
+        let tmp: string
+        const tmpOA = () => path.join(tmp, 'scripts', 'owner-actions')
+        const tmpDocs = () => path.join(tmp, 'docs', 'owner-actions')
+        // only the scripts are copied: every docs file the runs read is synthetic and written here
+        before(() => {
+            tmp = fs.mkdtempSync(path.join(REPO, 'cache', 'oa-holder-'))
+            fs.cpSync(OA, tmpOA(), { recursive: true })
+            fs.mkdirSync(tmpDocs(), { recursive: true })
+        })
+        after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+        /** Runs a script from the copy in a child process, with the fake chain preloaded and a survey of `traders`. */
+        function run(script: string, args: string[], state: FakeState, traders: string[], env: Record<string, string> = {}) {
+            const snapshot = {
+                swapWindow: { days: 90, fromBlock: 1 },
+                prices: { priceInVC: { [VIR]: 1, [ADDR.WVC]: 1 }, vcUsd: 1 },
+                swapsByPoolOrigin: [],
+                pools: { current: [P1, P2].map(p => ({ address: p, pair: 'X/WVC', decimals0: 18, decimals1: 18, feeProtocol: 0, ...state.pools[p] })), legacy: [] },
+                feeManagers: { tieredDiscount: { legacy: { address: TD1 }, unreferenced: { address: TD2 } } },
+                ownership: { ownershipEventsNamingDeployer: [{ contract: ADDR.factory, event: 'OwnerChanged', from: ethers.constants.AddressZero, block: 1 }] },
+                origins: Object.fromEntries(traders.map(t => [t, { vinu: '0', codeSize: 0 }])),
+            }
+            fs.writeFileSync(path.join(tmpDocs(), 'state-snapshot.json'), JSON.stringify(snapshot))
+            const stateFile = path.join(tmp, 'chain.json')
+            fs.writeFileSync(stateFile, JSON.stringify(state))
+            const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !HOLDER_ENV.includes(k)))
+            const r = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-r', path.join(__dirname, 'fake-chain.ts'), path.join(tmpOA(), script), ...args],
+                { cwd: REPO, encoding: 'utf8', env: { ...clean, ...env, OA_FAKE_CHAIN: stateFile } })
+            const out = r.stdout + r.stderr
+            return { code: r.status, out, fails: out.split('\n').filter(l => l.startsWith('FAIL')) }
+        }
+        const generated = () => JSON.parse(fs.readFileSync(path.join(tmpDocs(), 'discount-pilot.json'), 'utf8')).simulations
+        const pilot = (state: FakeState, traders: string[], env: Record<string, string> = {}) => {
+            fs.rmSync(path.join(tmpDocs(), 'discount-pilot.json'), { force: true })
+            return run('pilot.ts', [], state, traders, env)
+        }
+
+        it('check.ts pilot on B passes with a qualifying trader as holder, and shows the discount', () => {
+            const r = run('check.ts', ['pilot', 'on', 'B'], chain(BALANCES), [LOW, RICH])
+            expect([r.code, r.fails], r.out).to.deep.equal([0, []])
+            expect(r.out).to.contain(`holder ${RICH} (trader)`)
+            discountShown(r.out)
+        })
+        it('check.ts fails when its PILOT_HOLDER reaches no tier while a live address does, and names that address', () => {
+            const r = run('check.ts', ['pilot', 'on', 'B'], chain(BALANCES), [LOW, RICH], { PILOT_HOLDER: LOW })
+            expect(r.code, r.out).to.equal(1)
+            expect(r.fails, r.out).to.deep.equal([`FAIL holder ${LOW} reaches no tier under the table-B thresholds while the live address ${RICH} does: unset PILOT_HOLDER or set it to a qualifying address`])
+        })
+        it('check.ts demands the fork-funded fallback when no live address qualifies, pinned or not, and shows the funded discount', () => {
+            for (const env of [{}, { PILOT_HOLDER: LOW }]) {
+                const r = run('check.ts', ['pilot', 'on', 'B'], chain(NOBODY), [LOW, RICH], env)
+                expect([r.code, r.fails], r.out).to.deep.equal([0, []])
+                expect(r.out).to.contain('restart: the holder choice needs the full VINU Transfer scan')
+                expect(r.out).to.contain(`holder ${FALLBACK_HOLDER} (fork-funded)`)
+                expect(r.out).to.contain(`no live holder qualifies (${'PILOT_HOLDER' in env ? `PILOT_HOLDER ${LOW} reaches no tier and no live address does` : 'no live address reaches a tier'})`)
+                discountShown(r.out)
+            }
+        })
+        it('pilot.ts, before the canary (table A live), generates table-B evidence with the holder pickHolder finds, and migration.ts records it', () => {
+            const cases: [string, FakeState, string[], string, string][] = [
+                ['empty survey: the never-traded holder', chain(ONLY_QUIET, preCanary()), [], QUIET, 'scan'],
+                // QUIET reaches a tier only from the block after the scan: the restarted run must read at its fresh pin
+                ['no trader qualifies: the scan, then a fresh pin', chain({ ...ONLY_QUIET, [QUIET]: vinu(0.5) }, { ...preCanary(), later: { block: 250_100, vinu: { [QUIET]: vinu(3) } } }), [LOW, RICH], QUIET, 'scan'],
+                ['a qualifying trader wins over a larger never-traded holder (no scan)', chain({ ...BALANCES, [BIG]: vinu(50) }, preCanary()), [LOW, RICH], RICH, 'trader'],
+                ['nobody qualifies: the fork-funded fallback', chain(NOBODY, preCanary()), [LOW, RICH], FALLBACK_HOLDER, 'fork-funded'],
+            ]
+            for (const [name, state, traders, want, source] of cases) {
+                const r = pilot(state, traders)
+                expect(r.code, `${name}\n${r.out}`).to.equal(0)
+                const sim = generated()
+                expect([sim.holder.address, sim.holder.source, sim.holder.noLiveHolderQualifies], name).to.deep.equal([want, source, source === 'fork-funded'])
+                expect(r.out.includes('restart:'), name).to.equal(source !== 'trader')
+                expect(evidenceHolderRecord(sim.holder), name).to.deep.equal({ address: want, source, requested: null })
+                // every quote is from that holder; the fallback's carry its funding, so the discount shows under table B and not with the pilot off
+                expect(sim.quotes.map((q: any) => q.holder), name).to.deep.equal([want, want])
+                for (const q of sim.quotes) {
+                    expect(BigInt(q.scenarios.pilotOn_tiersB.holder.amountOut) > BigInt(q.scenarios.pilotOn_tiersB.nonHolder.amountOut), `${name} ${q.pool}`).to.equal(true)
+                    expect(q.scenarios.baseline.holder.amountOut, `${name} ${q.pool}`).to.equal(q.scenarios.baseline.nonHolder.amountOut)
+                }
+            }
+        })
+        it('pilot.ts stops when its PILOT_HOLDER reaches no tier of table B while a never-traded live address does, and writes nothing', () => {
+            const r = pilot(chain(ONLY_QUIET, preCanary()), [LOW, RICH], { PILOT_HOLDER: LOW })
+            expect(r.code, r.out).to.equal(1)
+            expect(r.out, r.out).to.contain(`PILOT_HOLDER ${LOW} (500000000.0 VINU) reaches no tier of table B, but the live address ${QUIET} does`)
+            expect(fs.existsSync(path.join(tmpDocs(), 'discount-pilot.json'))).to.equal(false)
+        })
+        it('packet.ts pins the holder pilot.ts generated and migration.ts recorded, and the printed gate passes with it', () => {
+            /** A minimal synthetic start batch (ownership done, canary done, table B, pilot on: the fake chain's state), as migration.ts writes it. */
+            const render = (evidenceHolder: any, env: Record<string, string>) => {
+                const batch = {
+                    chainId: 207, generatedAtBlock: 250_000,
+                    targetSafe: { address: ADDR.payee, threshold: 2, owners: [at(1), at(2), at(3)], nonceAtGeneration: 5 },
+                    eoaTransactions: { steps: [{ step: 1, to: TD2, contract: 'TieredDiscount #2', data: '0xf2fde38b', pending: false, ownerAtGeneration: 'SAFE' }] },
+                    safeTransactions: [],
+                    state: { intent: 'start', env, ownership: { eoa: 0, safe: 1 }, canary: { done: true, table: 'B', nonce: 4 }, tieredDiscount2Table: 'B', pilotOn: { [P1]: true, [P2]: true }, evidenceHolder, warnings: [] },
+                }
+                fs.writeFileSync(path.join(tmpDocs(), 'safe-tx-batch.json'), JSON.stringify(batch))
+                fs.writeFileSync(path.join(tmpDocs(), 'migration-inventory.json'), JSON.stringify({ inventory: [] }))
+                for (const k of Object.keys(require.cache)) if (k.startsWith(tmpOA())) delete require.cache[k]
+                const md: string = require(path.join(tmpOA(), 'packet.ts')).render()
+                // the pilot check itself, out of each code block or span that prints one (a gate block chains several commands)
+                return md.split('`').flatMap(span => span.split(/ && \\\n|\n/).filter(c => c.includes('owner-actions/check.ts pilot ')))
+            }
+            /** Runs the printed POSIX gate (its inline variables and check.ts arguments) against `state`. */
+            const runPrinted = (cmd: string, state: FakeState) => {
+                const [vars, args] = cmd.split('npx ts-node --transpile-only scripts/owner-actions/check.ts ')
+                const env = Object.fromEntries([...vars.matchAll(/(\w+)='([^']*)'/g)].map(m => [m[1], m[2]]))
+                return { env, ...run('check.ts', args.trim().split(' '), state, [LOW, RICH], env) }
+            }
+            // [name, balances, PILOT_HOLDER at generation ('' = none), the pin every printed gate carries, the holder the gate uses]
+            const rows: [string, Record<string, string>, string, string, string][] = [
+                ['live holder found by the scan', ONLY_QUIET, '', QUIET, `${QUIET} (PILOT_HOLDER)`],
+                ['fork-funded fallback', NOBODY, '', '', `${FALLBACK_HOLDER} (fork-funded)`],
+                ['owner pin that qualifies', ONLY_QUIET, QUIET, QUIET, `${QUIET} (PILOT_HOLDER)`],
+                ['owner pin, nobody qualifies', NOBODY, LOW, LOW, `${FALLBACK_HOLDER} (fork-funded)`],
+            ]
+            for (const [name, balances, genPin, printedPin, gateHolder] of rows) {
+                const state = chain(balances)
+                const p = pilot(state, [LOW, RICH], genPin ? { PILOT_HOLDER: genPin } : {})
+                expect(p.code, `${name}\n${p.out}`).to.equal(0)
+                // the record migration.ts writes from that file (runEnv records an owner pin as the batch's env)
+                const record = evidenceHolderRecord(generated().holder, genPin || undefined)
+                expect(record.requested, name).to.equal(genPin || null)
+                const cmds = render(record, genPin ? { PILOT_HOLDER: genPin } : {})
+                expect(cmds.length, name).to.equal(2) // the gate, in POSIX and PowerShell form
+                for (const cmd of cmds) {
+                    expect(cmd, `${name}: ${cmd}`).to.contain('check.ts pilot on B')
+                    expect(cmd, `${name}: ${cmd}`).to.match(printedPin ? new RegExp(`PILOT_HOLDER='${printedPin}'`) : /PILOT_HOLDER='';? .*HOLDER='';? /)
+                }
+                // the printed gate itself, run against that chain, uses the same holder, passes and shows the discount
+                const r = runPrinted(cmds.find(c => !c.includes('$env:'))!, state)
+                expect(r.env.PILOT_HOLDER, `${name}\n${r.out}`).to.equal(printedPin)
+                expect([r.code, r.fails], `${name}\n${r.out}`).to.deep.equal([0, []])
+                expect(r.out, name).to.contain(`holder ${gateHolder}`)
+                discountShown(r.out)
+            }
+        })
+    })
+
+    it('the RPC stays pinned: no environment variable moves it, the provider refuses writes before any request, and the fake refuses any other URL', async () => {
+        const vars = ['VINUSWAP_RPC_URL', 'RPC_URL', 'ETH_RPC_URL']
+        const prior = vars.map(v => process.env[v])
+        vars.forEach(v => (process.env[v] = 'http://127.0.0.1:1'))
+        const fake = new FakeChain(chain(BALANCES))
+        const uninstall = install(fake) // a write that got past the provider would reach the fake, never the network
+        try {
+            for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
+            const fresh = require('../../scripts/owner-actions/lib')
+            expect(fresh.RPC_URL).to.equal('https://rpc.vinuchain.org')
+            expect(fresh.provider.connection.url).to.equal('https://rpc.vinuchain.org')
+            let err: any = null
+            await fresh.provider.send('eth_sendRawTransaction', ['0x']).catch((e: any) => (err = e))
+            expect(err?.message).to.equal('read-only provider refuses eth_sendRawTransaction')
+            expect(fake.calls).to.deep.equal([])
+            err = null
+            await new ethers.providers.StaticJsonRpcProvider('http://127.0.0.1:1', 207).send('eth_chainId', []).catch((e: any) => (err = e))
+            expect(err?.message).to.contain('is not the pinned RPC')
+        } finally {
+            uninstall()
+            vars.forEach((v, i) => (prior[i] === undefined ? delete process.env[v] : (process.env[v] = prior[i])))
+        }
+        // the child processes' fake reads only at an explicit block number; no fake reads at a tag it does not model
+        const strict = new FakeChain(chain(BALANCES), true)
+        const refused = async (f: FakeChain, tag: any) => { let e: any = null; await f.send('eth_getCode', [LOW, tag]).catch((x: any) => (e = x)); return e?.message ?? 'answered' }
+        for (const tag of ['latest', undefined]) expect(await refused(strict, tag)).to.contain('not at the pinned block')
+        for (const f of [strict, new FakeChain(chain(BALANCES))]) {
+            expect(await refused(f, 'pending')).to.contain('block tag "pending" is not modelled')
+            expect(await refused(f, [ethers.utils.hexValue(250_000)])).to.contain('block tag ["0x3d090"] is not modelled')
+            let e: any = null
+            await f.send('eth_getLogs', [{ address: ADDR.VINU, topics: [ethers.utils.id('Transfer(address,address,uint256)')], fromBlock: '0x1', toBlock: 'latest' }]).catch((x: any) => (e = x))
+            expect(e?.message ?? 'answered').to.contain('toBlock "latest" is not modelled')
+            e = null // a filter on an indexed argument (here: mints only) is refused, not answered with every Transfer
+            await f.send('eth_getLogs', [{ address: ADDR.VINU, topics: [ethers.utils.id('Transfer(address,address,uint256)'), ethers.utils.hexZeroPad('0x00', 32)], fromBlock: '0x1', toBlock: '0x2' }]).catch((x: any) => (e = x))
+            expect(e?.message ?? 'answered').to.contain('filtering on indexed topics')
+        }
+        expect(await strict.send('eth_getCode', [LOW, ethers.utils.hexValue(250_000)])).to.equal('0x')
+        // a child stops before its script loads unless the script is in a cache/oa-holder-* copy of this repo (an
+        // oa-holder-* folder elsewhere does not count) and OA_FAKE_CHAIN names a state file. None of these three scripts
+        // exists, so a preload that let one through fails here without reaching any network.
+        const copy = path.join(REPO, 'cache', 'oa-holder-none', 'scripts', 'owner-actions', 'check.ts')
+        const outside = path.join(REPO, 'oa-holder-none', 'scripts', 'owner-actions', 'check.ts')
+        for (const [script, file] of [[path.join(OA, 'no-such-script.ts'), path.join(REPO, 'package.json')], [copy, ''], [outside, path.join(REPO, 'package.json')]]) {
+            const r = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-r', path.join(__dirname, 'fake-chain.ts'), script],
+                { cwd: REPO, encoding: 'utf8', env: { ...process.env, OA_FAKE_CHAIN: file } })
+            expect([r.status, r.stderr.includes('fake chain: preloaded for') && r.stderr.includes('refusing to start')], r.stdout + r.stderr).to.deep.equal([1, true])
+        }
+    })
+})
