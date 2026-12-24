@@ -1,7 +1,7 @@
 // Offline tests of the owner-actions evidence holder (BE#56): which VINU holder the packet's evidence and
 // checks use, in synthetic chain states served by test/owner-actions/fake-chain.ts. No network. pickHolder runs
-// in this process; check.ts, pilot.ts and packet.ts run unchanged from a copy under cache/, so nothing in
-// docs/owner-actions is ever written.
+// in this process; check.ts, pilot.ts and packet.ts run unchanged from a copy under cache/ with synthetic docs, so
+// nothing in docs/owner-actions is read or written.
 import { spawnSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -13,7 +13,8 @@ const REPO = path.resolve(__dirname, '..', '..')
 const OA = path.join(REPO, 'scripts', 'owner-actions')
 const lib = require('../../scripts/owner-actions/lib')
 const { ADDR } = lib
-const { APPROVED_PILOT_POOLS, FALLBACK_HOLDER, TIERS_A, TIERS_B } = require('../../scripts/owner-actions/pilot-constants')
+// pilot-constants parses PILOT_POOLS when it loads: loaded in before(), once the environment is cleared
+let FALLBACK_HOLDER: string, TIERS_A: any[], TIERS_B: any[], P1: string, P2: string
 
 const at = (n: number) => ethers.utils.getAddress('0x' + n.toString(16).padStart(40, '0'))
 const vinu = (n: number) => ethers.utils.parseUnits(String(n), 18 + 9).toString() // n billion VINU
@@ -22,7 +23,6 @@ const RICH = at(0xa02) // 20 B
 const QUIET = at(0xa03) // 3 B, never traded: only in VINU's Transfer history
 const CONTRACT = at(0xc01) // the largest balance, but a contract: never an evidence holder
 const VIR = at(0xb01)
-const [P1, P2] = APPROVED_PILOT_POOLS
 const TD1 = ADDR.tieredLegacy
 const TD2 = ADDR.tieredUnreferenced
 const table = (t: { threshold: string; discountBps: number }[]) => ({ owner: ADDR.deployer, token: ADDR.VINU, thresholds: t.map(x => x.threshold), discounts: t.map(x => x.discountBps) })
@@ -57,15 +57,19 @@ const HOLDER_ENV = ['PILOT_HOLDER', 'HOLDER', 'PILOT_POOLS', 'TARGET_SAFE', 'EXP
 describe('owner-actions evidence holder (offline, synthetic chain)', function () {
     this.timeout(120000)
     const saved: Record<string, string | undefined> = {}
-    before(() => HOLDER_ENV.forEach(k => { saved[k] = process.env[k]; delete process.env[k] }))
+    before(() => {
+        HOLDER_ENV.forEach(k => { saved[k] = process.env[k]; delete process.env[k] })
+        ;({ FALLBACK_HOLDER, TIERS_A, TIERS_B, APPROVED_PILOT_POOLS: [P1, P2] } = require('../../scripts/owner-actions/pilot-constants'))
+    })
     after(() => HOLDER_ENV.forEach(k => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] }))
 
     describe('pickHolder', () => {
         let uninstall: () => void = () => {}
         let fake: FakeChain
-        afterEach(() => { uninstall(); delete process.env.PILOT_HOLDER; delete process.env.HOLDER })
+        afterEach(() => { uninstall(); uninstall = () => {}; delete process.env.PILOT_HOLDER; delete process.env.HOLDER })
         /** A fresh pilot-constants (its Transfer-scan and balance-slot caches start empty) on a fresh fake chain. */
         const pick = (balances: Record<string, string>, traders: string[], tiers: any = TIERS_B, need = true) => {
+            uninstall() // one fake at a time: the previous case's, if any, goes first
             fake = new FakeChain(chain(balances))
             uninstall = install(fake)
             for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
@@ -139,10 +143,11 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
         let tmp: string
         const tmpOA = () => path.join(tmp, 'scripts', 'owner-actions')
         const tmpDocs = () => path.join(tmp, 'docs', 'owner-actions')
+        // only the scripts are copied: every docs file the runs read is synthetic and written here
         before(() => {
             tmp = fs.mkdtempSync(path.join(REPO, 'cache', 'oa-holder-'))
             fs.cpSync(OA, tmpOA(), { recursive: true })
-            fs.cpSync(path.join(REPO, 'docs', 'owner-actions'), tmpDocs(), { recursive: true })
+            fs.mkdirSync(tmpDocs(), { recursive: true })
         })
         after(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
@@ -150,7 +155,9 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
         function run(script: string, args: string[], balances: Record<string, string>, traders: string[], env: Record<string, string> = {}) {
             const snapshot = {
                 swapWindow: { days: 90, fromBlock: 1 },
-                pools: { current: [P1, P2].map(p => ({ address: p, pair: 'X/WVC', ...chain({}).pools[p] })), legacy: [] },
+                prices: { priceInVC: { [VIR]: 1, [ADDR.WVC]: 1 }, vcUsd: 1 },
+                swapsByPoolOrigin: [],
+                pools: { current: [P1, P2].map(p => ({ address: p, pair: 'X/WVC', decimals0: 18, decimals1: 18, feeProtocol: 0, ...chain({}).pools[p] })), legacy: [] },
                 feeManagers: { tieredDiscount: { legacy: { address: TD1 }, unreferenced: { address: TD2 } } },
                 ownership: { ownershipEventsNamingDeployer: [{ contract: ADDR.factory, event: 'OwnerChanged', from: ethers.constants.AddressZero, block: 1 }] },
                 origins: Object.fromEntries(traders.map(t => [t, { vinu: '0', codeSize: 0 }])),
@@ -187,41 +194,62 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                 expect(r.out).to.contain(`no live holder qualifies (${env.PILOT_HOLDER ? `PILOT_HOLDER ${LOW} reaches no tier and no live address does` : 'no live address reaches a tier'})`)
             }
         })
+        const generated = () => JSON.parse(fs.readFileSync(path.join(tmpDocs(), 'discount-pilot.json'), 'utf8')).simulations
+        it('pilot.ts generates its evidence with the holder pickHolder finds: a never-traded holder for an empty or non-qualifying sample, else the fork-funded fallback', () => {
+            for (const [balances, traders, want] of [[ONLY_QUIET, [], QUIET], [ONLY_QUIET, [LOW, RICH], QUIET], [NOBODY, [LOW, RICH], FALLBACK_HOLDER]] as [any, string[], string][]) {
+                fs.rmSync(path.join(tmpDocs(), 'discount-pilot.json'), { force: true })
+                const r = run('pilot.ts', [], balances, traders)
+                expect(r.code, r.out).to.equal(0)
+                const sim = generated()
+                expect([sim.holder.address, sim.holder.source, sim.holder.noLiveHolderQualifies], r.out).to.deep.equal(want === QUIET ? [QUIET, 'scan', false] : [FALLBACK_HOLDER, 'fork-funded', true])
+                // every quote is from that holder; the fallback's carry its funding, so the discount shows under table B and not with the pilot off
+                expect(sim.quotes.map((q: any) => q.holder)).to.deep.equal([want, want])
+                for (const q of sim.quotes) {
+                    expect(BigInt(q.scenarios.pilotOn_tiersB.holder.amountOut) > BigInt(q.scenarios.pilotOn_tiersB.nonHolder.amountOut), q.pool).to.equal(true)
+                    expect(q.scenarios.baseline.holder.amountOut, q.pool).to.equal(q.scenarios.baseline.nonHolder.amountOut)
+                }
+            }
+        })
         it('pilot.ts stops when its PILOT_HOLDER reaches no tier of table B while a never-traded live address does, and writes nothing', () => {
-            const before = fs.readFileSync(path.join(tmpDocs(), 'discount-pilot.json'))
+            fs.rmSync(path.join(tmpDocs(), 'discount-pilot.json'), { force: true })
             const r = run('pilot.ts', [], ONLY_QUIET, [LOW, RICH], { PILOT_HOLDER: LOW })
             expect(r.code, r.out).to.equal(1)
             expect(r.out, r.out).to.contain(`PILOT_HOLDER ${LOW} (500000000.0 VINU) reaches no tier of table B, but the live address ${QUIET} does`)
-            expect(fs.readFileSync(path.join(tmpDocs(), 'discount-pilot.json')).equals(before)).to.equal(true)
+            expect(fs.existsSync(path.join(tmpDocs(), 'discount-pilot.json'))).to.equal(false)
         })
-        it('packet.ts pins the evidence holder in every printed pilot check of a start packet, and pins none for the fork-funded fallback', () => {
-            const batchFile = path.join(tmpDocs(), 'safe-tx-batch.json')
-            const original = fs.readFileSync(batchFile, 'utf8')
-            const render = (holder: any) => {
-                const batch = JSON.parse(original)
-                batch.state = { ...batch.state, intent: 'start', env: {}, evidenceHolder: holder }
-                fs.writeFileSync(batchFile, JSON.stringify(batch, null, 2))
+        it("packet.ts pins the holder pilot.ts generated in every printed pilot check of a start packet, and pins none for the fork-funded fallback", () => {
+            /** A minimal synthetic start batch (ownership done, canary done, table B, pilot off) with the holder migration.ts records from discount-pilot.json. */
+            const render = (h: any) => {
+                const batch = {
+                    chainId: 207, generatedAtBlock: 1000,
+                    targetSafe: { address: ADDR.payee, threshold: 2, owners: [at(1), at(2), at(3)], nonceAtGeneration: 5 },
+                    eoaTransactions: { steps: [{ step: 1, to: TD2, contract: 'TieredDiscount #2', data: '0xf2fde38b', pending: false, ownerAtGeneration: 'SAFE' }] },
+                    safeTransactions: [],
+                    state: { intent: 'start', env: {}, ownership: { eoa: 0, safe: 1 }, canary: { done: true, table: 'B', nonce: 4 }, tieredDiscount2Table: 'B', pilotOn: { [P1]: false, [P2]: false }, evidenceHolder: { address: h.address, source: h.source, requested: h.requested }, warnings: [] },
+                }
+                fs.writeFileSync(path.join(tmpDocs(), 'safe-tx-batch.json'), JSON.stringify(batch))
+                fs.writeFileSync(path.join(tmpDocs(), 'migration-inventory.json'), JSON.stringify({ inventory: [] }))
                 for (const k of Object.keys(require.cache)) if (k.startsWith(tmpOA())) delete require.cache[k]
                 const md: string = require(path.join(tmpOA(), 'packet.ts')).render()
                 return md.split('`').filter(span => span.includes('owner-actions/check.ts pilot '))
             }
-            try {
-                const live = render({ address: RICH, source: 'trader', requested: null })
-                expect(live.length).to.be.greaterThan(0)
-                for (const cmd of live) expect(cmd, cmd).to.contain(`PILOT_HOLDER='${RICH}'`)
-                const forked = render({ address: FALLBACK_HOLDER, source: 'fork-funded', requested: LOW })
-                expect(forked.length).to.equal(live.length)
-                for (const cmd of forked) expect(cmd, cmd).to.match(/PILOT_HOLDER='';? .*HOLDER='';? /)
-            } finally {
-                fs.writeFileSync(batchFile, original)
-            }
+            expect(run('pilot.ts', [], ONLY_QUIET, [LOW, RICH]).code).to.equal(0)
+            const live = render(generated().holder)
+            expect(live.length).to.equal(2) // the gate, in POSIX and PowerShell form
+            for (const cmd of live) expect(cmd, cmd).to.contain(`PILOT_HOLDER='${QUIET}'`)
+            expect(run('pilot.ts', [], NOBODY, [LOW, RICH]).code).to.equal(0)
+            const forked = render(generated().holder)
+            expect(forked.length).to.equal(2)
+            for (const cmd of forked) expect(cmd, cmd).to.match(/PILOT_HOLDER='';? .*HOLDER='';? /)
         })
     })
 
-    it('the RPC stays pinned: no environment variable moves it, and the provider still refuses writes', async () => {
+    it('the RPC stays pinned: no environment variable moves it, and the provider refuses writes before any request', async () => {
         const vars = ['VINUSWAP_RPC_URL', 'RPC_URL', 'ETH_RPC_URL']
         const prior = vars.map(v => process.env[v])
         vars.forEach(v => (process.env[v] = 'http://127.0.0.1:1'))
+        const fake = new FakeChain(chain(BALANCES))
+        const uninstall = install(fake) // a write that got past the provider would reach the fake, never the network
         try {
             for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
             const fresh = require('../../scripts/owner-actions/lib')
@@ -230,7 +258,9 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             let err: any = null
             await fresh.provider.send('eth_sendRawTransaction', ['0x']).catch((e: any) => (err = e))
             expect(err?.message).to.equal('read-only provider refuses eth_sendRawTransaction')
+            expect(fake.calls).to.deep.equal([])
         } finally {
+            uninstall()
             vars.forEach((v, i) => (prior[i] === undefined ? delete process.env[v] : (process.env[v] = prior[i])))
         }
     })

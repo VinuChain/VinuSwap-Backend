@@ -1,6 +1,6 @@
 // An in-memory stand-in for chain 207's JSON-RPC, for the offline owner-actions tests: synthetic state,
 // no network, no recorded chain data. It models only the calls the holder cases make (VINU balances and
-// Transfer logs, code, the OverridableFeeManager, TieredDiscount, the pilot pools and the Quoter), and
+// Transfer logs, code, the OverridableFeeManager and its toggles, TieredDiscount, the pilot pools and the Quoter), and
 // answers anything else with an error that names the call, so a script can never read a default.
 //
 // install() patches JsonRpcProvider.prototype.send for the pinned RPC URL only: the scripts' ReadOnlyProvider
@@ -45,6 +45,7 @@ const ABI = new ethers.utils.Interface([
     'function computeFee(uint24) view returns (uint24)',
     'function defaultFeeManager() view returns (address)',
     'function feeManagerOverride(address) view returns (address)',
+    'function setFeeManagerOverride(address pool, address newFeeManager)',
     'function token0() view returns (address)',
     'function token1() view returns (address)',
     'function fee() view returns (uint24)',
@@ -54,8 +55,10 @@ const ABI = new ethers.utils.Interface([
 ])
 const CONTROLLER = new ethers.utils.Interface(['function defaultFeeManager(address) view returns (address)'])
 
-/** A revert in the shape lib.isRevert reads (a JSON-RPC error with code 3). */
-const revert = () => Object.assign(new Error('execution reverted'), { error: { code: 3, message: 'execution reverted', data: '0x' } })
+/** A revert in the shape lib.isRevert reads (a JSON-RPC error with code 3), with an Error(string) reason if given. */
+const revert = (reason?: string) => Object.assign(new Error('execution reverted'), { error: { code: 3, message: 'execution reverted', data: reason ? '0x08c379a0' + ethers.utils.defaultAbiCoder.encode(['string'], [reason]).slice(2) : '0x' } })
+/** Storage slot of TieredDiscount.thresholds[i] (the array at slot 2), the slot pilot.ts overrides. */
+const thresholdSlot = (i: number) => ethers.utils.hexZeroPad(ethers.BigNumber.from(ethers.utils.keccak256(word(2))).add(i).toHexString(), 32)
 
 export class FakeChain {
     readonly calls: { method: string; params: any[] }[] = []
@@ -82,8 +85,12 @@ export class FakeChain {
         if (!t) throw new Error(`fake chain: no fee manager modelled at ${manager}`)
         const bal = this.vinuOf(origin, ov)
         let d = 0
-        for (let i = 0; i < t.thresholds.length && bal.gte(t.thresholds[i]); i++) d = t.discounts[i]
+        for (let i = 0; i < t.thresholds.length && bal.gte(this.threshold(manager, i, ov)); i++) d = t.discounts[i]
         return Math.floor((fee * (10000 - d)) / 10000)
+    }
+    private threshold(td: string, i: number, ov: any) {
+        const o = this.overridden(ov, td, thresholdSlot(i))
+        return o !== undefined ? ethers.BigNumber.from(o) : ethers.BigNumber.from(this.s.tiered[A(td)].thresholds[i])
     }
     /** What the OverridableFeeManager returns to `pool`: its override, or the default manager. */
     private ofmFee(pool: string, fee: number, origin: string, ov: any) {
@@ -106,9 +113,12 @@ export class FakeChain {
         }
         if (s.decimals[to] !== undefined && fn.name === 'decimals') return enc('decimals', [s.decimals[to]])
         if (to === A(s.addr.ofm)) {
-            if (fn.name === 'owner') {
-                const o = this.overridden(ov, to, word(0))
-                return enc('owner', [o !== undefined ? A(ethers.utils.hexDataSlice(o, 12)) : s.ofm.owner])
+            const slot0 = this.overridden(ov, to, word(0))
+            const owner = slot0 !== undefined ? A(ethers.utils.hexDataSlice(slot0, 12)) : A(s.ofm.owner)
+            if (fn.name === 'owner') return enc('owner', [owner])
+            if (fn.name === 'setFeeManagerOverride') {
+                if (from !== owner) throw revert('Ownable: caller is not the owner')
+                return '0x'
             }
             if (fn.name === 'defaultFeeManager') return enc(fn.name, [s.ofm.defaultFeeManager])
             if (fn.name === 'feeManagerOverride') return enc(fn.name, [this.overrideOf(args[0], ov)])
@@ -121,7 +131,7 @@ export class FakeChain {
             if (fn.name === 'thresholds' || fn.name === 'discounts') {
                 const i = args[0].toNumber()
                 if (i >= t.thresholds.length) throw revert()
-                return enc(fn.name, [fn.name === 'thresholds' ? t.thresholds[i] : t.discounts[i]])
+                return enc(fn.name, [fn.name === 'thresholds' ? this.threshold(to, i, ov) : t.discounts[i]])
             }
             if (fn.name === 'computeFee') return enc(fn.name, [this.feeOf(to, args[0], from, ov)])
         }
@@ -164,6 +174,7 @@ export class FakeChain {
             case 'eth_chainId': return '0xcf'
             case 'eth_blockNumber': return ethers.utils.hexValue(s.block)
             case 'eth_gasPrice': return ethers.utils.hexValue(1_000_000_000)
+            case 'eth_estimateGas': return ethers.utils.hexValue(46_500)
             case 'eth_getCode': return s.code[A(params[0])] ?? '0x'
             case 'eth_getTransactionCount': return ethers.utils.hexValue(s.nonces?.[A(params[0])] ?? 0)
             case 'eth_call': return this.call(params[0], params[2])
