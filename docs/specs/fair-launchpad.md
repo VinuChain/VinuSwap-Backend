@@ -1370,13 +1370,18 @@ audited contracts, not from the indexer.
   e905229's `package.json` has no monitoring or logging SDK and the tree
   has no instrumentation file), and the function is kept alive until
   delivery settles (below). If delivery fails, the instance writes the
-  alert to the function log, which F-LAUNCH forwards to the same
-  monitored destination (on Vercel, a log drain; Vercel's docs list
-  Drains on the Pro and Enterprise plans and state no delivery
-  guarantee), so a failed channel and a failed mark write together
-  still reach the operator by a second path. Any other instance whose
-  refresh observes the new history detects the rewrite too and sends
-  its own alert. A delivered test alert through each path is a release
+  alert to the function log, which F-LAUNCH forwards to a monitored
+  destination that doesn't depend on the alert channel (on Vercel, a
+  log drain to a different provider; Vercel's docs list Drains on the
+  Pro and Enterprise plans and state no delivery guarantee, so drain
+  delivery is best effort), so a failed
+  channel and a failed mark write together still reach the operator by
+  a second path. If both destinations fail together, the alert is
+  lost, a disclosed residual. Any other instance whose refresh compares
+  `diverged` against the revision it holds detects the rewrite too and
+  sends its own alert; one holding only a common ancestor sees the new
+  history as `ahead` and detects nothing. A delivered test alert
+  through each path is a release
   step (section 12, F-LAUNCH). A detection whose mark publication fails is
   flagged as the more urgent case, because other instances can keep
   accepting refreshes until the mark is published; the instance retries
@@ -1393,8 +1398,9 @@ audited contracts, not from the indexer.
   new generation clears the mark. Confirmed recovery
   (below) ends the abandoned policy everywhere: once an instance reads
   the new generation, it stops serving the abandoned snapshot. Recovery is an operator step, started only after the rewrite is
-  confirmed independently (from the Lists repository's own history or
-  audit log), never from a 404 alone:
+  confirmed independently (from the Lists repository's own history and
+  the ref changes in GitHub's repository activity API, below), never
+  from a 404 alone:
   1. first, the operator writes the new generation (one above the
      highest the recovery log, below, shows as ever issued) and the full
      cumulative fence, including the commits about to be fenced, to the
@@ -1479,8 +1485,10 @@ audited contracts, not from the indexer.
   generation (recovery step 3 above), so a cold instance can't accept an old
   record either. A recovery-state read that succeeds and finds no
   record, or a generation lower than one the instance knows or below
-  its build's minimum, discards the cached recovery state and every
-  snapshot at once, so the instance answers factory-only until a valid
+  its build's minimum, and that was sent later than the read behind the
+  instance's cached state, discards the cached recovery state and every
+  snapshot at once (an earlier-sent read answered late is ignored, as
+  the latest send time wins), so the instance answers factory-only until a valid
   read; a read that times out or errors keeps the cached state until it
   expires, as above. The operator keeps a recovery log outside this
   database, in the recovery runbook: every generation ever issued, its
@@ -1493,42 +1501,70 @@ audited contracts, not from the indexer.
   mark, beside an older snapshot and factory union) as well as missing.
   Policy reads stay off from before the restore until the repaired
   record is in place:
-  1. before restoring, the operator logs a new generation `G` (one
-     above the highest the log shows as ever issued) with the full
-     cumulative fence, deploys a build whose minimum generation is `G`,
-     and removes every earlier production deployment of the frontend
-     (`vercel remove`): promoting a deployment doesn't disable the one
-     before it, and Vercel's skew protection serves a request for a
-     deployment that no longer exists from the current one. Every
-     instance that can still serve the route now treats the record
-     (generation below `G`) as a failed read and answers factory-only,
-     with the factories of its registry read, so classification is kept
-     and policy fails closed. The operator then waits at least 20 s, so
-     any recovery state an instance cached before this step (15 s
-     validity plus one 4 s refresh in flight) has expired;
+  1. before restoring, the operator reconciles the log's open
+     incidents, and any reset or rewrite that no incident or recovery
+     covers, and reads `main`'s tip from the Lists repository directly.
+     The current history can't show what a reset removed (`C` reset to
+     `A` leaves no trace of `C`, and the route saw only `behind`, so no
+     incident exists), so the evidence is every change to `main`'s ref
+     since the last logged recovery or provisioning, from GitHub's
+     repository activity API (`GET /repos/{owner}/{repo}/activity` with
+     `ref=refs/heads/main`, which lists each change with its `before`
+     and `after` SHAs and its type, such as `push`, `pr_merge` or
+     `force_push`; read live on Vinuchain-Lists, it reaches back to
+     `main`'s creation on 2025-11-23 with no `force_push`). Every SHA
+     that was ever `main`'s tip and isn't an ancestor of the current tip
+     is fenced. If that record doesn't reach back to the last logged
+     recovery or provisioning, the operator doesn't publish `G` until
+     the removed revisions are verified another way, and policy reads
+     stay off meanwhile (the build's minimum stays at `G`). The operator
+     then logs, before any database write or deployment, a new
+     generation `G` (one above the highest the log shows as ever
+     issued), its final fence (the cumulative fence plus every commit
+     removed by such an unrecovered rewrite), those commits' factory
+     lists, its starting floor (that tip) and, if the store can still be
+     read, a copy of the stored factory union. The pre-restore factory
+     set is every factory listed at that tip (an append-only list, so it
+     holds every factory `main`'s current history has listed), every
+     factory in the log's lists for fenced commits (the abandoned
+     histories) and that copy, so it holds every factory any registry
+     read could have returned. The operator deploys a build whose
+     minimum generation is `G` and whose compiled-in factory list holds
+     the whole pre-restore factory set, so every factory stays
+     classified in every factory-only response while the stored union
+     is rolled back, and removes every earlier production deployment of
+     the frontend (`vercel remove`): promoting a deployment doesn't
+     disable the one before it, and Vercel's skew protection serves a
+     request for a deployment that no longer exists from the current
+     one. Every instance that can still serve the route now treats the
+     record (generation below `G`) as a failed read and answers
+     factory-only, with the build's factories and those of its registry
+     read, so classification is kept and policy fails closed. The
+     operator then waits at least 20 s, so any recovery state an
+     instance cached before this step (15 s validity plus one 4 s
+     refresh in flight) has expired;
   2. the operator restores the database;
-  3. the operator reconciles the log's open incidents, and any rewrite
-     the Lists repository's history shows that no incident or recovery
-     covers, against that history, and reads `main`'s tip
-     from the Lists repository directly. Then, in one upsert (a plain
-     update matches nothing when the record is missing), the operator
-     sets generation `G`, the fence (the logged cumulative fence plus
-     every commit removed by such an unrecovered rewrite, also logged),
-     the starting floor (that tip, also logged) and no mark, so a mark
+  3. any incident opened since step 1 is reconciled and logged for `G`
+     the same way, before any database write. The operator merges the
+     pre-restore factory set into the restored factory union, and only
+     once that merge has succeeded (the union and the recovery state
+     are separate documents, and MongoDB makes a write atomic only
+     within one document), in one upsert (a plain update matches
+     nothing when the record is missing), sets generation `G`, the
+     logged fence, the logged starting floor and no mark, so a mark
      restored with the backup doesn't keep every refresh failing; the
-     reconciled incidents are closed in the log. In the same step the
-     operator merges into the restored factory union every factory
-     listed at that tip, which as an append-only list holds every
-     factory `main`'s current history has listed, and every factory in
-     the log's lists for fenced commits, which covers the abandoned
-     histories, so the union again holds every factory any registry
-     read could have returned. Policy reads resume at each instance's
-     next recovery-state re-read.
+     reconciled incidents are then closed in the log. Policy reads
+     resume at each instance's next recovery-state re-read.
+
+  A recovery-state record lost without a restore (deleted, or found
+  missing) follows the same procedure, skipping step 2, because an
+  unrecovered mark is lost with it.
 
   A recovery interrupted after logging and before the database update
-  resumes from the log: the operator publishes the logged generation,
-  or a higher one logged first, never a lower one, so a published
-  generation is never reused and its fence never shrinks.
+  resumes from the log: the operator first reads the record to see
+  whether the logged generation was already published, and if not
+  publishes it, or a higher one logged first, never a lower one, so a
+  published generation is never reused and its fence never shrinks.
 
   Each refresh is bound to its own recovery-state
   read: its registry read is accepted, served and written only after that
@@ -2087,7 +2123,9 @@ F-LAUNCH (FE#147) tests section 8:
   second consecutive one;
 - after recovery from a reset (`behind`) and from a rewrite
   (`diverged`): the first accepted read of the new generation replaces
-  the old record with no compare call, and a cold instance in a later
+  the old record with no compare call against the old record (only
+  against the starting floor, unless it is the same SHA), and a cold
+  instance in a later
   GitHub outage serves it;
 - a single recovery-state re-read timeout with GitHub healthy and a
   16-second-old snapshot: the request awaits one re-read; if that
@@ -2131,9 +2169,19 @@ F-LAUNCH (FE#147) tests section 8:
   15 s after it; an earlier-sent read finishing after a later one
   doesn't extend validity;
 - a missing recovery-state record, whatever the snapshot read shows: a
-  failed read, never generation 0; the operator recreates the record by
-  upsert with the recovery log's fence and a generation above the
-  highest the log shows;
+  failed read, never generation 0; the operator follows the restore
+  procedure without its restore step, publishing the logged `G` (one
+  above the highest generation logged before the procedure started) with
+  its fence and starting floor after the union merge;
+- a fresh tab between the restore and the union merge, with a factory
+  listed only in a fenced commit and the registry healthy, and with a
+  factory learned after the backup and the registry down: both stay
+  launch tokens through step 1's compiled-in pre-restore factory set,
+  in every factory-only response;
+- an operator interrupted between the union merge and the upsert, and
+  after the upsert before closing incidents: no reader sees `G` before
+  the merge has succeeded, and resuming republishes the logged `G` with
+  the logged (final) fence, which never shrinks;
 - a restore of a pre-recovery backup that includes its record (older
   generation, shorter fence) and the abandoned snapshot: warm and cold
   instances of the build with minimum `G` both treat it as a failed read
@@ -2156,12 +2204,20 @@ F-LAUNCH (FE#147) tests section 8:
   reads a record below the build's minimum, and when it finds the record
   missing: it discards the cached state at once and answers
   factory-only; one whose read times out keeps the cached state until
-  it expires;
+  it expires; a read sent before a recovery and answered after a later
+  read showed the new generation is ignored, not a discard;
 - a recovery after a reset, with a lagging replica returning a commit
   older than the new history's tip: behind the starting floor, a failed
   read;
+- a restore after a reset from `C` to `A` that the route only ever saw
+  as `behind` (no incident), with a lagging replica returning `C`: the
+  activity API's ref changes put `C` in the fence, so it is refused
+  though it would compare `ahead` of the floor `A`; with an activity
+  record that doesn't reach back to the last recovery, `G` isn't
+  published and every instance stays factory-only;
 - the alert channel and the mark write both failing, with no later
-  invocation: the function-log alert reaches the monitored destination;
+  invocation: the function-log alert reaches the independent monitored
+  destination; the same with the alert channel's destination down;
 - a rewrite marked but not recovered, then a restore of a backup taken
   before the mark: after the operator's upsert (fence including the
   unrecovered rewrite's commits), a lagging replica's abandoned tip is
@@ -2326,9 +2382,11 @@ F-LAUNCH (FE#147) tests section 8:
   published as `main`'s tip again (re-land its content as a new commit).
   After a rewrite, a lagging replica can keep the abandoned policy
   usable until the route detects the rewrite (a `diverged` result) or
-  the operator recovers (confirms the rewrite, fences the removed commits
-  and increments the generation in one update, and redeploys with the
-  new generation as the build's minimum), a
+  the operator recovers (confirms the rewrite, logs the new generation,
+  fence and starting floor first, then fences the removed commits, sets
+  that generation and starting floor and clears the mark in one update,
+  and redeploys with the new generation as the build's minimum; section
+  8, "Policy source and freshness", gives the steps), a
   disclosed limitation. After detection, `commit` is withheld at once on
   the detecting instance, and on others once they read the published
   mark, within about 19 s of publication (their cached state's 15 s
