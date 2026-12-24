@@ -1,0 +1,443 @@
+# Limit-order settlement (L-SPEC)
+
+This is the specification for keeper-filled limit orders on VinuSwap (chain 207). It covers the settlement contract, how orders reach keepers, keeper incentives and monitoring, the custody model and the threat model. It also covers how fills interact with VinuChain's `tx.origin`-keyed **VINU discount** and sender-keyed **Gas refund**.
+
+- Ticket: [VinuSwap-Backend#26](https://github.com/VinuChain/VinuSwap-Backend/issues/26), part of the [Phase 4 map](https://github.com/VinuChain/VinuSwap-Frontend/issues/169).
+- Implemented by: [#27](https://github.com/VinuChain/VinuSwap-Backend/issues/27) (contract and tests), [#29](https://github.com/VinuChain/VinuSwap-Backend/issues/29) (keeper), [VinuSwap-Frontend#145](https://github.com/VinuChain/VinuSwap-Frontend/issues/145) (Limit tab). Deployed by [#45](https://github.com/VinuChain/VinuSwap-Backend/issues/45). Keeper provisioned by [#47](https://github.com/VinuChain/VinuSwap-Backend/issues/47).
+- Normative interface: [`ILimitOrderSettlement.sol`](ILimitOrderSettlement.sol). Comparison of audited designs: [`research-audited-designs.md`](research-audited-designs.md).
+- **Changes go here first.** #27 follows this spec exactly. Any deviation is a pull request against this file before code changes.
+
+The words **must**, **must not** and **may** are normative. Glossary terms (**VC**, **WVC**, **Payback**, **Refund quota**, **Gas refund**, **Fee manager**, **VINU discount**, **VinuSafe**, **Deployer EOA**, **Registry**) follow [VinuSwap-Frontend GLOSSARY.md](https://github.com/VinuChain/VinuSwap-Frontend/blob/main/GLOSSARY.md). This spec adds the following terms:
+
+| Term | Meaning |
+| --- | --- |
+| Limit order | A trader's standing instruction to sell `amountIn` of `tokenIn` for at least `minAmountOut` of `tokenOut` by `deadline`. |
+| Settlement contract | `LimitOrderSettlement`, the contract specified here. It escrows orders and settles fills. |
+| Fill | A transaction that swaps part or all of an order's remaining escrow through the SwapRouter and delivers the output to the order's recipient. |
+| Keeper | Any account that sends fills. VinuSwap runs one production keeper (#29, #47), but filling is permissionless. |
+| Keeper fee | VC the trader escrows at placement. It is paid pro rata to whoever fills. |
+| Self-fill | A fill sent by the order's owner (or any wallet the trader controls). |
+
+## 1. Decisions at a glance
+
+| # | Decision | Section |
+| --- | --- | --- |
+| D1 | **On-chain placement with escrow.** The trader's own transaction places the order and escrows the tokens. There is no off-chain order book and no signed-order API, so there is no OpenAPI file. | §3, §7 |
+| D2 | **Permissionless fills through the live SwapRouter** `0x48f450475a8b501A7480C1Fd02935a7327F713Ad`, against current-factory pools only. | §5.4 |
+| D3 | **Minimum net proceeds are checked at the recipient.** The recipient's measured `tokenOut` balance increase must be at least `ceil(minAmountOut × fillIn / amountIn)`. All output goes to the recipient, so price improvement and any filler discount accrue to the trader. | §5.4 |
+| D4 | **The keeper fee is VC escrowed at placement** and paid pro rata to the filler. There is no protocol fee. | §5.4, §8 |
+| D5 | **Partial fills are opt-in per order** (`minFillIn > 0`), with a no-dust rule. | §5.4 |
+| D6 | **Replay protection comes from on-chain state.** Order ids are never reused and remaining amounts only shrink. No signatures exist to replay. | §5.7 |
+| D7 | **The owner cancels at any time; anyone cancels after the deadline.** Escrow always returns to the owner. Cancel is never paused. | §5.5 |
+| D8 | **VinuSafe owns the contract through two-step ownership** (OpenZeppelin `Ownable2Step`). Its only powers are pause and unpause of placement and fills, plus ownership transfer. It cannot move escrow. | §9 |
+| D9 | **Deploy paused, hand over, then unpause.** The deployer starts the transfer, VinuSafe accepts, and only then does VinuSafe unpause. | §9.3 |
+| D10 | **Solidity 0.8.x with `evmVersion: shanghai`**, OpenZeppelin Contracts 5.x, immutable (no proxy). | §5.1 |
+| D11 | Fills are keyed to the filler: the **VINU discount** follows the filler's `tx.origin`, and the **Gas refund** goes to the filler. The order's guarantee never depends on either. | §6 |
+
+## 2. Facts this design rests on
+
+Each fact was checked against its primary source on 2026-12-24. Chain reads are read-only `eth_call`, `eth_getCode`, `eth_getTransactionReceipt` and `vc_` calls against `https://rpc.vinuchain.org` (chain id 207). The scripts are listed in the PR that introduced this file.
+
+| # | Fact | Evidence |
+| --- | --- | --- |
+| F1 | Every current-factory pool asks `OverridableFeeManager` `0xA15770c5692646667c195446996e1fE9D210374c` for its fee. That contract's default is `NoDiscount` `0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be`, with no per-pool override. **VINU discounts are inactive on current pools today.** | Block 15716288: `feeManager()` of pools `0x2f50…7112` (USDT/WVC) and `0x5174…B9cC` (VINU/WVC) is `0xA157…374c`. `defaultFeeManager()` is `0xb961…a1be`. `feeManagerOverride(pool)` is `0x0` for both. Matches [`docs/OWNERSHIP.md`](../OWNERSHIP.md) "Live state". |
+| F2 | `TieredDiscount` keys the discount on **`tx.origin`**, not `msg.sender`. | Source: [`contracts/periphery/TieredDiscount.sol`](../../contracts/periphery/TieredDiscount.sol) `computeFee` returns `computeFeeFor(fee, tx.origin)`. Live proof at block 15716403, using `eth_call` with a state-override forwarder contract that holds 0 VINU and calls the deployed `TieredDiscount` `0x58818859dD0179498c530f549270F40fEB48579E`: `computeFee(2500)` returns **625** (75% off) when `tx.origin` is a wallet holding about 795T VINU, and **2500** when `tx.origin` is `0x…01`. `NoDiscount` returns 3000 for both. |
+| F3 | The six legacy pools call `TieredDiscount` `0x5881…579E` directly, so the discount **is live there**. The current SwapRouter cannot reach them. | `feeManager()` of legacy pools `0xa97F…dA33` and `0x3424…cCb5` is `0x5881…579E`, and their `factory()` values are the legacy factories `0x822F…5939` and `0x9070…54C5`. `SwapRouter.factory()` is `0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe` (the current factory). |
+| F4 | The **Gas refund** is computed from the Refund quota of **the transaction sender** (`msg.From()`) and credited to that sender. Callee contracts play no part. Failed transactions are refunded too. Refunds are suppressed when the base fee is above the floor. | VinuChain node at [`183d158`](https://github.com/VinuChain/VinuChain/tree/183d158e3ed9924956f5dbe5263743d8b7e46212): [`evmcore/state_processor.go#L155`](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/evmcore/state_processor.go#L155) `GetAvailablePaybackByAddress(msg.From(), evm)`. [`evmcore/state_transition.go#L440-L498`](https://github.com/VinuChain/VinuChain/blob/183d158e3ed9924956f5dbe5263743d8b7e46212/evmcore/state_transition.go#L440-L498) `refundGas` computes `feeRefund = min(fee, availableQuota)` and calls `AddBalance(st.msg.From(), …)`. The congestion guard is at L466-L471 (no refund while `baseFee > BaseFeeFloor`). |
+| F5 | Live receipts agree with F4. Senders who have staked in Payback get a `feeRefund`, including on contract calls through the SwapRouter. Unstaked senders get 0. | Full refund: [`0x0cc7…357b`](https://vinuexplorer.org/tx/0x0cc7fefebf7a310768a5256f5f8239ff30e7047489b3202032f855d43fb9357b) (sender stakes 2000 VC; fee = `feeRefund` = 5611968870400000 wei). Partial refund: [`0x5716…f662`](https://vinuexplorer.org/tx/0x5716c631381988fb0fe21742e14aa82bd4c58ce4a671ac2621027550429ef662) (fee 5529920244960000, `feeRefund` 2704849262320000). Refund on a reverted tx (status 0): [`0x53ac…8427`](https://vinuexplorer.org/tx/0x53ac3249f61856b2b980813592bd299c9e04db50f0ba8e479a9ac4b5f8c78427). Zero: [`0x79b3…ea1c`](https://vinuexplorer.org/tx/0x79b3188d720c1bd3320b1436246bf529f1f365ee7204812d45e943b3c9beea1c) (sender stake 0, `vc_getPaybackBalance` 0). |
+| F6 | The Payback contract is `0x5D989A2d65d049e2198D91d8ddc31C918f2544AB`, `minStake()` is 10 VC, and `Economy.MinGasPrice` is 40 gwei. | `vc_getRules("latest")` returns `Economy.QuotaCacheAddress = 0x5d98…44ab` and `NetworkID = 207`. `minStake()` returns `0x8ac7230489e80000` (10e18). `MinGasPrice = 40000000000`, equal to the base fee at block 15716413. Consistent with [VinuChain-Docs `feeless-transactions.md`](https://github.com/VinuChain/VinuChain-Docs/blob/338cafc810915b7380c2a3b00bea656b1573b074/technical-docs/smart-contracts/feeless-transactions.md). |
+| F7 | `SwapRouter` `0x48f4…13Ad` is wired to `WETH9() = WVC 0xEd8c5530a0A086a12f57275728128a60DFf04230` and `factory() = 0xd74d…3EEe`. Its `exactInput` charges `msg.sender` for the first hop, checks `deadline` and `amountOutMinimum`, and only accepts callbacks from pools derived from its factory. | Chain reads at block 15716288. Source: [`contracts/periphery/SwapRouter.sol`](../../contracts/periphery/SwapRouter.sol) L132-L166 (`payer = msg.sender`, `checkDeadline`, `'Too little received'`). The callback is checked through `CallbackValidation.verifyCallback`. |
+| F8 | Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3`, the Arachnid CREATE2 deployer `0x4e59…956C` and the canonical Safe v1.4.1 MultiSend/MultiSendCallOnly have **no code** on chain 207. | `eth_getCode` returns empty at blocks 15716288 and 15716382. |
+| F9 | Chain 207 executes PUSH0, TSTORE/TLOAD and MCOPY but rejects BLOBBASEFEE (`0x4a`). It is post-Shanghai but not full Cancun. | `eth_call` of creation code at block 15716382: `0x5f5ff3` OK, the TSTORE/TLOAD probe returns 1, MCOPY OK, and `0x4a…` fails with "invalid opcode: opcode 0x4a not defined". |
+| F10 | VinuSafe `0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a` is a Safe `VERSION() = 1.4.1` with threshold 2 and 3 owners. Its singleton is the non-canonical `0x4C8E030234284C3A857cFA413b0D793aB8844429`. | Block 15716288: `getThreshold() = 2`, `getOwners()` returns 3 addresses, `nonce() = 22`. Storage slot 0 is `0x…4c8e0302…4429`. |
+| F11 | A single-hop SwapRouter swap costs about 134k–155k gas on chain 207, and multi-hop swaps about 218k–310k. The gas price is about 40.98 gwei. | Receipts of the 40 most recent SwapRouter transactions (blocks 15622276–15715065) and `eth_gasPrice` = 40975480000. |
+| F12 | ADR 0002 rules out relayers and sponsored gas *for the trader's own transactions*. It exists because a relayer would move `tx.origin` off the trader. | [VinuSwap-Frontend `docs/adr/0002-bring-your-own-wallets.md`](https://github.com/VinuChain/VinuSwap-Frontend/blob/main/docs/adr/0002-bring-your-own-wallets.md). |
+
+## 3. Options considered
+
+Range orders (single-tick LP positions) are not a limit-order mechanism. The position converts back if the price reverses before withdrawal, so they are excluded (map 116, "Out of scope").
+
+[`research-audited-designs.md`](research-audited-designs.md) compares the two audited designs the brief names, from their source and audits. Each option, measured against VinuChain:
+
+| | A. UniswapX-style signed orders | B. 1inch LOP v4-style signed orders | **C. On-chain escrow (chosen)** |
+| --- | --- | --- | --- |
+| Placement | Off-chain EIP-712 signature, through an order API | Off-chain EIP-712 signature, through an order API | Trader's own `placeOrder` transaction |
+| Funds before fill | Trader's wallet, pulled via Permit2 at fill | Trader's wallet, pulled via allowance at fill | Escrowed in the contract |
+| Replay protection | Permit2 unordered-nonce bitmap | Bit or remaining-amount invalidators, epochs | Order id plus stored remaining amount (§5.7) |
+| Cancel | On-chain nonce invalidation (an off-chain cancel is not final) | On-chain `cancelOrder` and invalidators | On-chain `cancelOrder`, final when mined |
+| Needs on chain 207 | **Permit2, which is absent (F8)**, plus a reactor | The LOP contract (solc 0.8.x) | Settlement contract only |
+| Off-chain infrastructure | Order API with admission, persistence, cancel and status | Same | None. The chain is the order book. |
+| Placement cost | Gasless (approval only) | Gasless (approval only) | About 0.01 VC per placement at today's gas (F11), refundable through Payback (F4) |
+| Fill guarantee | Filler's output checked by the reactor | Taking amount checked by LOP | Recipient balance delta (D3) |
+
+**Why C.**
+
+1. On VinuChain, the usual reason for signed orders, gasless placement, mostly falls away. Placement costs about 0.01 VC, and Payback refunds it for staked wallets (F4–F6). The trader's own placement transaction also keeps them inside ADR 0002: no relayer, and `tx.origin` stays theirs (F12).
+2. C needs no Permit2, which chain 207 lacks (F8). It needs no signature verification, so EIP-712, EIP-1271 and signature malleability all leave the attack surface. It also needs no off-chain order store, whose loss or compromise would lose orders.
+3. A cancel is final the moment it is mined, and the chain is the single source of status. Every step's evidence is a transaction hash (§7.5).
+4. Anyone can fill, including the trader. A dead keeper never strands an order (T4).
+
+**Costs of C, accepted:**
+
+- Escrow concentrates open-order funds in one contract. This is mitigated by escrow invariants (§5.2), a small surface and the audit (#28).
+- Placing and cancelling cost gas. This is mitigated by Payback.
+- Orders are public before they fill. The trader's limit is the guarantee (T2).
+
+## 4. Order model
+
+An order is created from `PlaceParams` (see the interface) and stored as `Order`. It has these fields:
+
+| Field | Type | Rule at admission |
+| --- | --- | --- |
+| `owner` | address | `msg.sender` of `placeOrder`. Only the owner can cancel before the deadline. Refunds always go to the owner. |
+| `tokenIn` | address | Non-zero, has code, and differs from `tokenOut`. Must equal `WVC` when `nativeIn` is set. |
+| `tokenOut` | address | Non-zero and has code. The output for VC is WVC, which is never unwrapped (non-goal N4). |
+| `recipient` | address | Non-zero, not the settlement contract and not `ROUTER` (the router would keep the output). It receives every fill's output. The UI defaults it to the owner. |
+| `amountIn` | uint128 | Greater than 0. The escrow must receive exactly this amount (fee-on-transfer tokens are rejected, §5.3). |
+| `minAmountOut` | uint128 | Greater than 0. The minimum **net** `tokenOut` for the whole `amountIn`. The limit price is `minAmountOut / amountIn`. |
+| `minFillIn` | uint128 | 0 means all-or-nothing. A value greater than 0 enables partial fills with this minimum chunk. Must be at most `amountIn`. |
+| `keeperFee` | uint128 | VC (wei), may be 0. Escrowed with the call. |
+| `deadline` | uint64 | Strictly after `block.timestamp` and at most `block.timestamp + MAX_LIFETIME`. Fills are allowed while `block.timestamp <= deadline`. |
+| `nativeIn` | bool | If true, `msg.value` must equal `amountIn + keeperFee` and the contract wraps `amountIn` into WVC. If false, `msg.value` must equal `keeperFee`. |
+
+Status: `Open` → `Filled`, or `Open` → `Cancelled`. Both are terminal. `Expired` is derived, never stored: it is an `Open` order with `block.timestamp > deadline`. "Partially filled" is an `Open` order with `filledIn > 0`.
+
+Constants: `MAX_LIFETIME = 180 days`, `MAX_HOPS = 3`.
+
+## 5. Settlement contract
+
+### 5.1 Toolchain and form
+
+- Solidity **0.8.x** with checked arithmetic. #27 pins the exact version at 0.8.24 or later, and Hardhat 2.26 in this repo supports it. Use **`evmVersion: "shanghai"`**. Chain 207 rejects BLOBBASEFEE (F9), so `cancun` must not be targeted. The contract is compiled as its own Hardhat compiler entry beside the existing 0.7.6 builds.
+- OpenZeppelin Contracts **5.x**, added as a separate, npm-aliased dependency so the 0.7.6 build keeps OpenZeppelin 3.4. Use `Ownable2Step`, `Pausable`, `ReentrancyGuard`, `SafeERC20` (`forceApprove`) and `Math.mulDiv` / ceiling division.
+- The SwapRouter is called through the repo's `ISwapRouter` interface (`pragma >=0.7.5`, which compiles under 0.8).
+- **No proxy, no `selfdestruct`, no `delegatecall`.** The router, WVC and factory are constructor immutables.
+- Constructor: `(address router, address wvc, address factory, address initialOwner)`. It must require `ISwapRouter(router)`'s `WETH9() == wvc` and `factory() == factory`. It must start **paused**.
+
+### 5.2 State and invariants
+
+State:
+
+- `orders[id]`.
+- `nextOrderId`, which starts at 1.
+- `escrowedToken[token]`, the sum of `amountIn − filledIn` over `Open` orders with that `tokenIn`.
+- `escrowedNative`, the sum of `keeperFee − keeperFeePaid` over `Open` orders.
+
+Invariants, which #27 tests as fuzz or invariant properties:
+
+- **I1** For every token: `IERC20(token).balanceOf(this) >= escrowedToken[token]`.
+- **I2** `address(this).balance >= escrowedNative`.
+- **I3** For every order: `filledIn <= amountIn`, `keeperFeePaid <= keeperFee`, and both only grow. A `Filled` order has `filledIn == amountIn` and `keeperFeePaid == keeperFee`.
+- **I4** A fill moves exactly `fillIn` of `tokenIn` out of the contract and does not lower the contract's `tokenOut` balance. No other token balance of the contract changes.
+- **I5** Summed over an order's fills, the recipient received at least `minAmountOut` (rounding up per fill, §5.4). Keeper fees paid sum to at most `keeperFee`, and to exactly `keeperFee` if the order fills completely.
+- **I6** No privileged function changes any order, `escrowedToken` or `escrowedNative`, or moves any token or VC.
+
+### 5.3 `placeOrder(PlaceParams) payable → orderId`
+
+The function is `nonReentrant` and `whenNotPaused`. It runs these steps in order:
+
+1. Validate every admission rule in §4, reverting with the matching error from the interface.
+2. Set `orderId = nextOrderId++` and store the order as `Open`. Add `amountIn` to `escrowedToken[tokenIn]` and `keeperFee` to `escrowedNative`.
+3. Pull the escrow. If `nativeIn`, call `WVC.deposit{value: amountIn}()`. Otherwise read `balanceOf(this)`, call `safeTransferFrom(owner, this, amountIn)`, and require the balance increase to equal `amountIn` exactly. Otherwise revert `TransferAmountMismatch`.
+4. Emit `OrderPlaced`.
+
+The trader approves exactly `amountIn` beforehand (the UI must not request an unlimited approval). With `nativeIn`, no approval is needed.
+
+### 5.4 `fill(orderId, fillIn, path) → amountOut`
+
+The function is `nonReentrant` and `whenNotPaused`. Anyone may call it. It runs these steps in order:
+
+1. **Checks.**
+   - The order exists (`UnknownOrder`), is `Open` (`OrderNotOpen`), and `block.timestamp <= deadline` (`OrderExpired`).
+   - Let `rem = amountIn − filledIn`. Then `0 < fillIn <= rem`.
+   - If `minFillIn == 0`, then `fillIn == rem` (all-or-nothing).
+   - Otherwise, `fillIn >= minFillIn` unless `fillIn == rem`, and `rem − fillIn` is either 0 or at least `minFillIn` (no dust).
+   - Any failed amount rule reverts `InvalidFillAmount`.
+   - `path` is a Uniswap-v3 path of length `20 + 23·h` with `1 <= h <= MAX_HOPS`, whose first token is `tokenIn` and last token is `tokenOut` (`InvalidPath`).
+2. **Amounts.**
+   - `req = ceilDiv(minAmountOut × fillIn, amountIn)`, computed in uint256. The product of two uint128 values cannot overflow.
+   - `fee = (fillIn == rem) ? keeperFee − keeperFeePaid : floor(keeperFee × fillIn / amountIn)`.
+3. **Effects, before any external call.**
+   - Add `fillIn` to `filledIn` and `fee` to `keeperFeePaid`.
+   - Subtract `fillIn` from `escrowedToken[tokenIn]` and `fee` from `escrowedNative`.
+   - If `filledIn == amountIn`, set `status = Filled`.
+4. **Interactions.**
+   - Snapshot `bIn = tokenIn.balanceOf(this)`, `bOut = tokenOut.balanceOf(this)` and `bRcpt = tokenOut.balanceOf(recipient)`.
+   - Call `forceApprove(ROUTER, fillIn)`.
+   - Call `ROUTER.exactInput({path, recipient: recipient, deadline: block.timestamp, amountIn: fillIn, amountOutMinimum: req})`.
+   - Call `forceApprove(ROUTER, 0)`.
+5. **Post-checks.**
+   - `bIn − tokenIn.balanceOf(this) == fillIn` and `tokenOut.balanceOf(this) >= bOut`, otherwise revert `EscrowViolation`. This is I4, and it protects every other order's escrow.
+   - I1 holds for `tokenIn` and `tokenOut`.
+   - `amountOut = tokenOut.balanceOf(recipient) − bRcpt` and `amountOut >= req`, otherwise revert `InsufficientOutput`. Measuring at the recipient catches fee-on-transfer output tokens that the router's own `amountOutMinimum` check would miss.
+6. Pay `fee` in VC to `msg.sender` (§5.9). Emit `OrderFilled(orderId, msg.sender, fillIn, amountOut, fee, amountIn − filledIn)`.
+
+Consequences, stated so that the frontend and keeper rely on them:
+
+- The **limit price holds per fill**: `req / fillIn >= minAmountOut / amountIn` (rounding up). All output goes to the recipient, so any price improvement and any **VINU discount** the filler earns raise the trader's proceeds. Nobody else captures them inside the contract.
+- The keeper chooses `fillIn` and `path`. The keeper may pick any path that meets `req`, so price improvement beyond the limit is **not** guaranteed (T2).
+- Pools are only those the router derives from the current factory (F7). Legacy pools are out of reach (F3, N2).
+- The arithmetic was property-tested over 200,000 random orders and 268,839 fills, including uint128 extremes. Per-fill price was never below the limit, fees summed exactly to `keeperFee`, the sum of `req` stayed within `[minAmountOut, minAmountOut + fills − 1]`, and dust and all-or-nothing rules held. #27 must port that test into its suite.
+
+### 5.5 `cancelOrder(orderId)`
+
+The function is `nonReentrant` and **not** paused.
+
+1. The order must be `Open`. The caller must be `owner`, or `block.timestamp > deadline` must hold (otherwise revert `NotOrderOwner`).
+2. Effects: set `status = Cancelled`, then subtract the unfilled amount from `escrowedToken` and the unpaid fee from `escrowedNative`.
+3. Refund to **`owner`**, never to the caller or the recipient. The unfilled `tokenIn` is unwrapped and paid as VC if `nativeIn` (§5.9), otherwise transferred. The unpaid keeper fee is paid as VC (§5.9).
+4. Emit `OrderCancelled(orderId, msg.sender, refundedIn, refundedFee, block.timestamp > deadline)`.
+
+After the deadline, the keeper, VinuSafe or anyone may cancel expired orders to return the funds. `MAX_LIFETIME` bounds how long funds can sit in a paused or abandoned contract.
+
+### 5.6 Status and views
+
+`getOrder`, `statusOf`, `remainingIn`, `requiredOut`, `feeFor`, `nextOrderId`, `escrowedToken`, `escrowedNative`, `ROUTER`, `WVC`, `FACTORY`, `MAX_LIFETIME`, `MAX_HOPS`, `owner`, `pendingOwner` and `paused` are the full read surface. `requiredOut` and `feeFor` compute exactly what `fill` would use, so a keeper and the UI never re-derive the rounding.
+
+### 5.7 Replay protection
+
+- No signatures exist, so nothing can be replayed across chains or contracts. Every action is a transaction signed by its sender under the chain's own replay protection (account nonce and EIP-155 chain id).
+- Order ids increment and are never reused.
+- `filledIn` only grows and terminal states are final. Replaying the calldata of a fill can therefore only fill **remaining** escrow, under the same minimum-proceeds rule. A repeated `cancelOrder` reverts `OrderNotOpen`.
+- An order cannot be filled after it is cancelled. Cancel and fill are both transactions, and whichever is mined first wins (T6).
+
+### 5.8 Failure handling
+
+Every failed check reverts the whole transaction. No partial state is written, and the escrow stays put.
+
+| Situation | Result | Who acts |
+| --- | --- | --- |
+| Price is worse than the limit | `InsufficientOutput` (or the router's `Too little received`) | The keeper simulates first and does not send. |
+| Order expired, filled or cancelled | `OrderExpired` / `OrderNotOpen` | The keeper drops it. The owner or anyone cancels an expired order. |
+| Recipient cannot receive `tokenOut` (blocklisted token, reverting hook) | The fill reverts | The keeper backs off the order (§8.2). The owner cancels. |
+| A token that charges fees or rebases | Placement reverts `TransferAmountMismatch` (input), or fills revert `InsufficientOutput` / `EscrowViolation` | The UI lists only Registry tokens. Such tokens are unsupported. |
+| Contract paused | `placeOrder` and `fill` revert (Pausable) | Owners can still cancel. |
+| VC payout rejected by the receiver | Paid as WVC instead (§5.9) | None. |
+| Path malformed or reaching a non-factory pool | `InvalidPath`, or the router's callback validation reverts | The keeper fixes its path set. |
+
+### 5.9 Native VC
+
+- Native input is wrapped at placement. Output is always the ERC-20 `tokenOut`, and WVC is never unwrapped on fills.
+- VC payouts (keeper fee to the filler, fee remainder and `nativeIn` escrow to the owner on cancel) use a low-level call that forwards all gas, **does not copy return data** (assembly `call`, to defeat return-data bombs) and ignores return data.
+- If the call fails, the contract deposits the amount into WVC, transfers WVC to the same address and emits `NativePayoutWrapped`. A payee contract therefore cannot block a cancel or a fill by rejecting VC.
+- `receive()` accepts VC only from WVC (for unwrapping on cancel). Other plain transfers revert. VC forced in by other means is ignored by the accounting (I2 is a `>=`).
+
+### 5.10 Events
+
+`OrderPlaced`, `OrderFilled`, `OrderCancelled` and `NativePayoutWrapped` (interface), plus OpenZeppelin's `OwnershipTransferStarted`, `OwnershipTransferred`, `Paused` and `Unpaused`. The three order events carry every field a consumer needs, so the full order book can be rebuilt from logs alone (§7.2).
+
+## 6. VINU discounts and Gas refunds
+
+Both chain features key on the sender of the transaction: the **VINU discount** on `tx.origin` (F2), and the **Gas refund** on the sender's Refund quota (F4, F5). For a keeper fill the sender is the keeper, not the trader. This spec makes that explicit, and the order's guarantee does not depend on it:
+
+| Action | Sender (= `tx.origin`) | VINU discount keyed on | Gas refund credited to |
+| --- | --- | --- | --- |
+| `approve` (ERC-20 placement) | Trader | No swap | Trader |
+| `placeOrder` | Trader | No swap | Trader |
+| `fill` by the keeper | Keeper | **Keeper's** VINU balance, if the pool's Fee manager discounts. No pool discounts today (F1). | **Keeper** |
+| Self-fill (`fill` by the trader) | Trader | Trader | Trader |
+| `cancelOrder` by the owner | Trader | No swap | Trader |
+| `cancelOrder` after the deadline by another account | Caller | No swap | Caller |
+| VinuSafe `acceptOwnership`, `pause`, `unpause` | The Safe owner EOA that executes | No swap | That EOA |
+
+Rules:
+
+1. **The guarantee is the limit, not the discount.** `minAmountOut` is enforced at the recipient whatever fee the pool charges. Quotes and the limit-price helper in the UI use the **undiscounted** pool fee. The UI must not promise the trader's own VINU discount on keeper fills.
+2. **Discounts flow to the trader.** A fill sends all output to the recipient (D3), so a discount the filler holds raises the trader's proceeds. Whether the production keeper holds VINU to unlock a tier is an owner decision under #47. No VINU holding is required by this spec.
+3. **Self-fill keeps the trader's own discount and refund.** The UI offers "Fill it yourself" whenever the order is fillable at the current price. Its fee goes to the filler, which is the trader themselves.
+4. **Refunds.** The trader's placement, approval and cancel transactions get the trader's Gas refund, and the UI shows each receipt's `feeRefund` through VinuSwap-Frontend#128's shared display. The keeper's Gas refund lowers the keeper's cost only. It does not change the keeper fee, and the keeper must not count on it, because refunds can be partial or zero under congestion (F4). The keeper may stake for Payback (#47).
+5. **ADR 0002 holds.** The trader's own transactions are self-sent from a bring-your-own wallet. No relayer submits them and nobody sponsors their gas. The keeper sends its own, separate fill transactions, paid for by the trader's explicit keeper fee.
+
+## 7. Order transport interface
+
+Placement is on-chain (D1). The contract is the order book, and this section specifies its interface for admission, persistence, cancellation and status. There is no off-chain order API, so there is no OpenAPI file. #29's conditional "order API" work does not apply.
+
+### 7.1 Admission
+
+An order is admitted when `placeOrder` succeeds. The rules are §4's admission rules, enforced in §5.3. The transaction hash and the `OrderPlaced` log are the admission record.
+
+Keepers apply an additional, off-chain **service policy** (§8.1), which decides whether they will fill an admitted order. That policy never affects the order's validity or anyone else's right to fill.
+
+### 7.2 Persistence
+
+Orders persist in contract storage until they reach a terminal state, and as `Order` records forever after. Consumers (the keeper, the UI, the indexer) rebuild state with `eth_getLogs` over `OrderPlaced`, `OrderFilled` and `OrderCancelled`, from the deployment block recorded in the Registry (Vinuchain-Lists#118), and confirm it with `getOrder`. A consumer restart loses nothing.
+
+### 7.3 Cancellation
+
+`cancelOrder` (§5.5). It is final when mined. There is no off-chain cancel.
+
+### 7.4 Status
+
+`statusOf(id)` returns `None`, `Open`, `Filled`, `Cancelled` or `Expired`. Combined with `getOrder(id).filledIn` it also yields "partially filled". The UI lists a wallet's orders with `eth_getLogs` filtered on `OrderPlaced`'s indexed `owner`, and refreshes each with `getOrder`.
+
+### 7.5 Evidence for each step
+
+| Step | Evidence |
+| --- | --- |
+| Placement | Transaction hash, plus its `OrderPlaced` log (order id and every field) |
+| Fill (full or partial) | Transaction hash, plus its `OrderFilled` log (`fillIn`, measured `amountOut`, fee paid, remaining) |
+| Cancellation (owner, or anyone after the deadline) | Transaction hash, plus its `OrderCancelled` log (refunded amounts, `afterDeadline`) |
+| Status at a block | `statusOf(id)` and `getOrder(id)` `eth_call` at that block |
+| Pause or unpause | The VinuSafe transaction hash with `ExecutionSuccess`, and the contract's `Paused` / `Unpaused` log |
+| Ownership handover | The deploy, `transferOwnership` and Safe `acceptOwnership` transaction hashes and logs, plus reads (§9.3) |
+
+## 8. Keeper
+
+### 8.1 Incentives
+
+- **Revenue.** The keeper earns the keeper fee in VC, which is the gas currency, so it needs no price oracle to judge profitability. There is no protocol fee and no spread capture inside the contract.
+- **Service floor.** The keeper fills a chunk when its pro-rata fee is at least `floor = FILL_GAS(h) × gasPrice × 1.2`, where `h` is the path's hop count. Gas refunds are not counted (F4).
+- **Provisional constants**, from F11 plus an estimate of the settlement overhead: `FILL_GAS(1) = 260,000` and `FILL_GAS(h) = 260,000 + 100,000 × (h − 1)`. #27's gas report replaces them with measured values plus a 10% margin, through a PR to this file.
+- **UI default fee** (VinuSwap-Frontend#145): `ceil(2 × FILL_GAS(2) × max(eth_gasPrice, MinGasPrice))` for an all-or-nothing order. For a partial-fill order, the fee is scaled so that a `minFillIn` chunk still clears `floor`: `fee × minFillIn / amountIn >= floor`. At today's 40.98 gwei, the default is about 0.030 VC. The trader may set any fee, including 0. Below the floor, the UI warns that the keeper may not fill and offers self-fill.
+- Competing keepers race. The first fill mined wins, and the losers revert (keepers simulate first to avoid this).
+
+### 8.2 Operation (#29 implements this)
+
+1. **Discover.** Rebuild open orders from logs (§7.2), then follow new blocks.
+2. **Evaluate eligibility** each block.
+
+   An order is **eligible** when all of these hold:
+   - it is `Open`, `block.timestamp + 15 s <= deadline`, and the contract is not paused;
+   - the fee for the chunk being considered clears the floor;
+   - a candidate `path` (the direct pool, or two hops via WVC or USDT among current-factory pools) passes a simulated `fill` (`eth_call` from the keeper address) for `fillIn = remainingIn`;
+   - for a partial-fill order, if the full remainder fails, the largest legal chunk (binary search over legal sizes, `>= minFillIn`) passes simulation.
+
+   Use `VinuSwapQuoter.quoteExactInput` to rank paths before simulating.
+3. **Send.** Re-simulate against `latest` and send the best-paying legal fill. On revert, back off that order exponentially, from 1 block up to 1 hour. Do not retry an order whose simulation fails for a non-price reason (`EscrowViolation`, a token revert, `InvalidPath`) until its state changes.
+4. **Housekeeping.** The keeper may cancel expired orders after `deadline` (the funds return to their owners). It is not paid to do so.
+5. **Key and float.** The keeper's dedicated EOA (#47) holds only its gas float. It has **no role** in the contract: compromising it costs the float and nothing else.
+6. **Spam.** Placement is cheap, so the keeper evaluates orders cheapest-first by `floor` filter, bounds simulations per block, and ignores orders below the floor.
+
+### 8.3 Monitoring
+
+The keeper exports these Prometheus-style metrics on `/metrics`, and `/healthz` returns 200 only when the last processed block is less than 60 s old:
+
+| Metric | Meaning |
+| --- | --- |
+| `lo_open_orders` | Open orders known to the keeper |
+| `lo_eligible_orders` | Orders eligible at the last block (§8.2) |
+| `lo_oldest_eligible_unfilled_seconds` | Age of the longest continuously-eligible unfilled order |
+| `lo_fills_total{result}` | Fills sent, by `success` / `reverted` |
+| `lo_simulation_failures_total{reason}` | Simulation failures by error |
+| `lo_keeper_balance_wei` | Keeper VC balance |
+| `lo_keeper_payback_quota_wei` | `vc_getPaybackBalance(keeper)` |
+| `lo_last_block_age_seconds` | Age of the newest processed block |
+
+Alerts (#29 wires them, #47 turns them on):
+
+- **Unfilled eligible order:** `lo_oldest_eligible_unfilled_seconds > 300` for two consecutive evaluations. This is the ticket's "eligible orders unfilled past their window" alert. The window is 300 s.
+- **Low float:** `lo_keeper_balance_wei < 50 × FILL_GAS(3) × MinGasPrice`.
+- **Stalled:** `lo_last_block_age_seconds > 60`.
+
+## 9. Custody
+
+### 9.1 Owner and ownership model
+
+- **Owner: VinuSafe** `0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a` (2-of-3, F10).
+- **Two-step ownership** (`Ownable2Step`). `transferOwnership(new)` only nominates. The nominee must call `acceptOwnership()`. A mistyped address therefore never takes control, and the Safe's acceptance is the proof that it controls the contract.
+- `renounceOwnership()` reverts `RenounceDisabled`, so the contract can never become unpausable by accident.
+
+### 9.2 Privileged functions
+
+| Function | Holder | Effect | Cannot |
+| --- | --- | --- | --- |
+| `pause()` | Owner | Blocks `placeOrder` and `fill` | Touch escrow, block `cancelOrder`, change orders |
+| `unpause()` | Owner | Re-enables placement and fills | Same as `pause()` |
+| `transferOwnership(address)` | Owner | Nominates a new owner (pending) | Take effect without acceptance |
+| `acceptOwnership()` | Pending owner | Completes the transfer | Be called by anyone else |
+| `renounceOwnership()` | Nobody | Always reverts | — |
+
+There is **no** function for the owner to withdraw, sweep, rescue tokens, change fees, change the router, WVC or factory, upgrade, or edit or cancel other people's orders. Tokens sent to the contract outside `placeOrder` are unrecoverable. The UI never does this, and the docs say so. The keeper holds no role.
+
+### 9.3 Deploy-and-handover sequence
+
+#45 executes this sequence exactly, as rehearsed on a chain-207 fork in #27 and again after fixes in #44. Each step names its evidence.
+
+1. **Pre-deploy comparison** (#45 step 1). Check the audited commit, the artifact bytecode hash and the constructor arguments against the rehearsal:
+   - `router = 0x48f450475a8b501A7480C1Fd02935a7327F713Ad`
+   - `wvc = 0xEd8c5530a0A086a12f57275728128a60DFf04230`
+   - `factory = 0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe`
+   - `initialOwner` = the deploying **Deployer EOA**
+2. **Deploy** from the Deployer EOA. Evidence: the deploy transaction hash and the address. Reads: `paused() == true`, `owner() == deployer`, `pendingOwner() == 0`, and `ROUTER()`, `WVC()`, `FACTORY()` equal to step 1. The deployed runtime code matches the audited build (`eth_getCode`, with immutables accounted for).
+3. **Nominate.** The Deployer EOA calls `transferOwnership(0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a)` (selector `0xf2fde38b`). Check the address character by character. Evidence: the transaction hash and `OwnershipTransferStarted`. Read: `pendingOwner() == VinuSafe`.
+4. **Accept** (Safe transaction 1). `to` = the settlement contract, `value 0`, `data = 0x79ba5097` (`acceptOwnership()`), operation CALL, `nonce = VinuSafe.nonce()` read when proposing. Regenerate the file if another Safe transaction executes first. #27 commits this file and its validation script, which must pass an `eth_call` of the call from the Safe. Owner 1 signs with `approveHash` and owner 2 executes. Evidence: the Safe transaction hash with `ExecutionSuccess` and `OwnershipTransferred(deployer, VinuSafe)`. Reads: `owner() == VinuSafe`, `pendingOwner() == 0`.
+5. **Unpause** (Safe transaction 2, separate, because no canonical MultiSend exists on chain 207 per F8). `data = 0x3f4ba83a` (`unpause()`), next Safe nonce. Evidence: the Safe transaction hash with `ExecutionSuccess` and `Unpaused`. Read: `paused() == false`.
+6. **Record.** Post the address and every transaction hash on #45. The Registry entry follows in Vinuchain-Lists#118, and source verification in #46.
+
+Until step 4, the Deployer EOA can only pause, unpause or nominate. The contract is paused and empty during that window (T8).
+
+### 9.4 Emergency procedure
+
+1. VinuSafe executes `pause()`. Placement and fills stop, and every owner can still cancel.
+2. Users exit with `cancelOrder`. After each deadline, VinuSafe, the keeper or anyone cancels the stragglers, and funds return to their owners.
+3. A fix ships as a **new deployment** through this spec's process (audit, then §9.3). The old contract stays paused. Its orders all expire within `MAX_LIFETIME`, after which anyone can return their escrow.
+
+## 10. Threat model
+
+**Assets.** Escrowed tokens (`escrowedToken`), escrowed keeper fees in VC (`escrowedNative`), traders' allowances to the contract (exactly `amountIn`, consumed at placement), and the keeper's gas float.
+
+**Actors.** The trader (owner), the recipient, the keeper, any third-party filler, a malicious token or pool creator (pool creation is permissionless through `createStandardPool`), a price manipulator or MEV searcher, VinuSafe signers, the Deployer EOA, and a compromised frontend, Registry entry or RPC endpoint.
+
+**Trust assumptions.**
+
+- The SwapRouter and current-factory pools behave as their audited Uniswap v3 code (vendored, purity-checked in CI).
+- WVC is WETH9-like.
+- VinuSafe's signers act in good faith but are slow: a 2-of-3 Safe transaction takes human time.
+
+| # | Threat | Mitigation | Verified by (#27 tests unless noted) |
+| --- | --- | --- | --- |
+| T1 | **Escrow drain through `fill`.** A malicious path, token callback or reentrancy pulls more than `fillIn`, or pulls other orders' tokens. | Global `nonReentrant` on every state-changing function. Effects before interactions. Approval of exactly `fillIn`, reset to 0. Router callbacks only from factory-derived pools (F7). Post-checks I4 (`EscrowViolation`) and I1. | Reentrancy via a hooked token. A malicious intermediate token. A path through an attacker pool. Invariant fuzzing of I1–I6. |
+| T2 | **Price manipulation or sandwich at fill.** A keeper or searcher pushes the price to the limit, then fills. | The trader's guarantee is the limit (`req` per fill, at the recipient). Price improvement is not promised (stated in the UI). No oracle is used, so there is no oracle to manipulate. | Sandwich fork test: the fill succeeds only at `>= req`. |
+| T3 | **Dust or partial-fill griefing.** Tiny chunks waste the order or leave unfillable remainders. | Partial fills are opt-in. `minFillIn` sets the chunk floor. The no-dust rule applies. The keeper fee is pro rata, so tiny chunks earn tiny fees. | Partial-fill legality matrix. Property test (§5.4). |
+| T4 | **Keeper unavailable or censoring.** | Filling is permissionless, and self-fill is in the UI. Cancel is always available. The monitoring alert covers unfilled eligible orders (§8.3). | The alert fires in #47. A fork test of a third-party fill. |
+| T5 | **Replay.** | §5.7: no signatures, ids never reused, monotonic `filledIn`, terminal states. | Replaying fill calldata fills only the remainder. A repeated cancel reverts. |
+| T6 | **Cancel versus fill race** (a fill front-runs a cancel). | Both are on-chain. A fill that lands first honours the limit. The cancel then refunds whatever remains, or reverts if the order filled. The UI says a cancel is final only when mined. | Fork test of both orderings. |
+| T7 | **Owner (VinuSafe) malice or compromise.** | The owner can pause (denial of service) but never move funds or block cancel (I6, §9.2). Ownership is two-step. Renounce is disabled. | Every admin function is tested against I6. Cancel works while paused. |
+| T8 | **Deployer EOA compromise during handover.** | The contract deploys paused and empty. The deployer can only nominate or unpause before acceptance. The Safe checks `pendingOwner` before accepting, and §9.3's reads catch any deviation. If the deployer is compromised before acceptance, abandon the deployment and redeploy. | Handover rehearsal (#27). The reads in #45. |
+| T9 | **Fee-on-transfer or rebasing tokens.** | Input requires an exact received amount. Output is measured at the recipient. Rebasing tokens can break I1 for that token's orders, so they are unsupported and the UI lists only Registry tokens. | FoT input reverts. FoT output reverts `InsufficientOutput`. |
+| T10 | **A VC payout reverts or bombs** (a payee contract rejects VC or returns huge data). | Assembly call without copying return data. WVC fallback (§5.9). | A rejecting payee and a return-data bomb payee, for both fill and cancel. |
+| T11 | **Discount or refund misattribution** (traders expect their own VINU discount or Gas refund on keeper fills). | §6 rules. The UI copy. The guarantee does not depend on the discount. Self-fill is available. | VinuSwap-Frontend#145 copy test. A fork test of self-fill versus keeper fill with a discounting Fee manager. |
+| T12 | **Blocklisted recipient or owner** (for example, a USDT-style blocklist). | Fills revert, so the owner cancels. If the owner is blocklisted for `tokenIn`, the refund fails until they are unblocked. This is inherent to the token and documented. | Fork test with a blocklisting mock. |
+| T13 | **Keeper key compromise.** | The keeper has no contract role and holds only its float. | — (operational, #47). |
+| T14 | **Frontend, Registry or RPC spoofing** (wrong contract address, fake status). | The address comes from the Registry (Vinuchain-Lists#118). The UI shows the address and decodes the order before the wallet prompt (VinuSwap-Frontend#145). Status is read from the chain. | VinuSwap-Frontend#145 tests. |
+| T15 | **Spam orders** degrade the keeper. | The fee floor filter, bounded simulations per block and per-order backoff (§8.2). | #29 load test. |
+| T16 | **An immutable contract with a bug.** | Pause, plus permissionless cancel, plus `MAX_LIFETIME`, give a guaranteed exit. A fix ships as a redeployment (§9.4). The audit is #28. | — |
+| T17 | **Timestamp skew.** | Deadlines are coarse (seconds to months). The keeper keeps a 15 s margin. | — |
+
+## 11. Test obligations for #27
+
+#27's suite must cover at least:
+
+- every admission rule and error in §4 and §5.3;
+- every fill rule in §5.4, including the all-or-nothing, `minFillIn`, no-dust and final-remainder cases, and the ported §5.4 property test;
+- the I1–I6 invariants under fuzzing;
+- T1, T2, T5, T6, T9, T10 and T12 as listed;
+- cancel by the owner before the deadline, by a stranger after the deadline, and by a stranger before the deadline (reverts);
+- cancel while paused;
+- `nativeIn` place and cancel, including a payee that rejects VC (WVC fallback);
+- fork tests against chain-207 pools: USDT/WVC `0x2f50d5E141A5B9F148187008DE4795A4Be407112` single hop, and a two-hop path via WVC;
+- a self-fill against a keeper fill with a fork-installed discounting Fee manager override, showing that the discount follows `tx.origin` (F2);
+- the §9.3 handover rehearsal from a fork-impersonated VinuSafe, plus the acceptance-file validation script;
+- coverage and gas reports, whose measured `FILL_GAS` values replace §8.1's provisional constants.
+
+## 12. What VinuSwap-Frontend#145 must show
+
+Before the wallet prompt opens, each matching the call about to be signed:
+
+- the keeper fee (VC), with the service floor and a self-fill note when the fee is below it;
+- the recipient;
+- the minimum net proceeds (`minAmountOut`) and the limit price;
+- the deadline;
+- the partial-fill policy (all-or-nothing, or `minFillIn`);
+- the settlement contract address from the Registry.
+
+A quote change before signing updates these fields or blocks signing. Copy follows §6: the trader's own VINU discount is not promised on keeper fills, and Gas refunds apply to the trader's own transactions. Every confirmed placement, approval, cancel or self-fill shows its refund through #128's shared receipt display.
+
+## 13. Non-goals
+
+- **N1** TWAP, take-profit and stop-loss orders. They wait for proven settlement ([#30](https://github.com/VinuChain/VinuSwap-Backend/issues/30)).
+- **N2** Legacy-factory pools (F3).
+- **N3** Order amendment. Cancel and re-place instead.
+- **N4** Unwrapping WVC output to VC on fill.
+- **N5** An off-chain order book or a signed-order API (D1).
+- **N6** Protocol fees.

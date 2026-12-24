@@ -32,6 +32,7 @@
 * [NonfungiblePositionManager](reference/periphery/position-manager.md)
 * [VinuSwapQuoter](reference/periphery/quoter.md)
 * [NonfungibleTokenPositionDescriptor](reference/periphery/position-descriptor.md)
+* [Limit-Order Settlement (spec)](limit-orders/limit-order-settlement.md)
 
 ## Fee Management
 
