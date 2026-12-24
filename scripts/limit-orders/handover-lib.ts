@@ -326,7 +326,8 @@ export async function stateChecks(provider: providers.Provider, settlement: stri
 }
 
 /// Validates a Safe acceptance file against a deployed settlement (§9.3 step 4, the ticket's acceptance criterion):
-/// every field, the nonce rule, the safeTxHash, the pre-accept state checks, and an eth_call of the call from the Safe.
+/// every field, the nonce rule, the safeTxHash, the pre-accept state checks, and an eth_call of the call from the Safe
+/// (run only once the state checks show the address is this deployment's audited code).
 /// `fileProblems` mean the file is wrong or stale: regenerate it. `stateProblems` mean the deployment is not in the
 /// state §9.3 requires: abandon it. `inputProblems` mean an input does not match this deployment (LO_DEPLOY_TX is not
 /// LO_SETTLEMENT's creation, or LO_PHASE is the wrong phase): fix it and run again. `rpcProblems` mean a check could not run (a timeout, a rate limit): those checks decided nothing,
@@ -368,7 +369,9 @@ export async function validateSafeTx(provider: providers.JsonRpcProvider, tx: Sa
   const stateProblems = [...state.stateProblems]
   const inputProblems = [...state.inputProblems]
   rpcProblems.push(...state.rpcProblems)
-  const sim = await simulateAcceptance(provider, settlement)
+  // The acceptance is simulated only against a settlement shown to be this deployment's audited code: a revert from
+  // another address (a wrong LO_SETTLEMENT) or from code not yet judged proves nothing about the deployment.
+  const sim = state.reads.codeMatches === true ? await simulateAcceptance(provider, settlement) : { callOk: false }
   if (sim.stateProblem) stateProblems.push(sim.stateProblem)
   if (sim.rpcProblem) rpcProblems.push(sim.rpcProblem)
   // Another Safe transaction mined while the checks ran makes the file stale: read the nonce again last.

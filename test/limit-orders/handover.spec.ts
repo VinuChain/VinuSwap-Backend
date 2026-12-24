@@ -215,6 +215,12 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const wrong = await stateChecks(other, AT, TX, 'pre-accept')
     expect(wrong).to.deep.include({ stateProblems: [], rpcProblems: [], inputProblems: [`deploy transaction created ${EXPECTED.router}, not ${AT}`] })
     expect(other.counts.getCode ?? 0).to.equal(0)
+    // Nor is the acceptance simulated there: a revert from another contract proves nothing about the deployment.
+    const file = { ...JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8')), to: AT, nonce: '5', safeTxHash: utils.hexZeroPad('0x5afe', 32) }
+    const revertsThere = await chain({ receipt: { contractAddress: EXPECTED.router, status: 1, blockNumber: 100 }, acceptance: () => { throw new ProviderError('execution reverted', -32000) } })
+    const v = await validateSafeTx(revertsThere, file, AT, { deployTx: TX })
+    expect(v).to.deep.include({ stateProblems: [], callOk: false })
+    expect(advice(v, false)).to.match(/^AN INPUT DOES NOT MATCH/)
     // No code yet after a good creation: the node is behind. After a reverted creation: a state problem.
     const behind = await stateChecks(await chain({ code: '0x' }), AT, TX, 'pre-accept')
     expect(behind.stateProblems).to.deep.equal([])
