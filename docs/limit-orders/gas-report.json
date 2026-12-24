@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-24T21:39:37.815Z",
+  "generated": "2026-12-24T22:35:45.244Z",
   "method": "est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over the real-token (synthetic: false) plain fills with h hops) rounded up to 1,000; the synthetic-token row checks the formula at the cap and is not in FILL_GAS, and a real-token fill at the cap stops the report; PAYOUT_SLACK = min(est - x) over the same real-token fills",
   "fills": [
     {
@@ -14,10 +14,10 @@
       "charged": 264625,
       "slack": 99872,
       "xAtEst": 245992,
-      "localBlock": 15723461,
+      "localBlock": 15723832,
       "upstream": {
-        "number": 15723453,
-        "hash": "0x0000219000000d93e16b03b61c109d7127cdba6660516568e451e6d52805d441"
+        "number": 15723824,
+        "hash": "0x0000219000001afbb9a2d2e281c7e3404ceaa72a4f08cd50efec931a9936d108"
       }
     },
     {
@@ -32,10 +32,10 @@
       "charged": 247407,
       "slack": 99872,
       "xAtEst": 229194,
-      "localBlock": 15723466,
+      "localBlock": 15723837,
       "upstream": {
-        "number": 15723453,
-        "hash": "0x0000219000000d93e16b03b61c109d7127cdba6660516568e451e6d52805d441"
+        "number": 15723824,
+        "hash": "0x0000219000001afbb9a2d2e281c7e3404ceaa72a4f08cd50efec931a9936d108"
       }
     },
     {
@@ -50,10 +50,10 @@
       "charged": 244225,
       "slack": 99872,
       "xAtEst": 226089,
-      "localBlock": 15723471,
+      "localBlock": 15723842,
       "upstream": {
-        "number": 15723453,
-        "hash": "0x0000219000000d93e16b03b61c109d7127cdba6660516568e451e6d52805d441"
+        "number": 15723824,
+        "hash": "0x0000219000001afbb9a2d2e281c7e3404ceaa72a4f08cd50efec931a9936d108"
       }
     },
     {
@@ -68,10 +68,10 @@
       "charged": 254209,
       "slack": 102087,
       "xAtEst": 235560,
-      "localBlock": 15723477,
+      "localBlock": 15723848,
       "upstream": {
-        "number": 15723453,
-        "hash": "0x0000219000000d93e16b03b61c109d7127cdba6660516568e451e6d52805d441"
+        "number": 15723824,
+        "hash": "0x0000219000001afbb9a2d2e281c7e3404ceaa72a4f08cd50efec931a9936d108"
       }
     },
     {
@@ -86,10 +86,10 @@
       "charged": 267615,
       "slack": 99872,
       "xAtEst": 248909,
-      "localBlock": 15723470,
+      "localBlock": 15723841,
       "upstream": {
-        "number": 15723459,
-        "hash": "0x0000219000000dc886bb6be5549e0affe67e7af3885b1fdf3f312e1a0cc1e0a6"
+        "number": 15723830,
+        "hash": "0x0000219000001b3a1d205940a7533e387d25bd0550ff827bbf4074cc35782fc8"
       }
     },
     {
@@ -104,10 +104,10 @@
       "charged": 374640,
       "slack": 99872,
       "xAtEst": 353323,
-      "localBlock": 15723475,
+      "localBlock": 15723847,
       "upstream": {
-        "number": 15723464,
-        "hash": "0x0000219000000df980a2cc44000822a2f24c6654b571e7ceeb80d7654f5e2ed2"
+        "number": 15723836,
+        "hash": "0x0000219000001b76a53ff166346d2d7121e92b8e160f5d49bbc851ee2830690c"
       }
     },
     {
@@ -122,10 +122,10 @@
       "charged": 360007,
       "slack": 99872,
       "xAtEst": 339047,
-      "localBlock": 15723476,
+      "localBlock": 15723848,
       "upstream": {
-        "number": 15723464,
-        "hash": "0x0000219000000df980a2cc44000822a2f24c6654b571e7ceeb80d7654f5e2ed2"
+        "number": 15723836,
+        "hash": "0x0000219000001b76a53ff166346d2d7121e92b8e160f5d49bbc851ee2830690c"
       }
     },
     {
@@ -140,10 +140,10 @@
       "charged": 487136,
       "slack": 99872,
       "xAtEst": 463076,
-      "localBlock": 15723481,
+      "localBlock": 15723853,
       "upstream": {
-        "number": 15723470,
-        "hash": "0x0000219000000e2e2264a7260efbc6a94b22c8930e8152b6a5b080dca546ebd9"
+        "number": 15723842,
+        "hash": "0x0000219000001bab0664f0773f40839c67e0354f2a4c6157f7a3d44877c44c86"
       }
     },
     {
@@ -168,8 +168,8 @@
       "est": 285451,
       "x": 283316,
       "upstream": {
-        "number": 15723479,
-        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+        "number": 15723848,
+        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
       }
     },
     {
@@ -177,8 +177,8 @@
       "est": 234151,
       "x": 232016,
       "upstream": {
-        "number": 15723479,
-        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+        "number": 15723848,
+        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
       }
     },
     {
@@ -186,8 +186,8 @@
       "est": 277629,
       "x": 275494,
       "upstream": {
-        "number": 15723479,
-        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+        "number": 15723848,
+        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
       }
     },
     {
@@ -195,8 +195,8 @@
       "est": 180748,
       "x": 80287,
       "upstream": {
-        "number": 15723479,
-        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+        "number": 15723848,
+        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
       }
     },
     {
@@ -204,8 +204,8 @@
       "est": 196989,
       "x": 96528,
       "upstream": {
-        "number": 15723479,
-        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+        "number": 15723848,
+        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
       }
     }
   ],

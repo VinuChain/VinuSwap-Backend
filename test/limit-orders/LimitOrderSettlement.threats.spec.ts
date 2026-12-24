@@ -6,7 +6,6 @@ import { loadFixture } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, Contract, constants, utils } from 'ethers'
 import {
   E18,
-  FEE,
   Stack,
   createPool,
   defaultParams,
@@ -78,18 +77,27 @@ describe('LimitOrderSettlement threats (§10)', function () {
     it('a malicious intermediate token can neither re-enter nor pull other orders\' escrow', async () => {
       const s = await loadFixture(hookStack)
       await createPool(s, s.tokenA, s.hook)
+      const reentrant = await errorSelector('ReentrancyGuardReentrantCall')
       const p = await defaultParams(s, { minAmountOut: 1 })
       await place(s, p)
       await place(s, p)
+      // The only A -> B route in this fixture: A/hook and hook/B pools (there is no A/B pool).
       const path = encodePath([s.tokenA.address, s.hook.address, s.tokenB.address])
-      // Re-entry attempt from the intermediate's transfer.
-      await s.hook.setHook(s.settlement.address, s.settlement.interface.encodeFunctionData('fill', [2, E18, encodePath([s.tokenA.address, s.tokenB.address])]))
+      // Re-entry attempt from the intermediate's transfer: a fill of order 2 along the same, working route, so only
+      // the reentrancy guard can stop it.
+      await s.hook.setHook(s.settlement.address, s.settlement.interface.encodeFunctionData('fill', [2, E18, path]))
       await s.settlement.connect(s.keeper).fill(1, E18, path)
+      expect(await s.hook.hookCalls()).to.equal(1)
       expect(await s.hook.lastHookOk()).to.equal(false)
-      // Pull attempt: transferFrom(settlement, attacker) through tokenA; the settlement approved only the router.
+      expect(await s.hook.lastHookReturn()).to.equal(reentrant)
+      expect(await s.settlement.statusOf(2)).to.equal(Status.Open)
+      // Pull attempt: transferFrom(settlement, attacker) through tokenA; the settlement approved only the router, and
+      // only for the swap in progress, so tokenA refuses the hook as a spender with no allowance.
       await s.hook.setHook(s.tokenA.address, s.tokenA.interface.encodeFunctionData('transferFrom', [s.settlement.address, s.stranger.address, 1]))
       await s.settlement.connect(s.keeper).fill(2, E18, path)
+      expect(await s.hook.hookCalls()).to.equal(2)
       expect(await s.hook.lastHookOk()).to.equal(false)
+      expect(await s.hook.lastHookReturn()).to.equal(s.tokenA.interface.encodeErrorResult('ERC20InsufficientAllowance', [s.hook.address, 0, 1]))
       expect(await s.tokenA.balanceOf(s.stranger.address)).to.equal(0)
       expect(await s.tokenA.allowance(s.settlement.address, s.router.address)).to.equal(0)
       await escrowIntact(s, s.tokenA)
@@ -100,12 +108,26 @@ describe('LimitOrderSettlement threats (§10)', function () {
       await createPool(s, s.tokenA, s.tokenB)
       const p = await defaultParams(s, { minAmountOut: E18.div(2) })
       await place(s, p)
-      // A forged swap callback naming the settlement as payer: the router only accepts factory-derived pools (F7).
-      const data = utils.defaultAbiCoder.encode(
-        ['tuple(bytes path, address payer)'],
-        [{ path: encodePath([s.tokenA.address, s.tokenB.address]), payer: s.settlement.address }]
-      )
-      await expect(s.router.connect(s.stranger).uniswapV3SwapCallback(E18, 0, data)).to.be.reverted
+      // A forged swap callback: the router only accepts one from the factory-derived pool of the path's first hop
+      // (F7), and rejects anything else in CallbackValidation, whose bare require reverts with no data (unlike the
+      // payment's 'STF'). The payer here is a funded victim that approved the router, so the payment itself would
+      // succeed: the control below sends the same callback from the real pool and it moves the victim's tokens.
+      const victim = s.others[0]
+      await s.tokenA.mint(victim.address, E18)
+      await s.tokenA.connect(victim).approve(s.router.address, E18)
+      const forged = (payer: string) =>
+        utils.defaultAbiCoder.encode(['tuple(bytes path, address payer)'], [{ path: encodePath([s.tokenA.address, s.tokenB.address]), payer }])
+      const aIsToken0 = s.tokenA.address.toLowerCase() < s.tokenB.address.toLowerCase()
+      const [d0, d1] = aIsToken0 ? [E18, 0] : [0, E18] // tokenA owed: an exact-input payment of tokenA
+      await expect(s.router.connect(s.stranger).uniswapV3SwapCallback(d0, d1, forged(victim.address))).to.be.revertedWithoutReason()
+      await expect(s.router.connect(s.stranger).uniswapV3SwapCallback(d0, d1, forged(s.settlement.address))).to.be.revertedWithoutReason()
+      expect(await s.tokenA.balanceOf(victim.address)).to.equal(E18)
+      const pool = await s.factory.getPool(s.tokenA.address, s.tokenB.address, 3000)
+      await network.provider.send('hardhat_impersonateAccount', [pool])
+      await network.provider.send('hardhat_setBalance', [pool, utils.hexValue(E18)])
+      await s.router.connect(await ethers.getSigner(pool)).uniswapV3SwapCallback(d0, d1, forged(victim.address))
+      await network.provider.send('hardhat_stopImpersonatingAccount', [pool])
+      expect(await s.tokenA.balanceOf(victim.address)).to.equal(0) // the control: from the pool, the same call pays
       // An attacker token EVIL with pools at a terrible price: the fill reverts, nothing moves.
       const evil = await (await ethers.getContractFactory('LOTestToken')).deploy('EVIL')
       // Thin attacker pools: whatever the price direction, they cannot deliver req.

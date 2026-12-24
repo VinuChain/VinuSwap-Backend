@@ -3,15 +3,17 @@
 // (an exact eth_call binary search against the pending block, then confirmed by mined transactions: that limit
 // succeeds and one gas less reverts InsufficientPayoutGas), and checks
 // the settlement still has at least 10,000 gas left when it returns (§5.9). Measurements are written to the file
-// named by LO_PAYOUT_REPORT, if set, for docs/limit-orders/gas-report.md, but only when every payout test passed and
-// every case in scripts/limit-orders/report-cases.json is present (shared/report-guard.ts).
+// named by LO_PAYOUT_REPORT, if set, by a root-level after hook, but only when every test of both suites here (the
+// payouts and the gas-search probes they rely on) passed and every case in scripts/limit-orders/report-cases.json is
+// present (shared/report-guard.ts). The committed
+// docs/limit-orders/gas-report-payout.json is published with `node scripts/limit-orders/write-report.js payout`.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
 import { loadFixture } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, Contract, utils } from 'ethers'
 import { E18, Stack, createPool, defaultParams, deployStack, encodePath, increaseTime, place } from './shared/fixture'
 import { PassTracker, reportCheck, writeReport } from './shared/report-guard'
-import { Tx, frameSpare, lowestBy, lowestPassingGas, probe, revertData, sendExact, structLogs } from './shared/gas'
+import { Tx, frameSpare, lowestBy, lowestPassingGas, minedRevertData, probe, sendExact, structLogs } from './shared/gas'
 import { ProviderError } from 'hardhat/internal/core/providers/errors'
 import { HardhatError } from 'hardhat/internal/core/errors'
 import { ERRORS } from 'hardhat/internal/core/errors-list'
@@ -19,6 +21,13 @@ import { ERRORS } from 'hardhat/internal/core/errors-list'
 const MIN_SPARE = 10_000
 const Mode = { Accept: 0, Reject: 1, Burn: 2, ReturnBomb: 3, RevertBomb: 4 }
 const results: Record<string, any> = {}
+const tracker = new PassTracker()
+
+// Root-level, so it runs after both suites (and only when the run selected some test of this file).
+after(() => {
+  const out = process.env.LO_PAYOUT_REPORT
+  if (out) writeReport(out, results, [...tracker.notPassed(), ...reportCheck.payoutProblems(results)])
+})
 
 async function lowestGasCase(label: string, tx: Tx, settlementDepth: number) {
   const est = await lowestPassingGas(tx)
@@ -26,7 +35,8 @@ async function lowestGasCase(label: string, tx: Tx, settlementDepth: number) {
   const snap = await network.provider.send('evm_snapshot', [])
   const below = await sendExact(tx, est - 1)
   expect(below.status, `${label}: est-1 must revert`).to.equal(0)
-  expect((await revertData(tx, est - 1)).slice(0, 10), `${label}: est-1 reverts InsufficientPayoutGas`).to.equal(
+  // The reason the MINED transaction reverted, from its trace (not a later simulation in another block context).
+  expect((await minedRevertData(below.hash)).slice(0, 10), `${label}: est-1 reverts InsufficientPayoutGas`).to.equal(
     await selector('InsufficientPayoutGas')
   )
   await network.provider.send('evm_revert', [snap])
@@ -100,12 +110,7 @@ async function placeOwnedByActor(s: PS, native: boolean, tokenIn?: Contract) {
 
 describe('VC payouts (§5.9, T10)', function () {
   this.timeout(300000)
-  const tracker = new PassTracker()
   tracker.watch(this)
-  after(() => {
-    const out = process.env.LO_PAYOUT_REPORT
-    if (out) writeReport(out, results, [...tracker.notPassed(), ...reportCheck.payoutProblems(results)])
-  })
 
   for (const native of [false, true]) {
     const kind = native ? 'nativeIn' : 'ERC-20'
@@ -294,7 +299,8 @@ async function copiesReturnDataAfterPayout(hash: string, depth: number): Promise
 }
 
 // The gas search behind every measurement here and in the gas report moves its bounds only on a conclusive answer.
-describe('Gas search probes (spec §8.1 measurements)', () => {
+describe('Gas search probes (spec §8.1 measurements)', function () {
+  tracker.watch(this)
   it('counts only a revert or out-of-gas as a failure at that limit, stops on anything else, and confirms the boundary', async () => {
     const fails = (e: unknown) => probe(() => Promise.reject(e))
     const web = new utils.Logger('web/5.8.0')

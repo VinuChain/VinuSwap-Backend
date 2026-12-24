@@ -1,20 +1,26 @@
 // Gas report for spec §8.1 (FILL_GAS(h), PAYOUT_SLACK) on a chain-207 fork, plus placement and cancel costs.
 //
-//   LO_FORK=1 LO_GAS_REPORT=docs/limit-orders/gas-report.json npx hardhat test test/limit-orders/gas-report.fork.spec.ts
+//   VINUSWAP_RPC_URL=<a chain-207 RPC> node scripts/limit-orders/write-report.js gas
+//
+// publishes docs/limit-orders/gas-report.json (it runs this spec with LO_FORK=1 and LO_GAS_REPORT set to a fresh file).
 //
 // For every plain fill: est = the exact lowest passing gas limit (binary search with eth_call), L = the keeper's
 // limit min(ceil(1.25 est), 1,000,000), the fill is mined at L, and x = the executed gas from the trace (the limit
 // minus the gas left when execution ends, before refunds; never the receipt's gasUsed). charged = x + floor((L-x)/10).
 // The fill is also mined at est to prove est passes, and PAYOUT_SLACK = the smallest est - x (so the keeper's
 // x = est - PAYOUT_SLACK never understates the executed gas of the measured fills).
-// Each fork-measured row records the upstream chain-207 block (number and hash) its fork started from. The report is
-// written only when every test of both suites passed and every case in scripts/limit-orders/report-cases.json is
+// Each scenario (test) forks the upstream block afresh, and its rows are measured in order on that fork, so a later
+// row of a scenario includes the state its earlier rows left (reproducing it means replaying those first). Each
+// fork-measured row records the upstream chain-207 block (number and hash) its fork started from; LO_FORK_BLOCK pins
+// one block for the whole run. The live router's VC balance is set to 0 on the fork before measuring (shared/fork.ts
+// liveStack: VC left in the router would make WVC-input fills revert, T18). The report is written by a root-level
+// after hook only when every test of both suites passed and every case in scripts/limit-orders/report-cases.json is
 // present (shared/report-guard.ts).
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { BigNumber, Contract, utils } from 'ethers'
+import { BigNumber, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { FORK_ENABLED, LIVE, Live, Upstream, buy, forkUpstream, liveStack, now, path, quote, unfork } from './shared/fork'
+import { FORK_ENABLED, LIVE, Live, Upstream, buy, freshLive, now, path, quote, unfork } from './shared/fork'
 import { PassTracker, reportCheck, writeReport } from './shared/report-guard'
 import { Tx, charged, executedGas, keeperLimit, lowestPassingGas, sendExact } from './shared/gas'
 import { createPool, defaultParams, deployStack, place } from './shared/fixture'
@@ -119,10 +125,11 @@ describeFork('Gas report: fills on a chain-207 fork (§8.1)', function () {
   tracker.watch(this)
   let l: Live
 
+  // One fresh fork per scenario (test); the rows of one scenario are measured in order on that fork and share its
+  // state. Setup failures are retried inside freshLive (mocha does not retry a failed hook); a retried test removes
+  // its partial rows (the catch blocks below).
   beforeEach(async () => {
-    // A retried test must not leave a partial row behind.
-    upstream = await forkUpstream()
-    l = await liveStack()
+    ;({ upstream, l } = await freshLive())
   })
 
   async function nativeOrder(vc: BigNumber, overrides: any = {}) {
@@ -263,9 +270,10 @@ describeFork('Gas report: a fill whose limit is capped at MAX_FILL_GAS (§8.1)',
       from: s.keeper.address, to: s.settlement.address, data: s.settlement.interface.encodeFunctionData('fill', [id, amount, pth]),
     }, true)
   }
-
-  after(() => saveReport())
 })
+
+// Root-level, so it runs after both suites (and only when the run selected some test of this file).
+after(() => saveReport())
 
 function saveReport() {
   const out = process.env.LO_GAS_REPORT

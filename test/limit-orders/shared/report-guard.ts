@@ -2,12 +2,18 @@
 // was filtered out with --grep, or was skipped leaves its suite incomplete, and the file is then left as it was.
 // The case checks are scripts/limit-orders/report-check.js, which gas-report-md.js also runs before rendering.
 import fs from 'fs'
+import path from 'path'
+
+const DOCS = path.resolve(__dirname, '../../../docs')
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 export const reportCheck: {
   caseProblems(kind: string, actual: string[], expected: string[]): string[]
   payoutProblems(payout: unknown): string[]
   gasProblems(report: unknown): string[]
+  fillGas(maxCharged: number): number
+  keeperLimit(est: number): number
+  chargedGas(x: number, L: number): number
   deriveConstants(fills: unknown[]): {
     derived: { FILL_GAS: Record<string, number>; PAYOUT_SLACK: number; PAYOUT_SLACK_MAX: number }
     problems: string[]
@@ -40,8 +46,14 @@ export class PassTracker {
   }
 }
 
-// Writes `data` to `file`, or throws without writing when anything is missing.
+// Writes `data` to `file`, or throws without writing when anything is missing. The committed files under docs/ are
+// published only by scripts/limit-orders/write-report.js, which also requires the whole run to exit cleanly (no
+// failed hook) and the file to be fresh, so a spec never writes there directly.
 export function writeReport(file: string, data: unknown, problems: string[]) {
+  const target = path.resolve(file)
+  if (target === DOCS || target.startsWith(DOCS + path.sep)) {
+    throw new Error(`${file} was not written: publish docs/ reports with node scripts/limit-orders/write-report.js`)
+  }
   if (problems.length) throw new Error(`${file} was not written:\n  - ${problems.join('\n  - ')}`)
   fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n')
 }

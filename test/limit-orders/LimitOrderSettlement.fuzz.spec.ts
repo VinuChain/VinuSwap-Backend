@@ -11,10 +11,13 @@
 //    fill on a one-hop and on a two-hop order) through the same checked path, so every seed exercises each fill kind.
 //    With the default seeds, a final check requires the random sequences (beyond the opening) to add every fill kind,
 //    so a candidate-selection bug that stops them filling fails. LO_FUZZ_RUNS and LO_FUZZ_STEPS scale it (defaults
-//    4 x 50); LO_FUZZ_SEED picks the first seed; setting any of the three skips that final check.
+//    4 x 50, each a positive integer); LO_FUZZ_SEED picks the first seed (a non-negative integer); setting any of
+//    the three skips that final check, and a malformed value stops the file before any test is registered.
+//    The model keeps its own paused flag and owner (it never adopts the contract's), checked with pendingOwner after
+//    every step, and each fill and cancel is mined at the timestamp the model predicted its deadline check with.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { BigNumber, Contract, constants, utils } from 'ethers'
+import { Contract, constants, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { E18, Stack, createPool, deployStack, encodePath, latestTimestamp } from './shared/fixture'
 
@@ -57,9 +60,10 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
     console.log(`      model: ${orders} orders, ${fills} fills; contract math matched on ${points.length} points`)
   })
 
-  const runs = Number(process.env.LO_FUZZ_RUNS ?? 4)
-  const steps = Number(process.env.LO_FUZZ_STEPS ?? 50)
-  const seed0 = Number(process.env.LO_FUZZ_SEED ?? 20261224)
+  const runs = envInt('LO_FUZZ_RUNS', 4, 1)
+  const steps = envInt('LO_FUZZ_STEPS', 50, 1)
+  const seed0 = envInt('LO_FUZZ_SEED', 20261224, 0)
+  if (!Number.isSafeInteger(seed0 + runs)) throw new Error('LO_FUZZ_SEED + LO_FUZZ_RUNS must stay a safe integer')
   const random = { oneHop: 0, multiHop: 0, partial: 0, final: 0, runs: 0 }
   for (let run = 0; run < runs; run++) {
     it(`keeps I1-I6 and the ghost model through a random sequence (seed ${seed0 + run}, ${steps} steps)`, async () => {
@@ -69,11 +73,38 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
     })
   }
   const customised = ['LO_FUZZ_RUNS', 'LO_FUZZ_STEPS', 'LO_FUZZ_SEED'].some((k) => process.env[k] !== undefined)
+  it('refuses a malformed LO_FUZZ_RUNS, LO_FUZZ_STEPS or LO_FUZZ_SEED instead of registering fewer runs', () => {
+    const name = 'LO_FUZZ_TEST_ONLY'
+    try {
+      for (const bad of ['', 'abc', '1.5', '-1', '0', ' 4', '4x', '1e3', '9007199254740993']) {
+        process.env[name] = bad
+        expect(() => envInt(name, 4, 1), `"${bad}"`).to.throw(`${name} must be a whole number >= 1, got "${bad}"`)
+      }
+      process.env[name] = '0'
+      expect(envInt(name, 7, 0)).to.equal(0)
+      process.env[name] = '12'
+      expect(envInt(name, 7, 1)).to.equal(12)
+      delete process.env[name]
+      expect(envInt(name, 7, 1)).to.equal(7)
+    } finally {
+      delete process.env[name]
+    }
+  })
   ;(customised ? it.skip : it)('the default seeds\' random sequences, beyond the opening, add every fill kind', () => {
     expect(random.runs, 'every default seed ran').to.equal(runs)
     for (const k of ['oneHop', 'multiHop', 'partial', 'final'] as const) expect(random[k], `random ${k} fills`).to.be.gt(0)
   })
 })
+
+// A whole-number environment setting of at least `min`, or `fallback` when unset. Anything else (empty, "abc", "1.5",
+// "0" where 1 is the minimum, past 2^53) stops the run, so a typo cannot silently register no fuzz runs.
+function envInt(name: string, fallback: number, min: number): number {
+  const raw = process.env[name]
+  if (raw === undefined) return fallback
+  const n = Number(raw)
+  if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(n) || n < min) throw new Error(`${name} must be a whole number >= ${min}, got "${raw}"`)
+  return n
+}
 
 // ----------------------------------------------------------------------------------------------- §5.4 model
 
@@ -203,6 +234,8 @@ async function fuzzRun(seed: number, steps: number) {
   const traders: SignerWithAddress[] = [s.trader, s.others[0], s.others[1]]
   const keepers: SignerWithAddress[] = [s.keeper, s.others[2]]
   let owner: SignerWithAddress = s.owner
+  // The model's own admin state: deployStack leaves the settlement unpaused and owned by s.owner.
+  let modelPaused = false
   const c = s.settlement
   const ghosts: Ghost[] = []
   const stats = { oneHop: 0, multiHop: 0, partial: 0, final: 0, escrowViolations: 0 }
@@ -244,6 +277,10 @@ async function fuzzRun(seed: number, steps: number) {
       expect(st, `${label}: statusOf ${g.id}`).to.equal(g.status === Status.Open && now > g.deadline ? Status.Expired : g.status)
     }
     expect((await c.nextOrderId()).toNumber(), `${label}: nextOrderId`).to.equal(ghosts.length + 1)
+    // Admin state equals the model's own, after every step (no action but an admin one may move it).
+    expect(await c.paused(), `${label}: paused`).to.equal(modelPaused)
+    expect(await c.owner(), `${label}: owner`).to.equal(owner.address)
+    expect(await c.pendingOwner(), `${label}: pendingOwner`).to.equal(constants.AddressZero)
   }
 
   // A reverted action must leave every observable unchanged (§5.8: "no partial state is written").
@@ -337,11 +374,12 @@ async function fuzzRun(seed: number, steps: number) {
     }
   }
   const opening = { ...stats }
+  await check(`seed ${seed} after the opening`)
 
   for (let step = 0; step < steps; step++) {
     const action = rng.int(100)
     const label = `seed ${seed} step ${step}`
-    const paused = await c.paused()
+    const paused = modelPaused
     const open = ghosts.filter((g) => g.status === Status.Open)
 
     if (action < 25) {
@@ -383,7 +421,9 @@ async function fuzzRun(seed: number, steps: number) {
       const legalCands = cands.filter((x) => legal(rem, g.minFillIn, x))
       const fillIn = legalCands.length > 0 && rng.int(4) !== 0 ? rng.pick(legalCands) : rng.pick(cands)
       const path = pathFor(g)
+      // The fill is mined at exactly `now` (it always sends with a gas limit, so it is mined even when it reverts).
       const now = (await latestTimestamp()) + 1
+      await network.provider.send('evm_setNextBlockTimestamp', [now])
       const ok = !paused && g.status === Status.Open && now <= g.deadline && legal(rem, g.minFillIn, fillIn)
       if (!ok) {
         // §5.4 check order: paused, then not Open, then expired, then the amount.
@@ -397,20 +437,36 @@ async function fuzzRun(seed: number, steps: number) {
       const g = open.length > 0 && rng.int(4) !== 0 ? rng.pick(open) : rng.pick(ghosts)
       const byOwner = rng.int(2) === 0
       const caller = byOwner ? traders.find((t) => t.address === g.owner)! : s.stranger
+      // Mined at exactly `now` (sent with a gas limit, so a reverting cancel is mined too).
       const now = (await latestTimestamp()) + 1
+      await network.provider.send('evm_setNextBlockTimestamp', [now])
       const ok = g.status === Status.Open && (byOwner || now > g.deadline)
       if (!ok) {
         // §5.5 check order: not Open, then a stranger before the deadline.
         const error = g.status !== Status.Open ? 'OrderNotOpen' : 'NotOrderOwner'
-        await expectRevertUnchanged(`${label} illegal cancel`, error, () => c.connect(caller).cancelOrder(g.id))
+        await expectRevertUnchanged(`${label} illegal cancel`, error, () => c.connect(caller).cancelOrder(g.id, { gasLimit: 1_000_000 }))
       } else {
         const tIn = sym(g.tokenIn)
+        const refundIn = g.amountIn - g.filledIn
+        const refundFee = g.keeperFee - g.feePaid
+        const vc = async (who: string) => BigInt((await ethers.provider.getBalance(who)).toString())
         const balBefore = BigInt((await tIn.balanceOf(c.address)).toString())
-        const receipt = await (await c.connect(caller).cancelOrder(g.id)).wait()
+        const ownerTokenBefore = BigInt((await tIn.balanceOf(g.owner)).toString())
+        const ownerVcBefore = await vc(g.owner)
+        const settlementVcBefore = await vc(c.address)
+        const receipt = await (await c.connect(caller).cancelOrder(g.id, { gasLimit: 1_000_000 })).wait()
+        expect((await ethers.provider.getBlock(receipt.blockNumber)).timestamp, `${label}: cancel timestamp`).to.equal(now)
         const ev = receipt.events!.find((e: any) => e.event === 'OrderCancelled')!
-        expect(BigInt(ev.args!.refundedIn.toString())).to.equal(g.amountIn - g.filledIn)
-        expect(BigInt(ev.args!.refundedFee.toString())).to.equal(g.keeperFee - g.feePaid)
-        expect(balBefore - BigInt((await tIn.balanceOf(c.address)).toString()), `${label}: I4 cancel debit`).to.equal(g.amountIn - g.filledIn)
+        expect(BigInt(ev.args!.refundedIn.toString())).to.equal(refundIn)
+        expect(BigInt(ev.args!.refundedFee.toString())).to.equal(refundFee)
+        expect(balBefore - BigInt((await tIn.balanceOf(c.address)).toString()), `${label}: I4 cancel debit`).to.equal(refundIn)
+        // Delivery, partial orders included: the owner (an EOA, so always paid in VC) gets the unpaid fee, plus the
+        // remaining principal in VC for a nativeIn order or in tokenIn otherwise; the settlement's VC drops by the fee
+        // (a nativeIn principal is unwrapped from its WVC escrow first).
+        const gas = caller.address === g.owner ? BigInt(receipt.gasUsed.mul(receipt.effectiveGasPrice).toString()) : 0n
+        expect((await vc(g.owner)) - ownerVcBefore + gas, `${label}: owner VC delivered`).to.equal(refundFee + (g.nativeIn ? refundIn : 0n))
+        expect(BigInt((await tIn.balanceOf(g.owner)).toString()) - ownerTokenBefore, `${label}: owner tokenIn delivered`).to.equal(g.nativeIn ? 0n : refundIn)
+        expect(settlementVcBefore - (await vc(c.address)), `${label}: settlement VC debit`).to.equal(refundFee)
         g.status = Status.Cancelled
       }
     } else if (action < 88) {
@@ -421,7 +477,7 @@ async function fuzzRun(seed: number, steps: number) {
       const which = rng.int(4)
       const byOwner = rng.int(3) !== 0
       const who = byOwner ? owner : s.stranger
-      let expectPaused = paused
+      let expectPaused = modelPaused
       if (which === 0) {
         if (!byOwner) await expect(c.connect(who).pause()).to.be.revertedWithCustomError(c, 'OwnableUnauthorizedAccount')
         else if (paused) await expect(c.connect(who).pause()).to.be.revertedWithCustomError(c, 'EnforcedPause')
@@ -448,9 +504,7 @@ async function fuzzRun(seed: number, steps: number) {
       } else {
         await expect(c.connect(who).renounceOwnership()).to.be.revertedWithCustomError(c, 'RenounceDisabled')
       }
-      expect(await c.paused(), `${label}: paused`).to.equal(expectPaused)
-      expect(await c.owner(), `${label}: owner`).to.equal(owner.address)
-      expect(await c.pendingOwner(), `${label}: pendingOwner`).to.equal(constants.AddressZero)
+      modelPaused = expectPaused // check() below compares paused, owner and pendingOwner with the model
       const after = await snapshotAll()
       // I6: nothing but paused / owner / pendingOwner may differ.
       expect(after.split('|').slice(0, -3).join('|'), `${label}: I6`).to.equal(before.split('|').slice(0, -3).join('|'))

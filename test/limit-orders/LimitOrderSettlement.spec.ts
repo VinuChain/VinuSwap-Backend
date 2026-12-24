@@ -11,7 +11,6 @@ import {
   MAX_LIFETIME,
   U128_MAX,
   Stack,
-  balanceOf,
   createPool,
   defaultParams,
   deploySettlement,
@@ -506,9 +505,16 @@ describe('LimitOrderSettlement', function () {
       await place(s, later) // 5: Open after the others expire
       await c.connect(s.keeper).fill(5, 40, path)
       await increaseTime(DAY + 10)
-      // Fill amounts that an Open order would reject with InvalidFillAmount: zero, below minFillIn, a non-final amount
-      // leaving dust below minFillIn, and more than the order.
-      const PRECEDENCE_AMOUNTS = [0, 29, 31, 101]
+      // Fill amounts an Open order with remainder `rem` and minFillIn 30 would reject with InvalidFillAmount (§5.4): zero,
+      // below minFillIn, a non-final amount leaving 29 of dust, and more than the remainder. Each is checked illegal for
+      // that remainder, so every state error below is shown to take precedence over InvalidFillAmount.
+      const MIN_FILL = 30
+      const isLegal = (rem: number, x: number) => x > 0 && x <= rem && (x === rem || (x >= MIN_FILL && rem - x >= MIN_FILL))
+      const badAmounts = (rem: number) => {
+        const xs = [0, MIN_FILL - 1, rem - (MIN_FILL - 1), rem + 1].filter((x) => x >= 0)
+        for (const x of xs) expect(isLegal(rem, x), `${x} of a remainder of ${rem} must be illegal`).to.equal(false)
+        return xs
+      }
 
       // Unknown ids: 0 and nextOrderId.
       for (const id of [0, 6]) {
@@ -517,7 +523,7 @@ describe('LimitOrderSettlement', function () {
         await expect(c.remainingIn(id)).to.be.revertedWithCustomError(c, 'UnknownOrder')
         await expect(c.requiredOut(id, 30)).to.be.revertedWithCustomError(c, 'UnknownOrder')
         await expect(c.feeFor(id, 30)).to.be.revertedWithCustomError(c, 'UnknownOrder')
-        for (const bad of PRECEDENCE_AMOUNTS) {
+        for (const bad of badAmounts(100)) {
           // precedence over InvalidFillAmount, in both views
           await expect(c.requiredOut(id, bad)).to.be.revertedWithCustomError(c, 'UnknownOrder')
           await expect(c.feeFor(id, bad)).to.be.revertedWithCustomError(c, 'UnknownOrder')
@@ -541,20 +547,21 @@ describe('LimitOrderSettlement', function () {
         expect(await c.remainingIn(id)).to.equal(rem)
         await expect(c.requiredOut(id, 30)).to.be.revertedWithCustomError(c, 'OrderExpired')
         await expect(c.feeFor(id, 30)).to.be.revertedWithCustomError(c, 'OrderExpired')
-        for (const bad of PRECEDENCE_AMOUNTS) {
+        for (const bad of badAmounts(rem)) {
           // precedence over InvalidFillAmount, in both views
           await expect(c.requiredOut(id, bad)).to.be.revertedWithCustomError(c, 'OrderExpired')
           await expect(c.feeFor(id, bad)).to.be.revertedWithCustomError(c, 'OrderExpired')
         }
       }
       // Filled (3) and Cancelled (4).
-      for (const [id, st] of [[3, Status.Filled], [4, Status.Cancelled]]) {
+      // The raw remainder amountIn - filledIn: 0 for the filled order, 70 for the order cancelled after a 30 fill.
+      for (const [id, st, raw] of [[3, Status.Filled, 0], [4, Status.Cancelled, 70]]) {
         expect((await c.getOrder(id)).status).to.equal(st)
         expect(await c.statusOf(id)).to.equal(st)
         expect(await c.remainingIn(id)).to.equal(0)
         await expect(c.requiredOut(id, 30)).to.be.revertedWithCustomError(c, 'OrderNotOpen')
         await expect(c.feeFor(id, 30)).to.be.revertedWithCustomError(c, 'OrderNotOpen')
-        for (const bad of PRECEDENCE_AMOUNTS) {
+        for (const bad of badAmounts(raw)) {
           // precedence over InvalidFillAmount, in both views
           await expect(c.requiredOut(id, bad)).to.be.revertedWithCustomError(c, 'OrderNotOpen')
           await expect(c.feeFor(id, bad)).to.be.revertedWithCustomError(c, 'OrderNotOpen')
@@ -621,16 +628,32 @@ describe('LimitOrderSettlement', function () {
       expect(await s.tokenA.balanceOf(s.stranger.address)).to.equal(0)
     })
 
-    it('refunds only the unfilled escrow and the unpaid fee of a partially filled order', async () => {
-      const s = await loadFixture(stackWithPools)
-      const params = await defaultParams(s, { amountIn: 1000, minAmountOut: 1, minFillIn: 100, keeperFee: 1000 })
-      await place(s, params)
-      await s.settlement.connect(s.keeper).fill(1, 300, encodePath([s.tokenA.address, s.tokenB.address]))
-      await expect(s.settlement.connect(s.trader).cancelOrder(1))
-        .to.emit(s.settlement, 'OrderCancelled')
-        .withArgs(1, s.trader.address, 700, 700, false)
-      expect(await s.tokenA.balanceOf(s.trader.address)).to.equal(700)
-    })
+    // After a 300-of-1,000 fill: 700 of principal and 700 of the 1,000 fee are left. The owner must receive them, and
+    // the settlement's VC must drop by exactly the unpaid fee (a nativeIn principal is unwrapped from WVC first).
+    for (const native of [false, true]) {
+      it(`refunds only the unfilled escrow and the unpaid fee of a partially filled ${native ? 'nativeIn' : 'ERC-20'} order, delivered to the owner`, async () => {
+        const s = await loadFixture(stackWithPools)
+        const tokenIn = native ? s.wvc : s.tokenA
+        const params = await defaultParams(s, { tokenIn: tokenIn.address, tokenOut: native ? s.tokenA.address : s.tokenB.address, nativeIn: native, amountIn: 1000, minAmountOut: 1, minFillIn: 100, keeperFee: 1000 })
+        await place(s, params)
+        const path = native ? encodePath([s.wvc.address, s.tokenA.address]) : encodePath([s.tokenA.address, s.tokenB.address])
+        await s.settlement.connect(s.keeper).fill(1, 300, path)
+        const tokenBefore = await tokenIn.balanceOf(s.trader.address)
+        const vcBefore = await ethers.provider.getBalance(s.trader.address)
+        const settlementVcBefore = await ethers.provider.getBalance(s.settlement.address)
+        const settlementTokenBefore = await tokenIn.balanceOf(s.settlement.address)
+        const tx = await s.settlement.connect(s.trader).cancelOrder(1)
+        const r = await tx.wait()
+        await expect(tx).to.emit(s.settlement, 'OrderCancelled').withArgs(1, s.trader.address, 700, 700, false)
+        const gas = r.gasUsed.mul(r.effectiveGasPrice)
+        expect((await ethers.provider.getBalance(s.trader.address)).sub(vcBefore).add(gas), 'owner VC').to.equal(native ? 1400 : 700)
+        expect((await tokenIn.balanceOf(s.trader.address)).sub(tokenBefore), 'owner tokenIn').to.equal(native ? 0 : 700)
+        expect(settlementVcBefore.sub(await ethers.provider.getBalance(s.settlement.address)), 'settlement VC debit').to.equal(700)
+        expect(settlementTokenBefore.sub(await tokenIn.balanceOf(s.settlement.address)), 'settlement tokenIn debit').to.equal(700)
+        expect(await s.settlement.escrowedToken(tokenIn.address)).to.equal(0)
+        expect(await s.settlement.escrowedNative()).to.equal(0)
+      })
+    }
 
     it('rejects unknown ids and a repeated cancel', async () => {
       const s = await loadFixture(stackWithPools)

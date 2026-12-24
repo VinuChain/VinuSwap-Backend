@@ -5,6 +5,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import Mocha from 'mocha'
+import { spawnSync } from 'child_process'
 import { PassTracker, reportCheck, writeReport } from './shared/report-guard'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -30,7 +31,7 @@ describe('Gas report evidence guard', () => {
     const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     expect(renderer.problems(fills, payout, parity)).to.deep.equal([])
     expect(Object.keys(payout)).to.have.members(CASES.payout)
-    expect(fills.fills.map((f: any) => f.name)).to.have.members(CASES.fills)
+    expect(fills.fills.map((f: any) => f.name)).to.have.members(CASES.fills.map((c: any) => c.name))
     expect(fills.others.map((o: any) => o.name)).to.have.members(CASES.others)
   })
 
@@ -50,7 +51,7 @@ describe('Gas report evidence guard', () => {
     const noBlock = clone(fills)
     const forked = noBlock.fills.find((f: any) => !f.capped)
     forked.upstream = null
-    expect(renderer.problems(noBlock, payout, parity)).to.deep.equal([`gas fills: "${forked.name}" has no upstream fork block`])
+    expect(renderer.problems(noBlock, payout, parity)).to.deep.equal([`gas fills: "${forked.name}" lacks an upstream block number and hash`])
     const badHash = clone(fills)
     badHash.others[0].upstream = { number: 1, hash: '0x1234' }
     expect(renderer.problems(badHash, payout, parity)).to.deep.equal([`gas others: "${badHash.others[0].name}" lacks an upstream block number and hash`])
@@ -67,7 +68,11 @@ describe('Gas report evidence guard', () => {
     // A real-token fill that reaches the cap stops the derivation instead of vanishing from the baseline.
     const capped = clone(fills)
     const h3 = capped.fills.find((f: any) => !f.synthetic && f.hops === 3)
-    Object.assign(h3, { L: 1_000_000, capped: true })
+    // An internally consistent capped row (est 850,000: 1.25 × est is past the cap), so only the cap rule objects.
+    const est = 850_000
+    const x = est - h3.slack
+    Object.assign(h3, { est, L: reportCheck.keeperLimit(est), capped: true, x, xAtEst: x, charged: reportCheck.chargedGas(x, 1_000_000) })
+    expect(h3.L).to.equal(1_000_000)
     const d = reportCheck.deriveConstants(capped.fills)
     expect(d.problems).to.deep.equal([
       `gas fills: real-token fill "${h3.name}" reached the capped limit, which §8.1 keeps out of FILL_GAS(3)`,
@@ -77,12 +82,79 @@ describe('Gas report evidence guard', () => {
     // A row that does not say whether its token is synthetic.
     const unflagged = clone(fills)
     delete unflagged.fills[0].synthetic
-    expect(renderer.problems(unflagged, payout, parity)).to.include(`gas fills: "${unflagged.fills[0].name}" does not say whether its token is synthetic`)
+    expect(renderer.problems(unflagged, payout, parity)).to.include(`gas fills: "${unflagged.fills[0].name}" synthetic is undefined, the manifest says false`)
     // Derived constants that no longer match the rows.
     const stale = clone(fills)
     stale.derived.FILL_GAS['2'] += 1000
     expect(renderer.problems(stale, payout, parity)).to.have.length(1)
     expect(renderer.problems(stale, payout, parity)[0]).to.match(/^gas derived: .* does not match the fill rows/)
+  })
+
+  it('binds each fill to its manifest hop count and synthetic status, so a live row cannot drop out of FILL_GAS', () => {
+    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
+    for (const c of CASES.fills) expect(fills.fills.find((f: any) => f.name === c.name)).to.include({ hops: c.hops, synthetic: c.synthetic })
+    // A live 1-hop row marked synthetic would leave FILL_GAS(1) to the other rows: refused.
+    const relabelled = clone(fills)
+    const live = relabelled.fills.find((f: any) => f.hops === 1 && !f.synthetic)
+    live.synthetic = true
+    expect(renderer.problems(relabelled, payout, parity)).to.include.members([
+      `gas fills: "${live.name}" synthetic is true, the manifest says false`,
+    ])
+    // A row moved to another hop class.
+    const moved = clone(fills)
+    const h2 = moved.fills.find((f: any) => f.hops === 2)
+    h2.hops = 1
+    expect(renderer.problems(moved, payout, parity)).to.include(`gas fills: "${h2.name}" has 1 hops, the manifest says 2`)
+    // The synthetic row must not claim an upstream block.
+    const claimed = clone(fills)
+    const syn = claimed.fills.find((f: any) => f.synthetic)
+    syn.upstream = claimed.fills[0].upstream
+    expect(renderer.problems(claimed, payout, parity)).to.deep.equal([`gas fills: synthetic "${syn.name}" must have no upstream block`])
+  })
+
+  it('refuses numbers that contradict the report: a spare below 10,000, x differing at est and L, and broken §8.1 arithmetic', () => {
+    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
+    const low = clone(payout)
+    const k = Object.keys(low)[0]
+    low[k].settlementSpare = 9_999
+    expect(renderer.problems(fills, low, parity)).to.deep.equal([`payout: case "${k}" keeps 9999 gas, below the 10000 that §5.9 requires`])
+    const drift = clone(fills)
+    drift.fills[0].xAtEst += 1
+    expect(renderer.problems(drift, payout, parity)).to.deep.equal([`gas fills: "${drift.fills[0].name}" executed ${drift.fills[0].xAtEst} gas at est but ${drift.fills[0].x} at L`])
+    const charged = clone(fills)
+    charged.fills[1].charged += 1
+    expect(renderer.problems(charged, payout, parity)[0]).to.equal(`gas fills: "${charged.fills[1].name}" charged ${charged.fills[1].charged} is not x + floor((L − x) / 10)`)
+    const limit = clone(fills)
+    limit.fills[2].L += 1
+    expect(renderer.problems(limit, payout, parity)[0]).to.match(/ L \d+ is not min\(ceil\(1\.25 × \d+\), 1000000\)$/)
+    const slack = clone(fills)
+    slack.fills[3].slack -= 1
+    expect(renderer.problems(slack, payout, parity)[0]).to.equal(`gas fills: "${slack.fills[3].name}" slack ${slack.fills[3].slack} is not est − x`)
+  })
+
+  it('computes FILL_GAS in integers: 1.1 × 350,000 lands exactly on 385,000, where floating point gave 386,000', () => {
+    expect(Math.ceil((350_000 * 1.1) / 1000) * 1000, 'the old floating-point expression').to.equal(386_000)
+    expect(reportCheck.fillGas(350_000)).to.equal(385_000)
+    expect(reportCheck.fillGas(350_001)).to.equal(386_000)
+    // The reviewers' vectors: floating point gave 430,000 and 441,000.
+    expect(reportCheck.fillGas(390_000)).to.equal(429_000)
+    expect(reportCheck.fillGas(400_000)).to.equal(440_000)
+    expect(reportCheck.fillGas(267_615)).to.equal(295_000) // the committed FILL_GAS(1)
+    expect(reportCheck.fillGas(374_640)).to.equal(413_000) // FILL_GAS(2)
+    expect(reportCheck.fillGas(487_136)).to.equal(536_000) // FILL_GAS(3)
+    expect(reportCheck.keeperLimit(5)).to.equal(7)
+    expect(reportCheck.keeperLimit(800_001)).to.equal(1_000_000)
+    expect(reportCheck.chargedGas(762_551, 1_000_000)).to.equal(786_295)
+  })
+
+  it('refuses a parity file without its block hash or with a wrong difference', () => {
+    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
+    const noHash = clone(parity)
+    delete noHash.hash
+    expect(renderer.problems(fills, payout, noHash)).to.deep.equal(['parity: the block hash is missing'])
+    const diff = clone(parity)
+    diff.rows[0].diff = 1
+    expect(renderer.problems(fills, payout, diff)).to.deep.equal([`parity: "${diff.rows[0].name}" diff 1 is not hardhatFork − chain207`])
   })
 
   it('refuses a parity file missing a row', () => {
@@ -117,6 +189,49 @@ describe('Gas report evidence guard', () => {
     b.state = 'passed' // a retry that passes
     hook.fn.call({ currentTest: b })
     expect(tracker.notPassed()).to.deep.equal(['did not pass: outer inner c'])
+  })
+
+  it('never writes a report under docs/ from a spec: only write-report.js publishes there', () => {
+    const file = path.join(DOCS, 'gas-report-payout.json')
+    const before = fs.readFileSync(file)
+    expect(() => writeReport(file, {}, [])).to.throw('publish docs/ reports with node scripts/limit-orders/write-report.js')
+    expect(fs.readFileSync(file).equals(before)).to.equal(true)
+  })
+
+  it('write-report.js refuses a run that produces no report and leaves the committed file as it was', function () {
+    this.timeout(300_000)
+    const file = path.join(DOCS, 'gas-report-payout.json')
+    const before = fs.readFileSync(file)
+    // A --grep that matches no payout test: the suite and its report hook never run.
+    const run = spawnSync(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/write-report.js'), 'payout', '--no-compile', '--grep', 'no test has this title'], {
+      encoding: 'utf8',
+    })
+    expect(run.status, run.stdout + run.stderr).to.equal(1)
+    expect(run.stderr).to.include('docs/limit-orders/gas-report-payout.json not written: the run wrote no report')
+    expect(fs.readFileSync(file).equals(before)).to.equal(true)
+  })
+
+  it('the payout writer waits for both suites: every payout passing while the probe suite did not run leaves an existing file as it was', function () {
+    this.timeout(600_000)
+    const file = path.join(os.tmpdir(), `lo-payout-sentinel-${process.pid}.json`)
+    const sentinel = '{"sentinel": true}\n'
+    fs.writeFileSync(file, sentinel)
+    try {
+      // Every payout test matches "VC payouts"; the gas-search probe test does not, so it is left out of the run.
+      const run = spawnSync(process.execPath, [path.join(__dirname, '../../scripts/run_hardhat_with_ts_node_files.js'), 'test', '--no-compile', '--grep', 'VC payouts', 'test/limit-orders/payout.spec.ts'], {
+        cwd: path.join(__dirname, '../..'),
+        encoding: 'utf8',
+        env: { ...process.env, LO_PAYOUT_REPORT: file },
+      })
+      const out = run.stdout + run.stderr
+      expect(out, out).to.match(/\b19 passing/) // every payout test passed; only the writer refused
+      expect(out, out).to.match(/\b1 failing/)
+      expect(run.status, out).to.not.equal(0)
+      expect(out).to.include('did not pass: Gas search probes (spec §8.1 measurements) counts only a revert or out-of-gas')
+      expect(fs.readFileSync(file, 'utf8')).to.equal(sentinel)
+    } finally {
+      fs.unlinkSync(file)
+    }
   })
 
   it('writes nothing when there is a problem, and the data when there is none', () => {

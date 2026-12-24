@@ -187,8 +187,3 @@ export async function place(
   await s.settlement.connect(from).placeOrder(params, { value })
   return id
 }
-
-export async function balanceOf(token: Contract | string, who: string): Promise<BigNumber> {
-  const c = typeof token === 'string' ? await ethers.getContractAt('LOTestToken', token) : token
-  return c.balanceOf(who)
-}

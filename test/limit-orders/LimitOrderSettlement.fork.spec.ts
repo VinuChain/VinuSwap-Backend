@@ -5,7 +5,7 @@ import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { FORK_ENABLED, LIVE, Live, buy, forkLatest, impersonate, liveStack, now, path, quote, unfork } from './shared/fork'
+import { FORK_ENABLED, LIVE, Live, buy, freshLive, impersonate, now, path, quote, unfork } from './shared/fork'
 import { frameSpare, lowestPassingGas, minedRevertData, sendExact } from './shared/gas'
 
 const Status = { None: 0, Open: 1, Filled: 2, Cancelled: 3, Expired: 4 }
@@ -66,9 +66,9 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
   this.retries(2) // a slow public RPC can outrun its ~10-block state window; a retry forks afresh
   let l: Live
 
+  // Setup failures are retried inside freshLive (mocha does not retry a failed hook).
   beforeEach(async () => {
-    await forkLatest()
-    l = await liveStack()
+    l = (await freshLive()).l
   })
   after(async () => unfork())
 

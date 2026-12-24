@@ -1,14 +1,26 @@
-// Completeness checks for the three gas-report measurement files (docs/limit-orders/gas-report.md's evidence).
-// The spec hooks that write gas-report.json and gas-report-payout.json run them before writing, and
-// gas-report-md.js runs them before rendering, so a failed, retried-away or --grep-filtered run can never drop a case
-// (for example the lowest-spare payout) from the published figures. The expected cases are in report-cases.json.
+// Completeness and consistency checks for the three gas-report measurement files (docs/limit-orders/gas-report.md's
+// evidence). The spec hooks run them before writing, write-report.js runs them before publishing, and
+// gas-report-md.js runs them before rendering. So a failed, retried-away or --grep-filtered run can never drop a case
+// (for example the lowest-spare payout) from the published figures, and the report can never state something its
+// numbers contradict. The expected cases, with each fill's hop count and synthetic status, are in report-cases.json.
 const fs = require('fs')
 const path = require('path')
 
 const CASES = JSON.parse(fs.readFileSync(path.join(__dirname, 'report-cases.json'), 'utf8'))
 
+// Spec §5.9: the settlement keeps at least this much gas when a payout returns.
+const MIN_SPARE = 10_000
+// Spec §8.1: the keeper's gas limit is capped here.
+const MAX_FILL_GAS = 1_000_000
+
 const isInt = (v) => Number.isSafeInteger(v) && v >= 0
 const isHash = (v) => typeof v === 'string' && /^0x[0-9a-f]{64}$/.test(v)
+
+// §8.1 in integer arithmetic: L = min(ceil(1.25 est), MAX_FILL_GAS), charged = x + floor((L - x) / 10), and
+// FILL_GAS = ceil(1.1 × max charged) rounded up to the next 1,000, which is ceil(11 × max / 10,000) × 1,000.
+const keeperLimit = (est) => Math.min(Math.floor((5 * est + 3) / 4), MAX_FILL_GAS)
+const chargedGas = (x, L) => x + Math.floor((L - x) / 10)
+const fillGas = (maxCharged) => Math.floor((11 * maxCharged + 9_999) / 10_000) * 1_000
 
 // Every expected case exactly once, and nothing else.
 function caseProblems(kind, actual, expected) {
@@ -23,12 +35,13 @@ function caseProblems(kind, actual, expected) {
   return problems
 }
 
-// gas-report-payout.json: { [case]: { gasLimit, settlementSpare } }
+// gas-report-payout.json: { [case]: { gasLimit, settlementSpare } }, every spare at least MIN_SPARE.
 function payoutProblems(payout) {
   if (!payout || typeof payout !== 'object' || Array.isArray(payout)) return ['payout: not an object of cases']
   const problems = caseProblems('payout', Object.keys(payout), CASES.payout)
   for (const [k, v] of Object.entries(payout)) {
     if (!v || !isInt(v.gasLimit) || !isInt(v.settlementSpare)) problems.push(`payout: case "${k}" lacks an integer gasLimit and settlementSpare`)
+    else if (v.settlementSpare < MIN_SPARE) problems.push(`payout: case "${k}" keeps ${v.settlementSpare} gas, below the ${MIN_SPARE} that §5.9 requires`)
   }
   return problems
 }
@@ -45,7 +58,7 @@ function deriveConstants(fills) {
   const FILL_GAS = {}
   for (const h of [1, 2, 3]) {
     const rows = baseline.filter((f) => f.hops === h)
-    if (rows.length) FILL_GAS[h] = Math.ceil((Math.max(...rows.map((r) => r.charged)) * 1.1) / 1000) * 1000
+    if (rows.length) FILL_GAS[h] = fillGas(Math.max(...rows.map((r) => r.charged)))
     else problems.push(`gas fills: no real-token ${h}-hop fill below the cap, so FILL_GAS(${h}) is undefined`)
   }
   const slacks = baseline.map((r) => r.slack)
@@ -56,29 +69,40 @@ function deriveConstants(fills) {
   }
 }
 
-// gas-report.json: fills and others, each fork-measured row with the upstream block it forked from.
+// gas-report.json: fills and others. Each fill matches its manifest entry (hops, synthetic), its numbers satisfy the
+// §8.1 arithmetic, and x is the same mined at est and at L (the report says so, and PAYOUT_SLACK relies on it). A
+// real-token row and every placement or cancel row names the upstream block it forked from; a synthetic row has none.
 function gasProblems(report) {
   if (!report || !Array.isArray(report.fills) || !Array.isArray(report.others)) return ['gas: fills and others must be arrays']
   const problems = [
-    ...caseProblems('gas fills', report.fills.map((f) => f.name), CASES.fills),
+    ...caseProblems('gas fills', report.fills.map((f) => f.name), CASES.fills.map((c) => c.name)),
     ...caseProblems('gas others', report.others.map((o) => o.name), CASES.others),
   ]
-  const upstreamProblem = (kind, r) => {
-    if (r.upstream === null) return r.synthetic === true ? null : `${kind}: "${r.name}" has no upstream fork block`
+  const upstreamProblem = (kind, r, synthetic) => {
+    if (synthetic) return r.upstream === null ? null : `${kind}: synthetic "${r.name}" must have no upstream block`
     if (!r.upstream || !isInt(r.upstream.number) || !isHash(r.upstream.hash)) return `${kind}: "${r.name}" lacks an upstream block number and hash`
     return null
   }
   for (const f of report.fills) {
-    for (const k of ['hops', 'est', 'L', 'x', 'charged', 'xAtEst']) if (!isInt(f[k])) problems.push(`gas fills: "${f.name}" lacks an integer ${k}`)
-    if (!Number.isSafeInteger(f.slack)) problems.push(`gas fills: "${f.name}" lacks an integer slack`)
-    if (typeof f.synthetic !== 'boolean') problems.push(`gas fills: "${f.name}" does not say whether its token is synthetic`)
-    if (typeof f.capped !== 'boolean' || f.capped !== (f.L === 1_000_000)) problems.push(`gas fills: "${f.name}" capped flag does not match L`)
-    const u = upstreamProblem('gas fills', f)
-    if (u) problems.push(u)
+    const ints = ['hops', 'est', 'L', 'x', 'charged', 'xAtEst'].filter((k) => !isInt(f[k]))
+    for (const k of ints) problems.push(`gas fills: "${f.name}" lacks an integer ${k}`)
+    const want = CASES.fills.find((c) => c.name === f.name)
+    if (want) {
+      if (f.hops !== want.hops) problems.push(`gas fills: "${f.name}" has ${f.hops} hops, the manifest says ${want.hops}`)
+      if (f.synthetic !== want.synthetic) problems.push(`gas fills: "${f.name}" synthetic is ${f.synthetic}, the manifest says ${want.synthetic}`)
+      const u = upstreamProblem('gas fills', f, want.synthetic)
+      if (u) problems.push(u)
+    }
+    if (ints.length) continue
+    if (f.L !== keeperLimit(f.est)) problems.push(`gas fills: "${f.name}" L ${f.L} is not min(ceil(1.25 × ${f.est}), ${MAX_FILL_GAS})`)
+    if (f.capped !== (f.L === MAX_FILL_GAS)) problems.push(`gas fills: "${f.name}" capped flag does not match L`)
+    if (f.charged !== chargedGas(f.x, f.L)) problems.push(`gas fills: "${f.name}" charged ${f.charged} is not x + floor((L − x) / 10)`)
+    if (f.slack !== f.est - f.x) problems.push(`gas fills: "${f.name}" slack ${f.slack} is not est − x`)
+    if (f.xAtEst !== f.x) problems.push(`gas fills: "${f.name}" executed ${f.xAtEst} gas at est but ${f.x} at L`)
   }
   for (const o of report.others) {
     for (const k of ['est', 'x']) if (!isInt(o[k])) problems.push(`gas others: "${o.name}" lacks an integer ${k}`)
-    const u = upstreamProblem('gas others', o)
+    const u = upstreamProblem('gas others', o, false)
     if (u) problems.push(u)
   }
   const d = report.derived || {}
@@ -93,12 +117,16 @@ function gasProblems(report) {
   return problems
 }
 
-// evm-parity.json: { block, rows: [{ name, chain207, hardhatFork }] }
+// evm-parity.json: { block, hash, rows: [{ name, chain207, hardhatFork, diff }] }
 function parityProblems(parity) {
   if (!parity || !isInt(parity.block) || !Array.isArray(parity.rows)) return ['parity: block and rows missing']
   const problems = caseProblems('parity', parity.rows.map((r) => r.name), CASES.parity)
-  for (const r of parity.rows) if (!isInt(r.chain207) || !isInt(r.hardhatFork)) problems.push(`parity: "${r.name}" lacks integer gas figures`)
+  if (!isHash(parity.hash)) problems.push('parity: the block hash is missing')
+  for (const r of parity.rows) {
+    if (!isInt(r.chain207) || !isInt(r.hardhatFork)) problems.push(`parity: "${r.name}" lacks integer gas figures`)
+    else if (r.diff !== r.hardhatFork - r.chain207) problems.push(`parity: "${r.name}" diff ${r.diff} is not hardhatFork − chain207`)
+  }
   return problems
 }
 
-module.exports = { CASES, caseProblems, deriveConstants, payoutProblems, gasProblems, parityProblems }
+module.exports = { CASES, MIN_SPARE, caseProblems, chargedGas, deriveConstants, fillGas, gasProblems, keeperLimit, parityProblems, payoutProblems }
