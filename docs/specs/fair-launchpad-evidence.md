@@ -262,9 +262,13 @@ Safe modules []
 
 ## Re-run at block 15,717,147 (2026-12-24 05:34:21 UTC)
 
-This run used the script above, which also prints `Upgrades.Shanghai`,
-the vote and proof gas rules, and the transaction cap with and without the
-most block votes and an epoch vote.
+This run used the script as it stood at commit 45eae27, not the one
+above. That version also printed `Upgrades.Shanghai`, the vote and proof
+gas rules, and the transaction cap with and without the most block votes
+and an epoch vote, but it decoded `positions(1)` and printed only the
+decoded field count, with no raw word count or length check. The re-run
+at block 15,720,370 below is the first to length-check one response and
+decode that same response.
 Every configuration value is the same as at block 15,716,879. Only
 `[mutable]` lines, the random token addresses and the gas estimates
 differ.
