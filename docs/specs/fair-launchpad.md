@@ -142,8 +142,11 @@ What this means for the launchpad:
   **whoever creates a pair's pool first sets its starting price**, and can
   add liquidity to it before anyone else. The factory doesn't check that a
   token has code. So anyone who knows a token's address can create its pool
-  early. The launchpad therefore makes sure nobody can know the launch
-  token's address before graduation (section 5.5).
+  early. So the launchpad deploys the launch token only inside graduation,
+  at an address that depends on the previous block's hash, and graduation
+  always creates a fresh pool itself (section 5.5). The fresh pool is
+  unconditional; that nobody can block graduation also rests on section
+  5.5's ordering property, which is unproven.
 - **One block holds at most four new pools.** Deploying a pool costs at
   least 4,431,600 gas in code deposit alone, and a block holds at most
   20,500,000 gas, counted by gas limit. Five pools would need at least
@@ -834,9 +837,9 @@ the Deployer EOA today, and VinuSafe after
 | OverridableFeeManager owner | `setFeeManagerOverride(pool, …)` / `setDefaultFeeManager` | can only **lower** the swap fee (`actualFee <= fee`), down to zero LP fee revenue, or halt swaps after graduation with a reverting manager. Graduation itself makes no swap, so it isn't affected. It can't take LP funds ([OWNERSHIP.md](../OWNERSHIP.md)) |
 | Controller owner | `setFeeProtocol(pool, …)` | takes 10–25% of the swap fees as protocol fee |
 | Controller owner, or any of the Controller's share accounts | `collectProtocolFees(pool, …)` (`Controller.sol:210–262`) | moves the protocol fee already accrued (only after `setFeeProtocol`) to the Controller's fixed share accounts. It can't touch the Launch LP's liquidity or its LP fees |
-| Controller owner | `setDefaultTickSpacing(factory, 10000, x)` or `setDefaultFeeManager(factory, y)`, to **any** value that differs from the launch's snapshot (zero included) | while the change lasts, no launch that hasn't graduated can graduate (section 5.3, step 0). If the owner restores the snapshot values within the window, graduation works again. If not, the launch fails and refunds after the window (section 5.2) |
+| Controller owner | `setDefaultTickSpacing(factory, 10000, x)` or `setDefaultFeeManager(factory, y)`, to **any** value that differs from the launch's snapshot (zero included) | the effect is per launch, at the moment `graduate()` runs (section 5.3, step 0). A tick spacing other than 200 blocks every launch that hasn't graduated. A fee-manager change blocks each launch whose snapshot differs from the new default. A launch created after the change snapshots the new, non-zero manager, so it can graduate while earlier launches can't. If the owner restores a launch's snapshot values within its window, that launch can graduate again. If not, it fails and refunds after its window (section 5.2) |
 | Controller owner | `transferFactoryOwnership` | detaches the factory, so `createStandardPool` reverts. Same effect as above |
-| Controller owner | `createPool(…)` with any parameters | can't block a launch: it can't know the token's address early, and it is subject to the same one-block limit as anyone (section 5.5) |
+| Controller owner | `createPool(…)` with any parameters | can't make graduation use a pool it created: graduation only uses a candidate with no pool and creates that pool itself (unconditional). It can't block graduation within one block, because it is subject to the same one-block limit as anyone. Across blocks that holds only if section 5.5's ordering property does (unproven; a deployment gate). If not, the effect is liveness only: the launch refunds (T21) |
 
 ## 8. Launch-token page and swap policy
 
@@ -997,10 +1000,13 @@ first. It's a permanent record (section 4.4).
 - **The `launchOf` read fails, or the registry lists no factory.** Then
   nobody can tell whether the token is a launch token. The token page, the
   pool page and the swap ticket give exactly F-LOCKS' output, with nothing
-  launch-specific. That's what F-LOCKS gives an unknown token: its own
-  warnings, its import flow, or a 404 when no whitelisted pool contains the
-  token. F-LOCKS never presents an unknown token as verified, so this can't
-  show a launch token as safe. Its 404 isn't cached either: a
+  launch-specific. F-LOCKS decides from the registry alone, whatever the
+  token's launch history: a registry-verified token gets its verified page,
+  a blacklisted token its blacklisted behaviour, and any other token its
+  unknown-token output (its own warnings, its import flow, or a 404 when no
+  whitelisted pool contains the token). F-LOCKS never presents a token the
+  registry hasn't verified as verified, so this can't show an unverified
+  launch token as safe. Its 404 isn't cached either: a
   `getServerSideProps` response that sets no `Cache-Control` gets
   `private, no-cache, no-store, max-age=0, must-revalidate` from Next.js
   (`next` 16.4.5: `server/render.js` sets `revalidate: 0`, and
@@ -1008,8 +1014,11 @@ first. It's a permanent record (section 4.4).
   its cache header only on success (lines 243–246).
 - **A positive `launchOf` is permanent.** The factory never clears
   `launchOf`. Once the swap ticket has seen a launch for a token, it keeps
-  that result in memory for the tab's life, keyed by chain, factory and
-  token. The token stays a launch token. A later `launchOf` failure then
+  that result in `sessionStorage`, like the acknowledgement, under the key
+  `launch-known:207:<factory, lowercase>:<token, lowercase>`, with the
+  `launchId`. So it survives reloads and lasts until the tab closes. Only
+  positive results are stored, so the stored value can only add the launch
+  checks, never remove them. The token stays a launch token. A later `launchOf` failure then
   follows "A launch token's own reads fail" below, never F-LOCKS' output.
 - **Several listed factories.** A launch returned by any factory decides.
   If none returns one and at least one read failed, the first case above
@@ -1118,7 +1127,7 @@ Actors:
 | T3 | The token is minted, taxed, paused or blacklisted later | `LaunchToken` has no owner and no such code | the token's ABI has no privileged functions; transfers are exact |
 | T4 | A sniper buys before others at a lower price | Fixed price, pro-rata fills | allocations are the same whatever the commit order |
 | T5 | The launch pool is created early: at a bad price, with edge ticks filled to `maxLiquidityPerTick`, with many tiny ticks, or with liquidity just above `P` | Graduation only uses a candidate with no pool, and creates it itself at `P` (safety, unconditional). The candidates depend on the previous block's hash, and one block can take at most four of the five (liveness, given the ordering property, section 5.5) | **synthetic fork tests**, both token orders, with the fork's block gas limit raised so the setup fits: pools created for candidates 0–3 (by `createStandardPool` and by the owner's `createPool`), then graduation picks candidate 4 and mints at exactly `P`; all five taken makes `graduate()` revert, and a later block succeeds. **Production-limit checks**: the live pool runtime × 200 × 5 > `MaxBlockGas`, and `graduate()`'s measured gas limit fits beside at most three pool creations in a 20,500,000 block |
-| T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot values when it runs, and reverts otherwise; refunds if they're still changed when the window closes (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work after the window; each default changed and then restored within the window, then graduation succeeds |
+| T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot values when it runs, and reverts otherwise; refunds if they're still changed when the window closes (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work after the window; each default changed and then restored within the window, then graduation succeeds; two launches created on opposite sides of a fee-manager change, where only the later one can graduate |
 | T7 | Standard pools are switched off, so graduation can't happen | Fail and refund after `endTime + 7 days` | defaults zeroed, then `Failed`, then `refund()` returns every commitment |
 | T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | every public function, called by the owner, can't move funds; the pause leaves existing launches working |
 | T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values |
@@ -1129,7 +1138,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Two cases (section 8, "Failure"). `launchOf` succeeds and a launch read then fails: an unverified launch token's pages return 503 `no-store`, and a verified one's token page drops the launch section. `launchOf` itself fails: F-LOCKS' output, which never shows the token as verified. That case is a residual risk, disclosed: the server page shows the token as unknown, without the launch section. The swap ticket keeps a positive `launchOf` for the tab's life, so one failed read there can't drop the launch checks | F-LAUNCH SSR tests with a failing `launchOf` and with a failing launch read; a ticket test where `launchOf` fails after a positive result |
+| T17 | The token page reads fail and the page shows no warning | Two cases (section 8, "Failure"). `launchOf` succeeds and a launch read then fails: an unverified launch token's pages return 503 `no-store`, and a verified one's token page drops the launch section. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -1221,7 +1230,8 @@ F-LAUNCH (FE#147) tests section 8:
 - `T = 0`, and every lock display state;
 - every failure case, including a failing `launchOf`, which leaves F-LOCKS'
   output unchanged, and a failing `LaunchVesting` read;
-- a positive `launchOf` kept after a later failure, and several factories
+- a positive `launchOf` kept after a later failure, including after a
+  reload, and several factories
   where one read fails and another returns a launch, or returns none;
 - the sale page's checks: an unlisted factory and an unknown launch ID get
   404, a failed registry read gets 503, and every sale state gets its HTTP
