@@ -855,7 +855,7 @@ reviewed change to this spec describes it.
 | Controller owner | `setFeeProtocol(pool, …)` | takes 10–25% of the swap fees as protocol fee |
 | Controller owner, or any of the Controller's share accounts | `collectProtocolFees(pool, …)` (`Controller.sol:210–262`) | moves the protocol fee already accrued (only after `setFeeProtocol`) to the Controller's fixed share accounts. It can't touch the Launch LP's liquidity or its LP fees |
 | Controller owner | `setDefaultTickSpacing(factory, 10000, x)` or `setDefaultFeeManager(factory, y)`, to **any** value that differs from the launch's snapshot (zero included) | the effect is per launch, at the moment `graduate()` runs (section 5.3, step 0). A tick spacing other than 200 blocks every launch that hasn't graduated. A fee-manager change blocks each launch whose snapshot differs from the new default. A launch created after the change snapshots the new, non-zero manager, so it can graduate while earlier launches can't. If the owner restores a launch's snapshot values within its window, that launch can graduate again. If not, it fails and refunds after its window (section 5.2) |
-| Controller owner | `transferFactoryOwnership` | detaches the factory, so `createStandardPool` reverts. That blocks every launch that hasn't graduated, whatever its snapshot, and makes `createLaunch` revert (section 4.2, step 2). Pools check the factory's current owner (`onlyFactoryOwner`, `VinuSwapPool.sol:116–119, 801, 812–816`), so the new owner also gains `setFeeProtocol` (10–25% of swap fees) and `collectProtocol`, which pays accrued protocol fees to any recipient it chooses, on every graduated launch pool. The Launch LP's liquidity and its already-accrued LP fees stay out of reach. Later swaps credit LPs the swap fee minus the protocol share (`VinuSwapPool.sol:692–693`). A blocked launch can graduate again only if the factory's new owner hands ownership back to the Controller within its window. If not, it fails and refunds after its window |
+| Controller owner | `transferFactoryOwnership` | detaches the factory, so `createStandardPool` reverts. That blocks every launch that hasn't graduated, whatever its snapshot, and makes `createLaunch` revert (section 4.2, step 2). Pools check the factory's current owner (`onlyFactoryOwner`, `VinuSwapPool.sol:116–119, 801, 812–816`), so the new owner also gains `setFeeProtocol` (10–25% of swap fees) and `collectProtocol`, which pays accrued protocol fees to any recipient it chooses, on every graduated launch pool. The Launch LP's liquidity and its already-accrued LP fees stay out of reach. Later swaps credit LPs the swap fee minus the protocol share (`VinuSwapPool.sol:691–700`). A blocked launch can graduate again only if the factory's new owner hands ownership back to the Controller within its window. If not, it fails and refunds after its window |
 | Controller owner | `createPool(…)` with any parameters | can't make graduation use a pool it created: graduation only uses a candidate with no pool and creates that pool itself (unconditional). It can't block graduation within one block, because it is subject to the same one-block limit as anyone. Across blocks that holds only if section 5.5's ordering property does (unproven; a deployment gate). If not, the effect is liveness only: the launch refunds (T21) |
 
 ## 8. Launch-token page and swap policy
@@ -906,16 +906,22 @@ factory, never wrongly include one. The server pages read it on every
 regeneration, and the swap ticket takes it from the same policy response
 it checks before every quote and before signing, for every selected token
 (section 8, "Policy source and freshness"). A factory added after a tab
-opened is seen at the first check whose policy response comes from a
-registry read made after the listing. The route reuses a read for at most
-15 s, so that is the first check made more than 15 s after the listing,
-or sooner if the route refreshes first. Because the route keeps its last good
-snapshot in durable shared storage, a registry outage alone doesn't turn
-a known launch token into "not a launch token". The one exception is an
-outage that starts before the route has ever stored a snapshot (for
-example the first deployment): then only the compiled-in list applies,
-and a factory newer than the build is missed until the registry
-recovers. That residual is disclosed (T17).
+opened is seen at the first check whose policy response has
+`source: read` and comes from a registry read made after the listing.
+While refreshes succeed, the route reuses a read for at most 15 s, so
+that is the first check made more than 15 s after the listing, or sooner
+if the route refreshes first. While refreshes fail, the route serves a
+`fallback` snapshot read before the listing, which doesn't contain the
+factory, and the ticket still quotes and signs on that snapshot while it
+is under 60 s old. Because the route keeps its last good snapshot in
+durable shared storage, a registry outage alone doesn't turn a known
+launch token into "not a launch token". What an outage can miss is a
+factory newer than both the build and the last stored snapshot: one
+listed after that snapshot was read, or any factory newer than the build
+when no snapshot was ever stored (for example the first deployment) or a
+cold instance can reach neither the store nor the registry. Its tokens
+are treated as ordinary tokens, with F-LOCKS' flow, until a refresh
+succeeds. That residual is disclosed (T17).
 
 
 A launch that hasn't graduated has no token address, so it never reaches
@@ -1170,23 +1176,37 @@ audited contracts, not from the indexer.
   route that:
   - sends `Cache-Control: no-store`;
   - reuses a good read for at most 15 s, always with its original
-    `readAt`; shares one in-flight refresh between concurrent requests;
-    and after a failed refresh, backs off (as `src/common/tokenList.tsx`
-    does with `REVALIDATE_BACKOFF_MS`) while serving its last good
-    snapshot;
+    `readAt`; shares one in-flight refresh between concurrent requests
+    on an instance; and after a failed refresh, serves its last good
+    snapshot (`source: fallback`) and retries on the first request at
+    least 5 s after the failure, doubling that wait after each further
+    failure up to a cap of 10 s. It doesn't copy `tokenList.tsx`'s
+    `REVALIDATE_BACKOFF_MS`, which is 60 s (`src/common/tokenList.tsx:32`)
+    and would hold a snapshot past the 60 s limit after one failure. With
+    this schedule a read reused until 15 s gets retries at about 20, 30,
+    40 and 50 s before it turns 60 s old, so one failed refresh followed
+    by recovery never interrupts quotes, and `commit` returns at the first
+    successful retry;
   - returns the verified list, the blacklist and the `LaunchFactory` list
     from **one read of one registry revision**, with that revision's
-    identifier, `readAt` and `servedAt` (both server time), and `source`:
+    identifier, `readAt` and `servedAt` (both server time), plus the
+    stored factory union (below) as a separate field, never attributed to
+    that revision; eligibility uses the union of both factory fields and
+    the compiled-in list. It also returns `source`:
     `read` when this response comes from a successful read (fresh, or
     reused within 15 s), or `fallback` when the latest refresh failed and
     this is the last good snapshot. What each action needs:
     - `commit` on the sale page: `source: read` and `age ≤ 60 s`;
     - the swap ticket's quote and signature for a launch token:
       `age ≤ 60 s`, from either source. A `fallback` snapshot under 60 s
-      old holds data read under 60 s ago, the same bound as a `read`.
+      old holds data read under 60 s ago, the same bound as a `read`;
+    - the token page, the launch pool page, and a graduated sale page's
+      label and swap link ("Policy on the server pages"): `age ≤ 60 s`,
+      from either source, where the server measures age as its own time
+      minus `readAt`.
 
-    For the ticket, "the policy read fails" means its request to the route
-    gets no valid response, or the response is older than 60 s.
+    For the ticket and for these pages, "the policy read fails" means the
+    read gets no valid response, or the response is older than 60 s.
 
   `readAt` must bound the data's real age, not just the route's last
   fetch. The route does it in two steps:
@@ -1208,9 +1228,23 @@ audited contracts, not from the indexer.
   with that snapshot's own `readAt`, never a new one. It must keep that
   snapshot through an outage of any length, in durable storage shared by
   every server instance, so a cold instance or a redeploy starts with it.
-  The stored factory list is monotonic: each successful read is merged into
-  it (a union), so it never loses a factory that any instance has seen.
-  Past 60 s the snapshot never passes the policy age check, but its factory
+  The frontend already has such a store: MongoDB through `MONGODB_URI`
+  (database `vinuswap`, used by `src/pages/api/aliases.ts:40–44` and
+  `src/pages/api/update_db.ts`, FE e905229). Writes must be safe when
+  instances refresh concurrently and finish out of order:
+  - the snapshot (verified list, blacklist, revision, `readAt`) is one
+    record, replaced atomically and only by a conditional update whose
+    new `readAt` is later than the stored one, so an older read never
+    replaces a newer one;
+  - the factory union is a separate record, merged with an atomic set
+    union (such as `$addToSet` with `$each`), never a read-merge-write,
+    so it never loses a factory that any instance has seen.
+
+  A store failure doesn't fail a good registry read: the route still
+  returns `source: read`, keeps the read in memory, and retries the write
+  at its next refresh. A cold instance that can reach neither the store
+  nor the registry has no snapshot, so only the compiled-in list applies
+  (T17). Past 60 s the snapshot never passes the policy age check, but its factory
   list stays usable, because that list is append-only.
 
   The ticket adds the time since its own request. It measures that with
@@ -1218,12 +1252,17 @@ audited contracts, not from the indexer.
   doesn't jump when the clock is set but can stop while the device sleeps
   on some browsers, and `Date.now()`, which keeps counting through sleep:
   `elapsed = max(perf at use − perf at request, Date at use − Date at request)`
-  and `age = (servedAt − readAt) + elapsed`. It checks `age ≤ 60 s` before
-  every quote request. Right before it asks the wallet to sign, it always
-  fetches a new policy response, without reusing the quote's, checks its
-  age, and reruns the factory list and launch lookup. A factory listed
-  less than 15 s before signing can still be missed, within the route's
-  reuse window. Whenever the age is over 60 s, it fetches the policy
+  and `age = (servedAt − readAt) + elapsed`. It checks `age ≤ 60 s` at the
+  point of use: after the factory list and launch lookups have finished,
+  immediately before it sends a quote request, and immediately before it
+  opens the wallet prompt. If the policy expired during the lookups, it
+  fetches it again and repeats them. Right before it asks the wallet to
+  sign, it always fetches a new policy response, without reusing the
+  quote's, and reruns the factory list and launch lookup, then checks the
+  age again. A factory listed less than 15 s before signing can still be
+  missed, within the route's reuse window, and while refreshes fail one
+  listed after the last stored snapshot is missed until a refresh
+  succeeds (T17). Whenever the age is over 60 s, it fetches the policy
   again. It also discards the
   policy, so a fresh read is needed before signing, when:
   - the page becomes visible again or is resumed or restored
@@ -1246,8 +1285,12 @@ one its lock state. It does this:
 - before every quote request;
 - again right before it asks the wallet to sign the swap.
 
-A failed policy read leaves a token that isn't a launch token on F-LOCKS'
-behaviour.
+When a policy read fails, the ticket runs the launch lookup against the
+compiled-in list and the last factory list it received in this tab, kept
+in memory for the tab's life (with the stored factory union). A token
+found to be a launch token that way is treated as a launch token whose
+policy read failed: no quote, nothing submitted. A failed policy read
+leaves a token that isn't a launch token on F-LOCKS' behaviour.
 
 What happens on a change:
 
@@ -1308,7 +1351,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds for a factory newer than the build during a registry outage that began before the policy route ever stored a snapshot (section 8, "Which factory list"). Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
+| T17 | The token page reads fail and the page shows no warning | Section 8, "Failure", gives the full rules. In short: `launchOf` succeeds and a launch read then fails: an unverified launch token's token and launch pool pages return 503 `no-store`; a verified one's get F-LOCKS' pages without the launch section when F-LOCKS' scan contains them, otherwise 503. `launchOf` itself fails: F-LOCKS' output for the token's registry status, which is verified only for a registry-verified token. That case is a residual risk, disclosed: an unverified launch token's server page shows it as an unknown token (F-LOCKS' warnings, import flow or 404), without the launch section. The swap ticket keeps a positive `launchOf` in `sessionStorage`, so one failed read there, even after a reload, can't drop the launch checks. The ticket has the same residual whenever `launchOf` fails before it has seen a positive result, such as on the first load in a new tab or after a reload with storage denied: it gives F-LOCKS' flow, with F-LOCKS' own import warning. The same holds, while refreshes fail, for a factory newer than both the build and the last stored snapshot: one listed after that snapshot was read, or any factory newer than the build when no snapshot was ever stored or a cold instance can reach neither the store nor the registry (section 8, "Which factory list"). Until a refresh succeeds, the ticket may quote and sign that factory's tokens with F-LOCKS' flow on a `fallback` under 60 s old. Disclosed | F-LAUNCH SSR tests with a failing `launchOf` for a registry-verified, a blacklisted and an unknown token, each getting its F-LOCKS output; a test with a failing launch read; ticket tests where `launchOf` fails after a positive result, before and after a reload |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -1424,8 +1467,19 @@ F-LAUNCH (FE#147) tests section 8:
   into a registry outage: its tokens stay launch tokens, and its sale page
   is served with `commit` withheld;
 - a factory added between quote and signing while the quote's policy
-  response is still under 60 s old: the fresh response fetched before
-  signing recognises it (when listed at least 15 s before);
+  response is still under 60 s old: with a successful refresh, the fresh
+  response fetched before signing recognises it (when listed at least
+  15 s before); with the refresh failing, the `fallback` doesn't, the
+  token gets F-LOCKS' flow (the T17 residual), and after recovery the
+  first `source: read` response recognises it, drops the quote and asks
+  for the acknowledgement;
+- the policy expiring while the factory and launch lookups run (slow
+  RPC): the ticket refetches the policy and repeats the lookups before
+  the quote request and before the wallet prompt;
+- the route unreachable after the tab received a factory list: a token
+  of a listed factory first selected after the failure is found as a
+  launch token from the tab's list, and its quote and signature are
+  withheld;
 - the policy route unreachable after the ticket stored a positive: the
   token stays a launch token, and its quote and signature are withheld as
   for any failed policy read;
@@ -1439,11 +1493,17 @@ F-LAUNCH (FE#147) tests section 8:
   acknowledgement before signing;
 - a cold server instance during a registry outage starts with the durable
   last good snapshot, including a factory that a warm instance discovered
-  before the outage; with no snapshot ever stored, only the compiled-in
-  list applies;
-- N concurrent requests to the policy route cause one upstream ref read;
-  a read is reused for at most 15 s with its original `readAt`, and the
-  route backs off after a failed refresh;
+  before the outage; with no snapshot ever stored, or with the store also
+  down, only the compiled-in list applies;
+- N concurrent requests to one instance of the policy route cause one
+  upstream ref read; a read is reused for at most 15 s with its original
+  `readAt`; after a failed refresh the route retries at least 5 s later,
+  doubling up to 10 s; one failed refresh followed by recovery never
+  interrupts the ticket's quotes, and `commit` returns at the first
+  successful retry;
+- two instances whose refreshes finish in reversed order: the store keeps
+  every factory either saw, and the snapshot with the later `readAt`; a
+  store write that fails still returns `source: read`;
 - a graduated launch whose token is on the compiled-in blacklist, during a
   registry outage: the sale page shows the blacklisted label, keeps
   `claim()` and shows no swap link;
@@ -1477,16 +1537,25 @@ F-LAUNCH (FE#147) tests section 8:
   on the compiled-in blacklist gets the blacklisted behaviour with the
   policy source down, and a token outside the launchpad keeps F-LOCKS'
   output;
-- the policy route: `no-store`, and no quote or signature when the
-  ticket's request gets no valid response or the age above is over 60 s. A
-  failed refresh served with a 10-second-old snapshot (`source: fallback`)
-  lets the ticket quote and sign, and withholds the sale page's `commit`. That includes a fresh HTTP response
-  carrying an old `readAt`, a ref-advertisement response with a non-zero
-  `Age` (a failed read), a response delayed in transit, a quote held until the
-  policy expires before signing, a device sleep between quote and signing
-  during which the blacklist changes (a fresh read is required and blocks
-  the swap), a clock set back, and a degraded response that still lists a
-  token as verified after the registry dropped it;
+- the policy route sends `no-store`;
+- accepted: a failed refresh served with a 10-second-old snapshot
+  (`source: fallback`) lets the ticket quote and sign, withholds the sale
+  page's `commit`, and lets a launch token's token page, launch pool page
+  and graduated sale page render with that policy (label and swap link
+  shown);
+- rejected, so no quote or signature, the token page and launch pool page
+  return 503 and a graduated sale page shows "status couldn't be checked":
+  no valid response; an age over 60 s, including a fresh HTTP response
+  carrying an old `readAt`, a response delayed in transit, a quote held
+  until the policy expires before signing, and a device sleep between
+  quote and signing during which the blacklist changes (a fresh read is
+  required and blocks the swap); and a clock set back (the policy is
+  discarded and a fresh read is required before signing);
+- a ref-advertisement response with a non-zero `Age` counts as a failed
+  read: with a last good snapshot under 60 s old the route returns it as
+  `fallback` (accepted as above), and otherwise the result is rejected; a
+  response that still lists a token as verified after the registry
+  dropped it is accepted only while its age is at most 60 s;
 - a policy read that fails between the quote and the signature: nothing is
   submitted for any launch token, verified or not;
 - a `launchOf` read that fails between the quote and the signature, after
@@ -1537,7 +1606,9 @@ F-LAUNCH (FE#147) tests section 8:
   ticket's behaviour for those tokens unchanged too.
 - **F-LAUNCH (VinuSwap-Frontend#147)**: section 8's table, the sale page
   and its factory check, the launch pool page, the `no-store` policy route
-  with the runtime blacklist, verified list and factory list, and the swap
+  with the runtime blacklist, verified list and factory list, its
+  durable shared store (the existing MongoDB, with the atomic writes in
+  section 8, "Policy source and freshness"), and the swap
   ticket's checks,
   and section 7's disclosed powers on the launch pages.
 
