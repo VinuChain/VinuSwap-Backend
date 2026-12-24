@@ -19,8 +19,10 @@ calls (`createStandardPool`, `createPool`, `lock`) run from a fresh random
 address, so their results don't depend on any account.
 
 Revert reasons are shown decoded (the script prints the raw `Error(string)`
-data). `positions(1)` is shown as its word count, liquidity and
-`lockedUntil` (the 11th field).
+data). `positions(1)` is shown as its raw return-word count (checked
+to be exactly 11 before decoding, since ABI decoding ignores trailing
+words), its decoded field count, liquidity and `lockedUntil` (the 11th
+field).
 
 ```js
 // Read-only eth_call reads against VinuChain 207. No signing, no keys.
@@ -104,7 +106,10 @@ let BLOCK;
   const owner1 = await call(A.npm, 'ownerOf', [1]);
   const pos = await call(A.npm, 'positions', [1]);
   const w = pos.split(',');
-  console.log('[mutable] NPM.ownerOf(1)', owner1, 'positions(1)', w.length, 'fields; liquidity', w[7], '; lockedUntil', w[10]);
+  // Count the raw 32-byte return words before decoding: ABI decoding ignores trailing words
+  const rawPos = await p.call({ to: A.npm, data: I.encodeFunctionData('positions', [1]) }, BLOCK);
+  const words = (rawPos.length - 2) / 64;
+  console.log('[mutable] NPM.ownerOf(1)', owner1, 'positions(1)', words, 'raw words', words === 11 ? '(11 as expected)' : 'MISMATCH: expected 11', ';', w.length, 'decoded fields; liquidity', w[7], '; lockedUntil', w[10]);
   console.log('eth_call lock(1, now+1d) from random', await call(A.npm, 'lock', [1, b.timestamp + 86400, b.timestamp + 600], rnd));
   // Controller is single-step Ownable: no acceptOwnership/pendingOwner
   console.log('Controller.pendingOwner', await call(A.controller, 'pendingOwner'));
@@ -292,6 +297,62 @@ Safe guard slot 0x00000000000000000000000000000000000000000000000000000000000000
 Safe fallback handler 0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850
 Safe modules []
 [mutable] blockhash(number-1) via eth_call 0x0000218c00000dea0d8380be44b48e2983e0964f9b49f42f116660947434e843
+```
+
+## Re-run at block 15,720,162 (2026-12-24 13:12:22 UTC)
+
+This run used the script above, which now also counts `positions(1)`'s raw
+return words before decoding (exactly 11; ABI decoding would ignore a
+trailing word). Every configuration value is the same as at block
+15,717,147. Only `[mutable]` lines, the random token addresses and the gas
+estimates differ. Revert reasons are shown decoded, as above.
+
+```text
+block 15720162 ts 1798117942 2026-12-24T13:12:22.000Z chainId 207
+Controller.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
+Factory.owner 0x47fF80713b1d66DdA47237AB374F3080E2075528
+OFM.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
+Controller.defaultFeeManager(factory) 0xA15770c5692646667c195446996e1fE9D210374c
+defaultTickSpacing 100 0
+defaultTickSpacing 500 10
+defaultTickSpacing 2500 0
+defaultTickSpacing 3000 60
+defaultTickSpacing 5000 0
+defaultTickSpacing 10000 200
+NPM.factory 0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe NPM.WETH9 0xEd8c5530a0A086a12f57275728128a60DFf04230
+[mutable] NPM.totalSupply 33
+Safe VERSION 1.4.1 threshold 2 owners 0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279,0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE,0x864bDC3E088dcC201262F0102af61FbdAbB1A511
+[mutable] Safe nonce 22
+Safe code size 171
+Controller has createStandardPool(address,address,address,uint24,uint160) true
+Controller has createPool(address,address,address,uint24,int24,address,uint160) true
+Controller has setDefaultFeeManager(address,address) true
+Controller has setDefaultTickSpacing(address,uint24,int24) true
+Controller has transferFactoryOwnership(address,address) true
+Controller has renounceOwnership() true
+Controller has transferOwnership(address) true
+NPM has lock(uint256,uint256,uint256) true
+eth_call createStandardPool(new,new,3000) from random 0x968d64306657d38046EE131c1f17426f8dEC09d5
+eth_call createStandardPool(new,new,2500) from random REVERT "Tick spacing not set"
+eth_call createPool from random (owner-only) REVERT "Ownable: caller is not the owner"
+getPool(VINU,WVC,10000) 0x5174703D6Ae67c044459bC41E55019A03b52B9cC
+eth_call createStandardPool(VINU,WVC,10000) again REVERT (no reason string)
+[mutable] NPM.ownerOf(1) 0x12BD0b15D5010De455DCe7944265Fe1D35a84023 positions(1) 11 raw words (11 as expected) ; 11 decoded fields; liquidity 4676108860058 ; lockedUntil 0
+eth_call lock(1, now+1d) from random REVERT "Not approved"
+Controller.pendingOwner REVERT (no reason string)
+[current epoch] vc_getRules MaxBlockGas 20500000 MaxEventGas 10028000 Upgrades.Shanghai true
+estimateGas createStandardPool(new,new,10000) from random 4681936 (an estimate; corroboration only)
+estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
+estimateGas createStandardPool(new,new,10000) from random 4681914 (an estimate; corroboration only)
+VINU/WVC pool runtime bytes 22158 | code deposit gas 4431600 | x5 22158000 > MaxBlockGas: true
+tx gas-limit cap, most parents and extra data 9980000
+BlockVotesBaseGas 1024 BlockVoteGas 512 EpochVoteGas 1536 MisbehaviourProofGas 71536
+tx gas-limit cap, also most block votes and an epoch vote 9944672
+Safe singleton (slot 0) 0x4C8E030234284C3A857cFA413b0D793aB8844429
+Safe guard slot 0x0000000000000000000000000000000000000000000000000000000000000000
+Safe fallback handler 0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850
+Safe modules []
+[mutable] blockhash(number-1) via eth_call 0x0000218e0000088c31036247d81fb9c295f2117f3dd966cee75d351dde810473
 ```
 
 On VinuChain a block hash is the ID of the block's Atropos event. Its first
