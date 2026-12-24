@@ -21,7 +21,7 @@ re-simulated against live state, following the
 | [discount-pilot.md](discount-pilot.md) / [.json](discount-pilot.json) | VINU fee-discount pilot on two pools: live fee-manager state, both TieredDiscount tier tables, impact estimate, toggle calldata and post-checks |
 | [multisig-migration.md](multisig-migration.md) / [safe-tx-batch.json](safe-tx-batch.json) / [vinusafe/](vinusafe/) | Moving every EOA-owned contract to VinuSafe `0xA529…B93a`: inventory, ordered steps, VinuSafe UI transaction files |
 | [verification.md](verification.md) / [verification/](verification/) | Which commit reproduces each deployed runtime, the keccak of each standard-JSON input, and explorer verification status |
-| [state-snapshot.json](state-snapshot.json), [migration-inventory.json](migration-inventory.json) | Survey data behind the docs (swaps aggregated per pool and `tx.origin`) |
+| [state-snapshot.json](state-snapshot.json), [migration-inventory.json](migration-inventory.json) | Survey data behind the docs (swaps aggregated per pool and `tx.origin`). `state-snapshot.json` (block 15,710,768) predates `survey.ts` ignoring pools with no liquidity when it prices a token: that rule drops only the prices of `0x6BC3…4d00` and `0x9EAF…85BE`, each set by a pool holding 2 wei of WVC with no swaps in the window (TVL under 1e-16 VC), so no figure in these docs changes. The next `survey.ts` run (runbook step 1) rewrites it |
 | [audit.json](audit.json) | Every calldata decoded and simulated, every Safe file's nonce and `safeTxHash`, every address and link checked |
 
 Scripts live in `scripts/owner-actions/`. Each one reads through a provider that
@@ -95,14 +95,21 @@ VINU token, but
 a drained pool or a reverting quote does not block the migration. The
 regenerated `PACKET.md` prints the gates for its intent; use those. It prints
 them as a second block, after the regenerate-and-audit chain, and that block's
-first command confirms `safe-tx-batch.json` is the batch the packet was
-rendered from: gates copied from an older packet stop there.
+first command confirms `safe-tx-batch.json` is exactly the batch the packet was
+rendered from (it compares the SHA-256 of its JSON): gates copied from any
+other packet stop there. Every gate names its own `TARGET_SAFE`, and every
+pilot check its own `PILOT_ROUTING_ONLY` (`no` in a start packet, `yes`
+otherwise) and `PILOT_POOLS`, so variables left in the shell from other work
+cannot change what a gate checks. If a Safe owner approved a file after it was
+generated, `audit.ts` fails with `approvals changed since generation`:
+regenerate with step 1 and confirm the file's nonce and `safeTxHash` are
+unchanged (only the approvals and the executor move).
 
 **3. Expected simulation results.** Compare the regenerated `audit.json` and
 `PACKET.md` with this table. Stop on any difference other than the values that
 move (nonce, hashes, gas, balances).
 
-| Check | Expected | Reference (generated at block 15,714,829; `audit.json` records the block it ran at) |
+| Check | Expected | Reference (generated at block 15,715,434; `audit.json` records the block it ran at) |
 |---|---|---|
 | `audit.ts` | last line `all checks passed`, exit 0; `audit.json` → `failures` 0 | 0 failures, 25 payloads, 2 Safe files |
 | `PACKET.md` | exactly what `packet.ts` renders, and no `**FAILED**` anywhere (`audit.ts` fails on either) | identical; none |

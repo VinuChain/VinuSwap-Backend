@@ -65,7 +65,7 @@ async function main() {
     await assertChain()
     const head = parseInt(await provider.send('eth_blockNumber', []), 16)
 
-    // ---- live state (re-read, not taken from the snapshot) ----
+    // ---- live state (re-read, not taken from the snapshot), every read pinned to `head` (liveState.block) ----
     // The pool list itself is live too: every PoolCreated log of the current factory up to `head`, so a
     // pool created after the snapshot (createStandardPool is permissionless) is covered. The pair label
     // comes from the snapshot when the pool is in it, and is null (with notInSnapshot) when it is not.
@@ -74,10 +74,10 @@ async function main() {
     const overridesLive = await mapLimit(created, 4, async pool => ({
         pool,
         pair: known.get(pool)?.pair ?? null,
-        fee: Number(await must(pool, ABI.pool, 'fee')),
+        fee: Number(await must(pool, ABI.pool, 'fee', [], {}, head)),
         ...(known.has(pool) ? {} : { notInSnapshot: true }),
-        feeManager: await must(pool, ABI.pool, 'feeManager'),
-        feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool]),
+        feeManager: await must(pool, ABI.pool, 'feeManager', [], {}, head),
+        feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool], {}, head),
     }))
     const missing = [...known.keys()].filter(a => !created.includes(a))
     if (missing.length) throw new Error(`snapshot pools not found in the current factory's PoolCreated logs: ${missing.join(', ')}`)
@@ -87,9 +87,9 @@ async function main() {
         block: head,
         overridableFeeManager: {
             address: ADDR.ofm,
-            owner: await must(ADDR.ofm, ABI.ofm, 'owner'),
-            defaultFeeManager: await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager'),
-            controllerDefaultFeeManagerForFactory: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
+            owner: await must(ADDR.ofm, ABI.ofm, 'owner', [], {}, head),
+            defaultFeeManager: await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager', [], {}, head),
+            controllerDefaultFeeManagerForFactory: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory], {}, head),
         },
         currentFactoryPoolCount: overridesLive.length,
         createdSinceSnapshot: overridesLive.filter((o: any) => o.notInSnapshot).map(o => o.pool),
@@ -100,13 +100,14 @@ async function main() {
 
     // ---- both TieredDiscount instances ----
     // Read live (owner, token, table), not from the survey: a table change after the survey would
-    // otherwise leave stale tier metadata next to live quotes. DENOMINATOR is a constant.
+    // otherwise leave stale tier metadata next to live quotes. Every read is pinned to `head`, the block
+    // recorded as readAtBlock (and as liveState.block). DENOMINATOR is a constant.
     const liveTd = async (snap: any) => {
-        const t = await tieredTable(snap.address)
+        const t = await tieredTable(snap.address, head)
         return {
             ...snap,
-            owner: await must(snap.address, ABI.tiered, 'owner'),
-            token: await must(snap.address, ABI.tiered, 'token'),
+            owner: await must(snap.address, ABI.tiered, 'owner', [], {}, head),
+            token: await must(snap.address, ABI.tiered, 'token', [], {}, head),
             tiers: t.thresholds.map((th, i) => ({ index: i, thresholdWei: th, thresholdTokens: ethers.utils.formatUnits(th, 18), discountBps: t.discounts[i] })),
             readAtBlock: head,
         }

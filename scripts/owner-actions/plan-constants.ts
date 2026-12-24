@@ -25,7 +25,8 @@ export function runEnv(): Record<string, string> {
     return env
 }
 
-const snapshot = require('../../docs/owner-actions/state-snapshot.json')
+// loaded on first use, so importing this module (a stop audit, packet.ts) never needs the survey snapshot
+const snapshotOf = () => require('../../docs/owner-actions/state-snapshot.json')
 
 export type Status = 'live' | 'pilot' | 'abandoned' | 'other-product'
 
@@ -141,14 +142,14 @@ export async function tableUpdates(safe: string, liveNonce: number, executed: { 
 export { executedSafeTxHashes }
 
 /** A TieredDiscount's live table (thresholds/discounts read until the array ends). */
-export async function tieredTable(td: string) {
+export async function tieredTable(td: string, block: string | number = 'latest') {
     const thresholds: string[] = []
     const discounts: number[] = []
     for (let i = 0; i < 64; i++) {
-        const t = await call(td, ABI.tiered, 'thresholds', [i]) // reverts past the end of the array
+        const t = await call(td, ABI.tiered, 'thresholds', [i], {}, block) // reverts past the end of the array
         if (t === null) break
         thresholds.push(t.toString())
-        discounts.push(Number(await must(td, ABI.tiered, 'discounts', [i])))
+        discounts.push(Number(await must(td, ABI.tiered, 'discounts', [i], {}, block)))
     }
     return { thresholds, discounts }
 }
@@ -161,6 +162,7 @@ export async function tieredTable(td: string) {
  * new owner. Shared by migration.ts (aborts) and check.ts ownership (FAIL).
  */
 export async function eoaOwnedOutsidePlan(head: number): Promise<{ address: string; how: string }[]> {
+    const snapshot = snapshotOf()
     const how = new Map<string, string>()
     const add = (a: string, why: string) => { const k = ethers.utils.getAddress(a); if (!how.has(k)) how.set(k, why) }
     for (const c of snapshot.ownership.contractsCreatedByDeployer) add(c.address, `created by the deployer at nonce ${c.nonce} (snapshot)`)
@@ -190,6 +192,7 @@ export async function eoaOwnedOutsidePlan(head: number): Promise<{ address: stri
  * about 160 requests at block 15.7M instead of about 1,250.
  */
 export async function poolCreatedByFactory(factories: string[], head: number): Promise<Record<string, ethers.providers.Log[]>> {
+    const snapshot = snapshotOf()
     const topic = ethers.utils.id('PoolCreated(address,address,uint24,int24,address,address)')
     const starts = factories.map(f => {
         const created = snapshot.ownership.ownershipEventsNamingDeployer.find((e: any) => e.contract === f && e.event === 'OwnerChanged' && e.from === ZERO)

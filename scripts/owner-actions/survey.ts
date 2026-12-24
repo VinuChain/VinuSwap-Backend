@@ -256,6 +256,8 @@ async function main() {
         if (!other) continue
         if (p.decimals0 === null || p.decimals1 === null || p.balance0 === null || p.balance1 === null) continue // unvalued pool
         const wvcBal = BigInt(p.token0 === ADDR.WVC ? p.balance0 : p.balance1)
+        // a pool with no liquidity or no WVC sets no price (pool creation is permissionless: anyone could set one)
+        if (p.liquidity === '0' || wvcBal === 0n) continue
         const prev = (priceVC as any)['__bal_' + other] ?? -1n
         if (wvcBal <= prev) continue
         ;(priceVC as any)['__bal_' + other] = wvcBal

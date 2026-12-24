@@ -8,12 +8,15 @@
 //   npx ts-node --transpile-only scripts/owner-actions/packet.ts
 //
 // render() is exported: audit.ts renders the packet in memory and requires PACKET.md to equal it.
+import * as crypto from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR } from './lib'
 
 const DOCS = path.join(__dirname, '../../docs/owner-actions')
 const batch = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8'))
+// what the gate block's first command recomputes: a digest of the whole batch (normalized JSON, so line endings don't matter)
+const BATCH_DIGEST = crypto.createHash('sha256').update(JSON.stringify(batch)).digest('hex')
 // a stop reads no inventory: only start and ownership packets load it (render below)
 const DECODERS = [ABI.ofm, ABI.tiered]
 const RUN = 'npx ts-node --transpile-only scripts/owner-actions'
@@ -27,15 +30,20 @@ const q = (v: string) => {
     if (/['\n\r]/.test(v)) throw new Error(`environment value ${JSON.stringify(v)} cannot be quoted safely`)
     return `'${v}'`
 }
+// Every check.ts command names its target Safe, so a TARGET_SAFE left in the shell from other work cannot
+// redirect a gate (the approved Safe is otherwise implied by its absence).
+const GATE: Env = ENV.TARGET_SAFE ? {} : { TARGET_SAFE: batch.targetSafe.address }
+const withGate = (cmd: string, extra: Env) => (cmd.startsWith('check.ts') ? { ...GATE, ...extra } : extra)
 /** A command in Git Bash / POSIX form, with the recorded environment and `extra` as inline assignments. */
-const sh = (cmd: string, extra: Env = {}) => [...Object.entries({ ...ENV, ...extra }).map(([k, v]) => `${k}=${q(v)}`), `${RUN}/${cmd}`].join(' ')
+const sh = (cmd: string, extra: Env = {}) => [...Object.entries({ ...ENV, ...withGate(cmd, extra) }).map(([k, v]) => `${k}=${q(v)}`), `${RUN}/${cmd}`].join(' ')
 /**
  * The same command for PowerShell. The recorded environment stays set for the session (it is the
  * packet's selection); per-command variables (`extra`, such as PILOT_INTENT or PILOT_ROUTING_ONLY) are
  * cleared right after the command (or set back to the recorded value), so they never leak into a later check. With `stop`, a failed
  * command throws and ends the sequence.
  */
-const pwsh = (cmd: string, extra: Env = {}, stop = false) => {
+const pwsh = (cmd: string, extra0: Env = {}, stop = false) => {
+    const extra = withGate(cmd, extra0)
     const parts = [...Object.entries({ ...ENV, ...extra }).map(([k, v]) => `$env:${k}=${q(v)};`), `${RUN}/${cmd}`]
     // per-command variables are cleared; one that narrows a recorded variable (a stop's PILOT_POOLS) gets the recorded value back
     const extras = Object.keys(extra).filter(k => !(k in ENV))
@@ -81,7 +89,9 @@ function pilotCheck(table: string, on: Record<string, boolean>): [string, Env] {
     // a fork-funded fallback is not pinned (check.ts finds that no live holder qualifies on its own)
     const h = batch.state.evidenceHolder
     const pin: Env = h && h.source !== 'fork-funded' && !ENV.PILOT_HOLDER ? { PILOT_HOLDER: h.address } : {}
-    let stopping: Env = batch.state.intent === 'start' ? pin : { PILOT_ROUTING_ONLY: 'yes' }
+    // the mode and the pool scope are always explicit, so a PILOT_ROUTING_ONLY or PILOT_POOLS left in the
+    // shell cannot weaken a full-mode gate or narrow it (check.ts treats anything but 'yes' as full mode)
+    let stopping: Env = batch.state.intent === 'start' ? { ...pin, PILOT_ROUTING_ONLY: 'no' } : { PILOT_ROUTING_ONLY: 'yes' }
     // a stop gates only the pools it can switch: a pool with a foreign override (warned at generation)
     // gets no OFF file, and expecting 0x0 for it would block the other pool's OFF
     const foreign: string[] = batch.state.intent === 'stop' ? batch.state.foreignOverrides ?? [] : []
@@ -91,6 +101,7 @@ function pilotCheck(table: string, on: Record<string, boolean>): [string, Env] {
         stopping = { ...stopping, PILOT_POOLS: Object.keys(on).join(',') }
     }
     const pools = Object.keys(on)
+    stopping = { ...stopping, PILOT_POOLS: pools.join(',') }
     const vals = Object.values(on)
     if (vals.every(v => !v)) return [`check.ts pilot off ${table}`, stopping]
     if (vals.every(v => v)) return [`check.ts pilot on ${table}`, stopping]
@@ -109,8 +120,8 @@ export function render(): string {
     if (!STOP && (!Array.isArray(batch.eoaTransactions?.steps) || steps.length !== batch.eoaTransactions.steps.length)) throw new Error('safe-tx-batch.json has a missing or malformed EOA step: regenerate with migration.ts')
     // a step is pending exactly when the EOA owned its contract at generation: a missing or contradicting flag would render a step as done.
     // A stop renders no steps (it only reports the carried count), so a damaged carried record never blocks it.
-    const flagOk = (s: any) => typeof s.pending === 'boolean' && ['EOA', 'SAFE'].includes(s.ownerAtGeneration) && s.pending === (s.ownerAtGeneration === 'EOA')
-    if (!STOP) for (const s of steps) if (!flagOk(s)) throw new Error(`step ${s.step} (${s.to}): pending ${JSON.stringify(s.pending)} with ownerAtGeneration ${JSON.stringify(s.ownerAtGeneration)}: regenerate with migration.ts`)
+    const flagOk = (s: any) => Number.isInteger(s.step) && typeof s.to === 'string' && /^0x[0-9a-fA-F]{40}$/.test(s.to) && typeof s.data === 'string' && typeof s.pending === 'boolean' && ['EOA', 'SAFE'].includes(s.ownerAtGeneration) && s.pending === (s.ownerAtGeneration === 'EOA')
+    if (!STOP) for (const s of steps) if (!flagOk(s)) throw new Error(`EOA step ${JSON.stringify(s.step)}: malformed or contradicting record (step ${JSON.stringify(s.step)}, to ${JSON.stringify(s.to)}, data ${typeof s.data}, pending ${JSON.stringify(s.pending)}, ownerAtGeneration ${JSON.stringify(s.ownerAtGeneration)}): regenerate with migration.ts`)
     // complete only if every carried entry is a step object with a valid flag (a dropped entry makes the count unavailable)
     const rawSteps = batch.eoaTransactions?.steps
     const stepsComplete = Array.isArray(rawSteps) && steps.length === rawSteps.length && steps.every(flagOk)
@@ -155,7 +166,7 @@ export function render(): string {
     // The gates belong to the state this packet was generated from. Regenerating rewrites the batch, so the
     // gates come from the regenerated PACKET.md, in a second block whose first command confirms the batch on
     // disk is the one this packet was rendered from: gates copied from an older packet stop there.
-    const guard = `node -e "process.exit(require('./docs/owner-actions/safe-tx-batch.json').generatedAtBlock===${Number(batch.generatedAtBlock)}?0:1)"`
+    const guard = `node -e "process.exit(require('crypto').createHash('sha256').update(JSON.stringify(require('./docs/owner-actions/safe-tx-batch.json'))).digest('hex')==='${BATCH_DIGEST}'?0:1)"`
     L.push(`1. Regenerate and audit (one chain: a failure stops the rest). This rewrites \`PACKET.md\` for the current state.${checks.length ? '' : ' A stop with nothing to switch off has no gate: the regenerated packet says so.'}`)
     L.push('')
     L.push('Git Bash (or any POSIX shell):')
@@ -166,20 +177,25 @@ export function render(): string {
     L.push('')
     L.push('PowerShell (each line stops the sequence if its command fails; the `$env:` assignments stay set for the session, so open a new window before working on a different selection):')
     L.push('')
+    // one script block: a throw ends the whole sequence (separate pasted statements would run on)
     L.push('```powershell')
-    for (const [c, e] of regen) L.push(pwsh(c, e, true))
+    L.push('& {')
+    for (const [c, e] of regen) L.push(`  ${pwsh(c, e, true)}`)
+    L.push('}')
     L.push('```')
     L.push('')
     if (checks.length) {
-        L.push(`2. Open the regenerated \`PACKET.md\` and run its gates (this block, from the regenerated copy). The first command confirms \`safe-tx-batch.json\` is the batch this packet was rendered from (generated at block ${Number(batch.generatedAtBlock).toLocaleString('en-US')}), so gates from an older packet stop at once.`)
+        L.push(`2. Open the regenerated \`PACKET.md\` and run its gates (this block, from the regenerated copy). The first command confirms \`safe-tx-batch.json\` is exactly the batch this packet was rendered from (SHA-256 of its JSON; generated at block ${Number(batch.generatedAtBlock).toLocaleString('en-US')}), so gates from any other packet stop at once. Every gate states its target Safe, mode and pool scope, so variables left in the shell cannot change it.`)
         L.push('')
         L.push('```bash')
         L.push([guard, ...checks.map(([c, e]) => sh(c, e))].join(' && \\\n  '))
         L.push('```')
         L.push('')
         L.push('```powershell')
-        L.push(`${guard}; if ($LASTEXITCODE -ne 0) { throw 'safe-tx-batch.json is not the batch this packet was rendered from: run the gates of the regenerated PACKET.md' }`)
-        for (const [c, e] of checks) L.push(pwsh(c, e, true))
+        L.push('& {')
+        L.push(`  ${guard}; if ($LASTEXITCODE -ne 0) { throw 'safe-tx-batch.json is not the batch this packet was rendered from: run the gates of the regenerated PACKET.md' }`)
+        for (const [c, e] of checks) L.push(`  ${pwsh(c, e, true)}`)
+        L.push('}')
         L.push('```')
         L.push('')
     }

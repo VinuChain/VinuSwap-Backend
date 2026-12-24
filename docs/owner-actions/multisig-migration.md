@@ -4,7 +4,7 @@ Owner decision: move all contract ownership off the single deployer EOA
 `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` onto a Safe multisig, at minimum cost.
 
 All reads were live on `https://rpc.vinuchain.org` (chain 207) at block
-15,714,829 (2026-12-24 00:01 UTC; survey at 15,710,768, 2026-12-23). Data: [`migration-inventory.json`](migration-inventory.json).
+15,715,434 (2026-12-24 01:23 UTC; survey at 15,710,768, 2026-12-23). Data: [`migration-inventory.json`](migration-inventory.json).
 Transactions: [`safe-tx-batch.json`](safe-tx-batch.json) and [`vinusafe/`](vinusafe/).
 Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`
 (`PILOT_INTENT=ownership` for only the canary and the EOA steps, which needs no
@@ -184,7 +184,7 @@ ownership, and some of them still control live objects:
 | 13 | `0x92f0b30d68f6D59d72e0Ab9542d252D5B08911E9` | Controller (nonce 231) | factory `0x2bFe…D386`, 0 pools |
 | 14 | `0x04F806E320705aAD4F9B3aFb126571C768Ff3edb` | TieredDiscount (nonce 238) | nothing: no pool of the nine factories references it |
 | 15 | `0xb35A86BdC32683C07Dd65449D2BdD45736FB5345` | Controller (nonce 240) | factory `0xbACa…975e`, 0 pools |
-| 16 | `0xfd1854E205a5C39720320a2C92f75aa0b92A319A` | TieredDiscount (nonce 247) | |
+| 16 | `0xfd1854E205a5C39720320a2C92f75aa0b92A319A` | TieredDiscount (nonce 247) | nothing: no pool of the nine factories references it |
 | 17 | `0x122B5f5347aC4456A9E7BdC6610B4d2214f81199` | OverridableFeeManager (nonce 249) | default `0x8D24…71d6` (NoDiscount) |
 
 ### EOA-owned, not VinuSwap: not in this batch
@@ -332,7 +332,7 @@ tool the key holder normally uses.
 | Pilot ON | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)` | generated only while table B is live, one per selected pool still off; with both pools selected, `vinusafe/02-pilot-on-b5a8f3.json` and `03-pilot-on-517470.json` (the number follows the pool's place in the selection: VINU/WVC alone gives `02-pilot-on-517470.json`; use the regenerated names) |
 | Pilot OFF | `OFM.setFeeManagerOverride(pool, 0x0)` | generated only by `PILOT_INTENT=stop`, one per selected pool that is on; with both pools selected, `vinusafe/90-pilot-off-b5a8f3.json` and `91-pilot-off-517470.json` (VINU/WVC alone gives `90-pilot-off-517470.json`; use the regenerated names) |
 | Emergency fee-manager swap | `OFM.setDefaultFeeManager` for pools without an override; per-pool `setFeeManagerOverride` for pools with one (an override always wins over the default) | build in the UI (OWNERSHIP.md runbook) |
-| Legacy tier tuning (changes legacy-pool fees immediately) | `TieredDiscount#1.updateInfo` | build in the UI |
+| Legacy tier tuning (changes legacy-pool fees immediately) | `TieredDiscount#1.updateInfo` | not in the UI's builder: it passes each typed input straight to `encodeFunctionData` (MULTISIG-P `TransactionBuilder.js:42`), so `updateInfo`'s two array arguments fail with `expected array value`. Write the file outside the UI the way `migration.ts` writes `vinusafe/01-…json` (calldata, `inputInfo` with each array as a JSON string, an explicit nonce), decode it and `eth_call` it from the Safe, then load it in the UI |
 | New pools with custom params, `initialize`, `setFeeProtocol`, `setDefault*` | Controller | build in the UI. Permissionless `createStandardPool` keeps working with no signatures. |
 | Protocol-fee collection | `Controller.collectProtocolFees` / legacy Controller, then `withdraw` | build in the UI. The Safe is owner and payee. |
 
@@ -345,7 +345,7 @@ succeeds (`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction`
 shown in `PACKET.md`). It measures at the Safe's live nonce with no nonce
 override: an overridden slot is priced as already written (EIP-2200), which
 made the earlier figures about 2,800 gas too low for files after the first.
-Measured at block 15,714,829: 105,200 for the table-B canary and 90,800 for the
+Measured at block 15,715,434: 105,200 for the table-B canary and 90,800 for the
 A no-op; `PACKET.md` prints a "gas limit to use" per file, the minimum plus 20%:
 127,000 and 109,000. ON files are generated only once table B is live and are
 measured then; the `a9c33a7` reference (which still carried them) measured
@@ -413,7 +413,10 @@ So:
   has a gap, and `PILOT_POOLS=<one pool>` produces a gap-free set for that pool
   alone. A file whose nonce is above the Safe's current one can't execute until
   that nonce is reached. The UI checks only the nonce: it shows "Safe nonce is
-  higher than transaction nonce" for a file whose nonce is already used, but if
+  higher than transaction nonce" for a file whose nonce is already used (but
+  never for a file with nonce 0, or while the Safe's nonce is 0:
+  `ExecuteTransaction.js:129` tests both for truthiness, so compare the Safe's
+  live `nonce()` with the file's nonce yourself), but if
   a transaction outside the packet takes an earlier nonce, the next file simply
   becomes current, and its hash stays valid even if that transaction changed
   what the file assumed (for example the tier table). So after each execution,

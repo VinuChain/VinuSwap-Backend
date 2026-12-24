@@ -77,7 +77,7 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const want = expectedStates(mode)
     if (process.env.PILOT_STOPPING) throw new Error('PILOT_STOPPING was renamed: use PILOT_ROUTING_ONLY=yes')
     const routing = process.env.PILOT_ROUTING_ONLY === 'yes'
-    if (process.env.PILOT_ROUTING_ONLY && !routing) throw new Error('PILOT_ROUTING_ONLY must be yes or unset')
+    if (process.env.PILOT_ROUTING_ONLY && !['yes', 'no'].includes(process.env.PILOT_ROUTING_ONLY)) throw new Error('PILOT_ROUTING_ONLY must be yes, no or unset')
     if (routing) console.log(`PILOT_ROUTING_ONLY=yes: required are each pool's override, the OFM default, the OFM fee of each pool expected off${table === 'any' ? '' : ` and table ${table} with the VINU token`}; TieredDiscount #2's owner and fees, the fee() of each pool expected on, the holders, liquidity and quotes are informational`)
     // routing first: what decides every swap's fee manager
     for (const pool of PILOT_POOLS) {

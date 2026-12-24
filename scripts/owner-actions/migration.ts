@@ -38,7 +38,7 @@ import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier,
 import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, ROLE, runEnv, tableUpdates, td2References } from './plan-constants'
 import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
-const snapshot = require('../../docs/owner-actions/state-snapshot.json')
+// the survey snapshot is read only by main(): a stop (stopMain) needs no survey
 
 const SAFE = targetSafe()
 const INTENT = process.env.PILOT_INTENT || 'start'
@@ -181,6 +181,7 @@ async function stopMain() {
 
 async function main() {
     if (STOP) return stopMain()
+    const snapshot = require('../../docs/owner-actions/state-snapshot.json')
     await assertChain()
     const head = parseInt(await provider.send('eth_blockNumber', []), 16)
     const gasPrice = BigInt(await provider.send('eth_gasPrice', []))
