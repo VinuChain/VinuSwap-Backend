@@ -190,6 +190,22 @@ Every runtime must fit EIP-170 (24,576 bytes). The enforcing CI check is
 fits EIP-170"). `hardhat size-contracts` only reports sizes. If one doesn't fit, `LP-CONTRACT` stops and
 amends this spec in a reviewed change before splitting anything.
 
+Every creation code must also fit EIP-3860 (49,152 bytes). Shanghai is on
+for VinuChain (`vc_getRules`: `Upgrades.Shanghai: true`), and the node
+enforces the limit on creation transactions
+(`evmcore/state_transition.go:331` and `eventcheck/epochcheck/epoch_check.go:127`,
+VinuChain @183d158). The EVM also enforces it on `CREATE` and `CREATE2`
+(`gasCreateEip3860` and `gasCreate2Eip3860` in `core/vm/gas_table.go`, go-vinu
+v1.20.26-quota, enabled with Shanghai in `core/vm/jump_table.go:84`). This
+matters most for the factory: its creation code carries its own runtime,
+which embeds the sale, vesting and token creation code, and also the
+vault's creation code, which its constructor deploys. `LP-CONTRACT` adds a
+CI check on two things. First, every deployable artifact's creation code,
+with its ABI-encoded constructor arguments appended, is at most 49,152
+bytes. Second, so is each init code a contract deploys itself: the sale,
+vesting and token creation code, with their arguments at the costliest
+corner.
+
 Every transaction must also fit VinuChain's gas rules (section 3): one
 transaction's gas **limit** can't exceed `MaxEventGas − EventGas`
 (10,000,000), less any parent and extra-data gas. `createLaunch`,
@@ -456,6 +472,21 @@ launch between them.
 | Ended, raised ≥ softCap, before `endTime + 7 days` | `graduate()` (anyone) | commit, claim, refund |
 | Graduated | `claim()`: tokens, plus any oversubscription refund | commit, refund |
 | Failed | `refund()`: the buyer's full commitment | commit, graduate, claim |
+
+**Time boundaries.** Every window is half-open. `t` is `block.timestamp`.
+
+- Created: `t < startTime`.
+- Open: `startTime ≤ t < endTime`. `commit` reverts at `t ≥ endTime`.
+- The graduation window: `endTime ≤ t < endTime + 7 days`, with
+  `C ≥ softCap`. `graduate()` reverts outside it.
+- Failed: `C < softCap` and `t ≥ endTime`; or not graduated and
+  `t ≥ endTime + 7 days`.
+- Graduated: from the `graduate()` transaction on, whatever `t` is.
+
+So `commit` and `graduate()` can never both succeed at the same timestamp,
+and `C` is final before graduation reads it. Tests cover each boundary
+second: `startTime − 1`, `startTime`, `endTime − 1`, `endTime`,
+`endTime + 7 days − 1` and `endTime + 7 days`.
 
 **Commitments and allocation.** Let `C` be the total committed, and `c` one
 buyer's total commitment:
@@ -854,7 +885,29 @@ that matches decides.
 graduation, keyed by **factory address and launch ID** together. The
 registry lists several factories, and each numbers its own launches, so a
 launch ID alone is ambiguous. Routing, indexing and lookups all use the
-pair. Before `commit` is offered, the sale page shows:
+pair.
+
+The factory address comes from the URL, so the page checks it before
+anything else. It never serves a factory the registry doesn't list:
+
+- factory not in the registry's factory list → **404**;
+- a launch ID with no sale (`saleOf(launchId)` is zero) → **404**;
+- the registry read fails → **503 `no-store`**.
+
+The commit flow repeats the factory check against a fresh registry read
+right before it asks the wallet to sign. It sends WVC only to
+`saleOf(launchId)` of a listed factory.
+
+| Sale state (section 5.2) | HTTP | `robots`, sitemap | Cache-Control | Label | Action offered |
+|---|---|---|---|---|---|
+| Created | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | none; the start time is shown |
+| Open | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | `commit`, after the pre-commit acknowledgement |
+| Graduation window | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | `graduate()` |
+| Failed | 200 | `noindex`, excluded | `no-store` | "Unverified launch" | `refund()`, for a buyer with a commitment |
+| Graduated | 200 | `noindex`, excluded | `no-store` | from the token's precedence rule: rule 4's verified label, rule 2's blacklisted label, or rule 5's "Unverified launch token" | `claim()`, for a buyer with something to claim. A link to the token page and the swap, except when the token is blacklisted. `claim()` stays reachable for a blacklisted token |
+
+The page is `no-store` because the amount raised and the state change by
+the second. Before `commit` is offered, the sale page shows:
 
 - the label **"Unverified launch"**. A launch has no token address before
   graduation, so it can't be registry-verified;
@@ -929,6 +982,17 @@ first. It's a permanent record (section 4.4).
   (`next` 16.4.5: `server/render.js` sets `revalidate: 0`, and
   `server/lib/cache-control.js` maps it to that header). The token page sets
   its cache header only on success (lines 243–246).
+- **A positive `launchOf` is permanent.** The factory never clears
+  `launchOf`. Once the swap ticket has seen a launch for a token, it keeps
+  that result in memory for the tab's life, keyed by chain, factory and
+  token. The token stays a launch token. A later `launchOf` failure then
+  follows "A launch token's own reads fail" below, never F-LOCKS' output.
+- **Several listed factories.** A launch returned by any factory decides.
+  If none returns one and at least one read failed, the first case above
+  applies. Only when every listed factory answers "no launch" is the token
+  not a launch token.
+
+  Neither rule changes F-LOCKS for a token outside the launchpad.
 - **A launch token's own reads fail.** That covers `launchOf` succeeding
   while a `LaunchSale`, vault, `LaunchVesting` (when `T > 0`) or unreleased
   `positions()` read fails. Then:
@@ -958,8 +1022,26 @@ audited contracts, not from the indexer.
 - **Blacklist:** today it's compiled into the frontend build
   (`src/common/coinInfo.ts:14`), so an open tab can't see a new entry until
   it reloads. F-LAUNCH must serve the current registry blacklist at runtime
-  too, for example as a field of `/api/tokens`. The ticket reads both, no
-  more than 60 seconds old.
+  too.
+- **Where the ticket reads them.** `/api/tokens` can't carry this policy.
+  On a full read it sends `public, s-maxage=300, stale-while-revalidate=3600`
+  (`src/pages/api/tokens.ts:61–62`, FE e905229), and it sits behind a
+  5-minute server cache (`WHITELIST_TTL_MS`, `src/common/tokenList.tsx:27`).
+  So a response can be over an hour old. F-LAUNCH adds a separate policy
+  route that:
+  - sends `Cache-Control: no-store`;
+  - keeps no server cache older than 60 s;
+  - returns the verified list and the blacklist, with `readAt` (the time of
+    the registry read behind them) and `servedAt`, both server time.
+
+  The ticket accepts a response only if `servedAt − readAt ≤ 60 s`. The route
+  isn't cached anywhere, so `servedAt` is the time of the ticket's own
+  request, give or take the round trip. Both times come from the server, so
+  the browser's clock doesn't matter.
+- **The policy read fails or is too old.** For a launch token, the ticket
+  fetches no quote and submits nothing for signing. It says the token's
+  status couldn't be checked, and retries. A token outside the launchpad
+  keeps F-LOCKS' behaviour.
 
 For every launch token, the ticket checks the blacklist and the verified
 status, and for an unverified one also its lock state:
@@ -977,7 +1059,8 @@ What happens on a change:
 - **Lock state differs** from the acknowledged one (unverified tokens): the
   ticket drops the quote, shows the warning again, and fetches nothing until
   the trader acknowledges again.
-- **A read fails:** as under "Failure" above.
+- **A read fails:** the policy read, as in the previous list; a launch
+  read, as under "Failure" above.
 
 A token outside the launchpad keeps today's import warning, unchanged.
 
@@ -1020,7 +1103,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R` or what graduation spends; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page reads fail and the page shows no warning | Fail-closed 503 | F-LAUNCH SSR test with a failing RPC |
+| T17 | The token page reads fail and the page shows no warning | Two cases (section 8, "Failure"). `launchOf` succeeds and a launch read then fails: an unverified launch token's pages return 503 `no-store`, and a verified one's token page drops the launch section. `launchOf` itself fails: F-LOCKS' output, which never shows the token as verified. That case is a residual risk, disclosed: the server page shows the token as unknown, without the launch section. The swap ticket keeps a positive `launchOf` for the tab's life, so one failed read there can't drop the launch checks | F-LAUNCH SSR tests with a failing `launchOf` and with a failing launch read; a ticket test where `launchOf` fails after a positive result |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -1068,6 +1151,9 @@ threat T1–T16 and T21 above. At minimum:
   `refund`; a mint on a fork where NPM holds a native balance, checking the
   WVC actually taken and the zeroed approvals;
 - the Launch LP's `lockedUntil`, read back through the 11-field `positions()`;
+- each time boundary in section 5.2, at the exact second on both sides;
+- EIP-3860: every creation code, and every init code a contract deploys,
+  at most 49,152 bytes with its arguments;
 - the vault: no approve, no ERC-1271, fee collection, `setFeeRecipient`, and
   `release` only for a timed lock after it expires, including to a contract
   beneficiary that has no `onERC721Received`;
@@ -1098,6 +1184,14 @@ F-LAUNCH (FE#147) tests section 8:
 - `T = 0`, and every lock display state;
 - every failure case, including a failing `launchOf`, which leaves F-LOCKS'
   output unchanged, and a failing `LaunchVesting` read;
+- a positive `launchOf` kept after a later failure, and several factories
+  where one read fails and another returns a launch, or returns none;
+- the sale page's checks: an unlisted factory and an unknown launch ID get
+  404, a failed registry read gets 503, and every sale state gets its HTTP
+  status, Cache-Control and action, including a blacklisted token after
+  graduation, which keeps `claim()` and gets no swap link;
+- the policy route: `no-store`, and no quote or signature when the read
+  fails or `servedAt − readAt > 60 s`;
 - the swap ticket's checks before quoting and before signing, including
   verified-to-unverified changes and a blacklist update seen by an open
   tab.
@@ -1131,8 +1225,9 @@ F-LAUNCH (FE#147) tests section 8:
   eligibility reads use only the registry's addresses.
 - **F-LOCKS (VinuSwap-Frontend#132)**: nothing changes. Section 8 leaves
   F-LOCKS' output unchanged for every token, even when a launch read fails.
-- **F-LAUNCH (VinuSwap-Frontend#147)**: section 8's table, the sale page,
-  the launch pool page, the runtime blacklist and the swap ticket's checks,
+- **F-LAUNCH (VinuSwap-Frontend#147)**: section 8's table, the sale page
+  and its factory check, the launch pool page, the `no-store` policy route
+  with the runtime blacklist, and the swap ticket's checks,
   and section 7's disclosed powers on the launch pages.
 
 ## 13. Sources and evidence
