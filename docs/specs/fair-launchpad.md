@@ -806,7 +806,7 @@ itself guarantees that the deployer key never runs a live launchpad.
 | 2b | VinuSafe | Execute `acceptOwnership()` from the acceptance file, as its own Safe transaction: owner 1 `approveHash`, owner 2 executes | receipt has `ExecutionSuccess`; `owner() == VinuSafe`; `pendingOwner() == 0`; `paused() == true`; no `LaunchCreated` event exists |
 | 3a | anyone | Run the unpause-file validation script: the same independent rebuild and check, with `data` = exactly `0x3f4ba83a` (`unpause()`), at the new nonce. Then an `eth_call` of `unpause()` from VinuSafe must succeed. This is only possible after step 2b. Repeat step 0's VinuSwap and chain reads | passes, or stop |
 | 3b | VinuSafe | Execute `unpause()` from the unpause file, as a second, separate Safe transaction (no MultiSend batching) | receipt has `ExecutionSuccess`; `paused() == false` |
-| 3c | agents | Record the `LaunchFactory` and its `LaunchLpVault` in `docs/deployments/vinuchain-207.json`, merged to this repository's `main` before any registry entry. Entries are append-only: a replaced factory keeps its entry (section 8's restore relies on the record holding every factory ever listed) | the recorded addresses equal step 1's deployment receipt (`LaunchFactory`) and its `vault()` read; the record's tests pass on `main` |
+| 3c | agents | Record the `LaunchFactory` and its `LaunchLpVault` in `docs/deployments/vinuchain-207.json`, merged to this repository's `main` before any registry entry, then a production frontend redeploy (F-LAUNCH) so the build compiles it in. Entries are append-only: a replaced factory keeps its entry (section 8's restore relies on the record holding every factory ever listed) | the recorded addresses equal step 1's deployment receipt (`LaunchFactory`) and its `vault()` read; the record's tests pass on `main`; the production frontend build made after the merge lists the factory |
 | 4 | agents | Source verification (#50) and registry entry (Lists#119), only for a factory already recorded in step 3c | as those tickets define |
 
 BE#32 delivers both Safe transaction files and their validation scripts.
@@ -907,7 +907,8 @@ source that authorises `commit`. Every frontend build compiles in every
 factory in this repository's deployment record, including one recorded
 in section 6's step 3c and not yet listed, beside the registry's list
 at build time, so a recorded factory stays classified on a cold
-instance with MongoDB down and the registry excluding it; a database
+instance with MongoDB down and the registry excluding it, in any build
+made after it was recorded (F-LAUNCH redeploys after step 3c); a database
 restore (section 8, "Policy source and freshness") also merges them
 into the stored factory union. Such a factory counts for classification like any other
 compiled-in factory (launch token status, the sale page served with
@@ -1420,7 +1421,11 @@ audited contracts, not from the indexer.
   stored one, only as `fallback`, never reused as `read`, with each
   revision's `readAt` frozen at the value it first saw after the mark.
   A re-read that shows no mark in the same generation doesn't clear a local one. Only a
-  new generation clears the mark. Confirmed recovery
+  new generation clears the mark. The operator's hold mark (below) is
+  the exception: it is stored with kind `hold`, an instance applies it
+  (refreshes fail, `commit` withheld) only while its latest
+  recovery-state read shows it, never latches it, and accepts
+  refreshes again at the first re-read that shows it cleared. Confirmed recovery
   (below) ends the abandoned policy everywhere: once an instance reads
   the new generation, it stops serving the abandoned snapshot. Recovery is an operator step, started only after the rewrite is
   confirmed independently (from the Lists repository's own history and
@@ -1449,10 +1454,16 @@ audited contracts, not from the indexer.
      cutoff of now, so `commit` stays withheld and refreshes keep failing
      in that generation. If that write isn't majority-acknowledged (for
      example MongoDB still serves reads but rejects the write), the
-     operator instead deploys the restore's gate build (a minimum one
-     above every generation ever issued, logged first) and waits the
-     20 s drain before waiting for evidence, so every instance answers
-     factory-only meanwhile. Logging comes before the database update, so an
+     operator instead moves the entry to a strictly higher generation,
+     above every generation ever issued, with the same cumulative fence
+     (logged first), deploys the restore's gate build with that
+     generation as its minimum, removes every earlier production
+     deployment as in restore step 1 (promoting a deployment doesn't
+     disable the one before it), and waits the 20 s drain before waiting
+     for evidence, so every instance answers factory-only meanwhile. The
+     update below then publishes that generation, step 3's redeploy
+     uses it as the build's minimum, and that entry is the one finalized
+     with the fence, floor and checkpoint. Logging comes before the database update, so an
      interruption between the two can only leave a logged generation
      that was never published, which is harmless because generation
      numbers can be skipped; it never leaves a published generation the
@@ -1464,9 +1475,13 @@ audited contracts, not from the indexer.
      (which includes the abandoned tip, any commits between it and the
      new history, and every other removed commit the reconciliation
      found, in this attempt or an interrupted earlier one), sets the
-     generation to the one just logged, sets the generation's starting
+     generation to the entry's current logged generation (the gate's,
+     when the gate fallback ran), sets the generation's starting
      floor to the new history's tip as confirmed (also logged), and
-     clears the mark. The update is conditional on the record still
+     replaces the mark with a hold mark: the operator's own mark in the
+     new generation, with a cutoff of the update's time, logged before
+     the update. So refreshes keep failing and `commit` stays withheld
+     in the new generation until the check below. The update is conditional on the record still
      holding the generation and mark (with its cutoff) the operator read
      before reconciling, or, once the operator has published a mark for
      incomplete evidence, that mark and cutoff; if the record changed
@@ -1475,10 +1490,15 @@ audited contracts, not from the indexer.
      condition can't detect every second rewrite, because a mark write
      requires no existing mark and a plain reset publishes none, so the
      operator also re-reads the activity API and `main`'s tip just
-     before the update and again after it, before publication resumes:
-     any ref change after the logged checkpoint starts another recovery
-     with a higher generation, and publication stays paused until that
-     one completes. Publication to `main` then resumes. Fence and
+     before the update and again after it, while the hold mark is in
+     force, so a lagging replica can't be accepted between the two
+     reads: any ref change after the logged checkpoint starts another
+     recovery with a higher generation, and the hold mark and the
+     publication pause stay until that one completes; if a re-read
+     fails, both stay until one succeeds. Only after a re-read after the
+     update shows no change does the operator clear the hold mark, in a
+     write conditional on the record still holding the new generation
+     and that hold mark. Publication to `main` then resumes. Fence and
      generation are always read together from this one record, so no
      reader can pair an old fence with a new generation;
   2. every snapshot record carries the generation it was read in, and a
@@ -1633,12 +1653,23 @@ audited contracts, not from the indexer.
      response carries, also to a tab on an older bundle) and those of
      its registry read, so classification is kept and policy fails
      closed;
-  2. the operator logs the restore job's ID, then restores the
-     database. If a resume finds step 2 not logged complete but a job ID
-     logged, the operator checks that job's terminal state with the
-     backup provider, outside the restored database, logs step 2
-     complete if the job succeeded, and never starts a second restore
-     for a job that succeeded;
+  2. the operator logs the restore's intent (the backup, the target
+     cluster and the time), starts the restore job, logs the job's ID
+     once the provider returns it, and the job restores the database.
+     If a resume finds step 2 not logged complete, the operator checks
+     with the backup provider, outside the restored database: with an
+     intent logged but no job ID, it looks the job up in the provider's
+     restore jobs for that target since the intent's time and logs its
+     ID. It waits for a pending or running job to reach a terminal
+     state, logs step 2 complete if the job succeeded, and logs a new
+     intent and starts a new restore only once the provider confirms
+     that no job was created for that target since the intent, or that
+     the last one failed and can't still succeed. While the outcome is
+     uncertain (the lookup fails, or a job's state is unknown), the gate
+     build stays in place, nothing is published and the operator
+     retries the lookup. It never starts a second restore while one is
+     pending or running or after one succeeded, and restore step 3 never
+     starts while a restore job for that target is pending or running;
   3. before any database write, the operator re-reads the activity API
      and `main`'s tip, because a reset or a new listing between steps 1
      and 3 can't open an incident (every refresh fails, so nothing
@@ -1660,11 +1691,20 @@ audited contracts, not from the indexer.
      recovery state are separate documents, and MongoDB makes a write
      atomic only within one document), in one upsert (a plain update
      matches nothing when the record is missing), sets generation `G`,
-     the logged final fence, the logged starting floor and no mark, so a
-     mark restored with the backup doesn't keep every refresh failing;
-     the reconciled incidents are then closed in the log, and
-     publication to `main` resumes. Policy reads resume at each
-     instance's next recovery-state re-read.
+     the logged final fence, the logged starting floor and, in place of
+     any mark restored with the backup, the operator's hold mark (logged
+     before the upsert, with a cutoff of the upsert's time), so a
+     restored mark doesn't outlive the procedure and no refresh is
+     accepted before the check below. After the upsert the operator
+     re-reads the activity API and `main`'s tip again: any ref change
+     after the logged checkpoint starts another recovery with a higher
+     generation, and the hold mark and the publication pause stay until
+     that one completes; if the re-read fails, both stay until one
+     succeeds. After a re-read that shows no change, the operator clears
+     the hold mark with a write conditional on the record still holding
+     `G` and that hold mark, the reconciled incidents are closed in the
+     log, and publication to `main` resumes.
+     Policy reads resume at each instance's next recovery-state re-read.
 
   A recovery-state record lost without a restore (deleted, or found
   missing) follows the same procedure, skipping step 2, because an
@@ -1706,8 +1746,11 @@ audited contracts, not from the indexer.
   already shows the logged generation with the logged fence and floor,
   `G` was published: the operator doesn't write the
   record again (a repeated upsert could clear a mark set since in `G`),
-  only closes the reconciled incidents and resumes publication to
-  `main`. Otherwise (the record is missing or older, or the database
+  only re-reads the activity API and `main`'s tip as after restore step
+  3's upsert, then clears the logged hold mark if the record still
+  holds it (with the same conditional write; a mark published by a
+  detection after the hold was cleared is kept), closes the reconciled
+  incidents and resumes publication to `main`. Otherwise (the record is missing or older, or the database
   was restored since) the operator can't
   rule out that `G` was published and then lost, which would make a `G`
   snapshot stored meanwhile eligible again, and the database may have
@@ -1715,11 +1758,14 @@ audited contracts, not from the indexer.
   is never republished: the operator reserves a strictly higher
   generation, with a fence at least the logged one when `G`'s entry has
   one, and resumes by the last completed step, deciding each step on
-  its own: if restore step 1 isn't complete, the operator restarts from
+  its own: if restore step 1 isn't complete, or restore step 2 is
+  neither logged as done nor skipped, the operator restarts from
   restore step 1 with the new generation (keeping a union copy already
-  logged); then runs restore step 2 only if it is neither logged as
-  done nor skipped (and a logged job ID is checked first, as in step
-  2); then restore step 3. If restore step 1 is complete and step 2 is
+  logged), so the gate build, the removal of earlier deployments, the
+  drain and the restore build all use the new generation as the
+  minimum before anything else; then runs restore step 2 only if it is
+  neither logged as done nor skipped (a logged intent or job ID is
+  checked first, as in step 2); then restore step 3. If restore step 1 is complete and step 2 is
   done or skipped, the operator redeploys the restore build with the new generation as
   the minimum, removes every earlier production deployment as in
   restore step 1, waits at least 20 s and reruns restore step 3 from its
@@ -1738,11 +1784,15 @@ audited contracts, not from the indexer.
      one, because the restore can have rolled back the union, a newer
      same-generation snapshot or a mark set since;
   2. otherwise, if the record already shows the logged generation,
-     fence and floor, the operator, without writing the record, closes
-     the reconciled incidents (closing is idempotent), finishes its
-     step 3 (the redeploy with that generation as the build's minimum)
-     and resumes publication to `main`, after the same activity and tip
-     re-read as in its step 1;
+     fence and floor, the operator doesn't rewrite the generation, fence
+     or floor. After the same activity and tip re-read as after its
+     update (a change starts another recovery, as there), it clears the
+     logged hold mark if the record still holds it, with the same
+     conditional write (a different mark, published by a detection
+     after the hold was cleared, is kept), closes the reconciled
+     incidents (closing is idempotent), finishes its step 3 (the
+     redeploy with that generation as the build's minimum) and resumes
+     publication to `main`;
   3. otherwise the operator logs a strictly higher generation and
      reruns its steps from step 1.
 
@@ -2382,10 +2432,13 @@ F-LAUNCH (FE#147) tests section 8:
   and publication, through the restore build's compiled-in union copy;
 - an operator interrupted right after reserving `G`, before any
   reconciliation, and one interrupted while `G` is provisional before
-  restore step 2 completes: the resume reserves a higher generation,
+  restore step 2 completes (also with restore step 1 logged complete,
+  and with a restore intent or job logged): the resume reserves a
+  higher generation,
   gathers evidence from the checkpoint, and runs the gate, the drain,
-  the union copy and the restore before publishing, so nothing is
-  skipped; one interrupted while `G` is provisional after restore step
+  the union copy and the restore before publishing, with every build
+  using the higher generation as its minimum before step 2, and checks
+  a logged intent or job before restoring, so nothing is skipped; one interrupted while `G` is provisional after restore step
   2 completed: the resume doesn't restore again, and reruns restore
   step 3 with the higher generation;
 - an ordinary recovery interrupted after finalizing its entry (with an
@@ -2417,8 +2470,9 @@ F-LAUNCH (FE#147) tests section 8:
   compare `ahead` of the floor `A`;
 - an ordinary recovery interrupted after its database update and
   before its redeploy: the resume finishes the redeploy with the
-  build's minimum raised, without writing the record, closes the
-  reconciled incidents and resumes publication to `main`;
+  build's minimum raised, without rewriting the generation, fence or
+  floor, clears the hold mark after its re-read, closes the reconciled
+  incidents and resumes publication to `main`;
 - an unreadable store (the union copy fails) with an activity record
   that doesn't reach back, a backup older than a factory, and that
   factory listed only in a removed commit the evidence can't identify
@@ -2473,9 +2527,11 @@ F-LAUNCH (FE#147) tests section 8:
   operator's merge keeps that factory, so its tokens stay launch
   tokens; the same for a factory listed only in a fenced commit,
   absent from the current registry and the pre-recovery build: after
-  publication the test reads the persisted union directly and finds it,
-  and a later build without that factory compiled in still classifies
-  it;
+  publication the test reads the persisted union directly and finds it;
+  for a factory a registry entry listed in breach of the
+  recorded-factories rule (absent from the deployment record), a later
+  build without it compiled in still classifies it through the stored
+  union;
 - a restore while a detected rewrite is still an open incident, from a
   backup taken before its mark: after the upsert, a lagging replica's
   abandoned tip is refused (fenced), in the new generation too;
@@ -2530,20 +2586,48 @@ F-LAUNCH (FE#147) tests section 8:
   starts another recovery); a plain second reset (no mark at all, and
   the re-read catches it). In each, the second rewrite's removed
   commits are fenced before publication resumes;
+- a plain `C → A` reset between restore step 3's re-read and its
+  upsert, between an ordinary recovery's last re-read and its update,
+  and before a restore resume's no-write branch: the new generation
+  carries the hold mark, so no instance accepts a refresh and a lagging
+  `C` is never served as `read`; the re-read after the write (or before
+  the no-write resume) sees the reset, starts another recovery with a
+  higher generation, and the hold mark and the publication pause stay
+  until it completes; with the re-read failing, both stay;
+- a clean re-read after the update or upsert: the operator clears the
+  hold mark with a write conditional on the generation and that hold
+  mark, refreshes are accepted again at each instance's next
+  recovery-state re-read (an instance that read the hold doesn't keep
+  it latched) and publication resumes; a crash
+  before the clear: the resume re-reads and clears it;
 - an ordinary recovery that published a mark for incomplete evidence:
   its update's condition uses that mark and cutoff, so it matches once
   the evidence is verified;
 - the operator's mark write rejected while recovery-state reads still
-  succeed, with incomplete evidence: the gate build is deployed and
-  drained, and every instance answers factory-only until the entry is
-  finalized;
+  succeed, with incomplete evidence: the entry moves to the gate's
+  generation with the same fence, the gate build is deployed, every
+  earlier production deployment is removed and the drain waited, every
+  instance answers factory-only until that generation is published, the
+  update publishes exactly that generation, and step 3's redeploy uses
+  it as the build's minimum; the same, interrupted after the gate
+  build and before the update: the resume (branch 3) logs a strictly
+  higher generation with at least that fence, reruns from step 1 and
+  publishes it, which the gate build accepts because it is above the
+  gate's minimum, and the redeploy uses it as the minimum;
 - a crash after the database restore succeeded and before step 2's
   completion was logged: the resume finds the logged job ID, confirms
   the job succeeded with the backup provider, logs step 2 complete and
   doesn't restore again;
-- a restore switched from an ordinary recovery with restore step 2
-  logged as done, interrupted during restore step 1: the resume doesn't
-  restore the database again;
+- a crash after the restore job was created and before its ID was
+  logged: the resume finds the intent, finds the job in the provider's
+  restore jobs for that target, logs its ID and doesn't start a second
+  restore; with that job still running, the resume waits for it to
+  finish before step 3; with it failed, the resume logs a new intent
+  and starts one new restore; with the provider's lookup failing or the
+  job's state unknown, the gate build stays, nothing is published and
+  no second restore starts until the provider confirms the outcome;
+  with no job found for that target since the intent, the resume logs a
+  new intent and starts one restore;
 - two consecutive interruptions after restore step 2 completed, the
   second right after the higher generation is reserved: the next resume
   reads the step completions under the restore operation ID and doesn't
@@ -2724,8 +2808,9 @@ F-LAUNCH (FE#147) tests section 8:
   the operator recovers (confirms the rewrite, pauses publication to
   `main`, logs the new generation, fence and starting floor first, then
   fences the removed commits, sets
-  that generation and starting floor and clears the mark in one update,
-  and redeploys with the new generation as the build's minimum; section
+  that generation and starting floor and replaces the mark with a hold
+  mark in one update, clears the hold after a final activity and tip
+  re-read, and redeploys with the new generation as the build's minimum; section
   8, "Policy source and freshness", gives the steps), a
   disclosed limitation. After detection, `commit` is withheld at once on
   the detecting instance, and on others once they read the published
@@ -2749,8 +2834,12 @@ F-LAUNCH (FE#147) tests section 8:
   section 8, "Policy source and freshness"), the recovery-state record
   provisioned with generation 0 and the fence and starting floor
   reconciled from `main`'s whole activity record, logged as the recovery
-  log's first finalized entry, before policy reads are enabled, an
-  operator alert channel for detected rewrites (none exists at FE
+  log's first finalized entry, before policy reads are enabled, every
+  build compiling in each `LaunchFactory` in
+  `docs/deployments/vinuchain-207.json` read from this repository's
+  `main` at build time (the build fails if the record can't be read),
+  with a production redeploy after section 6's step 3c and before the
+  registry entry, an operator alert channel for detected rewrites (none exists at FE
   e905229; a delivered test alert, through the channel and through the
   forwarded function log, is a release step before policy reads are
   enabled), the build's minimum generation, the recovery log with each
