@@ -1018,7 +1018,8 @@ policy: the verified list, the blacklist and the `LaunchFactory` list
   endpoint or intermediate and through any of its pools, passes the same
   checks (status, P12, P13) before the route is quoted and again before
   signing; a candidate that fails is excluded. An intermediate launch token
-  must also be verified and not blacklisted: an unverified one excludes the
+  must also be verified and not blacklisted, with its launch reads
+  succeeding: one that is unverified or whose reads fail excludes the
   candidate, and no acknowledgement is asked for it (the launch warning and
   acknowledgement are only for a selected token). A launch pool is never an
   intermediate hop in a route unless F-LOCKS whitelists it, and F-LOCKS'
@@ -1131,7 +1132,9 @@ pre-commit warning before the first `commit`, stored under
   - swap ticket: for an unverified launch token, no quote; an existing quote
     is discarded and no wallet prompt is shown until the reads succeed again
     and the acknowledgement still matches, including when a repeat lookup
-    fails after a positive; a verified one selects normally.
+    fails after a positive; a verified selected one continues normally,
+    while a verified intermediate whose reads fail excludes its candidate
+    (P6, section 8.8).
 - **P12. A failed or too-old policy read never favours a launch token.**
   "Failed" means no valid response, or one whose policy is more than 60 s
   old (P13). Then, for a known launch token: the token page and launch pool
@@ -1194,8 +1197,9 @@ pre-commit warning before the first `commit`, stored under
   it served from the abandoned history, plus any carried over from earlier
   resets and not yet cleared, until an operator explicitly clears that
   token; its absence from the new history doesn't clear it, and a token
-  that revision no longer blacklisted isn't carried over. How this is
-  enforced is tracked in
+  that was blacklisted only in earlier revisions of that history, and
+  wasn't already carried over from an earlier reset, isn't carried over.
+  How this is enforced is tracked in
   [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229).
 
   A signature already in the wallet when the change lands can't be recalled
@@ -1242,9 +1246,12 @@ every quote request and again right before it asks the wallet to sign.
 
 The changes below describe a selected token. If an intermediate launch token
 becomes unverified or blacklisted, is newly found to be a launch token and
-isn't verified, or its required reads fail, the quote using it is dropped
-and that candidate excluded (P6), with no warning or acknowledgement;
-another route may be quoted. On a change to a selected token:
+isn't verified, or any of its reads fails (the policy read, P12, or a launch
+read, P11, even when it is verified), the quote using it is dropped and that
+candidate excluded (P6), with no warning or acknowledgement, and a fresh
+quote is requested through another eligible route if one exists. P11's
+normal continuation for a verified launch token whose launch reads fail
+applies only to a selected token. On a change to a selected token:
 
 - **became a launch token** since the quote (for example, its factory was
   just listed): the quote is dropped; an unverified one shows the launch
@@ -1261,8 +1268,8 @@ another route may be quoted. On a change to a selected token:
   read follows P10 or P11. The quote is discarded and no wallet prompt is
   shown for a known launch token when the policy read fails (P12), and for
   an unverified launch token when one of its launch reads fails (P11). A
-  verified launch token whose launch reads fail continues normally (P11),
-  and a token with no positive launch result keeps F-LOCKS' behaviour
+  verified selected launch token whose launch reads fail continues normally
+  (P11), and a token with no positive launch result keeps F-LOCKS' behaviour
   (P10), so a failed read never blocks a swap whose route has no known
   launch token.
 
@@ -1308,7 +1315,7 @@ Actors:
 | T14 | Rounding drains or locks funds | Tokens round down; the oversubscribed charge rounds up; graduation spends exactly `R`; a buyer loses under 2,501 wei (section 5.2) | fuzz test: Σ payouts ≤ Σ commits; every buyer can claim or refund; an oversubscribed fixture (both totals at least `H`) where many buyers at the 0.001 WVC minimum, each plus a one-wei perturbation, don't change `R = H` or what graduation spends; an undersubscribed fixture where the same perturbations move `R = C` by exactly the wei added, and graduation spends exactly that `R`; a commit one wei below the minimum is rejected. The allocation arithmetic is also fuzzed alone, down to one-wei commitments |
 | T15 | Graduation is griefed, runs out of gas, or funds are stuck forever | Graduation is permissionless and retryable; it uses at most 9,000,000 gas; the 7-day window, then `Failed` | no state lets funds stay unclaimable forever; `graduate()` gas at the costliest corner ≤ 9,000,000 |
 | T16 | The deploy or handover goes wrong (wrong Safe, an early launch, the deployer unpausing) | The constructor makes VinuSafe the pending owner and leaves no owner; deployed paused; preflight reads, Safe hash validation | the deployer can't call `unpause`, `pause` or `transferOwnership`; fork rehearsal (BE#32) with the real Safe owners impersonated; then BE#49's reads |
-| T17 | The token page or swap ticket shows a launch token without its warning, or with a stale status | Section 8, P10–P14: a failed launch lookup with no positive result held on that surface (the server holds none; the ticket may) gives F-LOCKS' output with nothing launch-specific (P10); a known launch token's failed reads follow P11 (an unverified one's pages return 503 and its quote is discarded; a verified one gets F-LOCKS' pages without the launch section); a failed or more than 60 s old policy read (age counted from the uncached registry request, through transit and sleep) withholds quotes, signatures and `commit` for a known launch token (P12); a known launch token's status change reaches the ticket within 60 s and cached pages within 420 s; an ancestor or diverged registry revision is never served as current. Residuals, disclosed: (1) when `launchOf` fails on the server, which keeps no positive result, an unverified launch token's token and pool pages give F-LOCKS' output, even while a tab holds a positive; when it fails in a tab before the tab holds one (a first load, or a reload with storage denied), the ticket gives F-LOCKS' unknown-token flow with its import warning, without the launch warning; and a launch token that lost its verified status or was blacklisted can still show as verified from F-LOCKS' older sources, until the lookup succeeds plus up to 360 s for a token or pool page cached meanwhile, because changing that fallback would change F-LOCKS for ordinary tokens; (2) during a registry outage, a factory newer than the build and every list a server instance or tab has received is missed, so its tokens get F-LOCKS' flow until a read succeeds; (3) a signature already in the wallet when a status changes can't be recalled; (4) older builds, rollbacks and tabs still running an older bundle (section 8.7's gap paragraph). Each is tracked in [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229) | F-LAUNCH tests for P10–P14 (section 10) |
+| T17 | The token page or swap ticket shows a launch token without its warning, or with a stale status | Section 8, P10–P14: a failed launch lookup with no positive result held on that surface (the server holds none; the ticket may) gives F-LOCKS' output with nothing launch-specific (P10); a known launch token's failed reads follow P11 (an unverified one's pages return 503 and its quote is discarded; a verified one gets F-LOCKS' pages without the launch section, or 503 if F-LOCKS' scan doesn't contain it; in the ticket, a verified selected one proceeds, and an intermediate's failure excludes its candidate); a failed or more than 60 s old policy read (age counted from the uncached registry request, through transit and sleep) gives 503 on a known launch token's token and launch pool pages and withholds quotes and signatures on any route containing a known launch token (P12), and separately withholds `commit` on every open sale, which has no token yet (P4, P7, P12); a known launch token's status change reaches the ticket within 60 s and cached pages within 420 s; an ancestor or diverged registry revision is never served as current. Residuals, disclosed: (1) when `launchOf` fails on the server, which keeps no positive result, an unverified launch token's token and pool pages give F-LOCKS' output, even while a tab holds a positive; when it fails in a tab before the tab holds one (a first load, or a reload with storage denied), the ticket gives F-LOCKS' unknown-token flow with its import warning, without the launch warning; and a launch token that lost its verified status or was blacklisted can still show as verified from F-LOCKS' older sources, until the lookup succeeds plus up to 360 s for a token or pool page cached meanwhile, because changing that fallback would change F-LOCKS for ordinary tokens; (2) during a registry outage, a factory newer than the build and every list a server instance or tab has received is missed, so its tokens get F-LOCKS' flow until a read succeeds; (3) a signature already in the wallet when a status changes can't be recalled; (4) older builds, rollbacks and tabs still running an older bundle (section 8.7's gap paragraph). Each is tracked in [VinuSwap-Frontend #229](https://github.com/VinuChain/VinuSwap-Frontend/issues/229) | F-LAUNCH tests for P10–P14 (section 10) |
 | T18 | A blacklisted launch token stays tradeable in the UI | Blacklist precedence (section 8) | F-LAUNCH test: a blacklisted launch token gets F-LOCKS' blacklisted output |
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
@@ -1400,7 +1407,8 @@ threat T1–T16 and T21 above. At minimum:
     `graduate()`, from the amounts graduation itself moved:
     `token.balanceOf(LaunchSale) == sold`; when `T > 0`,
     `token.balanceOf(LaunchVesting) == T`, and when `T = 0`, no
-    `LaunchVesting` was deployed (its address is zero) and `T` counts as 0; the dead address received exactly `(S − sold)` plus the LP
+    `LaunchVesting` was deployed (its address is zero) and `T` counts as
+    0; the dead address received exactly `(S − sold)` plus the LP
     allocation the mint didn't take, and `sold` + the launch tokens the
     mint took (its return value) + `T` + that burned amount
     `== totalSupply`. It uses the mint's own figures, not the pool's or the
@@ -1458,8 +1466,12 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   ordinary tokens through a verified launch token that, before signing, in
   turn loses its verified status or is blacklisted, and (in a separate
   fixture) through an intermediate first classified as an unverified launch
-  token only before signing, gives no wallet prompt for that quote and no launch warning or acknowledgement,
-  and a new quote through another eligible route if one exists; and a quote
+  token only before signing, gives no wallet prompt for that quote and no
+  launch warning or acknowledgement, and a new quote through another
+  eligible route if one exists; a quote through a verified intermediate
+  with a stored positive is dropped, with no prompt and another eligible
+  route quoted if one exists, when its repeat `launchOf` fails with a valid
+  policy read, and likewise when the policy read fails; and a quote
   held between two ordinary tokens on a route with no known launch token,
   followed by `launchOf` failing or the policy read failing before signing
   (including with an empty effective factory list), proceeds to the wallet
@@ -1494,8 +1506,11 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   failing `pool()`, and the ticket: an acknowledged quote followed by each
   required read failing right before signing, including a repeat `launchOf`
   after a positive, gives no wallet prompt for an unverified launch token
-  until the reads succeed again, while for a verified one, with a valid
-  policy read, the same failures proceed to the wallet prompt.
+  until the reads succeed again, while for a verified selected one, with a
+  valid policy read, the same failures proceed to the wallet prompt with no
+  acknowledgement needed, and the same failure on that verified token as an
+  intermediate (an acknowledged unverified selected token routed through
+  it) gives no wallet prompt for that route.
 - P12: the policy read failing, and returning 60,001 ms-old policy: token
   and launch pool pages 503 `no-store`; a graduated sale page keeps
   `claim()` with no label or swap link; the ticket fetches no quote and
@@ -1521,7 +1536,10 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   omits a factory and a blacklist entry, the factory is kept and that launch
   token stays blacklisted until an operator clears it, while a launch token
   removed from the blacklist in an accepted revision before the reset is not
-  blacklisted again.
+  blacklisted again; and over two accepted resets in a row (H1, H2, H3), a
+  token blacklisted in H1's newest served revision and absent from H2's
+  (once never listed in H2, once listed and then removed) stays blacklisted
+  under H3 until an operator clears it.
 
 ## 11. Decisions and why
 
