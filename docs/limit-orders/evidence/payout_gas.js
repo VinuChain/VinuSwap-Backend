@@ -7,7 +7,7 @@
 //   returnBomb  a contract that RETURNs 65,536 bytes successfully (must receive VC)
 //   revertBomb  a contract that REVERTs with 65,536 bytes (must receive WVC)
 //   eoa         a plain EOA (must receive VC)
-// Asserts the values §5.9 states and exits 1 on any difference. Errors other than an EVM execution revert fail the run.
+// Asserts the values §5.9 states and exits 1 on any difference. Errors other than a JSON-RPC execution error abort the run.
 const path = require('path'); const repo = process.argv[2] || process.cwd();
 const solc = require(path.join(repo, 'node_modules', 'solc'));
 const { ethers } = require(path.join(repo, 'node_modules', 'ethers'));
@@ -54,7 +54,15 @@ async function run(reserve, to, gas) {
   try {
     const r = await p.send('eth_call', [{ from: FROM, to: H, data, gas: ethers.utils.hexValue(gas) }, 'latest', ov]);
     const [native, left] = iface.decodeFunctionResult('run', r); return { ok: true, native, left: left.toNumber() };
-  } catch (e) { return { ok: false, err: (e.error && e.error.message) || e.message }; }
+  } catch (e) {
+    // Only a JSON-RPC error response counts as an execution result. Transport, parsing or decoding failures abort the run.
+    if (!e.error || typeof e.error.code !== 'number' || typeof e.error.message !== 'string') throw e;
+    let reason = null;
+    if (typeof e.error.data === 'string' && e.error.data.startsWith('0x08c379a0')) {
+      reason = ethers.utils.defaultAbiCoder.decode(['string'], '0x' + e.error.data.slice(10))[0];
+    }
+    return { ok: false, err: e.error.message, reason };
+  }
 }
 const show = (r) => (r.ok ? `${r.native ? 'VC' : 'WVC'} gasLeftAfter=${r.left}` : `REVERT ${r.err}`);
 (async () => {
@@ -73,7 +81,15 @@ const show = (r) => (r.ok ? `${r.native ? 'VC' : 'WVC'} gasLeftAfter=${r.left}` 
   // The same return-bomb payee at the lowest gas that passes the InsufficientPayoutGas check cannot pay for its
   // own memory expansion, so the payout falls back to WVC (binary search for that lowest passing gas).
   let lo = 100000, hi = 250000;
-  while (hi - lo > 1) { const mid = (lo + hi) >> 1; const r = await run(100000, RET, mid); if (r.ok) hi = mid; else lo = mid; }
+  // Only an InsufficientPayoutGas revert moves the lower bound; any other failure aborts the search.
+  const below = (r) => !r.ok && r.reason === 'InsufficientPayoutGas';
+  expect('lower search bound fails the InsufficientPayoutGas check', below(await run(100000, RET, lo)));
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1; const r = await run(100000, RET, mid);
+    if (r.ok) hi = mid; else if (below(r)) lo = mid; else throw new Error(`unexpected failure at gas ${mid}: ${r.err}`);
+  }
+  const rbBelow = await run(100000, RET, hi - 1); console.log(`65,536-byte return at ${hi - 1}:`, show(rbBelow));
+  expect('one gas below the lowest passing gas fails the InsufficientPayoutGas check', below(rbBelow));
   const rbMin = await run(100000, RET, hi); console.log(`65,536-byte return at the lowest passing gas (${hi}):`, show(rbMin));
   expect('return bomb at the lowest passing gas falls back to WVC', rbMin.ok && !rbMin.native);
   const vb = await run(100000, REV, 250000); console.log('65,536-byte revert, reserve 100000:', show(vb));
