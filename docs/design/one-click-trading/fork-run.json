@@ -1,0 +1,231 @@
+{
+  "ticket": "https://github.com/VinuChain/VinuSwap-Backend/issues/24",
+  "generatedBy": "scripts/design/one-click-fork/fork-proof.sh",
+  "fork": {
+    "url": "https://rpc.vinuchain.org",
+    "block": 15716495,
+    "chainId": 207,
+    "hardfork": "prague",
+    "anvil": "anvil Version: 1.11.0"
+  },
+  "addresses": {
+    "trader": "0xe37B822218B994e357E5598194a5E20699bBfC57",
+    "sessionKey": "0x3c5f1fDAb781D5849cDb7E59a70Dfd8D7D7DbC5D",
+    "fixture": "0x758B481f4941a3dD1d13d50EE90383A2d55776B9",
+    "vinu": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+    "wvc": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+    "router": "0x48f450475a8b501A7480C1Fd02935a7327F713Ad",
+    "overridableFeeManager": "0xA15770c5692646667c195446996e1fE9D210374c",
+    "tieredDiscount2": "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3",
+    "pool": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+    "deployerEoa": "0x12BD0b15D5010De455DCe7944265Fe1D35a84023"
+  },
+  "setup": {
+    "poolFee": 10000,
+    "discountOverride": "OverridableFeeManager.setFeeManagerOverride(pool, tieredDiscount2), sent on the fork from the impersonated OFM owner (deployerEoa)",
+    "traderVinu": "10000000000000000000000000000000",
+    "sessionKeyVinu": "0 in case C, 10000000000000000000000000000000 in case D",
+    "vinuBalanceSlot": 0
+  },
+  "delegation": {
+    "codeAfterDelegate": "0xef0100758b481f4941a3dd1d13d50ee90383a2d55776b9",
+    "isDelegationIndicator": true,
+    "codeAfterRevoke": "0x"
+  },
+  "cases": {
+    "A": {
+      "what": "Plain swap the trader sends from its EOA (no delegation)",
+      "txHash": "0xb62cca1f5a52042e9d2e41b79669fff5cee4e0cde6fb2e3d872a416368472f38",
+      "type": 2,
+      "status": 1,
+      "from": "trader",
+      "to": "router",
+      "txOrigin": "trader",
+      "gasUsed": 146304,
+      "authorizationList": [],
+      "computeFee": [
+        {
+          "contract": "overridableFeeManager",
+          "feeIn": 10000,
+          "feeOut": 2500
+        },
+        {
+          "contract": "tieredDiscount2",
+          "feeIn": 10000,
+          "feeOut": 2500
+        }
+      ],
+      "executedEvent": [],
+      "vinuReceivedByTrader": [
+        "658168984192233067184392"
+      ]
+    },
+    "DELEGATE": {
+      "what": "Trader self-sends a type-4 tx delegating its EOA to the fixture",
+      "txHash": "0x9965ebd5a866c8db56b506fd4aaa8f49c038485c983f8ca5b9abad304b242e2f",
+      "type": 4,
+      "status": 1,
+      "from": "trader",
+      "to": "trader",
+      "txOrigin": "trader",
+      "gasUsed": 36844,
+      "authorizationList": [
+        {
+          "address": "fixture",
+          "nonce": 4,
+          "chainId": 207
+        }
+      ],
+      "computeFee": [],
+      "executedEvent": [],
+      "vinuReceivedByTrader": []
+    },
+    "B": {
+      "what": "Trader self-sends a batch (approve + swap) to its own delegated EOA",
+      "txHash": "0x1dc0d750e8ea9ba6780f3fc92462db7754d0602713d0f38a48f8c12819fc21e8",
+      "type": 2,
+      "status": 1,
+      "from": "trader",
+      "to": "trader",
+      "txOrigin": "trader",
+      "gasUsed": 162199,
+      "authorizationList": [],
+      "computeFee": [
+        {
+          "contract": "overridableFeeManager",
+          "feeIn": 10000,
+          "feeOut": 2500
+        },
+        {
+          "contract": "tieredDiscount2",
+          "feeIn": 10000,
+          "feeOut": 2500
+        }
+      ],
+      "executedEvent": [
+        {
+          "emitter": "trader",
+          "txOrigin": "trader",
+          "caller": "trader"
+        }
+      ],
+      "vinuReceivedByTrader": [
+        "656563151671994127065365"
+      ]
+    },
+    "SET_SESSION": {
+      "what": "Trader self-sends setSession(sessionKey, expiry, [WVC, router])",
+      "txHash": "0xf367a07901aadb129bd859c66b80699a2312c248e65e4fb9c1b4f49309c2af83",
+      "type": 2,
+      "status": 1,
+      "from": "trader",
+      "to": "trader",
+      "txOrigin": "trader",
+      "gasUsed": 91468,
+      "authorizationList": [],
+      "computeFee": [],
+      "executedEvent": [],
+      "vinuReceivedByTrader": []
+    },
+    "C": {
+      "what": "Session key (0 VINU) sends the same batch to the trader's delegated EOA",
+      "txHash": "0xfca06ac90700fccdd88b6e9bb1f38328b5774746f983847a2be4352dc0aef9fc",
+      "type": 2,
+      "status": 1,
+      "from": "sessionKey",
+      "to": "trader",
+      "txOrigin": "sessionKey",
+      "gasUsed": 156620,
+      "authorizationList": [],
+      "computeFee": [
+        {
+          "contract": "overridableFeeManager",
+          "feeIn": 10000,
+          "feeOut": 10000
+        },
+        {
+          "contract": "tieredDiscount2",
+          "feeIn": 10000,
+          "feeOut": 10000
+        }
+      ],
+      "executedEvent": [
+        {
+          "emitter": "trader",
+          "txOrigin": "sessionKey",
+          "caller": "sessionKey"
+        }
+      ],
+      "vinuReceivedByTrader": [
+        "650044608897138941525154"
+      ]
+    },
+    "D": {
+      "what": "Session key holding 10 T VINU sends the same batch",
+      "txHash": "0xc115cbd5af87d9cec85aecbaf349fdc482e21f2e0c6765334aeea4bbcb21f21e",
+      "type": 2,
+      "status": 1,
+      "from": "sessionKey",
+      "to": "trader",
+      "txOrigin": "sessionKey",
+      "gasUsed": 171619,
+      "authorizationList": [],
+      "computeFee": [
+        {
+          "contract": "overridableFeeManager",
+          "feeIn": 10000,
+          "feeOut": 2500
+        },
+        {
+          "contract": "tieredDiscount2",
+          "feeIn": 10000,
+          "feeOut": 2500
+        }
+      ],
+      "executedEvent": [
+        {
+          "emitter": "trader",
+          "txOrigin": "sessionKey",
+          "caller": "sessionKey"
+        }
+      ],
+      "vinuReceivedByTrader": [
+        "653381031672987304693488"
+      ]
+    },
+    "REVOKE": {
+      "what": "Trader self-sends a type-4 tx delegating to the zero address (revocation)",
+      "txHash": "0x6ab4e2352bfda6d25dbf7f7f9d695af4fa9b8cef731b602b159c4b1ef4a54387",
+      "type": 4,
+      "status": 1,
+      "from": "trader",
+      "to": "trader",
+      "txOrigin": "trader",
+      "gasUsed": 36800,
+      "authorizationList": [
+        {
+          "address": "0x0000000000000000000000000000000000000000",
+          "nonce": 8,
+          "chainId": 207
+        }
+      ],
+      "computeFee": [],
+      "executedEvent": [],
+      "vinuReceivedByTrader": []
+    },
+    "E": {
+      "what": "Session key sends the batch after revocation",
+      "txHash": "0x108fa006b2404c945c745dde77a8cb6a4ee8920a2433d6c97087833b207a0aec",
+      "type": 2,
+      "status": 1,
+      "from": "sessionKey",
+      "to": "trader",
+      "txOrigin": "sessionKey",
+      "gasUsed": 33490,
+      "authorizationList": [],
+      "computeFee": [],
+      "executedEvent": [],
+      "vinuReceivedByTrader": []
+    }
+  }
+}

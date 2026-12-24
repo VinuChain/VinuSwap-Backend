@@ -77,3 +77,4 @@
 * [Resources Overview](resources/overview.md)
 * [Security](resources/security.md)
 * [FAQ](resources/faq.md)
+* [Design: One-Click Trading on Session Keys](design/one-click-trading.md)
