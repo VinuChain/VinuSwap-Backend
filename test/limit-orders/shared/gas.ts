@@ -1,4 +1,7 @@
 // Gas measurement helpers for the limit-order suite and gas report (spec §5.9, §8.1).
+// The search below cannot be a fixed limit: §8.1 defines est as the exact lowest gas limit at which the call passes, and
+// PAYOUT_SLACK = min(est - x), FILL_GAS, the payout-gas boundary tests and the EVM parity check are all measured from
+// est. A fixed limit with a margin shows only that a call passes there, not where it stops passing.
 import { ethers, network } from 'hardhat'
 import { BigNumber, utils } from 'ethers'
 

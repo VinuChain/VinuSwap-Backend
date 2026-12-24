@@ -1,7 +1,6 @@
 // Local JSON-RPC proxy for the chain-207 fork suites: retries rate limits and transient failures with backoff, and
-// caches the state reads a fork makes at an explicit block (immutable once that block exists). eth_call is never
-// cached, so every gas-search probe (scripts/limit-orders/evm-parity.ts) reaches the node; neither are transaction
-// lookups or null results, which change once a block or transaction appears.
+// caches only the state reads a fork makes at a block number (code, storage, balance, nonce and the block itself, which
+// cannot change once that block exists). Everything else, eth_call included, goes to the node every time.
 //
 //   node scripts/limit-orders/rpc-proxy.js [port=8547]   (port 0 picks a free one; the start line names it)
 //   VINUSWAP_RPC_URL=http://127.0.0.1:8547 LO_FORK=1 npx hardhat test test/limit-orders/<suite>.fork.spec.ts
@@ -30,28 +29,19 @@ const cache = new Map()
 const stats = { requests: 0, cacheHits: 0, retries: 0, refused: 0, failures: 0, refusedMethods: {} }
 
 const isHexBlock = (v) => typeof v === 'string' && /^0x[0-9a-f]+$/i.test(v) && v.length <= 18
-const isBlockObj = (v) => v && typeof v === 'object' && (isHexBlock(v.blockNumber) || typeof v.blockHash === 'string')
 
-// A request is cacheable when its result cannot change: it pins a block by number or hash. eth_call and
-// eth_getTransactionByHash are not: see the header.
+// Cacheable: a state read pinned to a block number, the form a Hardhat fork uses. Nothing else.
 function cacheable(req) {
   const p = req.params || []
   switch (req.method) {
-    case 'eth_chainId':
-    case 'net_version':
-      return true
     case 'eth_getBlockByNumber':
       return isHexBlock(p[0])
-    case 'eth_getBlockByHash':
-      return true
     case 'eth_getStorageAt':
-      return isHexBlock(p[2]) || isBlockObj(p[2])
+      return isHexBlock(p[2])
     case 'eth_getBalance':
     case 'eth_getCode':
     case 'eth_getTransactionCount':
-      return isHexBlock(p[1]) || isBlockObj(p[1])
-    case 'eth_getLogs':
-      return p[0] && isHexBlock(p[0].fromBlock) && isHexBlock(p[0].toBlock)
+      return isHexBlock(p[1])
     default:
       return false
   }

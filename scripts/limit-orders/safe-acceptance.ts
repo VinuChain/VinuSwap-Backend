@@ -13,7 +13,8 @@
 // LO_DEPLOY_TX is the deployment's transaction hash, which deploy.ts prints: every phase checks that this transaction
 // created the settlement from the audited creation code (handover-lib's deployTxChecks).
 //
-// It refuses any network whose chain id is not 207. Exit code 1 on any failed check.
+// Two outcomes, as §9.3 step 4 has: PASS, or STOP with the reasons (exit code 1). Every difference stops it, and so
+// does every read that fails. It refuses any network whose chain id is not 207.
 import fs from 'fs'
 import path from 'path'
 import { ethers } from 'hardhat'
@@ -31,11 +32,7 @@ export interface RunOptions {
 
 export interface RunResult {
   ok: boolean
-  problems: string[]
-  fileProblems?: string[] // the file is wrong or stale: regenerate it
-  inputProblems?: string[] // an input does not match this deployment (LO_SETTLEMENT/LO_DEPLOY_TX, LO_PHASE): fix it and run again
-  stateProblems?: string[] // the deployment is not in the §9.3 state: abandon it
-  rpcProblems?: string[] // a check could not run (timeout, rate limit): nothing was decided, run it again
+  problems: string[] // every difference found; any one stops the handover
   file?: string // the Safe transaction file validated, or written after it passed
   tx?: SafeTxFile
   safeTxHash?: string
@@ -53,7 +50,7 @@ export async function runSafeAcceptance(provider: providers.JsonRpcProvider, opt
 
   if (opts.phase === 'post-accept') {
     const post = await stateChecks(provider, settlement, opts.deployTx, 'post-accept')
-    return { ok: post.problems.length === 0, problems: post.problems, inputProblems: post.inputProblems, stateProblems: post.stateProblems, rpcProblems: post.rpcProblems, state: post.reads }
+    return { ok: post.problems.length === 0, problems: post.problems, state: post.reads }
   }
 
   let tx: SafeTxFile
@@ -74,21 +71,14 @@ export async function runSafeAcceptance(provider: providers.JsonRpcProvider, opt
   return { ...result, file, tx }
 }
 
-const RETRY = 'A CHECK COULD NOT RUN (an RPC call failed): it decided nothing. Do not sign or publish. Run it again, and act only on a run that completes.'
-/// What the operator must do after a failed run, or undefined if it passed. A decided state problem wins: a failed RPC
-/// call or a wrong input elsewhere in the same run does not undo it.
+/// What the operator must do after a run: nothing more if it passed, otherwise stop. The reasons say why; §9.3 step 4
+/// says what follows (fix an input and run again, or abandon the deployment).
 export function advice(result: RunResult, post: boolean): string | undefined {
   if (result.ok) return undefined
-  if (result.stateProblems?.length && post) {
-    return 'POST-ACCEPTANCE CHECK FAILED: do not publish. Pause from the Safe if unpaused, let owners cancel any order (§9.4), and abandon this deployment (§9.3 step 4).'
-  }
-  if (result.stateProblems?.length) return 'PRE-ACCEPT CHECK FAILED: do not execute. Abandon this deployment and restart from §9.3 step 1.'
-  if (result.inputProblems?.length) return CHECK_INPUT
-  if (result.rpcProblems?.length) return RETRY
-  return 'THE SAFE FILE IS WRONG OR STALE: do not sign it. Regenerate it (run again without LO_SAFE_TX), then validate the new file.'
+  return post
+    ? 'STOP: a post-acceptance check failed. Do not publish and do not unpause. Read the reasons above and follow §9.3 step 4 (pause from the Safe if unpaused, §9.4 for any order, then abandon), unless a reason shows a wrong input, which you fix before running again.'
+    : 'STOP: a pre-accept check failed. Do not sign or execute. Read the reasons above and follow §9.3 step 4 (abandon and restart from step 1), unless a reason shows a wrong input or a stale file, which you fix before running again.'
 }
-
-const CHECK_INPUT = 'AN INPUT DOES NOT MATCH THIS DEPLOYMENT (see the input problems above): that proves nothing about the deployment. Do not sign or publish. Check LO_SETTLEMENT and LO_DEPLOY_TX against what deploy.ts printed and LO_PHASE against the handover step (or wait for the node to catch up), then run again.'
 
 async function main() {
   const { chainId } = await ethers.provider.getNetwork()
@@ -114,7 +104,7 @@ async function main() {
 if (require.main === module) {
   main().catch((e) => {
     console.error(e)
-    console.error('THE CHECK DID NOT COMPLETE: it decided nothing. Do not sign or publish. Fix the error above (an input, a file, or the RPC connection) and run again; act only on a run that completes.')
+    console.error('STOP: the check did not complete. Do not sign, execute or publish. Fix the error above and run again; act only on a run that passes.')
     process.exitCode = 1
   })
 }

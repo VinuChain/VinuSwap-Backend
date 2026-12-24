@@ -115,10 +115,10 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const post = await stateChecks(ethers.provider, d.address, d.txHash, 'post-accept', r.blockNumber)
     expect(post.problems).to.deep.equal([])
     expect((await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, phase: 'post-accept' })).ok).to.equal(true)
-    // The pre-accept run repeated after acceptance (LO_PHASE forgotten) is told to switch phase, not to abandon.
+    // The pre-accept run repeated after acceptance (LO_PHASE forgotten) stops, naming the ownership it found.
     const forgot = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
-    expect(forgot.stateProblems).to.deep.equal([])
-    expect(forgot.inputProblems!.join('; ')).to.match(/LO_PHASE=post-accept/)
+    expect(forgot.ok).to.equal(false)
+    expect(forgot.problems).to.include.members(['owner() != Deployer EOA', 'pendingOwner() != VinuSafe'])
 
     // Ownership and role reads: the Safe owns it, the deployer has no power left, renounce stays disabled.
     expect(await settlement.owner()).to.equal(EXPECTED.vinuSafe)
@@ -148,8 +148,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
 
     const check = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
     expect(check.ok).to.equal(false)
-    expect(check.stateProblems!.join('; ')).to.match(/Unpaused\/OrderPlaced log/)
-    expect(check.fileProblems).to.deep.equal([])
+    expect(check.problems).to.deep.equal(['1 Unpaused/OrderPlaced log(s) since the deploy block'])
 
     // Abort: nothing executes. The deployment is abandoned (owner still the deployer, Safe nonce unchanged).
     expect(await settlement.owner()).to.equal(EXPECTED.deployer)
@@ -157,14 +156,15 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   })
 
   it('rejects a reverting acceptance, an altered or unhashed file, a wrong owner, a forged or wrong deploy transaction, a wrong address and a contract that is not the artifact', async () => {
-    // Before nomination the validator says step 3 has not run (an input problem, not "abandon"), does not simulate an
-    // acceptance that must revert, and writes no file.
+    // Before nomination the validator stops on the missing nomination and the acceptance that reverts, and writes no
+    // file.
     const d = await deploy(deployer)
     const early = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out: path.join(tmp, 'early.json') })
     expect(early.ok).to.equal(false)
     expect(early.callOk).to.equal(false)
-    expect(early.stateProblems).to.deep.equal([])
-    expect(early.inputProblems!.join('; ')).to.match(/step 3 \(nominate VinuSafe\) has not executed/)
+    expect(early.problems[0]).to.equal('pendingOwner() != VinuSafe')
+    expect(early.problems[1]).to.match(/^eth_call of acceptOwnership\(\) from VinuSafe failed /)
+    expect(early.problems).to.have.length(2)
     expect(fs.existsSync(path.join(tmp, 'early.json')), 'a failed file is never written').to.equal(false)
 
     const n = await nominate(deployer, d.address)
@@ -184,7 +184,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
       fs.writeFileSync(f, JSON.stringify({ ...gen.tx!, ...change }))
       const r = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: f })
       expect(r.ok, label).to.equal(false)
-      expect(r.fileProblems!.some((p) => re.test(p)), `${label}: ${r.fileProblems}`).to.equal(true)
+      expect(r.problems.some((p) => re.test(p)), `${label}: ${r.problems}`).to.equal(true)
     }
 
     // The same artifact owned by someone other than the Deployer EOA, nominating VinuSafe.
@@ -192,8 +192,9 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const o = await deploy(other)
     await (await (await ethers.getContractAt('LimitOrderSettlement', o.address)).connect(other).transferOwnership(EXPECTED.vinuSafe)).wait()
     const wrongOwner = await runSafeAcceptance(ethers.provider, { chainId, settlement: o.address, deployTx: o.txHash })
-    expect(wrongOwner.stateProblems).to.include('owner() != Deployer EOA')
-    expect(wrongOwner.stateProblems).to.include(`deploy transaction sent by ${other.address}, not the Deployer EOA`)
+    expect(wrongOwner.ok).to.equal(false)
+    expect(wrongOwner.problems).to.include('owner() != Deployer EOA')
+    expect(wrongOwner.problems).to.include(`deploy transaction sent by ${other.address}, not the Deployer EOA`)
 
     // Forged creation code from the Deployer EOA (T8): init code that returns the audited runtime byte for byte, the
     // immutables included, without running the audited constructor. The runtime check passes; the deploy-transaction
@@ -210,18 +211,17 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     // The right settlement with the wrong transaction (here the nomination).
     const wrongTx = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: n.txHash })
     expect(wrongTx.ok).to.equal(false)
-    expect(wrongTx.inputProblems).to.include('deploy transaction is not a contract creation')
+    expect(wrongTx.problems).to.include('deploy transaction is not a contract creation')
 
-    // Another contract's address with this deployment's transaction: nothing links the two, so its code is not judged
-    // and the operator is told to check the inputs, not to abandon the deployment.
+    // Another contract's address with this deployment's transaction: nothing links the two.
     const notIt = await runSafeAcceptance(ethers.provider, { chainId, settlement: LIVE.ROUTER, deployTx: d.txHash })
     expect(notIt.ok).to.equal(false)
-    expect(notIt.inputProblems).to.deep.equal([`deploy transaction created ${d.address}, not ${LIVE.ROUTER}`])
-    expect(notIt.stateProblems).to.deep.equal([])
-    // Code that is not the artifact at an address its own creation made, from the Deployer EOA: a state problem.
+    expect(notIt.problems).to.include.members([`deploy transaction created ${d.address}, not ${LIVE.ROUTER}`, 'runtime code differs from the artifact'])
+    // Code that is not the artifact at an address its own creation made, from the Deployer EOA.
     const junk = await (await deployer.sendTransaction({ data: '0x600160005360016000f3' })).wait()
     const junkCheck = await runSafeAcceptance(ethers.provider, { chainId, settlement: junk.contractAddress, deployTx: junk.transactionHash })
-    expect(junkCheck.stateProblems).to.include('runtime code differs from the artifact')
+    expect(junkCheck.ok).to.equal(false)
+    expect(junkCheck.problems).to.include('runtime code differs from the artifact')
   })
 
   it('aborts before acceptance on a stale Safe nonce: the file must be regenerated', async () => {
@@ -233,8 +233,8 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     await safeExec({ ...gen.tx!, to: EXPECTED.vinuSafe, data: '0x', safeTxHash: undefined })
     const stale = await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
     expect(stale.ok).to.equal(false)
-    expect(stale.fileProblems!.join('; ')).to.match(/regenerate/)
-    expect(stale.stateProblems).to.deep.equal([])
+    expect(stale.problems).to.have.length(1)
+    expect(stale.problems[0]).to.match(/^nonce \d+ != VinuSafe\.nonce\(\) \d+: regenerate the file$/)
     expect((await runSafeAcceptance(ethers.provider, { chainId, settlement: d.address, deployTx: d.txHash, out })).ok).to.equal(true)
   })
 

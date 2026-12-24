@@ -1,6 +1,6 @@
 // The read-only fork proxy (scripts/limit-orders/rpc-proxy.js) against a scripted local upstream: dropped responses
-// release their upstream slot, Retry-After is capped, only read methods are forwarded, and nothing that can change
-// is served from its cache. No network access: the upstream is an http server on 127.0.0.1.
+// release their upstream slot, Retry-After is capped, only read methods are forwarded, and only state reads pinned to
+// a block number are served from its cache. No network access: the upstream is an http server on 127.0.0.1.
 import http from 'http'
 import path from 'path'
 import { AddressInfo } from 'net'
@@ -95,7 +95,7 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
     expect(seen).to.deep.equal([])
   })
 
-  it('never serves eth_call, transaction lookups or null results from its cache', async () => {
+  it('caches only state reads pinned to a block number, never eth_call, lookups, logs or null results', async () => {
     let mined = false
     let calls = 0
     handler = (body, res) => {
@@ -120,5 +120,17 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
     await call('eth_getStorageAt', storage)
     await call('eth_getStorageAt', storage)
     expect(seen.filter((m) => m === 'eth_getStorageAt')).to.have.length(1)
+    // The same read at 'latest' or by block object, and a pinned log query, reach the node every time.
+    const before = seen.length
+    for (const [method, params] of [
+      ['eth_getStorageAt', ['0x' + '33'.repeat(20), '0x0', 'latest']],
+      ['eth_getStorageAt', ['0x' + '33'.repeat(20), '0x0', { blockNumber: '0x10' }]],
+      ['eth_getCode', ['0x' + '33'.repeat(20), 'latest']],
+      ['eth_getLogs', [{ fromBlock: '0x1', toBlock: '0x10' }]],
+    ] as [string, unknown[]][]) {
+      await call(method, params)
+      await call(method, params)
+    }
+    expect(seen.length - before).to.equal(8)
   })
 })

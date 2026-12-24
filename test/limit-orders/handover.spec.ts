@@ -1,8 +1,7 @@
 // Handover artefacts that need no fork (spec §9.3): the committed standard-JSON verification input reproduces the
 // artifact's bytecode under solc 0.8.26, the Safe acceptance template has the fields step 4 requires, and the
-// acceptance simulation tells a revert (abandon) from an RPC failure (run again), the deploy-transaction check tells a
-// wrong LO_DEPLOY_TX (check it) from a wrong deployment (abandon), the state checks keep what they decided through a
-// later RPC failure, and the operator advice follows that order.
+// validator has two outcomes: it passes only when every check agrees, and any difference, failed read or error stops
+// the handover.
 // The fork rehearsal of the whole handover is handover.fork.spec.ts.
 import fs from 'fs'
 import { expect } from 'chai'
@@ -54,77 +53,65 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(t.nonceRule).to.match(/VinuSafe\.nonce\(\)/)
   })
 
-  it('the acceptance simulation reports a revert as a state problem and a transport failure as an RPC problem', async () => {
+  it('the acceptance simulation passes only on empty return data and stops on anything else', async () => {
     const s = await deployStack()
     const at = s.settlement.address
     // A real revert on this network: VinuSafe is not the pending owner yet.
     const reverted = await simulateAcceptance(ethers.provider, at)
     expect(reverted.callOk).to.equal(false)
-    expect(reverted.stateProblem).to.match(/reverts: /)
-    expect(reverted.rpcProblem).to.equal(undefined)
+    expect(reverted.problem).to.match(/^eth_call of acceptOwnership\(\) from VinuSafe failed /)
     // A real success once VinuSafe is nominated.
     await (await s.settlement.connect(s.owner).transferOwnership(EXPECTED.vinuSafe)).wait()
     expect(await simulateAcceptance(ethers.provider, at)).to.deep.equal({ callOk: true })
-    // A node's revert as Hardhat's HTTP provider raises it: chain 207's answer to a reverting eth_call (read live
-    // through the proxy: {"code":-32000,"message":"execution reverted"}), and geth's code-3 form with a reason.
-    const reject = (e: unknown) => ({ send: async () => Promise.reject(e) })
-    const chain207 = Object.assign(new ProviderError('execution reverted', -32000), { data: undefined })
-    expect((await simulateAcceptance(reject(chain207), at)).stateProblem).to.match(/reverts: execution reverted$/)
-    const geth = Object.assign(new ProviderError('execution reverted: Ownable2Step: caller is not the new owner', 3), { data: '0x08c379a0' })
-    expect((await simulateAcceptance(reject(geth), at)).stateProblem).to.match(/reverts: execution reverted: /)
-    // Non-empty return data is a state problem too; a result that is not byte data is a malformed response.
-    expect((await simulateAcceptance({ send: async () => '0x01' }, at)).stateProblem).to.match(/returned 0x01, expected 0x/)
-    for (const bad of [null, undefined, '0x1', 'reverted', 1]) {
+    // Return data, or a result that is not byte data, stops it.
+    for (const bad of ['0x01', '0x00', null, undefined, '0x1', '', 'reverted', 1, {}]) {
       const r = await simulateAcceptance({ send: async () => bad }, at)
-      expect(r.stateProblem, String(bad)).to.equal(undefined)
-      expect(r.rpcProblem, String(bad)).to.match(/could not run \(malformed result\)/)
+      expect(r.callOk, String(bad)).to.equal(false)
+      expect(r.problem, String(bad)).to.match(/returned .*, expected "0x"$/)
     }
-    // Errors that mention a revert without being one: a gateway body inside HH110, and a -32000 that is not the
-    // node's revert answer. Hardhat's real rate-limit error (-32005) is an RPC problem as well.
-    const notReverts = [
-      new HardhatError(ERRORS.NETWORK.INVALID_JSON_RESPONSE, { response: '<html>upstream: execution reverted</html>' }),
-      new ProviderError('upstream request failed: execution reverted upstream', -32000),
-      new ProviderError('Too Many Requests error received from rpc.example', -32005),
-      // A gateway's JSON-RPC error relayed by Hardhat's HTTP provider (so _isProviderError is set) in VM wording.
-      new ProviderError('revert: upstream gateway rejected the request', -32603),
-    ]
-    for (const e of notReverts) {
-      const r = await simulateAcceptance(reject(e), at)
-      expect(r.stateProblem, e.message).to.equal(undefined)
-      expect(r.rpcProblem, e.message).to.match(/could not run/)
-    }
-    // Transport failures as ethers v5's fetchJson raises them prove nothing about the deployment: run again.
+    // So does every error: node reverts (chain 207's -32000 answer, geth's code-3 form), gateway and rate-limit
+    // errors that Hardhat raises, and ethers v5 transport failures. None of them can pass.
     const web = new utils.Logger('web/5.8.0')
     const requestBody = JSON.stringify({ method: 'eth_call', params: [{ to: at, data: SELECTORS.acceptOwnership }, 'latest'], id: 1, jsonrpc: '2.0' })
-    const failures = [
+    const errors = [
+      new ProviderError('execution reverted', -32000),
+      Object.assign(new ProviderError('execution reverted: Ownable2Step: caller is not the new owner', 3), { data: '0x08c379a0' }),
+      new HardhatError(ERRORS.NETWORK.INVALID_JSON_RESPONSE, { response: '<html>upstream: execution reverted</html>' }),
+      new ProviderError('Too Many Requests error received from rpc.example', -32005),
+      new ProviderError('revert: upstream gateway rejected the request', -32603),
       web.makeError('bad response', utils.Logger.errors.SERVER_ERROR, { status: 429, body: '{"error":"too many requests"}', requestBody, requestMethod: 'POST', url: 'https://rpc.example' }),
       web.makeError('timeout', utils.Logger.errors.TIMEOUT, { requestBody, requestMethod: 'POST', timeout: 120000, url: 'https://rpc.example' }),
+      'a string thrown',
     ]
-    for (const e of failures) {
+    for (const e of errors) {
       const r = await simulateAcceptance({ send: async () => Promise.reject(e) }, at)
-      expect(r.callOk).to.equal(false)
-      expect(r.stateProblem, (e as any).code).to.equal(undefined)
-      expect(r.rpcProblem).to.match(new RegExp(`could not run \\(${(e as any).code}\\)`))
+      expect(r.callOk, String(e)).to.equal(false)
+      expect(r.problem, String(e)).to.match(/ failed \(/)
     }
+    // It runs at the block it is given.
+    let params: unknown[] = []
+    await simulateAcceptance({ send: async (_m, p) => ((params = p), '0x') }, at, '0x96')
+    expect(params[1]).to.equal('0x96')
   })
 
-  it('a deploy transaction that is not this settlement\'s creation is an input problem; a wrong creation is a state problem', async () => {
+  it('a deploy transaction that is not this settlement\'s audited creation is a problem', async () => {
     const s = await deployStack()
     const at = s.settlement.address
-    // Its own creation: shown to have created `at`, so the sender and the input (local addresses and owner, not the
-    // chain-207 constructor arguments) are state problems, and the block is known.
+    // Its own creation: the sender and the input (local addresses and owner, not the chain-207 constructor arguments)
+    // differ, and the block is known.
     const own = await deployTxChecks(ethers.provider, at, s.settlement.deployTransaction.hash)
-    expect(own.inputProblems).to.deep.equal([])
     expect(own.block).to.equal((await s.settlement.deployTransaction.wait()).blockNumber)
-    expect(own.problems).to.include(`deploy transaction sent by ${s.owner.address}, not the Deployer EOA`)
-    expect(own.problems).to.include('deploy transaction input != audited creation code + expected constructor arguments')
-    // Another contract's creation, a call, and an unknown hash prove nothing about `at`.
+    expect(own.problems).to.deep.equal([
+      `deploy transaction sent by ${s.owner.address}, not the Deployer EOA`,
+      'deploy transaction input != audited creation code + expected constructor arguments',
+    ])
+    // Another contract's creation, a call, and an unknown hash.
     const other = await deployTxChecks(ethers.provider, at, s.tokenA.deployTransaction.hash)
-    expect(other).to.deep.equal({ problems: [], inputProblems: [`deploy transaction created ${s.tokenA.address}, not ${at}`] })
+    expect(other.problems).to.include(`deploy transaction created ${s.tokenA.address}, not ${at}`)
     const call = (await (await s.settlement.connect(s.owner).pause()).wait()).transactionHash
-    expect((await deployTxChecks(ethers.provider, at, call)).inputProblems).to.deep.equal(['deploy transaction is not a contract creation'])
+    expect((await deployTxChecks(ethers.provider, at, call)).problems).to.include('deploy transaction is not a contract creation')
     const unknown = utils.hexZeroPad('0x01', 32)
-    expect((await deployTxChecks(ethers.provider, at, unknown)).inputProblems).to.deep.equal([`deploy transaction ${unknown} not found`])
+    expect(await deployTxChecks(ethers.provider, at, unknown)).to.deep.equal({ problems: [`deploy transaction ${unknown} not found`] })
     // A missing or malformed hash is refused before any check runs.
     for (const bad of [undefined, '', '0x1234']) {
       await deployTxChecks(ethers.provider, at, bad as any).then(
@@ -134,14 +121,11 @@ describe('LimitOrderSettlement handover artefacts', function () {
     }
   })
 
-  it('the operator advice puts a decided state problem before input, RPC and file problems', () => {
-    const r = (x: object) => ({ ok: false, problems: ['x'], ...x })
+  it('the operator advice is nothing on a pass and STOP on any problem', () => {
     expect(advice({ ok: true, problems: [] }, false)).to.equal(undefined)
-    expect(advice(r({ stateProblems: ['1 Unpaused/OrderPlaced log(s)'], rpcProblems: ['429'] }), false)).to.match(/^PRE-ACCEPT CHECK FAILED/)
-    expect(advice(r({ stateProblems: ['paused() != true'], inputProblems: ['not found'] }), true)).to.match(/^POST-ACCEPTANCE CHECK FAILED/)
-    expect(advice(r({ inputProblems: ['not found'], rpcProblems: ['429'], fileProblems: ['nonce'] }), false)).to.match(/^AN INPUT DOES NOT MATCH/)
-    expect(advice(r({ rpcProblems: ['429'], fileProblems: ['nonce'] }), false)).to.match(/^A CHECK COULD NOT RUN/)
-    expect(advice(r({ fileProblems: ['nonce'] }), false)).to.match(/^THE SAFE FILE IS WRONG OR STALE/)
+    expect(advice({ ok: true, problems: [] }, true)).to.equal(undefined)
+    expect(advice({ ok: false, problems: ['x'] }, false)).to.match(/^STOP: a pre-accept check failed\. Do not sign or execute\./)
+    expect(advice({ ok: false, problems: ['x'] }, true)).to.match(/^STOP: a post-acceptance check failed\. Do not publish and do not unpause\./)
   })
 
   // A scripted chain-207 view: the audited runtime at AT, created by TX from the Deployer EOA with the audited input in
@@ -149,6 +133,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
   const AT = '0x00000000000000000000000000000000000000A7'
   const TX = utils.hexZeroPad('0x07', 32)
   const timeout = () => Object.assign(new Error('timeout'), { code: 'TIMEOUT' })
+  const accepted = { owner: EXPECTED.vinuSafe, pendingOwner: ethers.constants.AddressZero }
   async function chain(over: Record<string, any> = {}) {
     const art = await artifacts.readArtifact('LimitOrderSettlement')
     const lo = new utils.Interface(art.abi)
@@ -164,16 +149,14 @@ describe('LimitOrderSettlement handover artefacts', function () {
       ...over,
     }
     const v = (k: string, ...args: any[]) => (typeof a[k] === 'function' ? a[k](...args) : a[k])
-    const counts: Record<string, number> = {}
     const provider: any = {
       _isProvider: true,
-      counts,
       getTransaction: async () => v('tx'),
       getTransactionReceipt: async () => v('receipt'),
-      getCode: async () => ((counts.getCode = (counts.getCode ?? 0) + 1), v('code')),
+      getCode: async () => v('code'),
       getBlockNumber: async () => v('blockNumber'),
       getLogs: async (f: any) => v('logs', f),
-      send: async (_m: string, params: unknown[]) => ((counts.simulations = (counts.simulations ?? 0) + 1), (provider.lastSend = params), v('acceptance')),
+      send: async (_m: string, params: unknown[]) => ((provider.lastSend = params), v('acceptance')),
       call: async (t: any) => {
         if (utils.getAddress(t.to) === EXPECTED.vinuSafe) {
           const f = safeI.getFunction(t.data.slice(0, 10))
@@ -185,107 +168,134 @@ describe('LimitOrderSettlement handover artefacts', function () {
     }
     return provider
   }
+  const file = () => ({ ...JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8')), to: AT, nonce: '5', safeTxHash: utils.hexZeroPad('0x5afe', 32) })
 
-  it('the state checks keep every decided problem through a later RPC failure, and the CLI advice acts on it', async () => {
-    // The scripted chain passes as it stands, so each case below changes only what it tests.
+  it('the state checks report every difference as a problem, in either phase', async () => {
+    // The scripted chain passes as it stands, in each phase, so each case below changes only what it tests.
     expect((await stateChecks(await chain(), AT, TX, 'pre-accept')).problems).to.deep.equal([])
-    // A creation-input mismatch, then a log scan that times out (post-accept, through the CLI): abandon and pause.
-    const accepted = { owner: EXPECTED.vinuSafe, pendingOwner: ethers.constants.AddressZero }
-    const forgedThenTimeout = await chain({ ...accepted, tx: { hash: TX, from: EXPECTED.deployer, to: null, data: '0x00' }, logs: () => { throw timeout() } })
-    const cli = await runSafeAcceptance(forgedThenTimeout, { settlement: AT, deployTx: TX, phase: 'post-accept' })
-    expect(cli.stateProblems).to.deep.equal(['deploy transaction input != audited creation code + expected constructor arguments'])
-    expect(cli.rpcProblems!.join('; ')).to.match(/a read failed.*\(TIMEOUT\)/)
-    expect(advice(cli, true)).to.match(/^POST-ACCEPTANCE CHECK FAILED/)
-    // An unpaused contract and a log in the first chunk, then the next chunk fails: both are kept (paused() is read
-    // before the scan).
+    expect((await stateChecks(await chain(accepted), AT, TX, 'post-accept')).problems).to.deep.equal([])
     const log = { address: AT, topics: [], data: '0x' }
-    const chunks = await chain({ ...accepted, blockNumber: 100 + 2 * LOG_CHUNK, paused: false, logs: (f: any) => { if (f.fromBlock === 100) return [log]; throw timeout() } })
-    const c = await stateChecks(chunks, AT, TX, 'post-accept')
-    expect(c.stateProblems).to.deep.equal(['paused() != true', '1 Unpaused/OrderPlaced log(s) since the deploy block'])
-    expect(c.rpcProblems).to.have.length(1)
-    // A getter that fails after a decided problem keeps it: DEPLOY_BLOCK then owner(), ROUTER() then WVC(), and an
-    // owner that is neither role then pendingOwner() (post-accept, through the CLI: pause and abandon).
-    const lateGetter = await stateChecks(await chain({ DEPLOY_BLOCK: 99, owner: () => { throw timeout() } }), AT, TX, 'pre-accept')
-    expect(lateGetter.stateProblems).to.deep.equal(["DEPLOY_BLOCK() 99 != the deploy transaction's block 100"])
-    expect(lateGetter.rpcProblems).to.have.length(1)
-    const wiring = await stateChecks(await chain({ ROUTER: EXPECTED.wvc, WVC: () => { throw timeout() } }), AT, TX, 'pre-accept')
-    expect(wiring).to.deep.include({ stateProblems: ['ROUTER()'] })
-    expect(wiring.rpcProblems).to.have.length(1)
-    const stranger = await runSafeAcceptance(await chain({ owner: EXPECTED.router, pendingOwner: () => { throw timeout() } }), { settlement: AT, deployTx: TX, phase: 'post-accept' })
-    expect(stranger.stateProblems).to.deep.equal(['owner() != VinuSafe'])
-    expect(advice(stranger, true)).to.match(/^POST-ACCEPTANCE CHECK FAILED/)
-  })
-
-  it('the state checks link the address to its creation before judging its code, and name the phase', async () => {
-    const art = await artifacts.readArtifact('LimitOrderSettlement')
-    // A wrong LO_SETTLEMENT: the creation made another address, so the code there proves nothing and is not read.
-    const other = await chain({ receipt: { contractAddress: EXPECTED.router, status: 1, blockNumber: 100 } })
-    const wrong = await stateChecks(other, AT, TX, 'pre-accept')
-    expect(wrong).to.deep.include({ stateProblems: [], rpcProblems: [], inputProblems: [`deploy transaction created ${EXPECTED.router}, not ${AT}`] })
-    expect(other.counts.getCode ?? 0).to.equal(0)
-    // Nor is the acceptance simulated there: a revert from another contract proves nothing about the deployment.
-    const file = { ...JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8')), to: AT, nonce: '5', safeTxHash: utils.hexZeroPad('0x5afe', 32) }
-    const revertsThere = await chain({ receipt: { contractAddress: EXPECTED.router, status: 1, blockNumber: 100 }, acceptance: () => { throw new ProviderError('execution reverted', -32000) } })
-    const v = await validateSafeTx(revertsThere, file, AT, { deployTx: TX })
-    expect(v).to.deep.include({ stateProblems: [], callOk: false })
-    expect(advice(v, false)).to.match(/^AN INPUT DOES NOT MATCH/)
-    // The code is read once: a second, lagging answer cannot turn into "runtime code differs".
-    let codeReads = 0
-    const lagging = await chain({ code: () => (codeReads++ === 0 ? art.deployedBytecode : '0x') })
-    expect((await stateChecks(lagging, AT, TX, 'pre-accept')).problems).to.deep.equal([])
-    expect(lagging.counts.getCode).to.equal(1)
-    // No code yet after a good creation: the node is behind. After a reverted creation: a state problem.
-    const behind = await stateChecks(await chain({ code: '0x' }), AT, TX, 'pre-accept')
-    expect(behind.stateProblems).to.deep.equal([])
-    expect(behind.rpcProblems.join('; ')).to.match(/node is behind/)
-    const reverted = await stateChecks(await chain({ code: '0x', receipt: { contractAddress: AT, status: 0, blockNumber: 100 } }), AT, TX, 'pre-accept')
-    expect(reverted).to.deep.include({ stateProblems: ['deploy transaction reverted'], rpcProblems: [] })
-    // Other code at an address the creation is shown to have made: a state problem.
-    const notIt = await stateChecks(await chain({ code: '0x6000' }), AT, TX, 'pre-accept')
-    expect(notIt.stateProblems).to.deep.equal(['runtime code differs from the artifact'])
-    // Ownership showing the other phase is a wrong LO_PHASE (or a node that is behind), not a state problem.
-    const done = await stateChecks(await chain({ owner: EXPECTED.vinuSafe, pendingOwner: ethers.constants.AddressZero }), AT, TX, 'pre-accept')
-    expect(done.stateProblems).to.deep.equal([])
-    expect(done.inputProblems.join('; ')).to.match(/LO_PHASE=post-accept/)
-    const notYet = await stateChecks(await chain(), AT, TX, 'post-accept')
-    expect(notYet.stateProblems).to.deep.equal([])
-    expect(notYet.inputProblems.join('; ')).to.match(/has not executed/)
-    expect(advice({ ok: false, problems: ['x'], inputProblems: notYet.inputProblems }, true)).to.match(/LO_PHASE/)
-    const notNominated = await stateChecks(await chain({ pendingOwner: ethers.constants.AddressZero }), AT, TX, 'pre-accept')
-    expect(notNominated.stateProblems).to.deep.equal([])
-    expect(notNominated.inputProblems.join('; ')).to.match(/step 3 \(nominate VinuSafe\) has not executed/)
-    // Through the whole validator: after a clean acceptance, or before the nomination, the acceptance reverts, so it
-    // is not simulated and the advice is to check the inputs, never to abandon.
-    const reverting = () => { throw new ProviderError('execution reverted', -32000) }
-    for (const over of [{ owner: EXPECTED.vinuSafe, pendingOwner: ethers.constants.AddressZero }, { pendingOwner: ethers.constants.AddressZero }]) {
-      const p = await chain({ ...over, acceptance: reverting })
-      const r = await validateSafeTx(p, file, AT, { deployTx: TX })
-      expect(r).to.deep.include({ stateProblems: [], callOk: false })
-      expect(p.counts.simulations ?? 0).to.equal(0)
-      expect(advice(r, false)).to.match(/^AN INPUT DOES NOT MATCH/)
+    const pre: [Record<string, any>, string[]][] = [
+      [{ tx: { hash: TX, from: EXPECTED.deployer, to: null, data: '0x00' } }, ['deploy transaction input != audited creation code + expected constructor arguments']],
+      [{ tx: { hash: TX, from: EXPECTED.router, to: null, data: await creationData() } }, [`deploy transaction sent by ${EXPECTED.router}, not the Deployer EOA`]],
+      [{ tx: { hash: TX, from: EXPECTED.deployer, to: AT, data: await creationData() } }, ['deploy transaction is not a contract creation']],
+      [{ receipt: { contractAddress: EXPECTED.router, status: 1, blockNumber: 100 } }, [`deploy transaction created ${EXPECTED.router}, not ${AT}`]],
+      [{ tx: null }, [`deploy transaction ${TX} not found`]],
+      // No code, or other code: the getters may not exist, so the checks stop there.
+      [{ code: '0x' }, ['runtime code differs from the artifact']],
+      [{ code: '0x', receipt: { contractAddress: AT, status: 0, blockNumber: 100 } }, ['deploy transaction reverted', 'runtime code differs from the artifact']],
+      [{ code: '0x6000' }, ['runtime code differs from the artifact']],
+      [{ ROUTER: EXPECTED.wvc }, ['ROUTER()']],
+      [{ WVC: EXPECTED.router, FACTORY: EXPECTED.router }, ['WVC()', 'FACTORY()']],
+      [{ DEPLOY_BLOCK: 99 }, ["DEPLOY_BLOCK() 99 != the deploy transaction's block 100"]],
+      // The other phase's ownership, or no nomination yet, stops the pre-accept checks.
+      [accepted, ['owner() != Deployer EOA', 'pendingOwner() != VinuSafe']],
+      [{ pendingOwner: ethers.constants.AddressZero }, ['pendingOwner() != VinuSafe']],
+      [{ owner: EXPECTED.router }, ['owner() != Deployer EOA']],
+      [{ paused: false }, ['paused() != true']],
+      [{ nextOrderId: 2 }, ['nextOrderId() == 2, expected 1']],
+      [{ blockNumber: 100 + 2 * LOG_CHUNK, logs: (f: any) => (f.fromBlock === 100 + LOG_CHUNK ? [log] : []) }, ['1 Unpaused/OrderPlaced log(s) since the deploy block']],
+    ]
+    for (const [over, problems] of pre) {
+      expect((await stateChecks(await chain(over), AT, TX, 'pre-accept')).problems, JSON.stringify(over)).to.deep.equal(problems)
     }
-    // When it does run, it runs at the block the state was read at.
-    const clean = await chain()
-    expect((await validateSafeTx(clean, file, AT, { deployTx: TX })).ok).to.equal(true)
-    expect(clean.lastSend[1]).to.equal(utils.hexValue(150))
+    const post: [Record<string, any>, string[]][] = [
+      [{}, ['owner() != VinuSafe', 'pendingOwner() != 0']], // the acceptance has not executed
+      [{ ...accepted, owner: EXPECTED.deployer }, ['owner() != VinuSafe']],
+      [{ ...accepted, paused: false, logs: () => [log] }, ['paused() != true', '1 Unpaused/OrderPlaced log(s) since the deploy block']],
+      [{ ...accepted, tx: { hash: TX, from: EXPECTED.deployer, to: null, data: '0x00' } }, ['deploy transaction input != audited creation code + expected constructor arguments']],
+    ]
+    for (const [over, problems] of post) {
+      const p = await chain(over)
+      expect((await stateChecks(p, AT, TX, 'post-accept')).problems, JSON.stringify(over)).to.deep.equal(problems)
+      // The CLI's post-accept run is the same checks, and it stops on them.
+      const cli = await runSafeAcceptance(p, { settlement: AT, deployTx: TX, phase: 'post-accept' })
+      expect(cli).to.deep.include({ ok: false, problems })
+      expect(advice(cli, true)).to.match(/^STOP/)
+    }
   })
 
-  it('validation fails with a regenerate-file problem when the Safe nonce moves while the checks run', async () => {
-    const safeTxHash = utils.hexZeroPad('0x5afe', 32)
-    const file = { ...JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8')), to: AT, nonce: '5', safeTxHash }
-    expect((await validateSafeTx(await chain(), file, AT, { deployTx: TX })).ok).to.equal(true)
+  it('a read that fails stops every check: nothing found before it can be lost and nothing can pass', async () => {
+    const fail = () => { throw timeout() }
+    const reads = ['tx', 'receipt', 'code', 'blockNumber', 'logs', 'ROUTER', 'WVC', 'FACTORY', 'DEPLOY_BLOCK', 'owner', 'pendingOwner', 'paused', 'nextOrderId']
+    for (const k of reads) {
+      // Alone, and after a difference has been found.
+      for (const extra of [{}, { tx: { hash: TX, from: EXPECTED.router, to: null, data: '0x00' } }]) {
+        if (k === 'tx' && Object.keys(extra).length) continue
+        const over = { ...extra, [k]: fail }
+        await stateChecks(await chain(over), AT, TX, 'pre-accept').then(() => expect.fail(`${k}: passed`), (e) => expect(e.code, k).to.equal('TIMEOUT'))
+        await runSafeAcceptance(await chain({ ...accepted, ...over }), { settlement: AT, deployTx: TX, phase: 'post-accept' })
+          .then(() => expect.fail(`${k}: post-accept passed`), (e) => expect(e.code, k).to.equal('TIMEOUT'))
+        await validateSafeTx(await chain(over), file(), AT, { deployTx: TX }).then(() => expect.fail(`${k}: validation passed`), (e) => expect(e.code, k).to.equal('TIMEOUT'))
+      }
+    }
+    // The Safe's nonce and safeTxHash reads too.
+    for (const k of ['nonce', 'safeTxHash']) {
+      await validateSafeTx(await chain({ [k]: fail }), file(), AT, { deployTx: TX }).then(() => expect.fail(`${k}: passed`), (e) => expect(e.code, k).to.equal('TIMEOUT'))
+    }
+  })
+
+  it('the Safe file validation passes only when every field, the nonce, the state and the simulation agree', async () => {
+    const clean = await chain()
+    const ok = await validateSafeTx(clean, file(), AT, { deployTx: TX })
+    expect(ok).to.deep.include({ ok: true, problems: [], callOk: true, safeNonce: '5' })
+    // The acceptance is simulated at the block the state was read at.
+    expect(clean.lastSend[1]).to.equal(utils.hexValue(150))
+    expect(ok.state).to.deep.include({ block: 150 })
+    // A state problem, a simulation that does not pass, or both: each stops it.
+    const reverting = () => { throw new ProviderError('execution reverted', -32000) }
+    const cases: [Record<string, any>, RegExp[]][] = [
+      [{ acceptance: reverting }, [/^eth_call of acceptOwnership\(\) from VinuSafe failed \(-32000\)/]],
+      [{ acceptance: '0x01' }, [/returned "0x01", expected "0x"/]],
+      [{ pendingOwner: ethers.constants.AddressZero, acceptance: reverting }, [/^pendingOwner\(\) != VinuSafe$/, /failed \(-32000\)/]],
+      [{ ...accepted, acceptance: reverting }, [/^owner\(\) != Deployer EOA$/, /^pendingOwner\(\) != VinuSafe$/, /failed \(-32000\)/]],
+      [{ receipt: { contractAddress: EXPECTED.router, status: 1, blockNumber: 100 } }, [/^deploy transaction created /]],
+      [{ code: '0x6000', acceptance: reverting }, [/^runtime code differs/, /failed \(-32000\)/]],
+    ]
+    for (const [over, res] of cases) {
+      const r = await validateSafeTx(await chain(over), file(), AT, { deployTx: TX })
+      expect(r.ok, JSON.stringify(over)).to.equal(false)
+      expect(r.problems, JSON.stringify(over)).to.have.length(res.length)
+      res.forEach((re, i) => expect(r.problems[i], JSON.stringify(over)).to.match(re))
+      expect(advice(r, false)).to.match(/^STOP/)
+    }
+  })
+
+  it('the Safe file validation stops on a wrong or stale file, including a nonce that moves while it runs', async () => {
     let reads = 0
     const moving = await chain({ nonce: () => BigNumber.from(reads++ === 0 ? 5 : 6) })
-    const r = await validateSafeTx(moving, file, AT, { deployTx: TX })
-    expect(r.ok).to.equal(false)
-    expect(r.fileProblems).to.deep.equal(['VinuSafe.nonce() moved from 5 to 6 during validation: regenerate the file'])
-    expect(advice(r, false)).to.match(/^THE SAFE FILE IS WRONG OR STALE/)
-    // A field ethers cannot encode is a file problem found before any request, not an RPC failure.
-    for (const bad of [{ nonce: undefined }, { nonce: 'invalid' }, { data: '0x7' }]) {
-      const v = await validateSafeTx(await chain(), { ...file, ...bad }, AT, { deployTx: TX })
-      expect(v.rpcProblems, JSON.stringify(bad)).to.deep.equal([])
-      expect(v.fileProblems.join('; ')).to.match(/is not (a decimal integer string|hex byte data)/)
-      expect(advice(v, false)).to.match(/^THE SAFE FILE IS WRONG OR STALE/)
+    const r = await validateSafeTx(moving, file(), AT, { deployTx: TX })
+    expect(r).to.deep.include({ ok: false, problems: ['VinuSafe.nonce() moved from 5 to 6 during validation: regenerate the file'] })
+    expect(advice(r, false)).to.match(/^STOP/)
+    // Each field that differs from the template, and a stale nonce or hash, is a problem.
+    const zero = ethers.constants.AddressZero
+    const bad: [Record<string, any>, RegExp][] = [
+      [{ chainId: 1 }, /^chainId 1 != 207$/],
+      [{ safe: EXPECTED.router }, /^safe: /],
+      [{ to: EXPECTED.router }, /^to: /],
+      [{ value: '1' }, /^value: 1 != 0$/],
+      [{ data: '0x8da5cb5b' }, /^data: /],
+      [{ operation: 1 }, /^operation != 0 \(CALL\)$/],
+      [{ safeTxGas: '1' }, /^safeTxGas: 1 != 0$/],
+      [{ baseGas: '1' }, /^baseGas: 1 != 0$/],
+      [{ gasPrice: '1' }, /^gasPrice: 1 != 0$/],
+      [{ gasToken: EXPECTED.wvc }, /^gasToken: /],
+      [{ refundReceiver: EXPECTED.wvc }, /^refundReceiver: /],
+      [{ nonce: '4' }, /^nonce 4 != VinuSafe\.nonce\(\) 5: regenerate the file$/],
+      [{ safeTxHash: undefined }, /^safeTxHash missing$/],
+      [{ safeTxHash: utils.hexZeroPad('0x01', 32) }, /^safeTxHash 0x0+1 != /],
+    ]
+    expect(zero).to.equal(file().gasToken)
+    for (const [over, re] of bad) {
+      const v = await validateSafeTx(await chain(), { ...file(), ...over }, AT, { deployTx: TX })
+      expect(v.ok, JSON.stringify(over)).to.equal(false)
+      expect(v.problems.join('\n'), JSON.stringify(over)).to.match(new RegExp(re.source, 'm'))
+    }
+    // A field that cannot even be encoded never passes: it is a problem or the run stops with an error.
+    for (const malformed of [{ nonce: undefined }, { nonce: 'invalid' }, { data: '0x7' }, { value: undefined }, { operation: '0' }]) {
+      const out = await validateSafeTx(await chain(), { ...file(), ...malformed }, AT, { deployTx: TX }).catch((e: Error) => e)
+      if (out instanceof Error) continue
+      expect(out.ok, JSON.stringify(malformed)).to.equal(false)
     }
   })
 })

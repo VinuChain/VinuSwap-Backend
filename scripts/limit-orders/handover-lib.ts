@@ -102,10 +102,9 @@ export async function deploy(deployer: Signer) {
 
 // Runtime code equals the artifact once the immutables' byte ranges are masked out in both (§9.3 step 2), and every
 // reference to an immutable carries the same bytes, so the getter checks on one occurrence cover all of them.
-// `code`, when given, is the bytes the caller already read, so one answer decides both "no code yet" and "differs".
-export async function runtimeMatches(provider: providers.Provider, address: string, code?: string): Promise<{ ok: boolean; immutables: Record<string, string> }> {
+export async function runtimeMatches(provider: providers.Provider, address: string): Promise<{ ok: boolean; immutables: Record<string, string> }> {
   const info = await artifactInfo()
-  const onchain = utils.arrayify(code ?? (await provider.getCode(address)))
+  const onchain = utils.arrayify(await provider.getCode(address))
   const local = utils.arrayify(info.deployedBytecode)
   if (onchain.length !== local.length) return { ok: false, immutables: {} }
   const masked = new Uint8Array(onchain)
@@ -122,15 +121,12 @@ export async function runtimeMatches(provider: providers.Provider, address: stri
   return { ok: consistent && utils.hexlify(masked) === utils.hexlify(local), immutables }
 }
 
-/// The deployed code is the audited artifact wired to the expected router, WVC and factory. Each problem is pushed to
-/// `problems` as soon as it is read, so a later read that throws cannot discard it; returns `problems`, empty when the
-/// code is right. `code`: as for runtimeMatches.
-export async function codeChecks(provider: providers.Provider, address: string, code?: string, problems: string[] = []): Promise<string[]> {
-  if (!(await runtimeMatches(provider, address, code)).ok) {
-    problems.push('runtime code differs from the artifact')
-    return problems
-  }
+/// The deployed code is the audited artifact wired to the expected router, WVC and factory. Returns problems, empty
+/// when it is.
+export async function codeChecks(provider: providers.Provider, address: string): Promise<string[]> {
+  if (!(await runtimeMatches(provider, address)).ok) return ['runtime code differs from the artifact']
   const c = await settlementAt(address, provider)
+  const problems: string[] = []
   if (utils.getAddress(await c.ROUTER()) !== EXPECTED.router) problems.push('ROUTER()')
   if (utils.getAddress(await c.WVC()) !== EXPECTED.wvc) problems.push('WVC()')
   if (utils.getAddress(await c.FACTORY()) !== EXPECTED.factory) problems.push('FACTORY()')
@@ -148,24 +144,19 @@ export async function creationData(): Promise<string> {
 /// The deployment itself: `deployTx` is a plain creation transaction from the Deployer EOA whose input is
 /// creationData(), it succeeded, and it created `settlement`. The runtime check alone does not prove this: custom
 /// creation code can install the audited runtime with chosen immutables (DEPLOY_BLOCK among them) and pre-set storage,
-/// such as token approvals, without running the audited constructor.
-/// `inputProblems` mean `deployTx` is not shown to be this settlement's creation (not found, which a lagging node can
-/// also cause; not a creation; it created another address): that proves nothing about the deployment, so check
-/// LO_DEPLOY_TX and run again. Once it is shown to have created `settlement`, a wrong sender, input or status is a
-/// state problem, and `block` is its block.
-export async function deployTxChecks(provider: providers.Provider, settlement: string, deployTx: string): Promise<{ problems: string[]; inputProblems: string[]; block?: number }> {
+/// such as token approvals, without running the audited constructor. Returns the problems (empty when it is) and, when
+/// found, the transaction's block.
+export async function deployTxChecks(provider: providers.Provider, settlement: string, deployTx: string): Promise<{ problems: string[]; block?: number }> {
   if (!isTxHash(deployTx)) throw new Error('set LO_DEPLOY_TX to the deployment transaction hash that deploy.ts printed')
   const [tx, receipt] = await Promise.all([provider.getTransaction(deployTx), provider.getTransactionReceipt(deployTx)])
-  if (!tx || !receipt) return { problems: [], inputProblems: [`deploy transaction ${deployTx} not found`] }
-  if (tx.to) return { problems: [], inputProblems: ['deploy transaction is not a contract creation'] }
-  if (!receipt.contractAddress || utils.getAddress(receipt.contractAddress) !== utils.getAddress(settlement)) {
-    return { problems: [], inputProblems: [`deploy transaction created ${receipt.contractAddress}, not ${settlement}`] }
-  }
+  if (!tx || !receipt) return { problems: [`deploy transaction ${deployTx} not found`] }
   const problems: string[] = []
+  if (tx.to) problems.push('deploy transaction is not a contract creation')
+  if (!receipt.contractAddress || utils.getAddress(receipt.contractAddress) !== utils.getAddress(settlement)) problems.push(`deploy transaction created ${receipt.contractAddress}, not ${settlement}`)
   if (utils.getAddress(tx.from) !== EXPECTED.deployer) problems.push(`deploy transaction sent by ${tx.from}, not the Deployer EOA`)
   if (tx.data.toLowerCase() !== (await creationData()).toLowerCase()) problems.push('deploy transaction input != audited creation code + expected constructor arguments')
   if (receipt.status !== 1) problems.push('deploy transaction reverted')
-  return { problems, inputProblems: [], block: receipt.blockNumber }
+  return { problems, block: receipt.blockNumber }
 }
 
 export function isTxHash(h: unknown): h is string {
@@ -246,203 +237,103 @@ export async function safeTxHash(provider: providers.Provider, tx: SafeTxFile): 
   return safe.getTransactionHash(tx.to, tx.value, tx.data, tx.operation, tx.safeTxGas, tx.baseGas, tx.gasPrice, tx.gasToken, tx.refundReceiver, tx.nonce)
 }
 
-// Appends to `out` chunk by chunk, so the logs earlier chunks returned survive a failure in a later one.
-async function scanLogs(provider: providers.Provider, address: string, topics: string[], from: number, to: number, out: providers.Log[]) {
+async function scanLogs(provider: providers.Provider, address: string, topics: string[], from: number, to: number) {
+  const out: providers.Log[] = []
   for (let start = from; start <= to; start += LOG_CHUNK) {
     const end = Math.min(start + LOG_CHUNK - 1, to)
     out.push(...(await provider.getLogs({ address, fromBlock: start, toBlock: end, topics: [topics] })))
   }
+  return out
 }
 
-/// The §9.3 step 4 state checks, in this order:
-/// 1. `deployTx`, the hash deploy.ts prints, created `settlement` (deployTxChecks). Until that is shown nothing links
-///    the address to the deployment, so any failure there is an input problem and the remaining checks do not run.
-/// 2. The code at `settlement` is the audited artifact with the expected wiring (codeChecks). No code at all, from a
-///    creation that succeeded with the audited input, means the node answering is behind: an RPC problem.
-/// 3. DEPLOY_BLOCK() is the creation's block; before acceptance owner = Deployer EOA and pendingOwner = VinuSafe, after
-///    it owner = VinuSafe and pendingOwner = 0; in both, paused and nextOrderId == 1. Read at `toBlock` (latest by
-///    default), each checked as soon as it is read.
-/// 4. No Unpaused or OrderPlaced log from the deploy block through `toBlock`, scanned last.
-/// Ownership that shows another step (accepted already or not nominated yet in pre-accept, not accepted yet in
-/// post-accept) is an input problem naming LO_PHASE or the step, not a state problem. A read that throws becomes an RPC problem and ends the checks, but every
-/// problem already decided stays in the result. `problems` holds them all.
+// The validator has two outcomes, as §9.3 step 4 does: it passes, or it stops the handover with the reasons. Every
+// difference is a problem and every read that fails throws, so nothing unexpected can pass; what a stop means (a
+// wrong input, a node that is behind, or a deployment to abandon) is the operator's call from the reasons, per §9.3.
+
+/// The §9.3 step 4 state checks: `deployTx`, the hash deploy.ts prints, created `settlement` from the audited creation
+/// code (deployTxChecks); the code is the audited artifact with the expected wiring (codeChecks); DEPLOY_BLOCK() is the
+/// creation's block; before acceptance owner = Deployer EOA and pendingOwner = VinuSafe, after it owner = VinuSafe and
+/// pendingOwner = 0; in both, paused, nextOrderId == 1 and no Unpaused or OrderPlaced log from the deploy block through
+/// `toBlock` (latest by default). Returns every problem found; a failed read throws.
 export async function stateChecks(provider: providers.Provider, settlement: string, deployTx: string, phase: 'pre-accept' | 'post-accept', toBlock?: number) {
-  if (!isTxHash(deployTx)) throw new Error('set LO_DEPLOY_TX to the deployment transaction hash that deploy.ts printed')
-  const stateProblems: string[] = []
-  const inputProblems: string[] = []
-  const rpcProblems: string[] = []
-  const reads: Record<string, unknown> = { deployTx }
-  const logs: providers.Log[] = []
-  const result = () => ({ reads, problems: [...inputProblems, ...stateProblems, ...rpcProblems], stateProblems, inputProblems, rpcProblems })
-  try {
-    const created = await deployTxChecks(provider, settlement, deployTx)
-    if (created.inputProblems.length) {
-      inputProblems.push(...created.inputProblems)
-      return result()
-    }
-    stateProblems.push(...created.problems)
-    const runtime = await provider.getCode(settlement)
-    if (runtime === '0x') {
-      if (!created.problems.length) rpcProblems.push(`no code at ${settlement} yet although its creation succeeded: the node is behind, run again`)
-      return result()
-    }
-    const before = stateProblems.length
-    await codeChecks(provider, settlement, runtime, stateProblems)
-    reads.codeMatches = stateProblems.length === before
-    if (!reads.codeMatches) return result()
-    const c = await settlementAt(settlement, provider)
-    const latest = toBlock ?? (await provider.getBlockNumber())
-    reads.block = latest
-    const deployBlock = (await c.DEPLOY_BLOCK()).toNumber()
-    reads.deployBlock = deployBlock
-    if (created.block !== undefined && created.block !== deployBlock) stateProblems.push(`DEPLOY_BLOCK() ${deployBlock} != the deploy transaction's block ${created.block}`)
-    const zero = ethers.constants.AddressZero
-    const owner = utils.getAddress(await c.owner({ blockTag: latest }))
-    reads.owner = owner
-    // An owner that is neither role fails both phases: recorded before the next read can fail.
-    const strangeOwner = owner !== EXPECTED.deployer && owner !== EXPECTED.vinuSafe
-    if (strangeOwner) stateProblems.push(phase === 'pre-accept' ? 'owner() != Deployer EOA' : 'owner() != VinuSafe')
-    const pendingOwner = utils.getAddress(await c.pendingOwner({ blockTag: latest }))
-    reads.pendingOwner = pendingOwner
-    // Ownership that shows another step of the handover is a wrong LO_PHASE or a step not run yet (or a node that is
-    // behind): an input problem, never a reason to abandon.
-    let otherStep: string | undefined
-    if (!strangeOwner && phase === 'pre-accept' && owner === EXPECTED.vinuSafe && pendingOwner === zero) {
-      otherStep = 'owner() is already VinuSafe and pendingOwner() is 0: the acceptance has executed, so run the post-acceptance checks (LO_PHASE=post-accept)'
-    } else if (!strangeOwner && phase === 'pre-accept' && owner === EXPECTED.deployer && pendingOwner === zero) {
-      otherStep = 'pendingOwner() is 0: step 3 (nominate VinuSafe) has not executed, or the node does not show it yet; nominate, then run again'
-    } else if (!strangeOwner && phase === 'post-accept' && owner === EXPECTED.deployer && pendingOwner === EXPECTED.vinuSafe) {
-      otherStep = 'owner() is still the Deployer EOA with VinuSafe pending: the acceptance has not executed, or the node does not show it yet; run again once it is mined'
-    }
-    if (otherStep) inputProblems.push(otherStep)
-    else if (phase === 'pre-accept') {
-      if (!strangeOwner && owner !== EXPECTED.deployer) stateProblems.push('owner() != Deployer EOA')
-      if (pendingOwner !== EXPECTED.vinuSafe) stateProblems.push('pendingOwner() != VinuSafe')
-    } else {
-      if (!strangeOwner && owner !== EXPECTED.vinuSafe) stateProblems.push('owner() != VinuSafe')
-      if (pendingOwner !== zero) stateProblems.push('pendingOwner() != 0')
-    }
-    reads.paused = await c.paused({ blockTag: latest })
-    if (reads.paused !== true) stateProblems.push('paused() != true')
-    reads.nextOrderId = (await c.nextOrderId({ blockTag: latest })).toNumber()
-    if (reads.nextOrderId !== 1) stateProblems.push(`nextOrderId() == ${reads.nextOrderId}, expected 1`)
-    const from = Math.min(deployBlock, created.block ?? deployBlock) // the earlier of the two if they disagree
-    try {
-      await scanLogs(provider, settlement, [c.interface.getEventTopic('Unpaused'), c.interface.getEventTopic('OrderPlaced')], from, latest, logs)
-    } finally {
-      reads.unpausedOrPlacedLogs = logs.length
-      if (logs.length) stateProblems.push(`${logs.length} Unpaused/OrderPlaced log(s) since the deploy block`)
-    }
-  } catch (e: any) {
-    rpcProblems.push(`a read failed, so the checks after it did not run (${String(e?.code ?? 'error')}): ${String(e?.message ?? e).slice(0, 120)}`)
+  const created = await deployTxChecks(provider, settlement, deployTx)
+  const code = await codeChecks(provider, settlement)
+  // Not the audited code: its getters may not exist, so stop here with what was found.
+  if (code.length) return { reads: { deployTx }, problems: [...created.problems, ...code] }
+  const problems = [...created.problems]
+  const c = await settlementAt(settlement, provider)
+  const latest = toBlock ?? (await provider.getBlockNumber())
+  const deployBlock = (await c.DEPLOY_BLOCK()).toNumber()
+  const from = Math.min(deployBlock, created.block ?? deployBlock) // the earlier of the two if they disagree
+  const logs = await scanLogs(provider, settlement, [c.interface.getEventTopic('Unpaused'), c.interface.getEventTopic('OrderPlaced')], from, latest)
+  const reads = {
+    block: latest,
+    owner: await c.owner({ blockTag: latest }),
+    pendingOwner: await c.pendingOwner({ blockTag: latest }),
+    paused: await c.paused({ blockTag: latest }),
+    nextOrderId: (await c.nextOrderId({ blockTag: latest })).toNumber(),
+    unpausedOrPlacedLogs: logs.length,
+    deployBlock,
+    deployTx,
   }
-  return result()
+  if (created.block !== undefined && created.block !== deployBlock) problems.push(`DEPLOY_BLOCK() ${deployBlock} != the deploy transaction's block ${created.block}`)
+  const [owner, pendingOwner] = phase === 'pre-accept' ? [EXPECTED.deployer, EXPECTED.vinuSafe] : [EXPECTED.vinuSafe, ethers.constants.AddressZero]
+  if (utils.getAddress(reads.owner) !== owner) problems.push(phase === 'pre-accept' ? 'owner() != Deployer EOA' : 'owner() != VinuSafe')
+  if (utils.getAddress(reads.pendingOwner) !== pendingOwner) problems.push(phase === 'pre-accept' ? 'pendingOwner() != VinuSafe' : 'pendingOwner() != 0')
+  if (reads.paused !== true) problems.push('paused() != true')
+  if (reads.nextOrderId !== 1) problems.push(`nextOrderId() == ${reads.nextOrderId}, expected 1`)
+  if (reads.unpausedOrPlacedLogs !== 0) problems.push(`${reads.unpausedOrPlacedLogs} Unpaused/OrderPlaced log(s) since the deploy block`)
+  return { reads, problems }
 }
 
 /// Validates a Safe acceptance file against a deployed settlement (§9.3 step 4, the ticket's acceptance criterion):
-/// every field, the nonce rule, the safeTxHash, the pre-accept state checks, and an eth_call of the call from the Safe
-/// (run only once the state checks finish cleanly enough to make its answer mean something; see below).
-/// `fileProblems` mean the file is wrong or stale: regenerate it. `stateProblems` mean the deployment is not in the
-/// state §9.3 requires: abandon it. `inputProblems` mean an input does not match this deployment (LO_DEPLOY_TX is not
-/// LO_SETTLEMENT's creation, or LO_PHASE is the wrong phase): fix it and run again. `rpcProblems` mean a check could not run (a timeout, a rate limit): those checks decided nothing,
-/// so validation fails and must be run again.
+/// every field, the nonce rule, the safeTxHash, the pre-accept state checks, and an eth_call of the call from the Safe.
+/// Returns every problem found (ok when there are none); a failed read throws. The Safe nonce is read again last, so a
+/// Safe transaction mined while the checks ran makes the file stale instead of passing.
 export async function validateSafeTx(provider: providers.JsonRpcProvider, tx: SafeTxFile, settlement: string, opts: { chainId?: number; deployTx: string }) {
-  const fileProblems: string[] = []
+  const problems: string[] = []
   const expectChain = opts.chainId ?? CHAIN_ID
-  if (tx.chainId !== expectChain) fileProblems.push(`chainId ${tx.chainId} != ${expectChain}`)
-  // Field formats first: a field ethers cannot encode would otherwise fail the hash read locally and look like an RPC
-  // failure, and running again with the same file can never pass.
-  const formatProblems: string[] = []
-  for (const k of ['nonce', 'value', 'safeTxGas', 'baseGas', 'gasPrice'] as const) {
-    if (typeof tx[k] !== 'string' || !/^\d+$/.test(tx[k])) formatProblems.push(`${k} ${JSON.stringify(tx[k])} is not a decimal integer string`)
-  }
-  for (const k of ['safe', 'to', 'gasToken', 'refundReceiver'] as const) {
-    if (typeof tx[k] !== 'string' || !utils.isAddress(tx[k])) formatProblems.push(`${k} ${JSON.stringify(tx[k])} is not an address`)
-  }
-  if (typeof tx.data !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(tx.data)) formatProblems.push(`data ${JSON.stringify(tx.data)} is not hex byte data`)
-  fileProblems.push(...formatProblems)
+  if (tx.chainId !== expectChain) problems.push(`chainId ${tx.chainId} != ${expectChain}`)
   const eq = (label: string, a: unknown, b: string) => {
-    if (String(a).toLowerCase() !== b.toLowerCase()) fileProblems.push(`${label}: ${a} != ${b}`)
+    if (String(a).toLowerCase() !== b.toLowerCase()) problems.push(`${label}: ${a} != ${b}`)
   }
   eq('safe', tx.safe, EXPECTED.vinuSafe)
   eq('to', tx.to, settlement)
   eq('value', tx.value, '0')
   eq('data', tx.data, SELECTORS.acceptOwnership)
-  if (tx.operation !== 0) fileProblems.push('operation != 0 (CALL)')
+  if (tx.operation !== 0) problems.push('operation != 0 (CALL)')
   for (const k of ['safeTxGas', 'baseGas', 'gasPrice'] as const) eq(k, tx[k], '0')
   eq('gasToken', tx.gasToken, ethers.constants.AddressZero)
   eq('refundReceiver', tx.refundReceiver, ethers.constants.AddressZero)
-  const rpcProblems: string[] = []
-  // A failed read decides nothing, and the file checks already made stay in the result.
-  const read = async <T>(what: string, f: () => Promise<T>): Promise<T | undefined> => {
-    try {
-      return await f()
-    } catch (e: any) {
-      rpcProblems.push(`${what} could not be read (${String(e?.code ?? 'error')}): ${String(e?.message ?? e).slice(0, 120)}`)
-      return undefined
-    }
-  }
   const safe = new ethers.Contract(EXPECTED.vinuSafe, SAFE_ABI, provider)
-  const safeNonce = async () => (await safe.nonce()).toString() as string
-  const nonce = await read('VinuSafe.nonce()', safeNonce)
-  if (nonce !== undefined && tx.nonce !== nonce) fileProblems.push(`nonce ${tx.nonce} != VinuSafe.nonce() ${nonce}: regenerate the file`)
-  const hash = formatProblems.length ? undefined : await read('the Safe transaction hash', () => safeTxHash(provider, { ...tx, safe: EXPECTED.vinuSafe }))
-  if (!tx.safeTxHash) fileProblems.push('safeTxHash missing')
-  else if (hash !== undefined && tx.safeTxHash.toLowerCase() !== hash.toLowerCase()) fileProblems.push(`safeTxHash ${tx.safeTxHash} != ${hash}`)
-
-  const state = await stateChecks(provider, settlement, opts.deployTx, 'pre-accept')
-  const stateProblems = [...state.stateProblems]
-  const inputProblems = [...state.inputProblems]
-  rpcProblems.push(...state.rpcProblems)
-  // The acceptance is simulated only when the state checks finished on this deployment's audited code with no input
-  // or RPC problem: a revert from another address (a wrong LO_SETTLEMENT), from a handover step that already ran or
-  // has not run (a wrong LO_PHASE), or from state not fully read proves nothing about the deployment. It runs at the
-  // block the state was read at.
-  const simulate = state.reads.codeMatches === true && !state.inputProblems.length && !state.rpcProblems.length
-  const sim = simulate ? await simulateAcceptance(provider, settlement, state.reads.block as number) : { callOk: false }
-  if (sim.stateProblem) stateProblems.push(sim.stateProblem)
-  if (sim.rpcProblem) rpcProblems.push(sim.rpcProblem)
-  // Another Safe transaction mined while the checks ran makes the file stale: read the nonce again last.
-  const nonceAfter = await read('VinuSafe.nonce() after the checks', safeNonce)
-  if (nonce !== undefined && nonceAfter !== undefined && nonceAfter !== nonce) fileProblems.push(`VinuSafe.nonce() moved from ${nonce} to ${nonceAfter} during validation: regenerate the file`)
-  const problems = [...fileProblems, ...inputProblems, ...stateProblems, ...rpcProblems]
-  return { ok: problems.length === 0, problems, fileProblems, inputProblems, stateProblems, rpcProblems, safeTxHash: hash, safeNonce: nonce, callOk: sim.callOk, state: state.reads }
+  const nonce = (await safe.nonce()).toString()
+  if (tx.nonce !== nonce) problems.push(`nonce ${tx.nonce} != VinuSafe.nonce() ${nonce}: regenerate the file`)
+  const hash = await safeTxHash(provider, { ...tx, safe: EXPECTED.vinuSafe })
+  if (!tx.safeTxHash) problems.push('safeTxHash missing')
+  else if (tx.safeTxHash.toLowerCase() !== hash.toLowerCase()) problems.push(`safeTxHash ${tx.safeTxHash} != ${hash}`)
+  // The state is read, and the acceptance simulated, at one block.
+  const block = await provider.getBlockNumber()
+  const state = await stateChecks(provider, settlement, opts.deployTx, 'pre-accept', block)
+  problems.push(...state.problems)
+  const sim = await simulateAcceptance(provider, settlement, utils.hexValue(block))
+  if (sim.problem) problems.push(sim.problem)
+  const nonceAfter = (await safe.nonce()).toString()
+  if (nonceAfter !== nonce) problems.push(`VinuSafe.nonce() moved from ${nonce} to ${nonceAfter} during validation: regenerate the file`)
+  return { ok: problems.length === 0, problems, safeTxHash: hash, safeNonce: nonce, callOk: sim.callOk, state: state.reads }
 }
 
 /// The acceptance itself, from the Safe, against the settlement: a raw eth_call, because ethers v5's provider.call()
-/// returns revert data instead of throwing. It passes only on no error and exactly empty return data. A recognised
-/// revert (isCallRevert) or non-empty return data is a state problem; anything else (a timeout, HTTP 429, a malformed
-/// response or result) proves nothing about the deployment and is an RPC problem: the check must be run again.
-export async function simulateAcceptance(provider: { send(method: string, params: unknown[]): Promise<any> }, settlement: string, block?: number) {
+/// returns revert data instead of throwing. It passes only on no error and exactly empty return data; anything else
+/// (a revert, return data, a malformed result, a failed request) is a problem that stops the handover.
+export async function simulateAcceptance(provider: { send(method: string, params: unknown[]): Promise<any> }, settlement: string, blockTag = 'latest') {
   const what = 'eth_call of acceptOwnership() from VinuSafe'
-  const tag = block === undefined ? 'latest' : utils.hexValue(block)
   try {
-    const ret: unknown = await provider.send('eth_call', [{ from: EXPECTED.vinuSafe, to: settlement, data: SELECTORS.acceptOwnership, value: '0x0' }, tag])
+    const ret: unknown = await provider.send('eth_call', [{ from: EXPECTED.vinuSafe, to: settlement, data: SELECTORS.acceptOwnership, value: '0x0' }, blockTag])
     if (ret === '0x') return { callOk: true }
-    if (typeof ret !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(ret)) {
-      return { callOk: false, rpcProblem: `${what} could not run (malformed result): ${JSON.stringify(ret)?.slice(0, 74)}` }
-    }
-    return { callOk: false, stateProblem: `${what} returned ${ret.slice(0, 74)}, expected 0x` }
+    return { callOk: false, problem: `${what} returned ${JSON.stringify(ret)?.slice(0, 74)}, expected "0x"` }
   } catch (e: any) {
-    const text = String(e?.message ?? e).slice(0, 120)
-    if (isCallRevert(e)) return { callOk: false, stateProblem: `${what} reverts: ${text}` }
-    return { callOk: false, rpcProblem: `${what} could not run (${String(e?.code ?? 'error')}): ${text}` }
+    return { callOk: false, problem: `${what} failed (${String(e?.code ?? 'error')}): ${String(e?.message ?? e).slice(0, 120)}` }
   }
-}
-
-/// A revert of the call itself, recognised by the error's shape, never by the word "revert" anywhere in it (a gateway
-/// error body can contain it). Chain 207 answers a reverting eth_call with JSON-RPC error -32000 "execution reverted"
-/// (geth uses code 3 with "execution reverted: <reason>"). The in-process Hardhat network throws a SolidityError with
-/// no `code` whose message starts with its VM wording; an error relayed from a node always carries a numeric code, so
-/// the VM wording counts only without one (a gateway's -32603 "revert..." is not a revert). Hardhat's own errors
-/// (HH110, an invalid JSON-RPC response) and ethers' transport errors (string codes such as SERVER_ERROR or TIMEOUT)
-/// are never reverts.
-export function isCallRevert(e: any): boolean {
-  if (!e || e._isHardhatError === true || typeof e.code === 'string') return false
-  const msg = String(e.message ?? '')
-  if (e.code === 3 || e.code === -32000) return /^execution reverted(:|$)/i.test(msg)
-  if (e.code !== undefined) return false
-  return /^(VM Exception while processing transaction: )?(reverted\b|revert\b|invalid opcode|Transaction reverted)/i.test(msg)
 }
 
 /// Signatures for a Safe transaction whose hash every listed owner approved with approveHash, or that one of them
