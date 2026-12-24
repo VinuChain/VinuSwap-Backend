@@ -1,0 +1,78 @@
+{
+  "cancel/ERC-20/expensive-balanceOf-burner": {
+    "gasLimit": 599234,
+    "settlementSpare": 24986
+  },
+  "cancel/ERC-20/reject": {
+    "gasLimit": 196674,
+    "settlementSpare": 34913
+  },
+  "cancel/ERC-20/cold-burner": {
+    "gasLimit": 196674,
+    "settlementSpare": 24986
+  },
+  "cancel/ERC-20/7702-burner": {
+    "gasLimit": 196674,
+    "settlementSpare": 22386
+  },
+  "cancel/ERC-20/eoa": {
+    "gasLimit": 196674,
+    "settlementSpare": 97961
+  },
+  "cancel/ERC-20/revert-bomb": {
+    "gasLimit": 179574,
+    "settlementSpare": 42086
+  },
+  "cancel/ERC-20/return-bomb": {
+    "gasLimit": 179574,
+    "settlementSpare": 24986
+  },
+  "cancel/nativeIn/reject": {
+    "gasLimit": 180924,
+    "settlementSpare": 59313
+  },
+  "cancel/nativeIn/cold-burner": {
+    "gasLimit": 180924,
+    "settlementSpare": 49386
+  },
+  "cancel/nativeIn/7702-burner": {
+    "gasLimit": 180924,
+    "settlementSpare": 46786
+  },
+  "cancel/nativeIn/eoa": {
+    "gasLimit": 180924,
+    "settlementSpare": 97961
+  },
+  "cancel/nativeIn/revert-bomb": {
+    "gasLimit": 180924,
+    "settlementSpare": 66486
+  },
+  "cancel/nativeIn/return-bomb": {
+    "gasLimit": 180924,
+    "settlementSpare": 49386
+  },
+  "fill/reject": {
+    "gasLimit": 359670,
+    "settlementSpare": 36824
+  },
+  "fill/burner": {
+    "gasLimit": 359670,
+    "settlementSpare": 26897
+  },
+  "fill/7702-burner": {
+    "gasLimit": 350387,
+    "settlementSpare": 24297
+  },
+  "fill/eoa": {
+    "gasLimit": 350387,
+    "settlementSpare": 99872
+  },
+  "fill/revert-bomb": {
+    "gasLimit": 324927,
+    "settlementSpare": 43997
+  },
+  "fill/return-bomb": {
+    "gasLimit": 324927,
+    "settlementSpare": 26897
+  }
+}

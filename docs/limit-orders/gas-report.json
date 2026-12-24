@@ -1,0 +1,159 @@
+{
+  "generated": "2026-12-24T10:44:43.292Z",
+  "method": "est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over real-token plain fills with h hops) rounded up to 1,000 (the capped synthetic-token row checks the formula at the cap and is not in FILL_GAS); PAYOUT_SLACK = min(est - x)",
+  "fills": [
+    {
+      "name": "h1 native WVC->USDT, 1 VC, full",
+      "hops": 1,
+      "payee": "EOA",
+      "est": 345864,
+      "L": 432330,
+      "capped": false,
+      "x": 245992,
+      "charged": 264625,
+      "slack": 99872,
+      "xAtEst": 245992,
+      "block": 15719175
+    },
+    {
+      "name": "h1 native WVC->USDT, 50 VC, full",
+      "hops": 1,
+      "payee": "EOA",
+      "est": 329066,
+      "L": 411333,
+      "capped": false,
+      "x": 229194,
+      "charged": 247407,
+      "slack": 99872,
+      "xAtEst": 229194,
+      "block": 15719180
+    },
+    {
+      "name": "h1 native WVC->USDT, 4 of 10 VC, partial",
+      "hops": 1,
+      "payee": "EOA",
+      "est": 325961,
+      "L": 407452,
+      "capped": false,
+      "x": 226089,
+      "charged": 244225,
+      "slack": 99872,
+      "xAtEst": 226089,
+      "block": 15719185
+    },
+    {
+      "name": "h1 native WVC->USDT, 1 VC, full, contract payee",
+      "hops": 1,
+      "payee": "contract",
+      "est": 337647,
+      "L": 422059,
+      "capped": false,
+      "x": 235560,
+      "charged": 254209,
+      "slack": 102087,
+      "xAtEst": 235560,
+      "block": 15719191
+    },
+    {
+      "name": "h1 ERC-20 USDT->WVC, full",
+      "hops": 1,
+      "payee": "EOA",
+      "est": 348781,
+      "L": 435977,
+      "capped": false,
+      "x": 248909,
+      "charged": 267615,
+      "slack": 99872,
+      "xAtEst": 248909,
+      "block": 15719184
+    },
+    {
+      "name": "h2 ERC-20 USDT->WVC->VINU, first half",
+      "hops": 2,
+      "payee": "EOA",
+      "est": 453195,
+      "L": 566494,
+      "capped": false,
+      "x": 353323,
+      "charged": 374640,
+      "slack": 99872,
+      "xAtEst": 353323,
+      "block": 15719190
+    },
+    {
+      "name": "h2 ERC-20 USDT->WVC->VINU, final half",
+      "hops": 2,
+      "payee": "EOA",
+      "est": 438919,
+      "L": 548649,
+      "capped": false,
+      "x": 339047,
+      "charged": 360007,
+      "slack": 99872,
+      "xAtEst": 339047,
+      "block": 15719191
+    },
+    {
+      "name": "h3 ERC-20 VINU->WVC->USDT->VIR, full",
+      "hops": 3,
+      "payee": "EOA",
+      "est": 562948,
+      "L": 703685,
+      "capped": false,
+      "x": 463076,
+      "charged": 487136,
+      "slack": 99872,
+      "xAtEst": 463076,
+      "block": 15719196
+    },
+    {
+      "name": "capped: expensive tokenOut balanceOf, h1, local pool",
+      "hops": 1,
+      "payee": "EOA",
+      "est": 862423,
+      "L": 1000000,
+      "capped": true,
+      "x": 762551,
+      "charged": 786295,
+      "slack": 99872,
+      "xAtEst": 762551,
+      "block": 22
+    }
+  ],
+  "others": [
+    {
+      "name": "placeOrder, native VC (first order: cold escrow slots)",
+      "est": 285451,
+      "x": 283316
+    },
+    {
+      "name": "placeOrder, native VC (second order)",
+      "est": 234151,
+      "x": 232016
+    },
+    {
+      "name": "placeOrder, ERC-20 USDT",
+      "est": 277629,
+      "x": 275494
+    },
+    {
+      "name": "cancelOrder, native VC (one payout of amountIn + fee)",
+      "est": 180748,
+      "x": 80287
+    },
+    {
+      "name": "cancelOrder, ERC-20 USDT (token refund + VC fee payout)",
+      "est": 196989,
+      "x": 96528
+    }
+  ],
+  "derived": {
+    "FILL_GAS": {
+      "1": 295000,
+      "2": 413000,
+      "3": 536000
+    },
+    "PAYOUT_SLACK": 99872,
+    "PAYOUT_SLACK_MAX": 102087
+  }
+}
