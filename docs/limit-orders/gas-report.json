@@ -1,6 +1,6 @@
 {
-  "generated": "2026-12-24T10:44:43.292Z",
-  "method": "est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over real-token plain fills with h hops) rounded up to 1,000 (the capped synthetic-token row checks the formula at the cap and is not in FILL_GAS); PAYOUT_SLACK = min(est - x)",
+  "generated": "2026-12-24T21:39:37.815Z",
+  "method": "est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over the real-token (synthetic: false) plain fills with h hops) rounded up to 1,000; the synthetic-token row checks the formula at the cap and is not in FILL_GAS, and a real-token fill at the cap stops the report; PAYOUT_SLACK = min(est - x) over the same real-token fills",
   "fills": [
     {
       "name": "h1 native WVC->USDT, 1 VC, full",
@@ -9,11 +9,16 @@
       "est": 345864,
       "L": 432330,
       "capped": false,
+      "synthetic": false,
       "x": 245992,
       "charged": 264625,
       "slack": 99872,
       "xAtEst": 245992,
-      "block": 15719175
+      "localBlock": 15723461,
+      "upstream": {
+        "number": 15723453,
+        "hash": "0x0000219000000d93e16b03b61c109d7127cdba6660516568e451e6d52805d441"
+      }
     },
     {
       "name": "h1 native WVC->USDT, 50 VC, full",
@@ -22,11 +27,16 @@
       "est": 329066,
       "L": 411333,
       "capped": false,
+      "synthetic": false,
       "x": 229194,
       "charged": 247407,
       "slack": 99872,
       "xAtEst": 229194,
-      "block": 15719180
+      "localBlock": 15723466,
+      "upstream": {
+        "number": 15723453,
+        "hash": "0x0000219000000d93e16b03b61c109d7127cdba6660516568e451e6d52805d441"
+      }
     },
     {
       "name": "h1 native WVC->USDT, 4 of 10 VC, partial",
@@ -35,11 +45,16 @@
       "est": 325961,
       "L": 407452,
       "capped": false,
+      "synthetic": false,
       "x": 226089,
       "charged": 244225,
       "slack": 99872,
       "xAtEst": 226089,
-      "block": 15719185
+      "localBlock": 15723471,
+      "upstream": {
+        "number": 15723453,
+        "hash": "0x0000219000000d93e16b03b61c109d7127cdba6660516568e451e6d52805d441"
+      }
     },
     {
       "name": "h1 native WVC->USDT, 1 VC, full, contract payee",
@@ -48,11 +63,16 @@
       "est": 337647,
       "L": 422059,
       "capped": false,
+      "synthetic": false,
       "x": 235560,
       "charged": 254209,
       "slack": 102087,
       "xAtEst": 235560,
-      "block": 15719191
+      "localBlock": 15723477,
+      "upstream": {
+        "number": 15723453,
+        "hash": "0x0000219000000d93e16b03b61c109d7127cdba6660516568e451e6d52805d441"
+      }
     },
     {
       "name": "h1 ERC-20 USDT->WVC, full",
@@ -61,11 +81,16 @@
       "est": 348781,
       "L": 435977,
       "capped": false,
+      "synthetic": false,
       "x": 248909,
       "charged": 267615,
       "slack": 99872,
       "xAtEst": 248909,
-      "block": 15719184
+      "localBlock": 15723470,
+      "upstream": {
+        "number": 15723459,
+        "hash": "0x0000219000000dc886bb6be5549e0affe67e7af3885b1fdf3f312e1a0cc1e0a6"
+      }
     },
     {
       "name": "h2 ERC-20 USDT->WVC->VINU, first half",
@@ -74,11 +99,16 @@
       "est": 453195,
       "L": 566494,
       "capped": false,
+      "synthetic": false,
       "x": 353323,
       "charged": 374640,
       "slack": 99872,
       "xAtEst": 353323,
-      "block": 15719190
+      "localBlock": 15723475,
+      "upstream": {
+        "number": 15723464,
+        "hash": "0x0000219000000df980a2cc44000822a2f24c6654b571e7ceeb80d7654f5e2ed2"
+      }
     },
     {
       "name": "h2 ERC-20 USDT->WVC->VINU, final half",
@@ -87,11 +117,16 @@
       "est": 438919,
       "L": 548649,
       "capped": false,
+      "synthetic": false,
       "x": 339047,
       "charged": 360007,
       "slack": 99872,
       "xAtEst": 339047,
-      "block": 15719191
+      "localBlock": 15723476,
+      "upstream": {
+        "number": 15723464,
+        "hash": "0x0000219000000df980a2cc44000822a2f24c6654b571e7ceeb80d7654f5e2ed2"
+      }
     },
     {
       "name": "h3 ERC-20 VINU->WVC->USDT->VIR, full",
@@ -100,11 +135,16 @@
       "est": 562948,
       "L": 703685,
       "capped": false,
+      "synthetic": false,
       "x": 463076,
       "charged": 487136,
       "slack": 99872,
       "xAtEst": 463076,
-      "block": 15719196
+      "localBlock": 15723481,
+      "upstream": {
+        "number": 15723470,
+        "hash": "0x0000219000000e2e2264a7260efbc6a94b22c8930e8152b6a5b080dca546ebd9"
+      }
     },
     {
       "name": "capped: expensive tokenOut balanceOf, h1, local pool",
@@ -113,38 +153,60 @@
       "est": 862423,
       "L": 1000000,
       "capped": true,
+      "synthetic": true,
       "x": 762551,
       "charged": 786295,
       "slack": 99872,
       "xAtEst": 762551,
-      "block": 22
+      "localBlock": 22,
+      "upstream": null
     }
   ],
   "others": [
     {
       "name": "placeOrder, native VC (first order: cold escrow slots)",
       "est": 285451,
-      "x": 283316
+      "x": 283316,
+      "upstream": {
+        "number": 15723479,
+        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+      }
     },
     {
       "name": "placeOrder, native VC (second order)",
       "est": 234151,
-      "x": 232016
+      "x": 232016,
+      "upstream": {
+        "number": 15723479,
+        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+      }
     },
     {
       "name": "placeOrder, ERC-20 USDT",
       "est": 277629,
-      "x": 275494
+      "x": 275494,
+      "upstream": {
+        "number": 15723479,
+        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+      }
     },
     {
       "name": "cancelOrder, native VC (one payout of amountIn + fee)",
       "est": 180748,
-      "x": 80287
+      "x": 80287,
+      "upstream": {
+        "number": 15723479,
+        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+      }
     },
     {
       "name": "cancelOrder, ERC-20 USDT (token refund + VC fee payout)",
       "est": 196989,
-      "x": 96528
+      "x": 96528,
+      "upstream": {
+        "number": 15723479,
+        "hash": "0x0000219000000e86742312107c19647ea23f6dd772342e3229e55d3beaa8ccf6"
+      }
     }
   ],
   "derived": {

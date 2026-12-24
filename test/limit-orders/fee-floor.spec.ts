@@ -38,6 +38,31 @@ async function expensiveStack(burn: number) {
 describe('LimitOrderSettlement keeper fee floor for expensive tokens (§8.1)', function () {
   this.timeout(300_000)
 
+  it('charged() and keeperLimit() match hand-computed §8.1 vectors, and every committed gas-report row satisfies them', () => {
+    // charged = x + floor((L - x) / 10), worked by hand.
+    expect(charged(762_551, 1_000_000)).to.equal(786_295) // 762,551 + floor(237,449 / 10) = 762,551 + 23,744
+    expect(charged(100, 100)).to.equal(100)
+    expect(charged(99, 100)).to.equal(99) // floor(1 / 10) = 0
+    expect(charged(90, 100)).to.equal(91)
+    expect(charged(0, 10)).to.equal(1)
+    // L = min(ceil(1.25 est), 1,000,000).
+    expect(keeperLimit(4)).to.equal(5)
+    expect(keeperLimit(5)).to.equal(7) // ceil(6.25)
+    expect(keeperLimit(799_999)).to.equal(999_999) // ceil(999,998.75)
+    expect(keeperLimit(800_000)).to.equal(1_000_000)
+    expect(keeperLimit(800_001)).to.equal(1_000_000) // capped
+    // The committed rows, checked in integer arithmetic independent of the helpers.
+    for (const f of report.fills) {
+      const x = BigInt(f.x)
+      const L = BigInt(f.L)
+      expect(BigInt(f.charged), `${f.name}: charged`).to.equal(x + (L - x) / 10n)
+      const est = BigInt(f.est)
+      const ceil125 = (est * 125n + 99n) / 100n
+      expect(BigInt(f.L), `${f.name}: L`).to.equal(ceil125 < 1_000_000n ? ceil125 : 1_000_000n)
+      expect(BigInt(f.slack), `${f.name}: slack`).to.equal(est - x)
+    }
+  })
+
   it('prices a capped fill by its charged gas, so a fee at the floor covers the keeper and the FILL_GAS baseline would not', async () => {
     const { s, order } = await expensiveStack(125_000)
     // The keeper evaluates an order from its own estimate. A probe order sets the fee the trader would need.

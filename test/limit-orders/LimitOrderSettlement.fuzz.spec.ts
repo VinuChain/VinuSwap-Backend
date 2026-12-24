@@ -14,7 +14,7 @@
 //    4 x 50); LO_FUZZ_SEED picks the first seed; setting any of the three skips that final check.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { BigNumber, Contract, utils } from 'ethers'
+import { BigNumber, Contract, constants, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { E18, Stack, createPool, deployStack, encodePath, latestTimestamp } from './shared/fixture'
 
@@ -256,15 +256,11 @@ async function fuzzRun(seed: number, steps: number) {
     return parts.join('|')
   }
 
-  async function expectRevertUnchanged(label: string, send: () => Promise<any>) {
+  // The action must revert with exactly the custom error the model predicts: a provider or encoding failure, or any
+  // other revert, fails the run instead of passing as a revert.
+  async function expectRevertUnchanged(label: string, error: string, send: () => Promise<any>) {
     const before = await snapshotAll()
-    let reverted = false
-    try {
-      await (await send()).wait()
-    } catch {
-      reverted = true
-    }
-    expect(reverted, `${label}: expected a revert`).to.equal(true)
+    await expect(send(), `${label}: expected ${error}`).to.be.revertedWithCustomError(c, error)
     expect(await snapshotAll(), `${label}: state changed by a revert`).to.equal(before)
   }
 
@@ -368,7 +364,7 @@ async function fuzzRun(seed: number, steps: number) {
         await tIn.connect(trader).approve(c.address, amountIn)
       }
       if (paused) {
-        await expectRevertUnchanged(`${label} place while paused`, () => c.connect(trader).placeOrder(params, { value }))
+        await expectRevertUnchanged(`${label} place while paused`, 'EnforcedPause', () => c.connect(trader).placeOrder(params, { value }))
         if (!nativeIn) await tIn.connect(trader).approve(c.address, 0)
       } else {
         await (await c.connect(trader).placeOrder(params, { value })).wait()
@@ -390,7 +386,9 @@ async function fuzzRun(seed: number, steps: number) {
       const now = (await latestTimestamp()) + 1
       const ok = !paused && g.status === Status.Open && now <= g.deadline && legal(rem, g.minFillIn, fillIn)
       if (!ok) {
-        await expectRevertUnchanged(`${label} illegal fill`, () => c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 }))
+        // §5.4 check order: paused, then not Open, then expired, then the amount.
+        const error = paused ? 'EnforcedPause' : g.status !== Status.Open ? 'OrderNotOpen' : now > g.deadline ? 'OrderExpired' : 'InvalidFillAmount'
+        await expectRevertUnchanged(`${label} illegal fill`, error, () => c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 }))
       } else {
         await legalFill(g, fillIn, path, keeper, label)
       }
@@ -402,7 +400,9 @@ async function fuzzRun(seed: number, steps: number) {
       const now = (await latestTimestamp()) + 1
       const ok = g.status === Status.Open && (byOwner || now > g.deadline)
       if (!ok) {
-        await expectRevertUnchanged(`${label} illegal cancel`, () => c.connect(caller).cancelOrder(g.id))
+        // §5.5 check order: not Open, then a stranger before the deadline.
+        const error = g.status !== Status.Open ? 'OrderNotOpen' : 'NotOrderOwner'
+        await expectRevertUnchanged(`${label} illegal cancel`, error, () => c.connect(caller).cancelOrder(g.id))
       } else {
         const tIn = sym(g.tokenIn)
         const balBefore = BigInt((await tIn.balanceOf(c.address)).toString())
@@ -415,24 +415,44 @@ async function fuzzRun(seed: number, steps: number) {
       }
     } else if (action < 88) {
       // ---- admin: pause / unpause / ownership, by the owner or a stranger (I6: nothing else changes)
+      // The model predicts each outcome: an authorised, valid action must succeed, anything else must revert with
+      // its own error, and afterwards paused, owner and pendingOwner must equal the model.
       const before = await snapshotAll()
       const which = rng.int(4)
       const byOwner = rng.int(3) !== 0
       const who = byOwner ? owner : s.stranger
-      try {
-        if (which === 0) await (await c.connect(who).pause()).wait()
-        else if (which === 1) await (await c.connect(who).unpause()).wait()
-        else if (which === 2) {
-          const next = rng.pick([s.others[3], s.others[4]])
+      let expectPaused = paused
+      if (which === 0) {
+        if (!byOwner) await expect(c.connect(who).pause()).to.be.revertedWithCustomError(c, 'OwnableUnauthorizedAccount')
+        else if (paused) await expect(c.connect(who).pause()).to.be.revertedWithCustomError(c, 'EnforcedPause')
+        else {
+          await (await c.connect(who).pause()).wait()
+          expectPaused = true
+        }
+      } else if (which === 1) {
+        if (!byOwner) await expect(c.connect(who).unpause()).to.be.revertedWithCustomError(c, 'OwnableUnauthorizedAccount')
+        else if (!paused) await expect(c.connect(who).unpause()).to.be.revertedWithCustomError(c, 'ExpectedPause')
+        else {
+          await (await c.connect(who).unpause()).wait()
+          expectPaused = false
+        }
+      } else if (which === 2) {
+        const next = rng.pick([s.others[3], s.others[4]])
+        if (!byOwner) await expect(c.connect(who).transferOwnership(next.address)).to.be.revertedWithCustomError(c, 'OwnableUnauthorizedAccount')
+        else {
           await (await c.connect(who).transferOwnership(next.address)).wait()
+          expect(await c.pendingOwner(), `${label}: pendingOwner`).to.equal(next.address)
           await (await c.connect(next).acceptOwnership()).wait()
           owner = next
-        } else await (await c.connect(who).renounceOwnership()).wait()
-      } catch {
-        // unauthorised, already paused/unpaused, or renounce: all revert
+        }
+      } else {
+        await expect(c.connect(who).renounceOwnership()).to.be.revertedWithCustomError(c, 'RenounceDisabled')
       }
+      expect(await c.paused(), `${label}: paused`).to.equal(expectPaused)
+      expect(await c.owner(), `${label}: owner`).to.equal(owner.address)
+      expect(await c.pendingOwner(), `${label}: pendingOwner`).to.equal(constants.AddressZero)
       const after = await snapshotAll()
-      // Only paused / owner / pendingOwner may differ.
+      // I6: nothing but paused / owner / pendingOwner may differ.
       expect(after.split('|').slice(0, -3).join('|'), `${label}: I6`).to.equal(before.split('|').slice(0, -3).join('|'))
     } else if (action < 93) {
       // ---- time jump (orders expire)

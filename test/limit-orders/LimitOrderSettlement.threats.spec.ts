@@ -270,11 +270,15 @@ describe('LimitOrderSettlement threats (§10)', function () {
     }
 
     async function sameBlock(first: () => Promise<any>, second: () => Promise<any>) {
+      let a: any, b: any
       await network.provider.send('evm_setAutomine', [false])
-      const a = await first()
-      const b = await second()
-      await network.provider.send('evm_mine', [])
-      await network.provider.send('evm_setAutomine', [true])
+      try {
+        a = await first()
+        b = await second()
+        await network.provider.send('evm_mine', [])
+      } finally {
+        await network.provider.send('evm_setAutomine', [true])
+      }
       const ra = await ethers.provider.getTransactionReceipt(a.hash)
       const rb = await ethers.provider.getTransactionReceipt(b.hash)
       expect(ra.blockNumber).to.equal(rb.blockNumber)
@@ -336,6 +340,29 @@ describe('LimitOrderSettlement threats (§10)', function () {
       expect(await s.settlement.escrowedToken(stx.address)).to.equal(E18.mul(2))
       expect(await s.settlement.remainingIn(2)).to.equal(E18)
       expect(await s.settlement.statusOf(1)).to.equal(Status.Open)
+    })
+
+    it('a token that starts taxing the owner\'s receipt after placement still cancels: exact settlement debit, reduced owner credit, neighbour intact (§5.5)', async () => {
+      const s = await loadFixture(deployStack)
+      const fot = await (await ethers.getContractFactory('LOFeeOnTransferToken')).deploy(0)
+      await fot.configure(0, false) // no tax at placement
+      const p = await defaultParams(s, { tokenIn: fot.address, minAmountOut: 1 })
+      const id = await place(s, p)
+      const neighbour = await place(s, p, s.others[0])
+      await fot.configure(100, false)
+      await fot.setTaxedTo(s.trader.address, true) // from now on, 1% of every transfer to the owner is burned
+      const settlementBefore = await fot.balanceOf(s.settlement.address)
+      const ownerBefore = await fot.balanceOf(s.trader.address)
+      await expect(s.settlement.connect(s.trader).cancelOrder(id))
+        .to.emit(s.settlement, 'OrderCancelled')
+        .withArgs(id, s.trader.address, E18, p.keeperFee, false)
+      expect(settlementBefore.sub(await fot.balanceOf(s.settlement.address)), 'exact settlement debit').to.equal(E18)
+      expect((await fot.balanceOf(s.trader.address)).sub(ownerBefore), 'owner credit after the 1% tax').to.equal(E18.sub(E18.div(100)))
+      expect(await s.settlement.statusOf(id)).to.equal(Status.Cancelled)
+      expect(await s.settlement.escrowedToken(fot.address)).to.equal(E18)
+      expect(await fot.balanceOf(s.settlement.address)).to.equal(E18)
+      expect(await s.settlement.remainingIn(neighbour)).to.equal(E18)
+      expect(await s.settlement.statusOf(neighbour)).to.equal(Status.Open)
     })
 
     async function taxedIntermediate() {

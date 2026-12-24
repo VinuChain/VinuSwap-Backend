@@ -406,6 +406,59 @@ describe('LimitOrderSettlement', function () {
         .to.be.revertedWithCustomError(s.settlement, 'InsufficientOutput')
     })
 
+    it('approves the router for exactly fillIn and resets the approval to zero after each swap, on a partial and the final fill (§5.4)', async () => {
+      const s = await loadFixture(stackWithPools)
+      const id = await place(s, await defaultParams(s, { minAmountOut: 1, minFillIn: E18.div(4) }))
+      const path = encodePath([s.tokenA.address, s.tokenB.address])
+      const topic = s.tokenA.interface.getEventTopic('Approval')
+      // OpenZeppelin 5 emits Approval on approve() only, not when transferFrom spends an allowance, so these are
+      // exactly the settlement's own approve calls in the fill.
+      for (const fillIn of [E18.div(4), E18.mul(3).div(4)]) {
+        const r = await (await s.settlement.connect(s.keeper).fill(id, fillIn, path)).wait()
+        const approvals = r.logs
+          .filter((l: any) => l.address === s.tokenA.address && l.topics[0] === topic)
+          .map((l: any) => s.tokenA.interface.parseLog(l).args)
+          .map((a: any) => [a.owner, a.spender, a.value.toString()])
+        expect(approvals).to.deep.equal([
+          [s.settlement.address, s.router.address, fillIn.toString()],
+          [s.settlement.address, s.router.address, '0'],
+        ])
+        expect(await s.tokenA.allowance(s.settlement.address, s.router.address)).to.equal(0)
+      }
+      expect(await s.settlement.statusOf(id)).to.equal(Status.Filled)
+    })
+
+    it('returns, emits and delivers the same net amountOut, passing at exactly requiredOut and failing one unit above it (T9)', async () => {
+      const s = await loadFixture(deployStack)
+      const fot = await (await ethers.getContractFactory('LOFeeOnTransferToken')).deploy(0)
+      await createPool(s, s.tokenA, fot)
+      await fot.configure(100, false) // 1% tax on transfers to the recipient only
+      await fot.setTaxedTo(s.trader.address, true)
+      const path = encodePath([s.tokenA.address, fot.address])
+      const amountIn = E18.div(1000)
+      const params = (minAmountOut: BigNumber | number) => defaultParams(s, { tokenOut: fot.address, amountIn, minAmountOut })
+      // The net output the recipient would receive from this state, read through fill()'s return value.
+      const s0 = await network.provider.send('evm_snapshot', [])
+      const probeId = await place(s, await params(1))
+      const net: BigNumber = await s.settlement.connect(s.keeper).callStatic.fill(probeId, amountIn, path)
+      await network.provider.send('evm_revert', [s0])
+      expect(net).to.be.gt(0)
+      // requiredOut equal to the net output: the fill passes, and the return value, the event and the recipient's
+      // balance change all equal the net amount.
+      const s1 = await network.provider.send('evm_snapshot', [])
+      const id = await place(s, await params(net))
+      expect(await s.settlement.requiredOut(id, amountIn)).to.equal(net)
+      expect(await s.settlement.connect(s.keeper).callStatic.fill(id, amountIn, path)).to.equal(net)
+      const before = await fot.balanceOf(s.trader.address)
+      const tx = await s.settlement.connect(s.keeper).fill(id, amountIn, path)
+      expect((await fot.balanceOf(s.trader.address)).sub(before)).to.equal(net)
+      await expect(tx).to.emit(s.settlement, 'OrderFilled').withArgs(id, s.keeper.address, amountIn, net, anyUint, 0)
+      await network.provider.send('evm_revert', [s1])
+      // One unit above the net output: the router's gross output still clears it, the net check does not.
+      const id2 = await place(s, await params(net.add(1)))
+      await expect(s.settlement.connect(s.keeper).fill(id2, amountIn, path)).to.be.revertedWithCustomError(s.settlement, 'InsufficientOutput')
+    })
+
     it('reverts while paused (EnforcedPause) and fills again after unpause', async () => {
       const s = await loadFixture(stackWithPools)
       await place(s, await defaultParams(s, { minAmountOut: 1 }))
@@ -453,6 +506,9 @@ describe('LimitOrderSettlement', function () {
       await place(s, later) // 5: Open after the others expire
       await c.connect(s.keeper).fill(5, 40, path)
       await increaseTime(DAY + 10)
+      // Fill amounts that an Open order would reject with InvalidFillAmount: zero, below minFillIn, a non-final amount
+      // leaving dust below minFillIn, and more than the order.
+      const PRECEDENCE_AMOUNTS = [0, 29, 31, 101]
 
       // Unknown ids: 0 and nextOrderId.
       for (const id of [0, 6]) {
@@ -461,7 +517,11 @@ describe('LimitOrderSettlement', function () {
         await expect(c.remainingIn(id)).to.be.revertedWithCustomError(c, 'UnknownOrder')
         await expect(c.requiredOut(id, 30)).to.be.revertedWithCustomError(c, 'UnknownOrder')
         await expect(c.feeFor(id, 30)).to.be.revertedWithCustomError(c, 'UnknownOrder')
-        await expect(c.requiredOut(id, 0)).to.be.revertedWithCustomError(c, 'UnknownOrder') // precedence over InvalidFillAmount
+        for (const bad of PRECEDENCE_AMOUNTS) {
+          // precedence over InvalidFillAmount, in both views
+          await expect(c.requiredOut(id, bad)).to.be.revertedWithCustomError(c, 'UnknownOrder')
+          await expect(c.feeFor(id, bad)).to.be.revertedWithCustomError(c, 'UnknownOrder')
+        }
       }
       // Open before the deadline (order 5, 60 remaining, minFillIn 30).
       expect((await c.getOrder(5)).status).to.equal(Status.Open)
@@ -481,7 +541,11 @@ describe('LimitOrderSettlement', function () {
         expect(await c.remainingIn(id)).to.equal(rem)
         await expect(c.requiredOut(id, 30)).to.be.revertedWithCustomError(c, 'OrderExpired')
         await expect(c.feeFor(id, 30)).to.be.revertedWithCustomError(c, 'OrderExpired')
-        await expect(c.requiredOut(id, 0)).to.be.revertedWithCustomError(c, 'OrderExpired') // precedence over InvalidFillAmount
+        for (const bad of PRECEDENCE_AMOUNTS) {
+          // precedence over InvalidFillAmount, in both views
+          await expect(c.requiredOut(id, bad)).to.be.revertedWithCustomError(c, 'OrderExpired')
+          await expect(c.feeFor(id, bad)).to.be.revertedWithCustomError(c, 'OrderExpired')
+        }
       }
       // Filled (3) and Cancelled (4).
       for (const [id, st] of [[3, Status.Filled], [4, Status.Cancelled]]) {
@@ -490,7 +554,11 @@ describe('LimitOrderSettlement', function () {
         expect(await c.remainingIn(id)).to.equal(0)
         await expect(c.requiredOut(id, 30)).to.be.revertedWithCustomError(c, 'OrderNotOpen')
         await expect(c.feeFor(id, 30)).to.be.revertedWithCustomError(c, 'OrderNotOpen')
-        await expect(c.feeFor(id, 0)).to.be.revertedWithCustomError(c, 'OrderNotOpen') // precedence
+        for (const bad of PRECEDENCE_AMOUNTS) {
+          // precedence over InvalidFillAmount, in both views
+          await expect(c.requiredOut(id, bad)).to.be.revertedWithCustomError(c, 'OrderNotOpen')
+          await expect(c.feeFor(id, bad)).to.be.revertedWithCustomError(c, 'OrderNotOpen')
+        }
       }
       // A cancelled order keeps its stored fields.
       const o4 = await c.getOrder(4)

@@ -1,11 +1,13 @@
 // EVM gas parity between chain 207's own node and the Hardhat fork the gas report runs on.
 //
-//   VINUSWAP_RPC_URL=http://127.0.0.1:8547 npx hardhat run scripts/limit-orders/evm-parity.ts
+//   LO_PARITY_OUT=docs/limit-orders/evm-parity.json VINUSWAP_RPC_URL=http://127.0.0.1:8547 npx hardhat run scripts/limit-orders/evm-parity.ts
 //
 // For the same transactions at the same state, it finds the exact lowest passing gas limit twice: on chain 207 with
 // eth_call at block N (read-only, nothing is sent), and on a Hardhat fork of block N. The transactions are a VC ->
 // USDT and a VC -> VINU router swap paid in native VC, and the creation of LimitOrderSettlement itself.
-// Output: JSON with both figures and their difference, recorded in docs/limit-orders/gas-report.md.
+// Output: JSON with both figures and their difference, printed and, when LO_PARITY_OUT names a file, written there
+// (docs/limit-orders/evm-parity.json, rendered into gas-report.md by gas-report-md.js).
+import fs from 'fs'
 import { ethers, network } from 'hardhat'
 import { utils } from 'ethers'
 import { LIVE, RPC, path } from '../../test/limit-orders/shared/fork'
@@ -76,7 +78,9 @@ async function main() {
     )
   }
   const rows = txs.map((t, i) => ({ name: t.name, chain207: onChain[i], hardhatFork: onFork[i], diff: onFork[i] - onChain[i] }))
-  console.log(JSON.stringify({ block, timestamp: ts, lastObservationAtN, rows }, null, 2))
+  const out = JSON.stringify({ block, timestamp: ts, lastObservationAtN, rows }, null, 2)
+  console.log(out)
+  if (process.env.LO_PARITY_OUT) fs.writeFileSync(process.env.LO_PARITY_OUT, out + '\n')
 }
 
 main().catch((e) => {

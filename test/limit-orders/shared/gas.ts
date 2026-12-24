@@ -104,6 +104,14 @@ export async function structLogs(hash: string): Promise<any[]> {
   return t.structLogs
 }
 
+// The revert data of a mined, reverted transaction, from its trace ('0x' when it succeeded).
+export async function minedRevertData(hash: string): Promise<string> {
+  const t = await network.provider.send('debug_traceTransaction', [hash, { disableStorage: true, disableMemory: true, disableStack: true }])
+  if (!t.failed) return '0x'
+  const v: string = t.returnValue ?? ''
+  return v.startsWith('0x') ? v : '0x' + v
+}
+
 // Gas left in the frame at `depth` when it returns (RETURN or STOP), from the trace.
 export async function frameSpare(hash: string, depth: number): Promise<number> {
   const logs = await structLogs(hash)

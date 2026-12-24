@@ -8,8 +8,6 @@ import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 
 export const FEE = 3000
 export const TICK_SPACING = 60
-export const MIN_TICK = -887220 // getMinTick(60)
-export const MAX_TICK = 887220
 export const U128_MAX = BigNumber.from(2).pow(128).sub(1)
 export const DAY = 24 * 60 * 60
 export const MAX_LIFETIME = 180 * DAY
@@ -193,9 +191,4 @@ export async function place(
 export async function balanceOf(token: Contract | string, who: string): Promise<BigNumber> {
   const c = typeof token === 'string' ? await ethers.getContractAt('LOTestToken', token) : token
   return c.balanceOf(who)
-}
-
-export async function settlementError(name: string): Promise<string> {
-  const s = await ethers.getContractFactory('LimitOrderSettlement')
-  return s.interface.getSighash(s.interface.getError(name))
 }

@@ -1,6 +1,7 @@
 // Chain-207 fork helpers. A fork is read-only: it reads live state through the public RPC and never sends
 // anything to the chain. The RPC keeps only ~10 blocks of state (spec F13), so every scenario forks the latest
-// block afresh and finishes within about a minute.
+// block afresh and finishes within about a minute. LO_FORK_BLOCK pins the block instead, which works only through an
+// archive node given as VINUSWAP_RPC_URL.
 import { ethers, network } from 'hardhat'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
@@ -15,23 +16,37 @@ export const LIVE = {
   CONTROLLER: '0x47fF80713b1d66DdA47237AB374F3080E2075528',
   OVERRIDABLE_FEE_MANAGER: '0xA15770c5692646667c195446996e1fE9D210374c',
   DEPLOYER_EOA: '0x12BD0b15D5010De455DCe7944265Fe1D35a84023',
-  VINUSAFE: '0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a',
   USDT: '0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41',
   VINU: '0x00c1E515EA9579856304198EFb15f525A0bb50f6',
-  VIR: '', // read from the VIR/USDT pool at fork time
   POOL_USDT_WVC: '0x2f50d5E141A5B9F148187008DE4795A4Be407112', // fee 3000
   POOL_VINU_WVC: '0x5174703D6Ae67c044459bC41E55019A03b52B9cC', // fee 10000
   POOL_VIR_USDT: '0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A', // fee 3000
-  POOL_VINU_VIR: '0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A', // fee 3000
+}
+
+export interface Upstream {
+  number: number
+  hash: string
+}
+
+// Forks the latest chain-207 block (or LO_FORK_BLOCK) and returns it with its hash, after checking that Hardhat's copy
+// of that block has the same hash, so a report can name the exact upstream state it measured.
+export async function forkUpstream(): Promise<Upstream> {
+  const remote = new ethers.providers.StaticJsonRpcProvider(RPC, 207)
+  const pinned = process.env.LO_FORK_BLOCK
+  if (pinned !== undefined && !/^[0-9]+$/.test(pinned)) throw new Error(`LO_FORK_BLOCK must be a block number, got "${pinned}"`)
+  const number = pinned !== undefined ? Number(pinned) : await remote.getBlockNumber()
+  const block = await remote.getBlock(number)
+  if (!block || !block.hash) throw new Error(`chain 207 returned no block ${number}`)
+  await network.provider.request({ method: 'hardhat_reset', params: [{ forking: { jsonRpcUrl: RPC, blockNumber: number } }] })
+  const local = await network.provider.send('eth_getBlockByNumber', [utils.hexValue(number), false])
+  if (!local || local.hash !== block.hash) throw new Error(`fork of block ${number}: hash ${local?.hash} is not chain 207's ${block.hash}`)
+  // Execute in a new local block: Hardhat has no hardfork history for chain 207's own blocks.
+  await network.provider.send('evm_mine', [])
+  return { number, hash: block.hash }
 }
 
 export async function forkLatest(): Promise<number> {
-  const remote = new ethers.providers.StaticJsonRpcProvider(RPC, 207)
-  const block = await remote.getBlockNumber()
-  await network.provider.request({ method: 'hardhat_reset', params: [{ forking: { jsonRpcUrl: RPC, blockNumber: block } }] })
-  // Execute in a new local block: Hardhat has no hardfork history for chain 207's own blocks.
-  await network.provider.send('evm_mine', [])
-  return block
+  return (await forkUpstream()).number
 }
 
 export async function unfork() {

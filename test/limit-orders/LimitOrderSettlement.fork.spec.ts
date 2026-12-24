@@ -6,7 +6,7 @@ import { ethers, network } from 'hardhat'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { FORK_ENABLED, LIVE, Live, buy, forkLatest, impersonate, liveStack, now, path, quote, unfork } from './shared/fork'
-import { frameSpare, lowestPassingGas, sendExact } from './shared/gas'
+import { frameSpare, lowestPassingGas, minedRevertData, sendExact } from './shared/gas'
 
 const Status = { None: 0, Open: 1, Filled: 2, Cancelled: 3, Expired: 4 }
 const FEE = utils.parseEther('0.03')
@@ -150,23 +150,38 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
 
   it('T6: fill-then-cancel and cancel-then-fill in one block', async () => {
     const a = await nativeOrder(l, VC(100), { minFillIn: VC(10) })
-    const b = await nativeOrder(l, VC(100))
+    // Order b's limit is out of the way (the race, not the price, is under test): after order a's 40 VC fill moves the
+    // pool, a limit at 95% of b's opening quote would revert "Too little received" on its own.
+    const b = await nativeOrder(l, VC(100), { minAmountOut: 1 })
     const gas = { gasLimit: 1_000_000, maxFeePerGas: VC('0.0000002') }
+    // Order b is fillable on its own after order a's 40 VC fill, so only the cancel mined before it can stop it.
+    const s0 = await snapshot()
+    await l.settlement.connect(l.keeper).fill(a.id, VC(40), P1())
+    await l.settlement.connect(l.keeper).callStatic.fill(b.id, VC(100), P1())
+    await revert(s0)
+    let f1: any, c1: any, c2: any, f2: any
     await network.provider.send('evm_setAutomine', [false])
-    const f1 = await l.settlement.connect(l.keeper).fill(a.id, VC(40), P1(), { ...gas, maxPriorityFeePerGas: 3e9 })
-    const c1 = await l.settlement.connect(l.trader).cancelOrder(a.id, { ...gas, maxPriorityFeePerGas: 1e9 })
-    const c2 = await l.settlement.connect(l.trader).cancelOrder(b.id, { ...gas, maxPriorityFeePerGas: 3e9, nonce: c1.nonce + 1 })
-    const f2 = await l.settlement.connect(l.keeper).fill(b.id, VC(100), P1(), { ...gas, maxPriorityFeePerGas: 1e9, nonce: f1.nonce + 1 })
-    await network.provider.send('evm_mine', [])
-    await network.provider.send('evm_setAutomine', [true])
+    try {
+      f1 = await l.settlement.connect(l.keeper).fill(a.id, VC(40), P1(), { ...gas, maxPriorityFeePerGas: 3e9 })
+      c1 = await l.settlement.connect(l.trader).cancelOrder(a.id, { ...gas, maxPriorityFeePerGas: 1e9 })
+      c2 = await l.settlement.connect(l.trader).cancelOrder(b.id, { ...gas, maxPriorityFeePerGas: 3e9, nonce: c1.nonce + 1 })
+      f2 = await l.settlement.connect(l.keeper).fill(b.id, VC(100), P1(), { ...gas, maxPriorityFeePerGas: 1e9, nonce: f1.nonce + 1 })
+      await network.provider.send('evm_mine', [])
+    } finally {
+      await network.provider.send('evm_setAutomine', [true])
+    }
     const r = await Promise.all([f1, c1, c2, f2].map((t) => ethers.provider.getTransactionReceipt(t.hash)))
     expect(r.map((x) => x.blockNumber)).to.deep.equal(Array(4).fill(r[0].blockNumber))
+    expect(r[0].transactionIndex, 'fill a before cancel a').to.be.lt(r[1].transactionIndex)
+    expect(r[2].transactionIndex, 'cancel b before fill b').to.be.lt(r[3].transactionIndex)
     expect(r[0].status).to.equal(1) // fill first: limit honoured
     expect(r[1].status).to.equal(1) // then cancel refunds the remaining 60 VC
     const ev = l.settlement.interface.parseLog(r[1].logs.find((x) => x.address === l.settlement.address && x.topics[0] === l.settlement.interface.getEventTopic('OrderCancelled'))!)
     expect(ev.args.refundedIn).to.equal(VC(60))
     expect(r[2].status).to.equal(1) // cancel first
-    expect(r[3].status).to.equal(0) // then the fill reverts
+    expect(r[3].status).to.equal(0) // then the fill reverts, because the order is no longer open
+    const notOpen = l.settlement.interface.getSighash(l.settlement.interface.getError('OrderNotOpen'))
+    expect((await minedRevertData(f2.hash)).slice(0, 10)).to.equal(notOpen)
     expect(await l.settlement.statusOf(b.id)).to.equal(Status.Cancelled)
   })
 
@@ -306,7 +321,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     await expect(l.settlement.connect(l.trader).cancelOrder(id)).to.emit(l.settlement, 'OrderCancelled')
   })
 
-  it('worst-case payouts against the live WVC keep at least 10,000 gas to spare (§5.9)', async () => {
+  it('payouts against the live WVC keep at least 10,000 gas to spare: the worst cases (a cancel, and an ERC-20 fill whose route never touches WVC) and a native-input fill (§5.9)', async () => {
     const burner = await (await ethers.getContractFactory('LOBurner')).deploy()
     const delegated = l.others[6]
     const deleg = '0xef0100' + burner.address.slice(2).toLowerCase()
@@ -330,7 +345,31 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     const spareC = await frameSpare(c.hash, 1)
     expect(spareC).to.be.gte(10_000)
     expect(await l.wvc.balanceOf(delegated.address)).to.equal(FEE)
-    // Fill: a native order filled by an EIP-7702 burner EOA at the lowest passing gas.
+    // Fill, worst case: an ERC-20 order on a route that never touches WVC (USDT -> VIR, pool 0x8FA5…), filled by an
+    // EIP-7702 burner EOA at the lowest passing gas, with WVC cold and both WVC balances zero. These are the starting
+    // conditions of the local fill/7702-burner case in payout.spec.ts.
+    await buy(l, l.trader, P1(), VC(10))
+    const usdtIn = await l.usdt.balanceOf(l.trader.address)
+    const pVir = path([LIVE.USDT, l.vir], [3000])
+    const qVir = await quote(l, l.trader, pVir, LIVE.USDT, usdtIn)
+    const pe = {
+      tokenIn: LIVE.USDT, tokenOut: l.vir, recipient: l.trader.address, amountIn: usdtIn, minAmountOut: qVir.mul(95).div(100),
+      minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: false,
+    }
+    const idE = await placeLive(l, pe, l.trader)
+    const fillerE = l.others[5]
+    await network.provider.send('hardhat_setCode', [fillerE.address, deleg])
+    expect(await l.wvc.balanceOf(l.settlement.address)).to.equal(0)
+    expect(await l.wvc.balanceOf(fillerE.address)).to.equal(0)
+    const fillE = { from: fillerE.address, to: l.settlement.address, data: l.settlement.interface.encodeFunctionData('fill', [idE, usdtIn, pVir]) }
+    const gasE = await lowestPassingGas(fillE)
+    const e = await sendExact(fillE, gasE)
+    expect(e.status).to.equal(1)
+    const spareE = await frameSpare(e.hash, 1)
+    expect(spareE).to.be.gte(10_000)
+    expect(await l.wvc.balanceOf(fillerE.address)).to.equal(FEE)
+    // Fill, native input: filled by an EIP-7702 burner EOA at the lowest passing gas. Not a worst case: the swap has
+    // already touched WVC and the settlement's WVC balance before the payout.
     const { id: id2, p: p2 } = await nativeOrder(l, VC(100))
     const filler = l.others[7]
     await network.provider.send('hardhat_setCode', [filler.address, deleg])
@@ -341,6 +380,6 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     const spareF = await frameSpare(f.hash, 1)
     expect(spareF).to.be.gte(10_000)
     expect(await l.wvc.balanceOf(filler.address)).to.equal(FEE)
-    console.log(`      live WVC worst case: cancel spare ${spareC} at ${gasC} gas; fill spare ${spareF} at ${gasF} gas`)
+    console.log(`      live WVC: cancel spare ${spareC} at ${gasC} gas; ERC-20 fill (WVC untouched) spare ${spareE} at ${gasE} gas; native fill spare ${spareF} at ${gasF} gas`)
   })
 })

@@ -7,12 +7,15 @@
 // minus the gas left when execution ends, before refunds; never the receipt's gasUsed). charged = x + floor((L-x)/10).
 // The fill is also mined at est to prove est passes, and PAYOUT_SLACK = the smallest est - x (so the keeper's
 // x = est - PAYOUT_SLACK never understates the executed gas of the measured fills).
-import fs from 'fs'
+// Each fork-measured row records the upstream chain-207 block (number and hash) its fork started from. The report is
+// written only when every test of both suites passed and every case in scripts/limit-orders/report-cases.json is
+// present (shared/report-guard.ts).
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { FORK_ENABLED, LIVE, Live, buy, forkLatest, liveStack, now, path, quote, unfork } from './shared/fork'
+import { FORK_ENABLED, LIVE, Live, Upstream, buy, forkUpstream, liveStack, now, path, quote, unfork } from './shared/fork'
+import { PassTracker, reportCheck, writeReport } from './shared/report-guard'
 import { Tx, charged, executedGas, keeperLimit, lowestPassingGas, sendExact } from './shared/gas'
 import { createPool, defaultParams, deployStack, place } from './shared/fixture'
 
@@ -27,19 +30,24 @@ interface FillRow {
   est: number
   L: number
   capped: boolean
+  synthetic: boolean // a test token (the gas-burning one), not a live chain-207 token: never in FILL_GAS
   x: number
   charged: number
   slack: number
   xAtEst: number
-  block: number
+  localBlock: number // the Hardhat block the fill was mined in at L
+  upstream: Upstream | null // the chain-207 block the fork started from; null on a local pool
 }
 interface OtherRow {
   name: string
   est: number
   x: number
+  upstream: Upstream | null
 }
 const fills: FillRow[] = []
 const others: OtherRow[] = []
+const tracker = new PassTracker()
+let upstream: Upstream | null = null
 
 async function snapshot(): Promise<string> {
   return network.provider.send('evm_snapshot', [])
@@ -49,7 +57,7 @@ async function revert(id: string) {
 }
 
 // Measures one plain fill transaction as the keeper would send it.
-async function measureFill(name: string, hops: number, payee: string, tx: Tx): Promise<FillRow> {
+async function measureFill(name: string, hops: number, payee: string, tx: Tx, synthetic = false): Promise<FillRow> {
   const est = await lowestPassingGas(tx, 1_500_000)
   const L = keeperLimit(est)
   const s0 = await snapshot()
@@ -61,8 +69,9 @@ async function measureFill(name: string, hops: number, payee: string, tx: Tx): P
   expect(atL.status, `${name}: mined at L`).to.equal(1)
   const x = await executedGas(atL.hash)
   const row: FillRow = {
-    name, hops, payee, est, L, capped: L === MAX_FILL_GAS, x, charged: charged(x, L), slack: est - x, xAtEst,
-    block: (await ethers.provider.getTransactionReceipt(atL.hash)).blockNumber,
+    name, hops, payee, est, L, capped: L === MAX_FILL_GAS, synthetic, x, charged: charged(x, L), slack: est - x, xAtEst,
+    localBlock: (await ethers.provider.getTransactionReceipt(atL.hash)).blockNumber,
+    upstream,
   }
   fills.push(row)
   return row
@@ -72,7 +81,7 @@ async function measureOther(name: string, tx: Tx) {
   const est = await lowestPassingGas(tx, 1_500_000)
   const r = await sendExact(tx, est)
   expect(r.status, name).to.equal(1)
-  others.push({ name, est, x: await executedGas(r.hash) })
+  others.push({ name, est, x: await executedGas(r.hash), upstream })
 }
 
 async function placeTx(l: Live, from: SignerWithAddress, p: any): Promise<Tx> {
@@ -107,11 +116,12 @@ const describeFork = FORK_ENABLED ? describe : describe.skip
 describeFork('Gas report: fills on a chain-207 fork (§8.1)', function () {
   this.timeout(900_000)
   this.retries(2)
+  tracker.watch(this)
   let l: Live
 
   beforeEach(async () => {
     // A retried test must not leave a partial row behind.
-    await forkLatest()
+    upstream = await forkUpstream()
     l = await liveStack()
   })
 
@@ -229,9 +239,11 @@ describeFork('Gas report: fills on a chain-207 fork (§8.1)', function () {
 
 describeFork('Gas report: a fill whose limit is capped at MAX_FILL_GAS (§8.1)', function () {
   this.timeout(900_000)
+  tracker.watch(this)
 
   it('an expensive-token fill with est > 800,000 is sent at L = 1,000,000 and charged on that limit', async () => {
     await network.provider.request({ method: 'hardhat_reset', params: [] })
+    upstream = null
     const s = await deployStack()
     // tokenOut's balanceOf burns gas; the settlement reads it before and after the swap, the pool reads it too.
     const exp = await (await ethers.getContractFactory('LOExpensiveBalanceToken')).deploy(125_000)
@@ -249,34 +261,25 @@ describeFork('Gas report: a fill whose limit is capped at MAX_FILL_GAS (§8.1)',
     const pth = utils.solidityPack(['address', 'uint24', 'address'], [tokens[0], 3000, tokens[1]])
     return measureFill('capped: expensive tokenOut balanceOf, h1, local pool', 1, 'EOA', {
       from: s.keeper.address, to: s.settlement.address, data: s.settlement.interface.encodeFunctionData('fill', [id, amount, pth]),
-    })
+    }, true)
   }
 
-  after(() => writeReport())
+  after(() => saveReport())
 })
 
-function writeReport() {
+function saveReport() {
   const out = process.env.LO_GAS_REPORT
   if (!out) return
-  // FILL_GAS(h) comes from real-token plain fills (§8.1). The capped row uses a synthetic gas-burning token and only
-  // checks the formula at L = MAX_FILL_GAS: expensive tokens are priced by the floor's charged term, not by FILL_GAS.
-  const byHops = (h: number) => fills.filter((f) => f.hops === h && !f.capped)
-  const fillGas: Record<string, number> = {}
-  for (const h of [1, 2, 3]) {
-    const rows = byHops(h)
-    if (rows.length) fillGas[h] = Math.ceil((Math.max(...rows.map((r) => r.charged)) * 1.1) / 1000) * 1000
-  }
-  const slackRows = fills.filter((f) => !f.capped)
+  // FILL_GAS(h) and PAYOUT_SLACK come from the real-token plain fills (§8.1), derived in report-check.js. The synthetic
+  // row (a gas-burning test token) only checks the formula at L = MAX_FILL_GAS: expensive tokens are priced by the
+  // floor's charged term, not by FILL_GAS. A real-token fill at the cap stops the report instead of being dropped.
+  const { derived, problems } = reportCheck.deriveConstants(fills)
   const report = {
     generated: new Date().toISOString(),
-    method: 'est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over real-token plain fills with h hops) rounded up to 1,000 (the capped synthetic-token row checks the formula at the cap and is not in FILL_GAS); PAYOUT_SLACK = min(est - x)',
+    method: 'est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over the real-token (synthetic: false) plain fills with h hops) rounded up to 1,000; the synthetic-token row checks the formula at the cap and is not in FILL_GAS, and a real-token fill at the cap stops the report; PAYOUT_SLACK = min(est - x) over the same real-token fills',
     fills,
     others,
-    derived: {
-      FILL_GAS: fillGas,
-      PAYOUT_SLACK: Math.min(...slackRows.map((r) => r.slack)),
-      PAYOUT_SLACK_MAX: Math.max(...slackRows.map((r) => r.slack)),
-    },
+    derived,
   }
-  fs.writeFileSync(out, JSON.stringify(report, null, 2) + '\n')
+  writeReport(out, report, [...tracker.notPassed(), ...problems, ...reportCheck.gasProblems(report)])
 }

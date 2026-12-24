@@ -86,8 +86,9 @@
     "hardhat-gas-reporter": "^1.0.9",
     "hardhat-tracer": "^3.4.0",
     "mocha": "^9.2.1",
-    "solidity-docgen": "^0.6.0-beta.35",
+    "solc": "0.8.26",
     "solidity-coverage": "^0.8.2",
+    "solidity-docgen": "^0.6.0-beta.35",
     "ts-node": "^10.7.0",
     "typechain": "^8.1.1",
     "typescript": "^4.6.2"
