@@ -14,23 +14,23 @@ The only implementation work is in F-WIDGET, which this spec constrains.
 | Question | Answer |
 | --- | --- |
 | Mechanism | The existing SwapRouter `0x48f450475a8b501A7480C1Fd02935a7327F713Ad`. The swap pays its output to the router, and then `sweepTokenWithFee` (ERC-20 output) or `unwrapWETH9WithFee` (native VC output) splits it between the trader and the integrator, all in one `multicall` transaction. |
-| Fee cap | 1% (100 bips), enforced on chain by `require(feeBips > 0 && feeBips <= 100)`. The widget accepts 0 to 100 bips, and 0 means no fee. |
+| Fee cap | 1% (100 bips). The router enforces it on the fee step with `require(feeBips > 0 && feeBips <= 100)`. The widget accepts 0 to 100 bips, and 0 means no fee. The cap protects the trader when the transaction has the shape this spec defines (see **Guarantees and their scope**). |
 | Fee unit and side | Whole basis points, taken from the swap's **output** token, rounded down. |
 | Payee | One address per integrator, set in the widget's configuration and paid in the same transaction. VinuSwap takes no share. |
-| Shown before signing | The fee as a percentage and as an amount of the output token, the payee address, and the net amount and net minimum the trader receives. The widget simulates the exact transaction before it asks the wallet to sign. |
+| Shown before signing | The fee as a percentage and as an amount of the output token, the payee address, the net amount and net minimum the trader receives, and for exact-output swaps the maximum the trader sells. The widget simulates the exact transaction and reconciles the result with these figures before it asks the wallet to sign. |
 | `tx.origin` and VINU discount | Neither changes. The trader's own wallet sends the `multicall`, so `tx.origin` stays the trader. The VINU discount applies to the pool's swap fee only, never to the referral fee. |
 
 ## Problem Statement
 
-A site owner who embeds the VinuSwap swap widget wants to earn a share of the swaps their visitors make, so the widget is worth embedding. A trader using the widget on a third-party site wants to know exactly what they pay that site before they sign, and wants no more than an agreed maximum to be taken. VinuSwap wants this without adding contract risk, a new audit, or an off-chain payout operation it would have to fund and run.
+A site owner who embeds the VinuSwap swap widget wants to earn a share of the swaps their visitors make, so the widget is worth embedding. A trader using the widget on a third-party site wants to know exactly what they pay that site before they sign, and wants no more than an agreed maximum to be taken. VinuSwap wants this without adding contract risk, a new audit, or an off-chain payout operation it would have to run.
 
 ## Solution
 
-The integrator puts their fee (in basis points, up to 1%) and their payee address in the widget's configuration. The widget then builds every swap as one router `multicall`: the swap step pays its output to the router, and a fee step then sends the trader their share and the integrator theirs, in the same transaction. The trader sees the fee, the payee and what they will receive before they sign. If the integrator's fee is above 1%, or the trader would receive less than their displayed minimum, the whole transaction reverts and no funds move. The integrator is paid at once, on chain, with nothing to claim.
+The integrator puts their fee (in basis points, up to 1%) and their payee address in the widget's configuration. The widget then builds every swap as one router `multicall`: the swap step pays its output to the router, and a fee step then sends the trader their share and the integrator theirs, in the same transaction. The trader sees the fee, the payee and what they will receive before they sign. If the fee is above 1%, or the trader would receive less than their displayed net minimum, the whole transaction reverts and no funds move. The integrator is paid at once, on chain, with nothing to claim.
 
 ## Evidence
 
-All on-chain reads were taken from `https://rpc.vinuchain.org` (chain 207) on 2026-12-24, at blocks 15716274 to 15716320.
+All on-chain reads were taken from `https://rpc.vinuchain.org` (chain 207) on 2026-12-24, at blocks 15716274 to 15716438.
 
 1. **The live router carries the fee functions.** The SwapRouter's runtime code (10636 bytes, keccak `0x721795153f65179b6ab6671f337d8ca43994a865779afd36a6e698cec2b400e5`, which matches `docs/deployments/vinuchain-207.json`) dispatches the following selectors. Its `factory()` is `0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe` and its `WETH9()` is WVC `0xEd8c5530a0A086a12f57275728128a60DFf04230`.
 
@@ -47,16 +47,21 @@ All on-chain reads were taken from `https://rpc.vinuchain.org` (chain 207) on 20
 
 2. **The cap is enforced live.** An `eth_call` of each fee function on the live router succeeds with `feeBips` set to 1, 50 or 100. It reverts with `feeBips` set to 0, 101 or 10000. The same call wrapped in `multicall` also succeeds.
 3. **The fee code is upstream Uniswap code.** `PeripheryPaymentsWithFee.sol` and `PeripheryPayments.sol` are source-identical to `@uniswap/v3-periphery` 1.4.4 (`scripts/check_periphery_purity.js` passes, and a `diff` of the fee file against the package is empty). `SwapRouter.sol` itself has no upstream counterpart in that package; the purity check pins its sha256, and it inherits the payments code unchanged. The repo's own router tests already cover both fee functions (`test/periphery/SwapRouter.spec.ts`, `*WithFee`).
-4. **Nobody can change or pause it.** The router has no owner, pause or upgrade function: the selectors for `owner()`, `transferOwnership(address)`, `pause()` and `upgradeTo(address)` are absent from its code. The fee rule can't change after the widget ships.
-5. **Fork simulation.** All 14 checks passed on a local Hardhat fork of chain 207 at block 15716299, with a 50-bip fee on the USDT/WVC 0.3% pool:
-   - **A. Native VC in, USDT out.** The gross output equals the same swap without a referral (87024 raw USDT), so the pool fee and price are unchanged. The fee was `floor(gross × 50 / 10000)` = 435 and the trader received 86589. The router kept nothing, and the receipt holds `Transfer(router → payee, 435)`.
-   - **B. USDT in, native VC out** through `unwrapWETH9WithFee`. The fee is `floor(gross × 50 / 10000)`, and the router keeps no WVC or VC.
-   - **C. Exact output.** To deliver a net 10000 raw USDT, the widget asked the pool for a gross of `ceil(10000 × 10000 / 9950)` = 10051. The trader got 10001 and the payee 50, and `refundETH` left no VC in the router.
-   - **D.** A fee of 101 bips reverts the whole swap, and no funds move.
-   - **E.** A fee step whose `amountMinimum` is above the router's balance reverts. The minimum is checked on the gross amount, before the fee.
-   - **F.** If the payee is the router itself, the fee stays in the router, where anyone can sweep it with `sweepToken`. The widget must reject that payee.
-6. **The discount reads `tx.origin`.** `TieredDiscount.computeFee` calls `computeFeeFor(fee, tx.origin)`. The live `OverridableFeeManager.defaultFeeManager()` is NoDiscount `0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be`, and the USDT/WVC pool has no override, so the VINU discount is off today. The Phase 5 discount pilot would switch it on. VinuSwap-Frontend ADR 0002 already relies on `tx.origin` staying the trader's EOA.
-7. **The protocol has no fee income to fund payouts.** `slot0().feeProtocol` is 0 on the USDT/WVC, VINU/WVC and VINU/USDT current-factory pools.
+4. **The router is source-verified.** The explorer API (`https://mainnet.vinuexplorer.org/api/v2/smart-contracts/0x48f450475a8b501A7480C1Fd02935a7327F713Ad`) returns `is_fully_verified: true`, with `PeripheryPaymentsWithFee.sol` among its sources. The deployment record's older line that no contract is verified is stale, and its correction is tracked in [VinuSwap-Backend#66](https://github.com/VinuChain/VinuSwap-Backend/issues/66).
+5. **Nobody can change or pause it.** The router has no owner, pause or upgrade function: the selectors for `owner()`, `transferOwnership(address)`, `pause()` and `upgradeTo(address)` are absent from its code. The fee rule can't change after the widget ships.
+6. **Fork simulation.** All 17 checks passed, with a 50-bip fee and a passive payee (an address with no code). The runs used local Hardhat forks of chain 207 forked from mainnet blocks 15716595 (cases A to C) and 15716580 (cases D to I). The public RPC prunes old state within about 100 seconds, so the cases ran as two short runs, each on a fresh fork.
+   - **A. Native VC in, USDT out, exact input,** with `refundETH` appended. The gross output (87911 raw USDT) equals both the quoter's quote and the same swap without a referral, so the pool fee and price are unchanged. The fee was `floor(gross × 50 / 10000)` = 439, and the trader received 87472, above the net minimum. The router kept no USDT, WVC or VC, and the receipt holds `Transfer(router → payee, 439)`.
+   - **A2.** The gross-minimum formula below, applied to the net the trader received, gives exactly the gross delivered. It is the smallest sufficient gross.
+   - **B. USDT in, native VC out,** through `unwrapWETH9WithFee`. The payee's fee equals `floor(wad × feeBips / 10000)`, where `wad` comes from the WVC `Withdrawal(src = router)` event, and `feeBips` and the payee are decoded from the transaction's `multicall` input. The router keeps nothing.
+   - **C. Exact output.** For a net 10000 raw USDT, the formula asks the pool for a gross of 10050. The trader got exactly 10000 and the payee 50. The VC spent was at most the quoter-derived `amountInMaximum`, and `refundETH` left no VC in the router.
+   - **D. Multi-hop exact input,** WVC → VINU → VIN. The gross equals the quote and the fee is `floor(gross × 50 / 10000)`. The router keeps no VIN, no intermediate VINU, and no WVC or VC.
+   - **E. Zero fee.** There is no fee step, the payee is untouched, and the router is clean.
+   - **F.** A fee of 101 bips fails the simulation, and the sent swap reverts with no funds moved.
+   - **G.** A fee step whose `amountMinimum` is above the gross balance reverts.
+   - **H.** If the payee is the router itself, the fee stays in the router, where anyone can sweep it with `sweepToken`.
+   - **I.** Calldata of a different shape can send the whole output to another address, while a 1% fee step on the empty remainder still succeeds. The router's cap bounds the fee step only.
+7. **The discount reads `tx.origin`.** `TieredDiscount.computeFee` calls `computeFeeFor(fee, tx.origin)`. The repo's tests prove that this holds through router → pool → OverridableFeeManager: an EOA that holds the discount token is discounted, and a calling contract that holds it is not (`test/vinuswap-deltas.spec.ts`, "TieredDiscount follows tx.origin through router -> pool -> OverridableFeeManager"). The live `OverridableFeeManager.defaultFeeManager()` is NoDiscount `0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be`, and the USDT/WVC pool has no override, so the VINU discount is off today. The Phase 5 discount pilot would switch it on. VinuSwap-Frontend ADR 0002 already relies on `tx.origin` staying the trader's EOA.
+8. **Protocol fees.** `slot0().feeProtocol` is 0 on the current-factory USDT/WVC, VINU/WVC and VINU/USDT pools. The legacy pools still return 85 (5/5) and accrue protocol fees to the legacy Controller, so this spec doesn't claim that VinuSwap has no fee income. The off-chain option below is rejected on enforcement and operations, not on funding.
 
 ## Comparison with Hyperliquid builder codes
 
@@ -72,17 +77,17 @@ All were read on 2026-12-24. None of the pages shows a last-updated date.
 | | Hyperliquid builder codes | VinuSwap widget referral fee |
 | --- | --- | --- |
 | Consent | Standing approval. "The user must approve a maximum builder fee for each builder, and can revoke permissions at any time." It is given through the `ApproveBuilderFee` action (`maxFeeRate`, a percent string), which "must be signed by the user's main wallet". A user can have at most 10 active approvals. | Per transaction. The fee rate and payee are arguments of the `multicall` the trader signs. There is no standing approval to revoke and no allowance to any new spender. |
-| Cap | "at most 0.1% on perps and 1% on spot" | 1% (100 bips), the same as Hyperliquid spot, enforced by the router. |
+| Cap | "at most 0.1% on perps and 1% on spot" | 1% (100 bips) on the fee step, the same as Hyperliquid spot, enforced by the router. |
 | Granularity | `f` is in tenths of a basis point. | `feeBips` is in whole basis points (1 to 100). |
 | Which side pays | "only apply to fees that are collected in the quote or collateral asset"; not "the buying side of spot trades" | Always the swap's output token. |
 | Payout | It accrues, and "Builders can claim fees from builder codes through the usual referral reward claim process." | It is paid in the swap transaction itself. There is nothing to claim. |
-| Builder requirements | "at least 100 USDC in perps account value" | None beyond a payee address that can receive the output token, or VC for native output. |
+| Builder requirements | "at least 100 USDC in perps account value and must use standard as the account abstraction mode" | None beyond a payee address that can receive the output token, or VC for native output. |
 | Splits | Up to 5 sub-builders, through the `s` field. | One payee. An integrator who wants a split can point the payee at their own splitter contract. |
 | Disclosure | The fetched pages say nothing about showing the fee to the user. | The widget must show it before signing (see the display requirements below). |
 
-**What we adopt from Hyperliquid:** an on-chain hard cap at the same 1% Hyperliquid uses for spot, enforcement in the settlement layer rather than by trust, and a per-swap fee field.
+**What we adopt from Hyperliquid:** a hard cap at the same 1% Hyperliquid uses for spot, enforcement in the settlement layer rather than by trust, and a per-swap fee field.
 
-**What we don't adopt:** standing, revocable approvals. On Hyperliquid the fee field rides on each order, while the approval must come from the main wallet, "not an agent/API wallet"; our reading is that the approval is what caps fees on orders the main wallet does not sign itself. Here the trader's own wallet signs each swap's exact fee, so a standing approval would add state without adding protection. Adding one would also need a new contract.
+**What we don't adopt:** standing, revocable approvals. On Hyperliquid the fee field rides on each order, while the approval must come from the main wallet, "not an agent/API wallet". Our reading is that the approval is what caps fees on orders the main wallet does not sign itself. Here the trader's own wallet signs each swap's exact fee, so a standing approval would add state without adding protection. Adding one would also need a new contract.
 
 ## Alternatives considered
 
@@ -91,8 +96,8 @@ All were read on 2026-12-24. None of the pages shows a last-updated date.
    - a new approval target, because traders' existing allowances to the router don't carry over;
    - new attack surface.
 
-   None of those gains is needed to meet F-WIDGET's acceptance criteria. Rejected.
-2. **Off-chain attribution.** The widget would submit attribution records, and VinuSwap would reconcile them against swaps and pay integrators. Nothing enforces it on chain, and integrators must trust VinuSwap. Payouts would come from the treasury, because protocol fee income is zero (`feeProtocol` = 0). It also needs a service, deduplication, reconciliation and a payout operation. Rejected.
+   It would not protect traders from a malicious page either, because such a page need not call it (evidence case I). None of those gains is needed to meet F-WIDGET's acceptance criteria. Rejected.
+2. **Off-chain attribution.** The widget would submit attribution records, and VinuSwap would reconcile them against swaps and pay integrators. Nothing enforces it on chain, so integrators must trust VinuSwap to pay. It needs a service, deduplication, reconciliation and a recurring payout operation that the owner would sign. Rejected.
 3. **No referral fee.** This defeats the purpose of F-WIDGET. Rejected.
 
 ## User Stories
@@ -108,12 +113,12 @@ All were read on 2026-12-24. None of the pages shows a last-updated date.
 9. As a trader, I want to see who receives the fee, so that I can check it is the site I am on.
 10. As a trader, I want the amount I receive and my minimum received to be shown after the fee, so that the numbers I approve are the numbers I get.
 11. As a trader, I want a swap that would pay me less than my displayed net minimum to revert, so that slippage plus the fee can't take more than I accepted.
-12. As a trader, I want the fee to be impossible to exceed 1%, whatever the site's code does, so that a malicious embed can't drain my swap.
+12. As a trader using the official widget, I want its fee to be capped at 1% on chain, so that even a misconfigured embed can't charge me more.
 13. As a trader, I want my VINU discount on the pool fee to work the same through the widget as on VinuSwap, so that using a partner site doesn't cost me my discount.
 14. As a trader, I want to keep using the router allowance I already gave VinuSwap, so that the widget doesn't ask me to approve a new contract.
 15. As a trader paying or receiving native VC, I want the widget to handle wrapping, unwrapping and refunds in one transaction, so that I don't end up holding WVC or leave VC behind.
-16. As a trader asking for an exact output amount, I want to receive at least that amount after the fee, so that exact-output swaps keep their meaning.
-17. As a trader, I want the widget to simulate the transaction before my wallet opens, so that I am never asked to sign a swap that will revert.
+16. As a trader asking for an exact output amount, I want to receive at least that amount after the fee, and to see and cap what I sell for it, so that exact-output swaps keep their meaning.
+17. As a trader, I want the widget to simulate the transaction before my wallet opens, so that I am never asked to sign a swap that will revert or that differs from what I was shown.
 18. As the owner, I want no new contract and no payout operation, so that the referral fee adds no audit cost, signing duty or treasury liability.
 19. As the owner, I want to check one mainnet widget swap's fee from its transaction alone, so that I can run VinuSwap-Frontend#166's smoke without a back office.
 20. As a VinuSwap maintainer, I want the fee rule to live in an immutable, ownerless contract, so that no key compromise can change it.
@@ -136,35 +141,59 @@ The widget refuses to start, with an error naming the field, if:
 
 At quote time it also refuses a `feeRecipient` that equals either token of the swap.
 
-**Transaction shape.** Every widget swap is one call to the SwapRouter's `multicall`, sent by the trader's own wallet (bring-your-own, per ADR 0002):
+**Transaction shape.** Every widget swap is one call to the SwapRouter's `multicall`, sent by the trader's own wallet (bring-your-own, per ADR 0002).
+
+The fee step:
 
 - **Fee above 0, ERC-20 output:** `[swap with recipient = router, sweepTokenWithFee(tokenOut, grossMin, trader, feeBips, feeRecipient)]`.
 - **Fee above 0, native VC output:** `[swap with tokenOut = WVC and recipient = router, unwrapWETH9WithFee(grossMin, trader, feeBips, feeRecipient)]`.
-- **Native VC input:** `msg.value` pays the swap. Exact-output swaps append `refundETH()`.
 - **Fee of 0:** no fee step. The swap pays the trader directly, or the native output path uses plain `unwrapWETH9`. The router reverts on `feeBips` = 0, so the widget must never send it.
 
-The swap step may be `exactInputSingle`, `exactInput`, `exactOutputSingle` or `exactOutput`. Multi-hop paths work the same way, because only the last hop pays the router.
+The swap step:
 
-**Minimums are gross.** The router checks the swap's `amountOutMinimum` and the fee step's `amountMinimum` against the gross output, before the fee. Call the trader's displayed net minimum `netMin`. The widget sets both minimums to `grossMin = ceil(netMin × 10000 / (10000 − feeBips))`, which guarantees `gross − floor(gross × feeBips / 10000) ≥ netMin`.
+- **Single hop** (`exactInputSingle`, `exactOutputSingle`): `recipient` is the router and `sqrtPriceLimitX96` is 0. With a limit of 0, an exact-input swap spends the whole input unless the pool runs out of liquidity, and `exactOutputSingle` reverts unless it delivers the full amount.
+- **Multi-hop exact input** (`exactInput`): the path runs from `tokenIn` to `tokenOut`. The router holds each intermediate output between hops and pays the last hop's output to `recipient`, the router. The widget appends `sweepToken(token, 0, trader)` for each intermediate token, so a hop that runs out of liquidity can't leave the trader's tokens in the router. Fork case D shows nothing is left after a full fill.
+- **Multi-hop exact output** (`exactOutput`): the path is reversed, from `tokenOut` to `tokenIn`. The output swap runs first and pays `recipient`, the router, and each earlier hop is paid inside nested callbacks.
 
-**Exact output.** For a requested net amount `want`, the swap's `amountOut` is `ceil(want × 10000 / (10000 − feeBips))`, and the fee step's `amountMinimum` is that same gross amount.
+Native VC input:
 
-**Fee amount.** The fee is `floor(grossOut × feeBips / 10000)`, in the output token. The quote uses the same formula, so the amount shown is the amount paid for the quoted gross output. When it rounds to 0, nothing is transferred, and the widget shows 0.
+- `msg.value` is the exact input amount, or `amountInMaximum` for exact output.
+- Every native-input swap appends `refundETH()`. The router wraps only the VC a swap actually uses, and any unspent VC left in it could be taken by anyone's `refundETH`.
+
+**Minimums are gross.** The router checks the swap's `amountOutMinimum` and the fee step's `amountMinimum` against the gross output, before the fee. For a net amount `n`, the smallest sufficient gross is:
+
+`grossFor(n) = 0` when `n = 0`, and otherwise `grossFor(n) = floor((n − 1) × 10000 / (10000 − feeBips)) + 1`.
+
+This is the smallest gross for which `gross − floor(gross × feeBips / 10000) ≥ n`. It was checked against a brute-force search over 360,000 cases and against fork case A2. The widget sets both minimums to `grossFor(netMin)`, where `netMin` is the net minimum it displays. A rounded-up formula would also be safe, but it can reject fills that meet the trader's minimum.
+
+**Exact output.** For a requested net amount `want`:
+
+- the swap's `amountOut` is `grossFor(want)`, and the fee step's `amountMinimum` is the same gross;
+- `amountInMaximum` is the quoter's input for that gross output plus the trader's slippage tolerance;
+- the widget displays that maximum as "Maximum sold", and uses it as `msg.value` for native input.
+
+**Fee amount.**
+
+- For exact output, the fee is exact: `floor(grossFor(want) × feeBips / 10000)`.
+- For exact input, the gross can move within slippage, so the fee shown is an estimate, `floor(quotedGross × feeBips / 10000)`, marked "≈".
+- What the trader signs is guaranteed: the rate, the payee and the net minimum.
+- When the fee rounds to 0, nothing is transferred, and the widget shows 0.
 
 **Display before signing.** On the confirmation step, before the swap button enables, the widget shows:
 
-- an "Integrator fee" row with the percentage, to two decimals, and the amount of the output token;
+- an "Integrator fee" row with the percentage, to two decimals, and the amount of the output token ("≈" for exact input);
 - the payee, shortened, with a link to it on the explorer;
 - "You receive", net of the fee;
-- "Minimum received", net of the fee.
+- "Minimum received", net of the fee, for exact input, or "Maximum sold" for exact output.
 
 The rate it shows is the rate after the fee. The rows are present whenever `feeBips` is above 0, and the integrator can't hide them through configuration.
 
-**Simulation.** Before asking the wallet to sign, the widget runs `eth_call` on the exact transaction it will send, from the trader's address, with the same value. If the call fails, the widget shows the decoded reason and does not open the wallet. This catches:
+**Simulation.** Before asking the wallet to sign, the widget runs `eth_call` on the exact transaction it will send, from the trader's address, with the same value.
 
-- a payee that can't receive native VC;
-- slippage beyond the minimum;
-- a missing allowance.
+- The simulation succeeds only if its result decodes as `multicall`'s `bytes[]`. Some client libraries hand back a revert's empty data (`0x`) as if it were a result: ethers v5 against Hardhat does, which is why fork case F decodes.
+- On failure, the widget shows the decoded reason and does not open the wallet. This catches a payee that can't receive native VC, slippage beyond the minimum, a fee above the cap, and a missing allowance.
+- The widget compares the simulated swap output with the quote it displayed, using the swap step's return value in the `multicall` results. It also reads the router's balance of the output token (WVC for native output), because the fee step splits the router's whole balance and any pre-existing balance raises both shares.
+- If the simulated figures differ from the displayed ones, or the quote is a stale quote, the widget refreshes the figures and asks the trader to confirm again.
 
 **`tx.origin` and the VINU discount.** The trader's EOA sends the transaction, so `tx.origin` is the trader. Any `tx.origin`-keyed fee manager (TieredDiscount, if the pilot enables it) prices the pool fee exactly as on VinuSwap's own swap route. The referral fee is computed by the router on the output and is never discounted.
 
@@ -174,28 +203,33 @@ The widget must not route swaps through a relayer, bundler or smart account. Tha
 
 **Attribution record.** The swap transaction itself is the record.
 
-- For ERC-20 output, the receipt holds `Transfer(from = SwapRouter, to = feeRecipient, value = fee)` from the output token.
-- For native VC output there is no log. The fee is the payee's VC balance change in that transaction, or it can be recomputed from the decoded `multicall` input (`feeBips`, `feeRecipient`) and the WVC `Withdrawal` amount.
+- **ERC-20 output, fee above 0:** the receipt holds `Transfer(from = SwapRouter, to = feeRecipient, value = fee)` from the output token. A fee that rounds to 0 emits no transfer.
+- **Native VC output:** there is no transfer log. The fee is `floor(wad × feeBips / 10000)`, where `wad` is the WVC `Withdrawal(src = SwapRouter)` in that transaction, and `feeBips` and `feeRecipient` are decoded from the `multicall` input (fork case B). A transaction trace shows the same internal transfer.
+- **Balance changes:** the payee's balance change equals the fee only for a passive payee. A splitter that forwards VC at once shows no net change. Test fixtures therefore use a passive payee, and attribution uses the logs and decoded input above.
 
 F-WIDGET and the owner's check in VinuSwap-Frontend#166 use these.
 
-**Open source and limits.** In iframe mode (`/embed`), VinuSwap's own code renders the display rows. An integrator who forks the npm SDK can change the display, but can't raise the fee above 1%, and the wallet still shows the trader the calldata it signs. The on-chain cap is the guarantee, and the display is the disclosure.
+**Guarantees and their scope.** The router caps the fee step and checks the minimum. It does not bind the swap's recipient, and it does not force the remainder to the trader. So the 1% cap and the net minimum protect the trader only when the transaction has the shape above. VinuSwap's own code builds that shape: the iframe mode (`/embed`) and the published SDK, unmodified.
+
+A site that runs modified code can ask the wallet to sign any calldata, for example a swap that pays the whole output to another address (fork case I), exactly as any web page can ask a wallet to sign any transaction. No fee mechanism removes that risk, and a wrapper contract wouldn't either, because a malicious page need not call it. There, the trader's protection is their wallet's display of what it signs.
+
+So the official widget's guarantee is on chain, and the display is the disclosure.
 
 ## Testing Decisions
 
 - **Seam.** Test at the widget's public boundary: configuration in, the signed `multicall` and on-chain balances out. Don't test internal helpers.
-- **Fork tests.** F-WIDGET's tests run against a local fork of chain 207, as its brief already requires, and assert balance deltas, not calldata strings. The cases are evidence cases A to F above, plus:
-  - a multi-hop `exactInput` case;
-  - a zero-fee case with no fee step.
+- **Fork tests.** F-WIDGET's tests run against a local fork of chain 207, as its brief already requires, and assert balance deltas and receipts, not calldata strings. The cases are evidence cases A to H above, with a passive payee. Case I is a property of the router, not of the widget, and needs no widget test.
 
   The pass conditions are:
   - the payee's delta equals `floor(gross × feeBips / 10000)`;
-  - the trader's delta is at least the displayed net minimum;
-  - the router's balance of every touched token, and of VC, is 0 afterwards;
-  - the gross output equals the same swap without a referral, from a snapshot.
+  - the trader's delta is at least the displayed net minimum, or exactly the requested amount for exact output;
+  - the router's balance of every touched token, intermediates included, and of VC, is 0 afterwards;
+  - the gross output equals the quote and the same swap without a referral, from a snapshot;
+  - for native output, the fee recomputed from the receipt and the decoded input equals the payee's delta.
 - **Configuration tests.** Each invalid `feeBips` and `feeRecipient` listed above is refused, with an error naming the field.
+- **Simulation test.** A transaction that reverts with empty data is treated as a failed simulation (case F).
 - **Display test.** The fee row's amount equals the amount the fork swap pays the payee for the quoted gross output, and the rows render before the swap button enables.
-- **Prior art.** The fork simulation behind evidence item 5 is recorded in this spec's PR, script included. In this repo, the `*WithFee` cases in `test/periphery/SwapRouter.spec.ts` build the same `multicall` (swap to the router, then the fee step) against a local deployment.
+- **Prior art.** The fork simulation behind evidence item 6 is recorded in this spec's PR, script included. In this repo, the `*WithFee` cases in `test/periphery/SwapRouter.spec.ts` build the same `multicall` (swap to the router, then the fee step) against a local deployment.
 
 ## Out of Scope
 
@@ -209,6 +243,5 @@ F-WIDGET and the owner's check in VinuSwap-Frontend#166 use these.
 
 ## Further Notes
 
-- **Follow-on tickets: none.** The mechanism needs neither a contract nor an off-chain service. Its implementation is F-WIDGET (VinuSwap-Frontend#149), and the mainnet check is VinuSwap-Frontend#166, both already on the map. This decision retires the need for VinuSwap-Backend#35 (the retired fee-contract audit and deploy ticket) for good.
-- **Source verification.** The router is not source-verified on the explorer yet (VinuSwap-Backend#21). This spec doesn't depend on it: the evidence above tests the live bytecode's behaviour directly.
-- **Whole-balance sweep.** `sweepTokenWithFee` and `unwrapWETH9WithFee` send the router's whole balance of the token, so a donation sitting in the router would be split the same way. A swap in one `multicall` leaves nothing behind, as fork cases A to C show.
+- **Follow-on tickets: none.** The mechanism needs neither a contract nor an off-chain service. Its implementation is F-WIDGET (VinuSwap-Frontend#149), and the mainnet check is VinuSwap-Frontend#166, both already on the map. This decision confirms the retirement of VinuSwap-Backend#35, the fee-contract audit and deploy ticket.
+- **Whole-balance sweep.** `sweepTokenWithFee` and `unwrapWETH9WithFee` send the router's whole balance of the token, so a donation sitting in the router would be split the same way. The widget's simulation accounts for that (see **Simulation**). A swap in one `multicall` leaves nothing behind, as fork cases A to E show.
