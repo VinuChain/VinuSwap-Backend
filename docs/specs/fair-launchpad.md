@@ -2551,7 +2551,7 @@ audited contracts, not from the indexer.
   of every request and drops it only when the user is gone or its ID
   has changed, and an updated user keeps its ID (MongoDB r7.0.14
   source: `authorization_session_impl.cpp:177–202, 734–741`,
-  `authorization_manager_impl.cpp:473–476`), so a password change alone
+  `authorization_manager_impl.cpp:472–476`), so a password change alone
   leaves the old instance's open connections authenticated. Either way,
   a late record write of the old instance is fenced by the write ID
   (below). No waiting period can stand in for the termination on the
