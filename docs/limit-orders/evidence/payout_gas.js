@@ -5,7 +5,7 @@
 //   burner      a contract whose fallback loops forever (burns all forwarded gas)
 //   delegated   an EOA with EIP-7702 delegated code (0xef0100 ++ burner), checking chain 207 runs the delegate
 //   returnBomb  a contract that RETURNs 65,536 bytes successfully (must receive VC)
-//   revertBomb  a contract that REVERTs with 65,536 bytes (must receive WVC)
+//   revertBomb  a contract that REVERTs with 65,536 bytes (must receive WVC; its payload is confirmed produced)
 //   eoa         a plain EOA (must receive VC)
 // Asserts the values §5.9 states and exits 1 on any difference. Errors other than a JSON-RPC execution error abort the run.
 const path = require('path'); const repo = process.argv[2] || process.cwd();
@@ -94,6 +94,18 @@ const show = (r) => (r.ok ? `${r.native ? 'VC' : 'WVC'} gasLeftAfter=${r.left}` 
   expect('return bomb at the lowest passing gas falls back to WVC', rbMin.ok && !rbMin.native);
   const vb = await run(100000, REV, 250000); console.log('65,536-byte revert, reserve 100000:', show(vb));
   expect('revert bomb receives WVC', vb.ok && !vb.native);
+  // At harness gas 250,000 the payee is forwarded gasleft() − 100,000, which is over 100,000 gas (the intrinsic cost
+  // and the harness's own work take well under 50,000). Show that the payee produces its full 65,536-byte revert
+  // payload with far less: a direct call at 60,000 total, about 39,000 after the 21,000 intrinsic. So the WVC outcome
+  // above comes from the large-revert path, not from running out of gas.
+  let revLen = -1;
+  try { await p.send('eth_call', [{ from: FROM, to: REV, data: '0x', gas: ethers.utils.hexValue(60000) }, 'latest', ov]); }
+  catch (err) {
+    if (!err.error || typeof err.error.code !== 'number') throw err;
+    if (typeof err.error.data === 'string') revLen = (err.error.data.length - 2) / 2;
+  }
+  console.log('revert bomb called directly with gas 60000: revert data bytes =', revLen);
+  expect('revert bomb produces its full 65,536-byte payload within the gas the fixture forwards', revLen === 65536);
   const e = await run(100000, EOA, 250000); console.log('plain EOA, reserve 100000:', show(e));
   expect('plain EOA receives VC', e.ok && e.native);
   if (fails) process.exit(1); console.log('OK: all §5.9 payout values as stated');
