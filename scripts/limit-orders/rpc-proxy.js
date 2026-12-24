@@ -5,13 +5,15 @@
 //   VINUSWAP_RPC_URL=http://127.0.0.1:8547 LO_FORK=1 npx hardhat test test/limit-orders/<suite>.fork.spec.ts
 //
 // Read-only by construction: it refuses every method that could send a transaction. The upstream defaults to
-// https://rpc.vinuchain.org (override with LO_UPSTREAM_RPC).
+// https://rpc.vinuchain.org (override with LO_UPSTREAM_RPC). A fork fetches storage in parallel bursts and the public
+// RPC limits the request rate, so at most LO_UPSTREAM_CONCURRENCY (default 2) requests are in flight upstream at once.
 const http = require('http')
 const https = require('https')
 
 const UPSTREAM = new URL(process.env.LO_UPSTREAM_RPC || 'https://rpc.vinuchain.org')
 const PORT = Number(process.argv[2] || 8547)
-const MAX_TRIES = 8
+const MAX_TRIES = 12
+const CONCURRENCY = Math.max(1, Number(process.env.LO_UPSTREAM_CONCURRENCY) || 2)
 const REFUSED = new Set(['eth_sendRawTransaction', 'eth_sendTransaction', 'eth_sign', 'eth_signTransaction', 'personal_sign'])
 const cache = new Map()
 const stats = { requests: 0, cacheHits: 0, retries: 0, refused: 0, failures: 0 }
@@ -46,7 +48,27 @@ function cacheable(req) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// Upstream slots: post() waits for a free one, so bursts from the fork queue here instead of tripping the rate limit.
+let inFlight = 0
+const waiting = []
+async function withSlot(fn) {
+  // A released slot passes straight to the next waiter (inFlight unchanged), so a new caller can never overtake it.
+  if (inFlight >= CONCURRENCY) await new Promise((r) => waiting.push(r))
+  else inFlight++
+  try {
+    return await fn()
+  } finally {
+    const next = waiting.shift()
+    if (next) next()
+    else inFlight--
+  }
+}
+
 function post(body) {
+  return withSlot(() => postNow(body))
+}
+
+function postNow(body) {
   return new Promise((resolve, reject) => {
     const req = https.request(
       { hostname: UPSTREAM.hostname, port: UPSTREAM.port || 443, path: UPSTREAM.pathname + UPSTREAM.search, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }, timeout: 30_000 },
@@ -77,7 +99,7 @@ async function forward(single) {
       return JSON.stringify({ jsonrpc: '2.0', id: single.id, error: { code: -32603, message: `upstream ${res.status}: ${res.data.slice(0, 200)}` } })
     }
     stats.retries++
-    await sleep(res.retryAfter ? res.retryAfter * 1000 : Math.min(250 * 2 ** (attempt - 1), 8000))
+    await sleep(res.retryAfter ? res.retryAfter * 1000 : Math.min(250 * 2 ** (attempt - 1), 15000))
   }
 }
 
