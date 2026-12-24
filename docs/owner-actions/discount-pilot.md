@@ -8,9 +8,9 @@ All figures were read live from `https://rpc.vinuchain.org` (chain 207) on
 2026-12-23 and 2026-12-24 (UTC). The survey (`state-snapshot.json`: pools, the 90-day trader sample,
 prices) was read at blocks 15,710,768–15,710,809. The pilot evidence in
 `discount-pilot.json` (live state, holder, quotes, gas, toggles) was refreshed at
-block 15,721,649: every state read of that run (live state, tables, liquidity,
+block 15,721,995: every state read of that run (live state, tables, liquidity,
 balances, quotes, toggle calls, and the VINU Transfer scan when it runs) is pinned to it;
-only the toggles' `eth_estimateGas` and the gas price (`eth_gasPrice`) are live observations at the latest block. `rpc.vinuchain.org` serves state for only about the last 13 blocks (about 90 s; older blocks answer `missing trie node`), so a pinned run must finish its state reads within that window: `pilot.ts` runs the VINU `Transfer` log scan (history, no state) before pinning, and after the pin scans only the few new blocks and reads code and balances at the pinned block, concurrently. `check.ts pilot` scans only when the holder choice needs it (a discount must show and neither the pinned holder nor a survey trader qualifies, or there is no pin and no trader): it then runs the scan unpinned and restarts the whole check at a fresh block, and otherwise never scans. A run that overruns the window fails closed; run it again. The VINU holders outside the trader sample ("Tiers") were read at
+only the toggles' `eth_estimateGas` and the gas price (`eth_gasPrice`) are live observations at the latest block. `rpc.vinuchain.org` serves state for only about the last 13 blocks (about 90 s; older blocks answer `missing trie node`), so a pinned run must finish its state reads within that window: `pilot.ts` runs the VINU `Transfer` log scan (history, no state) before pinning, and after the pin scans only the few new blocks and reads code and balances at the pinned block, concurrently. `check.ts pilot` scans only when the holder choice needs it (a discount must show and neither the pinned holder, if any, nor the largest survey trader qualifies): it then runs the scan unpinned and restarts the whole check at a fresh block, and otherwise never scans. A run that overruns the window fails closed; run it again. The VINU holders outside the trader sample ("Tiers") were read at
 block 15,713,180. Machine-readable copy:
 [`discount-pilot.json`](discount-pilot.json). Raw survey:
 [`state-snapshot.json`](state-snapshot.json). Reproduce by running, in this order:
@@ -34,7 +34,7 @@ after), so it can be re-run at any point of the migration.
 |---|---|
 | Discount instance | **TieredDiscount #2 `0xE86FA507cb7E4E16DA7377baf70845D0016F65E3`** (no pool routes through it until the pilot is on) |
 | Pilot pools | **VIR/WVC 0.3% `0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43`** and **VINU/WVC 1% `0x5174703D6Ae67c044459bC41E55019A03b52B9cC`**. See "Pilot pools" for why, and for VINU/VIR, the earlier choice that lost its liquidity. |
-| Tier table | **B** (thresholds ÷100) for the pilot: the generator emits ON files only while table B is live, because table A discounts none of the surveyed traders (4 non-trading holders do qualify under A, see "Tiers"). The canary itself may be `01` (sets B) or `01alt` (keeps A); after `01alt`, `01b` sets B before the pilot can start. |
+| Tier table | **B** (thresholds ÷100) for the pilot: the generator emits ON files only while table B is live, because the approved pilot runs under table B (at the survey block, table A discounted none of the surveyed traders; 4 non-trading holders do qualify under A, see "Tiers"). The canary itself may be `01` (sets B) or `01alt` (keeps A); after `01alt`, `01b` sets B before the pilot can start. |
 | Switch on | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)`, once per pool |
 | Switch off | `OFM.setFeeManagerOverride(pool, 0x0)`, once per pool |
 | Who sends it | The OFM owner. Today that is the deployer EOA. After the [migration](multisig-migration.md) it is VinuSafe `0xA529…B93a`, using the files in [`vinusafe/`](vinusafe/). |
@@ -183,8 +183,10 @@ Method: for each swap, the nominal LP fee is gross input × fee / 1e6. That is
 the whole swap fee, and all of it goes to LPs only while the pool's protocol fee
 (`feeProtocol`) is 0, as it is on every current-factory pool at the survey
 block. `pilot.ts` withholds the LP figures for a pool with a protocol fee at the
-survey block, and for a pool that emitted any `SetFeeProtocol` inside the sample
-window (`impact.feeProtocolInWindow` records the logs: none). The
+survey, and for a pool that emitted any `SetFeeProtocol` from the window's start
+through the pilot run's block, which covers the survey's `feeProtocol` read
+(taken after the window's last block); `impact.feeProtocolInWindow` records the
+range and the logs: none. The
 foregone fee is that amount × the discount for the `tx.origin`'s VINU balance. The
 balance is read **now**: historical state is not served for old blocks, so the
 estimate assumes holders kept their balances. Swap sizes are likewise valued at
@@ -322,7 +324,10 @@ qualifies"; the ON files are still generated, and whether to activate then is
 pinned `PILOT_HOLDER` that reaches no tier while a live address does stops
 `pilot.ts` and fails `check.ts`; if no live address does either, the fallback
 replaces it, and `discount-pilot.json` records the pin as `holder.requested`,
-so `migration.ts` accepts the same `PILOT_HOLDER`. A pinned `PILOT_HOLDER` must
+so `migration.ts` accepts the same `PILOT_HOLDER` (a qualifying survey trader
+names the better live address without the `Transfer` scan). With no survey trader
+and no discount to show (`check.ts` only), the fixed comparison address
+`FALLBACK_HOLDER` is used at its live balance. A pinned `PILOT_HOLDER` must
 be an EOA (the discount keys on `tx.origin`, which a contract never is): a
 contract or the zero address is refused.
 

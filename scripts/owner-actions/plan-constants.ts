@@ -261,6 +261,11 @@ export async function factoryPoolList(head: number): Promise<{ factory: string; 
  * read throws (fail-closed).
  */
 export async function poolGate(all: { factory: string; pool: string; feeManager: string }[], strict: boolean) {
+    // One row per pool, checked before any read (a repeated row would be read twice, and the reads could disagree).
+    // Every caller builds `all` from poolCreatedByFactory, which already throws on a repeated pool; this keeps the
+    // gate fail-closed on its own input at no RPC cost.
+    const rows = new Set<string>()
+    for (const { pool } of all) { if (rows.has(pool)) throw new Error(`the pool list holds ${pool} more than once: re-run the scan`); rows.add(pool) }
     const ofmDefault: string = await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')
     const controllerDefault: string = await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory])
     const createStandardPool = ethers.utils.id('createStandardPool(address,address,address,uint24,uint160)').slice(2, 10)
@@ -269,9 +274,6 @@ export async function poolGate(all: { factory: string; pool: string; feeManager:
     const poolProblems: string[] = []
     const pilotOn: string[] = []
     const td2Refs: string[] = ofmDefault === PILOT_DISCOUNT ? ['the OFM default (every current-factory pool without an override)'] : []
-    // one row per pool: a repeated row would be read twice, and the two reads could disagree
-    const twice = all.map(p => p.pool).filter((p, i, a) => a.indexOf(p) !== i)
-    if (twice.length) throw new Error(`the pool list holds ${[...new Set(twice)].join(', ')} more than once: re-run the scan`)
     const seen = new Set(all.map(p => `${p.factory}>${p.pool}`))
     const baseline = Object.entries(KNOWN_POOLS.factories) as [string, string[]][]
     if (!all.length) poolProblems.push(`the live PoolCreated scan returned no pool at all (the pinned baseline, block ${KNOWN_POOLS.block}, has ${baseline.flatMap(([, p]) => p).length})`)
@@ -281,11 +283,11 @@ export async function poolGate(all: { factory: string; pool: string; feeManager:
     }
     if (controllerDefault !== ADDR.ofm) poolProblems.push(controllerDefault === ZERO
         ? `Controller.defaultFeeManager(current factory) is 0x0, not the OFM: createStandardPool is disabled (it reverts), which the recorded state does not expect`
-        : `Controller.defaultFeeManager(current factory) is ${controllerDefault}, not the OFM: anyone can create a current-factory pool with that fee manager through createStandardPool`)
+        : `Controller.defaultFeeManager(current factory) is ${controllerDefault}, not the OFM: anyone can create a current-factory pool with that fee manager through createStandardPool, for every fee tier with a default tick spacing`)
     for (const [factory, controller] of FACTORY_CONTROLLERS) {
         if (factory === ADDR.factory || !(await provider.getCode(controller)).toLowerCase().includes(createStandardPool)) continue
         const d: string = await must(controller, ABI.controller, 'defaultFeeManager', [factory])
-        if (d !== ZERO) poolProblems.push(`Controller ${controller}: defaultFeeManager(${factory}) is ${d}, not 0x0: anyone can create a pool of that legacy factory with it through createStandardPool`)
+        if (d !== ZERO) poolProblems.push(`Controller ${controller}: defaultFeeManager(${factory}) is ${d}, not 0x0: anyone can create a pool of that legacy factory with it through createStandardPool, for every fee tier with a default tick spacing`)
     }
     const overrides: Record<string, string> = {}
     const ref = (pool: string, fm: string, ov: string) => {

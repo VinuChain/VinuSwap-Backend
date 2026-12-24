@@ -369,7 +369,9 @@ async function auditSafeFiles(head: number) {
     // references; the OFM default fails above
     let td2Refs: string[] = []
     if (intent !== 'stop') {
-        const gate = await poolGate(await factoryPoolList(head), false)
+        // a fresh block for the scan: its factory nonce reads need state the RPC keeps for only ~13 blocks, and `head`
+        // is older by now (the payload and address audits ran first)
+        const gate = await poolGate(await factoryPoolList(parseInt(await provider.send('eth_blockNumber', []), 16)), false)
         td2Refs = gate.td2Refs
         // every pilot state below is derived from liveOverride: it must be what the gate's single pass read
         for (const p of pools) if (gate.overrides[p] !== liveOverride[p]) fail(`pool ${p}: override ${liveOverride[p]}, then ${gate.overrides[p]} in the pools gate's read: the routing changed during the audit; re-run`)
@@ -475,7 +477,7 @@ async function auditSafeFiles(head: number) {
             if (setsB(want) && td2Refs.length) fail(`${t.file}: sets table B, but TieredDiscount #2 is referenced by ${td2Refs.join(', ')} (table B would change those fees)`)
             if (want.kind === 'on') {
                 // ON only while table B is live: a file queued behind 01/01b would run under table A if 01alt or any other transaction took that nonce
-                if (liveTable !== 'B') fail(`${t.file}: ON needs table B live (table A discounts none of the surveyed traders, and an ON queued behind a table-B file could run under table A), but TieredDiscount #2 holds ${liveTable ?? 'neither pinned table'}`)
+                if (liveTable !== 'B') fail(`${t.file}: ON needs table B live (the approved pilot runs under table B, and an ON queued behind a table-B file could run under table A), but TieredDiscount #2 holds ${liveTable ?? 'neither pinned table'}`)
             }
         }
         // the inner call must be refused from an unrelated address by onlyOwner itself

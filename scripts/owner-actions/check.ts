@@ -24,7 +24,7 @@
 // holder-versus-non-holder comparison follows their expected fees; it needs table B and full mode.
 // PILOT_ACTIVATE='' (what every other printed pilot check carries) activates nothing.
 // Every pilot check reads all state at one block (the head when it starts). When the holder choice needs the
-// full VINU Transfer scan (a discount must show and neither the pin nor a survey trader qualifies, or there is no pin and no trader), the check prefetches
+// full VINU Transfer scan (a discount must show and neither the pinned holder, if any, nor the largest survey trader qualifies), the check prefetches
 // it unpinned and restarts at a fresh head; otherwise it never scans.
 // PILOT_ROUTING_ONLY=yes (every pilot check a stop or ownership packet prints)
 // requires only what routes each swap: each pool's override, the OFM default (NoDiscount), the
@@ -43,11 +43,12 @@
 // Optional env: PILOT_HOLDER=<EOA holding VINU>, or PILOT_HOLDER='' for no pin (HOLDER is an alias used
 // only while PILOT_HOLDER is unset) (default: pilot-constants.ts pickHolder: the largest
 // live balance among the survey's traders; if none reaches a tier where a discount is expected, the
-// largest EOA from the full VINU Transfer scan; if none does, the fork-funded fallback),
+// largest EOA from the full VINU Transfer scan; if none does, the fork-funded fallback; with no trader and no
+// discount to show, the fixed comparison address 0x000000000000000000000000000000000000F00D),
 // PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD trio of safe-constants.ts.
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, must, pinReadsAt, provider, simulate } from './lib'
-import { discountFor, expectedFee, Holder, holderPin, isTransferScanNeeded, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, prefetchVinuTransfers, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
+import { discountFor, expectedFee, Holder, isTransferScanNeeded, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, prefetchVinuTransfers, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
 import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, KNOWN_POOLS, MIGRATION_ORDER, poolGate, tableUpdates, tieredTable } from './plan-constants'
 import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
 
@@ -94,9 +95,10 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const want = expectedStates(mode)
     const routing = process.env.PILOT_ROUTING_ONLY === 'yes'
     if (process.env.PILOT_ROUTING_ONLY && !['yes', 'no'].includes(process.env.PILOT_ROUTING_ONLY)) throw new Error('PILOT_ROUTING_ONLY must be yes, no or unset')
-    // The holder fallback's full VINU Transfer scan runs only when the holder choice reaches it (main() then
-    // prefetches it and restarts this check at a fresh block: the RPC keeps state for only ~13 blocks, and the
-    // scan takes longer). A pinned PILOT_HOLDER, a qualifying survey trader or no discount to show never scans.
+    // The holder fallback's full VINU Transfer scan runs only when the holder choice reaches it: a discount must
+    // show and neither the pinned holder (if any) nor the largest survey trader qualifies (pilot-constants
+    // pickHolder). main() then prefetches it and restarts this check at a fresh block: the RPC keeps state for
+    // only ~13 blocks, and the scan takes longer.
     // one block for every read of this check (the quotes with and without the pilot are compared)
     const at = await provider.getBlockNumber()
     pinReadsAt(at)
@@ -138,8 +140,7 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const needDiscount = (Object.values(want).some(Boolean) || activate.length > 0) && !routing
     await soft(routing, 'holder balances', async c => {
         const traders = Object.keys(require('../../docs/owner-actions/state-snapshot.json').origins)
-        // routing-only: informational, so never the full VINU Transfer scan (no survey trader and no pin: skip)
-        if (routing && !traders.length && !holderPin()) throw new Error('skipped in routing-only mode: no survey trader and no PILOT_HOLDER, and the holder lines are informational (no VINU Transfer scan)')
+        // routing-only never needs a discount, so pickHolder never scans here (no trader and no pin: the fixed comparison address)
         const h = await pickHolder(traders, tiers, needDiscount)
         holder = h
         nonVinu = BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [NON_HOLDER])).toString())

@@ -254,7 +254,11 @@ async function main() {
 
     // ---- factories controlled through each Controller ----
     const factories = snapshot.ownership.currentOwnerOfThoseContracts.filter((x: any) => inventory.some(o => o.address === x.owner) && x.contract !== x.owner)
-    const poolLogs = await poolCreatedByFactory(factories.map((f: any) => f.contract), head) // one grouped scan
+    // one grouped scan, reconciled with each factory's nonce at a fresh block: `head` is older by now (the inventory
+    // above takes longer than the RPC's ~13-block state window), so the scan's own block bounds both the nonce reads
+    // and the logs (a pool created since `head` is included; generatedAtBlock stays `head`)
+    const scanHead = parseInt(await provider.send('eth_blockNumber', []), 16)
+    const poolLogs = await poolCreatedByFactory(factories.map((f: any) => f.contract), scanHead)
     const factoryPools = await mapLimit(factories, 3, async (f: any) => {
         const ownerNow = await must(f.contract, ABI.factory, 'owner')
         if (ownerNow !== f.owner) essential(`factory ${f.contract} is now owned by ${ownerNow}, not its Controller ${f.owner}`)
@@ -352,7 +356,7 @@ async function main() {
             // table B would change live fees on whatever already routes through TieredDiscount #2: only the no-op
             files['01alt-canary-td2-updateInfo-tiersA-noop'] = safeTxFile('01alt_canary_TD2_updateInfo_tiersA_noop', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_A), CANARY.A, n++)
             snap('01alt-canary-td2-updateInfo-tiersA-noop')
-            warnings.push(`TieredDiscount #2 is already referenced by ${td2Refs.join(', ')}: only the table-A no-op canary is generated, and no ON file (table B would change those fees, and ON under table A discounts none of the surveyed traders)`)
+            warnings.push(`TieredDiscount #2 is already referenced by ${td2Refs.join(', ')}: only the table-A no-op canary is generated, and no ON file (table B would change those fees, and the approved pilot runs under table B)`)
         } else {
             if (!canary.done) {
                 files['01-canary-td2-updateInfo-tiersB'] = safeTxFile('01_canary_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n)

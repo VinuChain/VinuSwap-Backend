@@ -288,16 +288,17 @@ is refused.
      override already routes through TieredDiscount #2 before the canary, it
      generates only the table-A no-op, because table B would change that fee;
      any state `check.ts pools` refuses (a legacy pool's feeManager or OFM
-     override, another pool's OFM override, a Controller default that lets
-     `createStandardPool` create an unexpected pool, a pool of the pinned
+     override, another pool's OFM override, the current Controller's default
+     other than the OFM (`0x0` included, which disables `createStandardPool`),
+     a legacy `createStandardPool` Controller's default other than `0x0`, a pool of the pinned
      `known-pools.json` baseline missing from the scan, or a scan that does not
      match a factory's nonce) aborts generation, because that
      check is a gate of every packet (the three scripts share its rules,
      `plan-constants.ts` `poolGate`). An OFM default other than NoDiscount aborts generation,
      before or after the canary, because every gate requires NoDiscount and OFF
      falls back to that default, so it would not restore the undiscounted fee. After the table-A
-     canary, `PILOT_INTENT=start` emits only `01b` (table B), since table A
-     discounts none of the surveyed traders; with a pilot pool routing through
+     canary, `PILOT_INTENT=start` emits only `01b` (table B), since the approved
+     pilot runs under table B; with a pilot pool routing through
      TieredDiscount #2 a start aborts (its pilot gates pin the table-B
      evidence holder and would fail under table A), and `PILOT_INTENT=ownership`
      emits only the `01alt` canary before the canary, with a warning, and after

@@ -362,7 +362,7 @@ export function render(): string {
         if (!STOP && !has01 && !has01alt && pendingAfterCanary.length) order.push(`the remaining Part 1 steps (${pendingAfterCanary.map((s: any) => s.step).join(', ')}${why.length ? `; ${why.join(', and ')}` : ''})`)
         if (has01 && has01alt) order.push('`01` (canary, right after Part 1 step 1; or `01alt` to keep tier table A, same nonce, never both), then Part 1 steps 2–17')
         else if (has01alt) order.push('`01alt` (the table-A no-op canary, right after Part 1 step 1: it is the only canary here, because table B would change the fees of what already routes through TieredDiscount #2; see the warning above), then Part 1 steps 2–17')
-        if (has(/\/01b-/)) order.push('`01b` (sets tier table B on TieredDiscount #2: the ON files need it, because table A discounts none of the surveyed traders)')
+        if (has(/\/01b-/)) order.push('`01b` (sets tier table B on TieredDiscount #2: the ON files need it: the approved pilot runs under table B)')
         if (has(/pilot-on/)) order.push('the pilot ON files when the owner starts the pilot')
         if (has(/pilot-off/)) order.push('the OFF files, in nonce order') // only a stop packet has them
         if (st.intent === 'start' && !has(/pilot-on/) && !has(/pilot-off/)) {

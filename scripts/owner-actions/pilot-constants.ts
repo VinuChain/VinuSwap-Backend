@@ -60,7 +60,7 @@ export type Holder = {
     address: string
     vinu: bigint
     /** PILOT_HOLDER; the largest trader; the live balance scan; or the fork-funded fallback */
-    source: 'PILOT_HOLDER' | 'trader' | 'scan' | 'fork-funded'
+    source: 'PILOT_HOLDER' | 'trader' | 'scan' | 'fork-funded' | 'fixed'
     /** reaches a tier of the tiers it was picked for (false when no tiers were given) */
     qualifies: boolean
     /** the state override that funds the fallback's VINU balance (null for a live holder) */
@@ -154,9 +154,11 @@ export const holderPin = () => (process.env.PILOT_HOLDER !== undefined ? process
  * fork-funded fallback (FALLBACK_HOLDER, given the table's third threshold by state override),
  * which is diagnostic evidence, never a live holder. A pinned PILOT_HOLDER that does not qualify
  * is kept, with `betterLive` naming a live address that does (callers fail on it); if none does, the
- * fallback is used, with `requested` naming the pin. A pinned PILOT_HOLDER must be an EOA: the
- * discount keys on tx.origin, which a contract never is. With no trader at all and no discount to
- * show, the largest EOA of the scan is used. Balances are always read live.
+ * fallback is used, with `requested` naming the pin (a qualifying survey trader is named as `betterLive`
+ * without the scan). A pinned PILOT_HOLDER must be an EOA: the discount keys on tx.origin, which a contract
+ * never is. With no trader at all and no discount to show, the fixed comparison address FALLBACK_HOLDER is
+ * used at its live balance (no scan). So the Transfer scan runs only when a discount must show and neither
+ * the pinned holder (if any) nor the largest survey trader qualifies. Balances are always read live.
  */
 export async function pickHolder(traders: string[], tiers: Tier[] | null, need: boolean): Promise<Holder> {
     const reaches = (v: bigint) => !!tiers && discountFor(v, tiers) > 0
@@ -175,6 +177,9 @@ export async function pickHolder(traders: string[], tiers: Tier[] | null, need: 
         if ((await codeHash(address)).size > 0) throw new Error(`PILOT_HOLDER ${address} is a contract: the discount keys on tx.origin, so the holder must be an EOA`)
         const vinu = await vinuOf(address)
         if (!need || !tiers || reaches(vinu)) return { address, vinu, source: 'PILOT_HOLDER', qualifies: reaches(vinu), funding: null }
+        // a qualifying survey trader is enough to name a better live address: no Transfer scan
+        const trader = traders.length ? await largest([...new Set(traders.map(a => ethers.utils.getAddress(a)))]) : null
+        if (trader && reaches(trader.vinu)) return { address, vinu, source: 'PILOT_HOLDER', qualifies: false, funding: null, betterLive: trader.address }
         const other = await live()
         if (other) return { address, vinu, source: 'PILOT_HOLDER', qualifies: false, funding: null, betterLive: other.address }
         return fallback(`PILOT_HOLDER ${address} reaches no tier and no live address does`, address)
@@ -182,11 +187,9 @@ export async function pickHolder(traders: string[], tiers: Tier[] | null, need: 
     const best = traders.length ? await largest([...new Set(traders.map(a => ethers.utils.getAddress(a)))]) : null
     if (best && (!need || !tiers || reaches(best.vinu))) return { ...best, source: 'trader', qualifies: reaches(best.vinu), funding: null }
     if (!need || !tiers) {
-        // no trader in the survey window, and nothing to show: the largest EOA that ever held VINU
-        const scanned = await vinuHolderScan()
-        if (!scanned.length) throw new Error('no survey trader and no VINU holder in the Transfer history')
-        const b = await largest(scanned)
-        return { ...b, source: 'scan', qualifies: reaches(b.vinu), funding: null }
+        // no trader in the survey window, and nothing to show: a fixed comparison address at its live balance (no scan)
+        const vinu = await vinuOf(FALLBACK_HOLDER)
+        return { address: FALLBACK_HOLDER, vinu, source: 'fixed', qualifies: reaches(vinu), funding: null, note: 'no survey trader and no discount to show: the fixed comparison address' }
     }
     const other = await live()
     if (other) return { ...other, source: 'scan', qualifies: true, funding: null }
