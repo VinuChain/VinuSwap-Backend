@@ -22,7 +22,8 @@ const A = {
   DEPLOYER: '0x12BD0b15D5010De455DCe7944265Fe1D35a84023',
 };
 const c = (addr, abi) => new ethers.Contract(addr, abi, p);
-async function safe(label, f) { try { const v = await f(); console.log(label, '=', typeof v === 'object' ? JSON.stringify(v) : String(v)); return v; } catch (e) { console.log(label, '= ERROR', (e.reason || e.message).slice(0, 160)); } }
+let failures = 0;
+async function safe(label, f) { try { const v = await f(); console.log(label, '=', typeof v === 'object' ? JSON.stringify(v) : String(v)); return v; } catch (e) { failures++; console.log(label, '= ERROR', (e.reason || e.message).slice(0, 160)); } }
 (async () => {
   const net = await p.getNetwork();
   const block = await p.getBlock('latest');
@@ -66,4 +67,6 @@ async function safe(label, f) { try { const v = await f(); console.log(label, '=
   }
   await safe('vc_getPaybackBalance(DEPLOYER)', () => p.send('vc_getPaybackBalance', [A.DEPLOYER, 'latest']));
   await safe('eth_gasPrice', async () => (await p.getGasPrice()).toString());
+  if (failures) { console.error(`FAILED: ${failures} read(s) errored`); process.exit(1); }
+  console.log('OK: all reads succeeded');
 })().catch((e) => { console.error(e); process.exit(1); });

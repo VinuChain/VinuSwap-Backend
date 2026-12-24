@@ -5,10 +5,13 @@ const TXS={full:'0x0cc7fefebf7a310768a5256f5f8239ff30e7047489b3202032f855d43fb93
 (async()=>{
  const bn=await p.getBlockNumber(); console.log('head block',bn);
  const q=new ethers.Contract('0x5D989A2d65d049e2198D91d8ddc31C918f2544AB',['function getStake(address) view returns (uint256)','function minStake() view returns (uint256)'],p);
+ const fails=[];
  for (const [k,h] of Object.entries(TXS)) {
   const r=await p.send('eth_getTransactionReceipt',[h]);
-  const fee=BigInt(r.gasUsed)*BigInt(r.effectiveGasPrice);
+  const fee=BigInt(r.gasUsed)*BigInt(r.effectiveGasPrice); const fr=r.feeRefund===undefined?0n:BigInt(r.feeRefund);
+  const good={full:fr===fee,partial:fr>0n&&fr<fee,reverted:r.status==='0x0'&&fr>0n,zero:fr===0n}[k]; if(!good) fails.push(k);
   console.log(k.padEnd(8),h,'block',parseInt(r.blockNumber,16),'from',r.from,'to',r.to,'status',r.status,'fee',fee.toString(),'feeRefund',r.feeRefund===undefined?'absent':BigInt(r.feeRefund).toString(),'| sender stake now',ethers.utils.formatEther(await q.getStake(r.from)),'VC');
  }
  const rules=await p.send('vc_getRules',['latest']); console.log('QuotaCacheAddress',rules.Economy.QuotaCacheAddress,'MinGasPrice',rules.Economy.MinGasPrice,'minStake',(await q.minStake()).toString());
+ if(fails.length){console.error('FAILED: unexpected refund class for',fails);process.exit(1);} console.log('OK: full, partial, reverted-tx and zero refunds as stated');
 })().catch(e=>{console.error(e);process.exit(1)});

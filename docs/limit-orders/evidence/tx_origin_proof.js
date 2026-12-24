@@ -15,16 +15,20 @@ function fwdCode(target, fee){ // runtime: mstore(0, sel<<224); mstore(4, fee); 
   const bal=async a=>ethers.BigNumber.from(await p.call({to:VINU,data:iface.encodeFunctionData('balanceOf',[a])},bn));
   console.log('VINU.balanceOf(WHALE) =', ethers.utils.formatUnits(await bal(WHALE),18));
   console.log('VINU.balanceOf(FWD)   =', ethers.utils.formatUnits(await bal(FWD),18));
-  const dec=r=>ethers.BigNumber.from(r).toString();
+  const dec=r=>ethers.BigNumber.from(r).toString(); const results={};
   for (const [name,mgr,fee] of [['TieredDiscount 0x5881 (legacy pools)',TD,2500],['NoDiscount 0xb961 (OFM default, current pools)',ND,3000]]) {
     const ov={[FWD]:{code:fwdCode(mgr,fee)}};
     for (const [oname,origin] of [['WHALE',WHALE],['NOBODY',NOBODY]]) {
-      try{ const r=await p.send('eth_call',[{from:origin,to:FWD,data:'0x'},tag,ov]); console.log(`${name}: computeFee(${fee}) via contract FWD, tx.origin=${oname} ->`, dec(r)); }
-      catch(e){ console.log(`${name}: override call failed`, (e.error&&e.error.message)||e.message.slice(0,160)); }
+      const r=await p.send('eth_call',[{from:origin,to:FWD,data:'0x'},tag,ov]); console.log(`${name}: computeFee(${fee}) via contract FWD, tx.origin=${oname} ->`, dec(r));
+      results[`${mgr}:${oname}`]=dec(r);
     }
   }
   console.log('TieredDiscount.computeFeeFor(2500, FWD)   =', dec(await p.call({to:TD,data:iface.encodeFunctionData('computeFeeFor',[2500,FWD])},bn)));
   console.log('TieredDiscount.computeFeeFor(2500, WHALE) =', dec(await p.call({to:TD,data:iface.encodeFunctionData('computeFeeFor',[2500,WHALE])},bn)));
   // OFM as called by a current pool, with the whale as tx.origin
   console.log('OFM.computeFee(3000) msg.sender=pool USDT/WVC, tx.origin=pool =', dec(await p.call({from:'0x2f50d5E141A5B9F148187008DE4795A4Be407112',to:OFM,data:iface.encodeFunctionData('computeFee',[3000])},bn)));
+  const expect={[`${TD}:WHALE`]:'625',[`${TD}:NOBODY`]:'2500',[`${ND}:WHALE`]:'3000',[`${ND}:NOBODY`]:'3000'};
+  const bad=Object.entries(expect).filter(([k,v])=>results[k]!==v);
+  if(bad.length){console.error('FAILED: unexpected results',JSON.stringify(bad.map(([k,v])=>[k,results[k],'expected',v])));process.exit(1);}
+  console.log('OK: discount follows tx.origin on TieredDiscount; NoDiscount ignores it');
 })().catch(e=>{console.error(e);process.exit(1)});

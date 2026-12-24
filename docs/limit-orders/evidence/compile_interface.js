@@ -4,6 +4,7 @@ const src=fs.readFileSync(path.join(repo,'docs','limit-orders','ILimitOrderSettl
 const input={language:'Solidity',sources:{'ILimitOrderSettlement.sol':{content:src}},settings:{evmVersion:'shanghai',outputSelection:{'*':{'*':['abi']}}}};
 const out=JSON.parse(solc.compile(JSON.stringify(input)));
 const errs=(out.errors||[]);errs.forEach(e=>console.log(e.severity,e.formattedMessage));
+if(errs.some(e=>e.severity==='error')){console.error('FAILED: compile errors');process.exit(1);}
 const C=out.contracts["ILimitOrderSettlement.sol"];const abi=[...C.ILimitOrderSettlement.abi,...C.ILimitOrderSettlementAdmin.abi];
 console.log('solc',solc.version(),'| errors:',errs.filter(e=>e.severity==='error').length,'| warnings:',errs.filter(e=>e.severity==='warning').length);
 const {ethers}=require(path.join(repo,'node_modules','ethers'));const i=new ethers.utils.Interface(abi);

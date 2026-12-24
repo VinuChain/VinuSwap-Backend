@@ -113,6 +113,7 @@ interface ILimitOrderSettlement {
     error InsufficientOutput(); // recipient received less than requiredOut
     error EscrowViolation(); // the fill moved escrowed balances other than exactly fillIn of tokenIn
     error RenounceDisabled();
+    error InsufficientPayoutGas(); // gasleft() < PAYOUT_GAS_RESERVE + PAYOUT_MIN_CALL_GAS before a VC payout
 
     // ----------------------------------------------------------------------------------------------- trading
 

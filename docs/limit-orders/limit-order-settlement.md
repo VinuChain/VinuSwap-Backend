@@ -143,7 +143,7 @@ Invariants, which #27 tests as fuzz or invariant properties:
 - **I1** For every token: `IERC20(token).balanceOf(this) >= escrowedToken[token]`.
 - **I2** `address(this).balance >= escrowedNative`.
 - **I3** For every order: `filledIn <= amountIn`, `keeperFeePaid <= keeperFee`, and both only grow. A `Filled` order has `filledIn == amountIn` and `keeperFeePaid == keeperFee`.
-- **I4** A fill lowers the contract's `tokenIn` balance by exactly `fillIn`, does not lower its `tokenOut` balance, and leaves no intermediate token of the path in the router (§5.4 post-checks). The contract approves and transfers no other token during a fill.
+- **I4** A fill lowers the contract's `tokenIn` balance by exactly `fillIn`, does not lower its `tokenOut` balance, and does not increase the router's balance of any intermediate token of the path (§5.4 post-checks). Apart from those and the keeper-fee payout (§5.9, which may deliver WVC through the fallback), the contract approves and transfers no token during a fill.
 - **I5** Summed over an order's fills, the recipient received at least `ceil(minAmountOut × filledIn / amountIn)` (each fill rounds up, §5.4). That is `minAmountOut` for a `Filled` order, and the pro-rata minimum for a partially filled or cancelled one. Keeper fees paid sum to at most `keeperFee`, and to exactly `keeperFee` if the order fills completely.
 - **I6** No privileged function changes any order, `escrowedToken` or `escrowedNative`, or moves any token or VC.
 
@@ -193,7 +193,7 @@ Consequences, stated so that the frontend and keeper rely on them:
 - The **limit price holds per fill**: `req / fillIn >= minAmountOut / amountIn` (rounding up). All output goes to the recipient, so any price improvement and any **VINU discount** the filler earns raise the trader's proceeds. Nobody else captures them inside the contract.
 - The keeper chooses `fillIn` and `path`. The keeper may pick any path that meets `req`, so price improvement beyond the limit is **not** guaranteed (T2).
 - Pools are only those the router derives from the current factory (F7). Legacy pools are out of reach (F3, N2).
-- The arithmetic was property-tested over 200,000 random orders and 268,839 fills, including uint128 extremes. Per-fill price was never below the limit, fees summed exactly to `keeperFee`, the sum of `req` stayed within `[minAmountOut, minAmountOut + fills − 1]`, and dust and all-or-nothing rules held ([`evidence/fill_math_model.py`](evidence/fill_math_model.py)). #27 must port that test into its suite.
+- The arithmetic was property-tested over 200,000 random orders and 268,839 fills, sampling amounts across the whole uint128 range. Per-fill price was never below the limit, fees summed exactly to `keeperFee`, the sum of `req` stayed within `[minAmountOut, minAmountOut + fills − 1]`, and dust and all-or-nothing rules held ([`evidence/fill_math_model.py`](evidence/fill_math_model.py)). #27 must port that test into its suite.
 
 ### 5.5 `cancelOrder(orderId)`
 
@@ -234,8 +234,12 @@ Every failed check reverts the whole transaction. No partial state is written, a
 ### 5.9 Native VC
 
 - Native input is wrapped at placement. Output is always the ERC-20 `tokenOut`, and WVC is never unwrapped on fills.
-- VC payouts (the keeper fee to the filler, and on cancel one combined payout to the owner of the unfilled `nativeIn` escrow plus the unpaid fee) are skipped when the amount is 0. Otherwise they use an assembly `call` that **does not copy return data** (this defeats return-data bombs) and forwards `gasleft() − PAYOUT_GAS_RESERVE`. The reserve keeps enough gas for the WVC fallback and the remaining bookkeeping even if the payee burns everything it was given; EIP-150 alone leaves only 1/64. `PAYOUT_GAS_RESERVE` is a constant that #27 sets from measurement, at least 60,000 and covering the fallback's `deposit`, `transfer` and event with margin. If `gasleft()` is below the reserve, the call is not attempted and the fallback runs directly.
-- If the call fails, the contract deposits the amount into WVC, transfers WVC to the same address and emits `NativePayoutWrapped`. A payee contract therefore cannot block a cancel or a fill by rejecting VC.
+- VC payouts (the keeper fee to the filler, and on cancel one combined payout to the owner of the unfilled `nativeIn` escrow plus the unpaid fee) are skipped when the amount is 0. Otherwise the native payout is **always attempted first**:
+  - The function requires `gasleft() >= PAYOUT_GAS_RESERVE + PAYOUT_MIN_CALL_GAS`, otherwise it reverts `InsufficientPayoutGas`. Underfunding a transaction therefore cannot turn a VC payout into a WVC payout.
+  - It then makes an assembly `call` that **does not copy return data** (this defeats return-data bombs) and forwards `gasleft() − PAYOUT_GAS_RESERVE`.
+  - The reserve keeps enough gas for the WVC fallback and the remaining bookkeeping even if the payee burns everything it was given; EIP-150 alone leaves only 1/64.
+  - Both are constants that #27 sets from measurement. `PAYOUT_GAS_RESERVE` is at least 60,000 and covers the fallback's `deposit`, `transfer` and event with margin. `PAYOUT_MIN_CALL_GAS` is at least 10,000, enough for any EOA or ordinary `receive()`.
+- Only if that attempted call fails does the contract deposit the amount into WVC, transfer WVC to the same address and emit `NativePayoutWrapped`. A payee contract therefore cannot block a cancel or a fill by rejecting VC.
 - `receive()` accepts VC only from WVC (for unwrapping on cancel). Other plain transfers revert. VC forced in by other means is ignored by the accounting (I2 is a `>=`).
 
 ### 5.10 Events
@@ -322,7 +326,7 @@ Orders persist in contract storage until they reach a terminal state, and as `Or
    Use `VinuSwapQuoter.quoteExactInput` to rank paths and chunks before simulating.
 3. **Send.** Re-simulate against `latest` and send the best-paying legal fill.
    - **Back-off.** Back off per (order, path, chunk), exponentially from 1 block up to 10 minutes, and re-evaluate each order at least every 10 minutes. No simulation result suppresses an order permanently: `EscrowViolation` can be transient (thin liquidity at a hop's price limit, or stray VC in the router, F7) and so can token reverts.
-   - **Stray router VC.** If `ROUTER`'s VC balance is non-zero, the keeper may call the router's public `refundETH()` before filling WVC-input orders. That sends the stray VC to the keeper and clears the condition (T18).
+   - **Stray router VC.** During candidate evaluation (step 2), when `ROUTER`'s VC balance is non-zero and WVC is owed on any hop of the candidate path, the keeper calls the router's public `refundETH()` first. WVC is owed on a hop when any path token except the last is WVC: as the first hop's input, or as an intermediate. The call sends the stray VC to the keeper, and the keeper then re-simulates. Otherwise the router pays that hop from its own VC whenever `balance >= amount owed` (F7), and the fill reverts `EscrowViolation` (T18).
 4. **Housekeeping.** The keeper may cancel expired orders after `deadline` (the funds return to their owners). It is not paid to do so.
 5. **Key and float.** The keeper's dedicated EOA (#47) holds only its gas float. It has **no role** in the contract: compromising it costs the float and nothing else.
 6. **Spam.** Placement is cheap, so the keeper evaluates orders cheapest-first by `floor` filter, bounds simulations per block, and ignores orders below the floor.
@@ -422,7 +426,7 @@ Until step 4, the Deployer EOA can only pause, unpause or nominate. The contract
 | T15 | **Spam orders** degrade the keeper. | The fee floor filter, bounded simulations per block and per-order backoff (§8.2). | #29 load test. |
 | T16 | **An immutable contract with a bug.** | Pause, plus permissionless cancel, plus `MAX_LIFETIME`, give a guaranteed exit. A fix ships as a redeployment (§9.4). The audit is #28. | — |
 | T17 | **Timestamp skew.** | Deadlines are coarse (seconds to months). The keeper keeps a 15 s margin. | — |
-| T18 | **Stray VC in the router blocks WVC-input fills.** The router pays WVC from its own VC first (F7), so the settlement is not debited and the exact-debit check reverts. | Fails safe: no escrow moves. Anyone can clear the VC with `refundETH()`, which pays the caller, so the attacker loses what they sent. The keeper clears it before filling (§8.2). | Fork test: VC forced into the router makes a WVC-input fill revert `EscrowViolation`; after `refundETH()` the fill succeeds. |
+| T18 | **Stray VC in the router blocks fills that owe WVC on a hop.** When the router's VC balance is at least the WVC owed on a hop, it pays from that VC instead (F7). With WVC as the input, the settlement is not debited. With WVC as an intermediate, the router's WVC is left behind. Either way the §5.4 post-checks revert `EscrowViolation`. | Fails safe: no escrow moves. Anyone can clear the VC with `refundETH()`, which pays the caller, so whoever sent the VC loses it. The keeper clears it during evaluation (§8.2). | Fork tests: VC forced into the router makes a WVC-input fill and a fill via WVC as an intermediate (for example USDT → WVC → VINU) revert `EscrowViolation`. After `refundETH()` both succeed. |
 
 ## 11. Test obligations for #27
 
@@ -435,7 +439,7 @@ Until step 4, the Deployer EOA can only pause, unpause or nominate. The contract
 - that the compiled ABI contains every function and event of both `ILimitOrderSettlement` and `ILimitOrderSettlementAdmin`;
 - cancel by the owner before the deadline, by a stranger after the deadline, and by a stranger before the deadline (reverts);
 - cancel while paused;
-- `nativeIn` place and cancel, including a payee that rejects VC (WVC fallback);
+- `nativeIn` place and cancel, including a payee that rejects VC (WVC fallback), an EOA payee that always receives VC, and a call with too little gas reverting `InsufficientPayoutGas` rather than falling back;
 - fork tests against chain-207 pools: USDT/WVC `0x2f50d5E141A5B9F148187008DE4795A4Be407112` single hop, and a two-hop path via WVC;
 - a self-fill against a keeper fill with a fork-installed discounting Fee manager override, showing that the discount follows `tx.origin` (F2);
 - the §9.3 handover rehearsal from a fork-impersonated VinuSafe, plus the acceptance-file validation script;
