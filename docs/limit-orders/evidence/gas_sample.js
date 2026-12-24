@@ -1,7 +1,7 @@
 // F11: gas of the 40 most recent SwapRouter 0x48f4…13Ad transactions as of 2026-12-24 (blocks 15622276–15715065),
 // pinned by hash. Decodes each transaction's hop count from its calldata (multicall → exactInputSingle = 1 hop,
 // exactInput = path hops), reads the receipt, and prints gas ranges for successful single-hop and multi-hop swaps.
-// Exits 1 if a receipt is missing, a call cannot be decoded, or a range falls outside what F11 states.
+// Exits 1 if a receipt is missing, a call cannot be decoded, or any count, range or block bound differs from F11.
 const path = require('path'); const repo = process.argv[2] || process.cwd();
 const { ethers } = require(path.join(repo, 'node_modules', 'ethers'));
 const p = new ethers.providers.JsonRpcProvider('https://rpc.vinuchain.org');
@@ -64,7 +64,7 @@ function hops(data) {
   return 0;
 }
 (async () => {
-  let bad = 0; const single = [], multi = []; let reverted = 0; let minB = Infinity, maxB = 0;
+  let bad = 0; const byHops = { 1: [], 2: [], 3: [] }; let reverted = 0; let minB = Infinity, maxB = 0;
   for (const h of HASHES) {
     const [tx, r] = await Promise.all([p.getTransaction(h), p.getTransactionReceipt(h)]);
     if (!tx || !r || ethers.utils.getAddress(tx.to) !== ROUTER) { console.error('FAIL: missing or not a router tx', h); bad++; continue; }
@@ -72,13 +72,16 @@ function hops(data) {
     const g = r.gasUsed.toNumber(); minB = Math.min(minB, r.blockNumber); maxB = Math.max(maxB, r.blockNumber);
     console.log(r.blockNumber, h, `status=${r.status}`, `hops=${n}`, `gasUsed=${g}`);
     if (r.status !== 1) { reverted++; continue; }
-    (n === 1 ? single : multi).push(g);
+    if (!byHops[n]) { console.error('FAIL: unexpected hop count', n, h); bad++; continue; }
+    byHops[n].push(g);
   }
-  const rng = (a) => `${Math.min(...a)}–${Math.max(...a)} (n=${a.length})`;
-  console.log(`blocks ${minB}–${maxB}; reverted ${reverted}; single-hop ${rng(single)}; multi-hop ${rng(multi)}`);
-  console.log('eth_gasPrice', (await p.getGasPrice()).toString());
+  const rng = (a) => ({ n: a.length, min: Math.min(...a), max: Math.max(...a) });
+  const got = { blocks: [minB, maxB], reverted, h1: rng(byHops[1]), h2: rng(byHops[2]), h3: rng(byHops[3]) };
+  console.log(JSON.stringify(got));
+  console.log('eth_gasPrice (informational)', (await p.getGasPrice()).toString());
+  // The values F11 states. Receipts are immutable, so these must match exactly.
+  const want = { blocks: [15622276, 15715065], reverted: 5, h1: { n: 25, min: 133951, max: 154098 }, h2: { n: 8, min: 218074, max: 233863 }, h3: { n: 2, min: 305209, max: 309838 } };
   if (HASHES.length !== 40) { console.error('FAIL: expected 40 pinned hashes'); bad++; }
-  if (Math.min(...single) < 130000 || Math.max(...single) > 160000) { console.error('FAIL: single-hop range outside F11'); bad++; }
-  if (Math.min(...multi) < 210000 || Math.max(...multi) > 320000) { console.error('FAIL: multi-hop range outside F11'); bad++; }
+  if (JSON.stringify(got) !== JSON.stringify(want)) { console.error('FAIL: differs from F11', JSON.stringify(want)); bad++; }
   if (bad) process.exit(1); console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });

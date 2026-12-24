@@ -55,6 +55,13 @@ async function check(label, f, ok) {
     catch (e) { return (e.error && e.error.message) || e.message; }
   }, (v) => /limit is 100000/.test(v));
 
+  // F13: state retention near head, and the average block time.
+  const probe = async (d) => { try { await p.send('eth_getBalance', [A.WVC, ethers.utils.hexValue(block.number - d)]); return 'ok'; } catch (e) { return (e.error && e.error.message) || e.message; } };
+  await check('F13 eth_getBalance 10 blocks back succeeds', () => probe(10), (v) => v === 'ok');
+  // Retention between ~10 and ~50 blocks varies between probes, so only the stable ends are asserted.
+  await check('F13 eth_getBalance 10,000 blocks back fails (missing trie node)', () => probe(10000), (v) => /missing trie node/.test(v));
+  await check('F13 average block time over 10,000 blocks is 7-11 s', async () => (block.timestamp - (await p.getBlock(block.number - 10000)).timestamp) / 10000, (v) => v >= 7 && v <= 11);
+
   // F1: every current-factory pool asks OverridableFeeManager, with no override, and its default is NoDiscount.
   const topic = ethers.utils.id('PoolCreated(address,address,uint24,int24,address,address)'); // IVinuSwapFactory adds feeManager
   const pools = [];
