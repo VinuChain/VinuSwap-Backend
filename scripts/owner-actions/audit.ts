@@ -70,7 +70,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, mapLimit, must, NOT_OWNER, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { APPROVED_PILOT_POOLS, FALLBACK_HOLDER, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable, ZERO } from './pilot-constants'
-import { executedSafeTxHashes, expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, factoryPoolList, poolGate, ROLE, runEnv, snapshotPools, tableUpdates, tieredTable } from './plan-constants'
+import { executedSafeTxHashes, expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, factoryPoolList, poolGate, ROLE, runEnv, tableUpdates, tieredTable } from './plan-constants'
 import { simulateSafeExec, targetSafe, verifySafe } from './safe-constants'
 import { render as renderPacket } from './packet'
 
@@ -368,8 +368,10 @@ async function auditSafeFiles(head: number) {
     // reads (plan-constants poolGate), which also yields the TieredDiscount #2 references; the OFM default fails above
     let td2Refs: string[] = []
     if (intent !== 'stop') {
-        const gate = await poolGate(await factoryPoolList(head), false, snapshotPools())
+        const gate = await poolGate(await factoryPoolList(head), false)
         td2Refs = gate.td2Refs
+        // every pilot state below is derived from liveOverride: it must be what the gate's single pass read
+        for (const p of pools) if (gate.overrides[p] !== liveOverride[p]) fail(`pool ${p}: override ${liveOverride[p]}, then ${gate.overrides[p]} in the pools gate's read: the routing changed during the audit; re-run`)
         if (gate.ofmDefault !== ofmDefault) fail(`OFM.defaultFeeManager() changed during the audit (${ofmDefault}, then ${gate.ofmDefault}): re-run`)
         if (gate.controllerDefault !== ADDR.ofm) fail(`Controller.defaultFeeManager(current factory) is ${gate.controllerDefault}, not the OFM: check.ts pools, a gate of this packet, would fail`)
         for (const why of gate.poolProblems) fail(`${why}: check.ts pools, a gate of this packet, would fail`)
@@ -386,7 +388,7 @@ async function auditSafeFiles(head: number) {
     if (needTd2 && liveToken !== ADDR.VINU) fail(`TieredDiscount #2 token() is ${liveToken}, not VINU: every gate of this packet would fail, ON would discount on the wrong token, and an updateInfo would change it`)
     // a start packet's pilot gates pin the table-B evidence holder: they cannot pass while TieredDiscount #2 holds
     // table A and already routes a pool (migration.ts refuses to generate it; use PILOT_INTENT=ownership or stop)
-    if (intent === 'start' && liveTable === 'A' && td2Refs.length) fail(`a start batch while TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: its pilot gates (table-B evidence holder) would fail; regenerate with PILOT_INTENT=ownership or stop`)
+    if (intent === 'start' && liveTable === 'A' && td2Refs.length) fail(`a start batch while TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: its pilot gates (table-B evidence holder) would fail; regenerate with PILOT_INTENT=ownership (or PILOT_INTENT=stop once the Safe owns the OverridableFeeManager, owner now ${ofmOwner})`)
     // The pilot state the batch records, derived independently from live state: what each printed gate
     // and "Check after it executes" asserts. Foreign overrides (neither 0x0 nor TieredDiscount #2) are
     // derived live, never taken from the batch.
@@ -465,7 +467,7 @@ async function auditSafeFiles(head: number) {
             if (!allowed.includes(want.kind)) fail(`${t.file}: a ${want.kind} file in a PILOT_INTENT=${intent} batch`)
             if (want.kind === 'on' && liveOverride[want.pool!] !== ZERO) fail(`${t.file}: ON for ${want.pool}, which is not off now (override ${liveOverride[want.pool!]})`)
             if (want.kind === 'off' && intent === 'stop' && liveOverride[want.pool!] !== PILOT_DISCOUNT) fail(`${t.file}: stop OFF for ${want.pool}, which is not on now (override ${liveOverride[want.pool!]})`)
-            if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, 0x0)`)
+            if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, 0x0000000000000000000000000000000000000000)`)
             // start and ownership batches fail once on the default above; a stop checks it per OFF file
             if (want.kind === 'off' && intent === 'stop' && ofmDefault !== ADDR.noDiscount) fail(`${t.file}: OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount: an override cleared by OFF falls back to it, so the pilot cannot be switched off (setDefaultFeeManager(${ADDR.noDiscount}) first)`)
             if (!same(t.stateAfter, expectedAfter[t.file])) fail(`${t.file}: records stateAfter ${JSON.stringify(t.stateAfter)}, but the state after it is ${JSON.stringify(expectedAfter[t.file])} (derived from live state): its "Check after it executes" would assert the wrong state`)

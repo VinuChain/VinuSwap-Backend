@@ -93,8 +93,10 @@ The pools gate is strict while the packet carries a file that sets table B
 pools included. The packet prints `PILOT_TD2_UNREFERENCED=no` when it carries
 none.
 
-For the ownership-only packet, the last gate is
-`PILOT_ROUTING_ONLY=yes $R/check.ts pilot off A`: it still requires the
+For the ownership-only packet, the last gate is the routing-only pilot check
+for the recorded state, `PILOT_ROUTING_ONLY=yes $R/check.ts pilot off A` when
+no pilot pool is on (`pilot mixed A` or `pilot on A` when an approved pilot pool
+is already on TieredDiscount #2; use the exact command the packet prints): it still requires the
 overrides, the OFM default, the undiscounted fee of each pool, table A and the
 VINU token, but
 a drained pool or a reverting quote does not block the migration. The
@@ -103,9 +105,10 @@ them as a second block, after the regenerate-and-audit chain, and that block's
 first command confirms `safe-tx-batch.json` is exactly the batch the packet was
 rendered from (it compares the SHA-256 of its JSON): gates copied from any
 other packet stop there. Every gate names every variable `check.ts` reads: its
-own `TARGET_SAFE`; every pools check its `PILOT_TD2_UNREFERENCED` (`yes` or
-`no`); and every pilot check its own `PILOT_ROUTING_ONLY` (`no` in a start
-packet, `yes` otherwise), `PILOT_POOLS`, `PILOT_ACTIVATE` (empty unless the
+own `TARGET_SAFE` and `PILOT_POOLS` (empty unless the check selects pools or
+the packet recorded a selection); every pools check its `PILOT_TD2_UNREFERENCED`
+(`yes` or `no`); and every pilot check its own `PILOT_ROUTING_ONLY` (`no` in a
+start packet, `yes` otherwise), the pools it checks in `PILOT_POOLS`, `PILOT_ACTIVATE` (empty unless the
 check activates pools) and holder (`PILOT_HOLDER`, printed empty when the
 packet pins none, with `HOLDER`; ownership and stop packets pin and record no
 holder, and their routing-only pilot checks only report the holder they find,
@@ -172,8 +175,12 @@ canary, or after the table-A canary `01alt`), `PILOT_INTENT=start` aborts: a
 start packet's pilot gates pin the table-B evidence holder, so they would fail
 under table A, and `audit.ts` fails such a start batch too. Use
 `PILOT_INTENT=ownership` instead: before the canary it carries only `01alt`
-(with the routing-only gates), after it nothing; or use `PILOT_INTENT=stop`.
-Switching that pool off is a separate owner decision; regenerate after it, and
+(with the routing-only gates), after it nothing. Switching that pool off is a
+separate owner decision: `PILOT_INTENT=stop` works only once the Safe owns the
+OverridableFeeManager (EOA step 2, after the canary); before that, the OFM's
+owner (the deployer EOA) sends
+`setFeeManagerOverride(pool, 0x0000000000000000000000000000000000000000)`
+itself; regenerate after it, and
 `01b` and the ON files return. Any state `check.ts pools` refuses (a
 legacy pool's feeManager on TieredDiscount #2 or any legacy OFM override,
 another pool's OFM override, the Controller's default) aborts start and

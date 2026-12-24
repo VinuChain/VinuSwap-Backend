@@ -10,7 +10,7 @@ prices) was read at blocks 15,710,768–15,710,809. The pilot evidence in
 `discount-pilot.json` (live state, holder, quotes, gas, toggles) was refreshed at
 block 15,717,018: every state read of that run (live state, tables, liquidity,
 balances, quotes, toggle calls, and the VINU Transfer scan when it runs) is pinned to it;
-only the toggles' `eth_estimateGas` and the gas price (`eth_gasPrice`) are live observations at the latest block. The VINU holders outside the trader sample ("Tiers") were read at
+only the toggles' `eth_estimateGas` and the gas price (`eth_gasPrice`) are live observations at the latest block. `rpc.vinuchain.org` serves state for only about the last 13 blocks (about 90 s; older blocks answer `missing trie node`), so a pinned run must finish its state reads within that window: `pilot.ts`, and `check.ts pilot` in full mode, run the VINU `Transfer` log scan (history, no state) before pinning, and after the pin scan only the few new blocks, read code and balances at the pinned block, concurrently. A run that overruns the window fails closed; run it again. The VINU holders outside the trader sample ("Tiers") were read at
 block 15,713,180. Machine-readable copy:
 [`discount-pilot.json`](discount-pilot.json). Raw survey:
 [`state-snapshot.json`](state-snapshot.json). Reproduce by running, in this order:
@@ -38,7 +38,7 @@ after), so it can be re-run at any point of the migration.
 | Switch on | `OFM.setFeeManagerOverride(pool, 0xE86F…65E3)`, once per pool |
 | Switch off | `OFM.setFeeManagerOverride(pool, 0x0)`, once per pool |
 | Who sends it | The OFM owner. Today that is the deployer EOA. After the [migration](multisig-migration.md) it is VinuSafe `0xA529…B93a`, using the files in [`vinusafe/`](vinusafe/). |
-| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas on each of this Safe's 31 past approvals) plus one `execTransaction`. Simulated per file at the Safe's live nonce (block 15,718,614), `execTransaction` needs at least 105,200 gas for the table-B canary and 90,800 for the table-A no-op; `PACKET.md` lists each with a gas limit to use (+20%: 127,000 and 109,000). ON files exist only once table B is live and are measured then (80,128, limit 97,000, in the `a9c33a7` reference). OFF files exist only in a stop packet, which measures them when it is generated; an estimate is about 62,900 gas (a harness measured 60,142 for a no-op clear, about 2,800 below a real one), so a limit near 76,000. This Safe's 22 past executions used 60.6k (median) to 85.6k, which is an observation, not a bound. About 0.0054 VC per ON transaction, 0.0047 VC per OFF (estimate) and 0.0065 VC for the canary. |
+| Cost | From the EOA, at 40.98 gwei: switching a pool on writes a fresh storage slot, 46,491 gas (≈ 0.0019 VC); `eth_estimateGas` for switching off while already off (a no-op write) is 28,543 gas (≈ 0.0012 VC), and switching off while on clears the slot and costs no more than switching on. From the Safe: one `approveHash` (52.8k gas on each of this Safe's 31 past approvals) plus one `execTransaction`. Simulated per file at the Safe's live nonce (block 15,720,311), `execTransaction` needs at least 105,200 gas for the table-B canary and 90,800 for the table-A no-op; `PACKET.md` lists each with a gas limit to use (+20%: 127,000 and 109,000). ON files exist only once table B is live and are measured then (80,128, limit 97,000, in the `a9c33a7` reference). OFF files exist only in a stop packet, which measures them when it is generated; an estimate is about 62,900 gas (a harness measured 60,142 for a no-op clear, about 2,800 below a real one), so a limit near 76,000. This Safe's 22 past executions used 60.6k (median) to 85.6k, which is an observation, not a bound. About 0.0054 VC per ON transaction, 0.0047 VC per OFF (estimate) and 0.0065 VC for the canary. |
 | LP revenue at risk | About 0 VC on the 90-day sample under table A, 0.25 VC under B. The worst case (every swap at the 75% tier) is 1,128.7 VC over 90 days across both pools (about $0.31 at the on-chain VC/USDT price). |
 
 ## Live state (confirmed on chain)
@@ -48,7 +48,7 @@ after), so it can be re-run at any point of the migration.
 | `OFM.owner()` | `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` (the deployer EOA) |
 | `OFM.defaultFeeManager()` | `0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be` (NoDiscount, so `computeFee(f) == f`). Storage slot 2 holds the same value. |
 | `Controller.defaultFeeManager(factory 0xd74d…3EEe)` | OFM `0xA15770c5692646667c195446996e1fE9D210374c` |
-| Current-factory pools | **47** (the August record said 35; 12 more were created since then by third parties through the permissionless `createStandardPool`, one of them, `0x1162D41fEb76Fe5D5290ce91c6D64B3147A9c6D8` (1% fee), after the survey: `pilot.ts` lists the pools live from the factory's `PoolCreated` logs and marks it `notInSnapshot`). All 47 have `feeManager() == OFM`. 10 had liquidity at the survey block 15,710,768, and 12 at block 15,718,614 (`migration-inventory.json`). |
+| Current-factory pools | **47** (the August record said 35; 12 more were created since then by third parties through the permissionless `createStandardPool`, one of them, `0x1162D41fEb76Fe5D5290ce91c6D64B3147A9c6D8` (1% fee), after the survey: `pilot.ts` lists the pools live from the factory's `PoolCreated` logs and marks it `notInSnapshot`). All 47 have `feeManager() == OFM`. 10 had liquidity at the survey block 15,710,768, and 12 at block 15,720,311 (`migration-inventory.json`). |
 | `OFM.feeManagerOverride(pool)` | `0x0` for **all 47** (the per-pool table is in `discount-pilot.json` under `liveState.currentFactoryPools`) |
 | Net effect today | No discount on any current-factory pool. Discounts are live only on legacy-factory pools: all 15 route through tiered managers (TieredDiscount #1 on the six surveyed legacy pools, three older tiered managers on the other nine), and every one returns 75% off for a 10 T VINU holder. Six of the 15 have liquidity (block 15,714,276): five on TieredDiscount #1 and `0xA82d…EE83` on an older manager. |
 
@@ -179,7 +179,10 @@ current-factory pool).
 
 ### LP fee-revenue impact (90-day sample)
 
-Method: for each swap, the nominal LP fee is gross input × fee / 1e6. The
+Method: for each swap, the nominal LP fee is gross input × fee / 1e6. That is
+the whole swap fee, and all of it goes to LPs only while the pool's protocol fee
+(`feeProtocol`) is 0, as it is on every current-factory pool at the survey
+block; `pilot.ts` withholds the LP figures for a pool with a protocol fee. The
 foregone fee is that amount × the discount for the `tx.origin`'s VINU balance. The
 balance is read **now**: historical state is not served for old blocks, so the
 estimate assumes holders kept their balances. Swap sizes are likewise valued at
@@ -255,8 +258,9 @@ reason to stop, can still be switched off. It never reads the inventory, the
 factories, the pools or the Safe's history, so none of them can block a stop,
 and it carries the batch's EOA steps over unchanged. It only warns about the
 rest: a pilot pool with an override that is neither `0x0` nor TieredDiscount #2
-(no OFF file for it), a tier table it cannot read, an OFM the Safe does not own
-yet (then the OFM's owner sends `setFeeManagerOverride(pool, 0x0)` itself), or
+(no OFF file for it), an OFM the Safe does not own yet (then the OFM's owner
+sends `setFeeManagerOverride(pool, 0x0000000000000000000000000000000000000000)`
+itself), or
 an OFM default that is not NoDiscount (then clearing an override falls back to
 that default, so OFF does not remove the discount until
 `setDefaultFeeManager(0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be)` runs).
@@ -286,7 +290,10 @@ foreign override remains. If the stop packet's OFF files are stale and regenerat
 same call in the VinuSafe UI: `setFeeManagerOverride(pool, 0x0000000000000000000000000000000000000000)` on the OFM
 `0xA15770c5692646667c195446996e1fE9D210374c` (the full 20-byte zero address; the
 UI rejects a bare `0x0`). Before approving it, check that: the routing-only pilot
-check (`PILOT_ROUTING_ONLY=yes PILOT_POOLS=<pool> check.ts pilot on any`) shows
+check (`TARGET_SAFE=<the Safe> PILOT_ROUTING_ONLY=yes PILOT_ACTIVATE='' PILOT_HOLDER='' PILOT_POOLS=<pool> check.ts pilot on any`,
+every variable it reads stated; `PILOT_HOLDER=''` also clears an inherited
+`HOLDER`, and a Safe other than the approved one also needs its
+`EXPECT_OWNERS` and `EXPECT_THRESHOLD`) shows
 the pool on; the nonce the UI shows equals the Safe's live `nonce()`; an
 `eth_call` of that call from the Safe to the OFM succeeds; and the Safe's
 `getTransactionHash` for it equals the hash the UI shows. After it executes, run

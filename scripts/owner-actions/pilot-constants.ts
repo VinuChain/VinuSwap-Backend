@@ -73,21 +73,47 @@ export type Holder = {
 }
 
 const vinuOf = async (a: string) => BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [a])).toString())
+// balances read concurrently, so a long candidate list still fits the RPC's short state window (see prefetchVinuTransfers)
 const largest = async (list: string[]) => {
     if (!list.length) throw new Error('largest(): empty address list')
+    const vinu = await mapLimit(list, 8, vinuOf)
     let best = { address: list[0], vinu: -1n }
-    for (const a of list) {
-        const v = await vinuOf(a)
-        if (v > best.vinu) best = { address: a, vinu: v }
-    }
+    list.forEach((a, i) => { if (vinu[i] > best.vinu) best = { address: a, vinu: vinu[i] } })
     return best
+}
+
+// Every VINU Transfer sender and receiver, with the first block it appears in, scanned up to `to`.
+let transfers: { to: number; first: Map<string, number> } | null = null
+const TRANSFER = ethers.utils.id('Transfer(address,address,uint256)')
+async function scanTransfers(from: number, to: number, into: Map<string, number>) {
+    for (const l of await getLogs({ address: ADDR.VINU, topics: [TRANSFER] }, from, to)) {
+        const b = parseInt(String(l.blockNumber), 16)
+        for (const t of [l.topics[1], l.topics[2]]) {
+            const a = ethers.utils.getAddress(ethers.utils.hexDataSlice(t, 12))
+            if (!into.has(a) || into.get(a)! > b) into.set(a, b)
+        }
+    }
+}
+/**
+ * The full Transfer log scan (logs only: history, no state) up to the current head. rpc.vinuchain.org serves
+ * state for only about the last 13 blocks (about 90 s), and the full scan takes longer than that, so a run
+ * that pins its reads calls this before pinning; vinuHolderScan then scans only the blocks after it, and every
+ * state read (code, balances) stays at the pinned block.
+ */
+export async function prefetchVinuTransfers() {
+    const to = await provider.getBlockNumber()
+    const first = new Map<string, number>()
+    await scanTransfers(0, to, first)
+    transfers = { to, first }
 }
 
 /** Every address that ever sent or received VINU (Transfer logs up to the pinned block, or the head), EOAs only. */
 export async function vinuHolderScan(): Promise<string[]> {
     const head = pinnedHead() ?? (await provider.getBlockNumber())
-    const logs = await getLogs({ address: ADDR.VINU, topics: [ethers.utils.id('Transfer(address,address,uint256)')] }, 0, head)
-    const all = [...new Set(logs.flatMap(l => [l.topics[1], l.topics[2]]).map(t => ethers.utils.getAddress(ethers.utils.hexDataSlice(t, 12))))]
+    if (!transfers) transfers = { to: -1, first: new Map() }
+    if (transfers.to < head) { await scanTransfers(transfers.to + 1, head, transfers.first); transfers.to = head }
+    // a prefetch past the pin cannot happen (it runs before pinning), but the filter keeps the set exactly "up to head"
+    const all = [...transfers.first].filter(([, b]) => b <= head).map(([a]) => a)
     const eoa = await mapLimit(all, 8, async a => ((await codeHash(a)).size === 0 && a !== ethers.constants.AddressZero ? a : null))
     return eoa.filter((a): a is string => a !== null)
 }

@@ -313,7 +313,9 @@ async function main() {
             tokenIn, amountIn: amountIn.toString(),
             valued,
             amountInVC: valued ? priceVC[tokenIn] * inHuman : 0,
-            // gross input includes the fee; fee share of gross input = fee/1e6 (exact for nominal fee)
+            // gross input includes the fee; fee share of gross input = fee/1e6 (exact for nominal fee). This is the
+            // whole swap fee: it is all LP revenue only while the pool's feeProtocol is 0 (recorded per pool;
+            // pilot.ts withholds its LP figures for a pool with a protocol fee)
             nominalFeeVC: valued ? priceVC[tokenIn] * inHuman * p.fee / 1e6 : 0,
         }
     })

@@ -29,6 +29,8 @@ export function runEnv(intent: string): Record<string, string> {
 
 // loaded on first use, so importing this module (a stop audit, packet.ts) never needs the survey snapshot
 const snapshotOf = () => require('../../docs/owner-actions/state-snapshot.json')
+// every pool of the nine pinned factories at a fixed block (poolGate requires each in the live scan)
+export const KNOWN_POOLS: { block: number; factories: Record<string, string[]> } = require('./known-pools.json')
 
 export type Status = 'live' | 'pilot' | 'abandoned' | 'other-product'
 
@@ -227,32 +229,47 @@ export async function factoryPoolList(head: number): Promise<{ factory: string; 
 /**
  * What `check.ts pools` requires, shared so migration.ts and audit.ts refuse exactly what the gate refuses:
  * the OFM default is NoDiscount; the Controller's default for the current factory is the OFM; the live scan
- * finds current-factory pools, and every pool the survey snapshot knows (`known`); every current-factory pool
+ * finds current-factory pools, and every pool of the pinned baseline (known-pools.json: all 62 pools of the
+ * nine factories at block 15,718,614) under its own factory. A pool created after the baseline is found only
+ * by the scan, so the gate also bounds what one could be, from state rather than logs: on every Controller
+ * that offers the permissionless createStandardPool, the default fee manager for its factory must be the
+ * OFM (current factory) or 0x0 (createStandardPool then reverts); every other pool needs its Controller's
+ * owner (the plan's EOA, or the Safe after the migration). Every current-factory pool
  * routes through the OFM with override 0x0, except an approved pilot pool (selected or not), which may be on
  * TieredDiscount #2 unless `strict`; and no legacy-factory pool has TieredDiscount #2 as its (immutable)
  * feeManager or carries any OFM override. `all` is every pool of the nine pinned factories (factoryPoolList).
  * From the same reads, `td2Refs` lists everything that routes through TieredDiscount #2 (a table change on it
  * changes these fees): the OFM default, a pool whose feeManager is it, an OFM-managed pool whose override is it.
- * One read per pool, so the gate decision and the file selection can never see different states. Any failed
+ * One read per pool, returned as `overrides`, so the gate decision, the references and the file selection
+ * (migration.ts, audit.ts) can never see different states. Any failed
  * read throws (fail-closed).
  */
-export async function poolGate(all: { factory: string; pool: string; feeManager: string }[], strict: boolean, known: string[]) {
+export async function poolGate(all: { factory: string; pool: string; feeManager: string }[], strict: boolean) {
     const ofmDefault: string = await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')
     const controllerDefault: string = await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory])
+    const createStandardPool = ethers.utils.id('createStandardPool(address,address,address,uint24,uint160)').slice(2, 10)
     const current = all.filter(p => p.factory === ADDR.factory)
     const legacy = all.filter(p => p.factory !== ADDR.factory)
     const poolProblems: string[] = []
     const pilotOn: string[] = []
     const td2Refs: string[] = ofmDefault === PILOT_DISCOUNT ? ['the OFM default (every current-factory pool without an override)'] : []
     if (!current.length) poolProblems.push('no current-factory pool found from PoolCreated logs (the scan returned nothing)')
-    const seen = new Set(all.map(p => p.pool))
-    for (const k of known) if (!seen.has(k)) poolProblems.push(`pool ${k} from the survey snapshot is missing from the live PoolCreated scan`)
+    const seen = new Set(all.map(p => `${p.factory}>${p.pool}`))
+    for (const [factory, pools] of Object.entries(KNOWN_POOLS.factories) as [string, string[]][])
+        for (const pool of pools) if (!seen.has(`${factory}>${pool}`)) poolProblems.push(`pool ${pool} of factory ${factory} (pinned baseline, block ${KNOWN_POOLS.block}) is missing from the live PoolCreated scan`)
+    for (const [factory, controller] of FACTORY_CONTROLLERS) {
+        if (!(await provider.getCode(controller)).toLowerCase().includes(createStandardPool)) continue
+        const d: string = factory === ADDR.factory ? controllerDefault : await must(controller, ABI.controller, 'defaultFeeManager', [factory])
+        if (d !== (factory === ADDR.factory ? ADDR.ofm : ZERO)) poolProblems.push(`Controller ${controller}: defaultFeeManager(${factory}) is ${d}: anyone could create a pool with it through createStandardPool, outside the pinned baseline`)
+    }
+    const overrides: Record<string, string> = {}
     const ref = (pool: string, fm: string, ov: string) => {
         if (fm === PILOT_DISCOUNT) td2Refs.push(`${pool} (feeManager)`)
         else if (fm === ADDR.ofm && ov === PILOT_DISCOUNT) td2Refs.push(`${pool} (OFM override)`)
     }
     for (const { pool, feeManager: fm } of current) {
         const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
+        overrides[pool] = ov
         ref(pool, fm, ov)
         const pilot = APPROVED_PILOT_POOLS.includes(pool)
         if (ov === PILOT_DISCOUNT && pilot) pilotOn.push(pool)
@@ -265,14 +282,9 @@ export async function poolGate(all: { factory: string; pool: string; feeManager:
         if (fm === PILOT_DISCOUNT) poolProblems.push(`legacy pool ${pool} (factory ${factory}): feeManager is TieredDiscount #2`)
         // every legacy pool's OFM override must be 0x0 (inert unless its immutable feeManager is the OFM, but never expected)
         const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
+        overrides[pool] = ov
         ref(pool, fm, ov)
         if (ov !== ZERO) poolProblems.push(`legacy pool ${pool} (factory ${factory}) has OFM override ${ov}${fm === ADDR.ofm ? ' and routes through the OFM' : ' (its feeManager is not the OFM)'}`)
     }
-    return { ofmDefault, controllerDefault, current: current.length, legacy: legacy.length, poolProblems, pilotOn, managers, td2Refs }
-}
-
-/** The survey snapshot's pools (current and legacy factories): poolGate requires each in the live scan. */
-export function snapshotPools(): string[] {
-    const p = snapshotOf().pools
-    return [...p.current, ...p.legacy].map((x: any) => ethers.utils.getAddress(x.address))
+    return { ofmDefault, controllerDefault, current: current.length, legacy: legacy.length, poolProblems, pilotOn, managers, td2Refs, overrides }
 }

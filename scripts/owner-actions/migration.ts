@@ -17,15 +17,16 @@
 //                                                 default, the pilot overrides and the nonce; it never reads
 //                                                 the inventory, factories, pools or the Safe's history, and
 //                                                 everything else it reports (a foreign override, an OFM
-//                                                 the Safe does not own, a non-NoDiscount default, the tier
-//                                                 table) is a warning. ownership and stop need no pilot.ts run.
+//                                                 the Safe does not own, a non-NoDiscount default) is a
+//                                                 warning; it never reads TieredDiscount #2. ownership and
+//                                                 stop need no pilot.ts run.
 //   CONFIRM_SELECTION_CHANGE=yes                  required when the target Safe or the pilot pools differ from
 //                                                 the ones the committed safe-tx-batch.json was generated for
 //
 // The canary counts as done only when the target Safe executed it: an ExecutionSuccess log
 // whose safeTxHash is a pinned-table updateInfo on TieredDiscount #2 (table B, or the table-A
-// no-op) at some earlier nonce. TieredDiscount #2 must hold the table of the last such update;
-// in stop mode a mismatch is only a warning, because OFF does not depend on the table.
+// no-op) at some earlier nonce. TieredDiscount #2 must hold the table of the last such update
+// (a stop never reads it: OFF does not depend on the table).
 // Writes docs/owner-actions/migration-inventory.json, docs/owner-actions/safe-tx-batch.json
 // and one VinuSafe-UI transaction file per pending Safe transaction under
 // docs/owner-actions/vinusafe/ (replacing only the files it owns). Every read and simulation
@@ -35,7 +36,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
-import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, snapshotPools, tableUpdates } from './plan-constants'
+import { CANARY, eoaOwnedOutsidePlan, tieredTable, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableUpdates } from './plan-constants'
 import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 // the survey snapshot is read only by main(): a stop (stopMain) needs no survey
@@ -135,7 +136,7 @@ async function stopMain() {
         else if (!on[p]) done.push(`pilot already OFF for ${p}`)
     }
     if (PILOT_POOLS.some(p => on[p])) {
-        if (ofmOwner !== SAFE.address) warnings.push(`the OverridableFeeManager is owned by ${ofmOwner}, not the Safe: the Safe cannot execute these OFF files; ${ofmOwner} must send setFeeManagerOverride(pool, 0x0) itself`)
+        if (ofmOwner !== SAFE.address) warnings.push(`the OverridableFeeManager is owned by ${ofmOwner}, not the Safe: the Safe cannot execute these OFF files; ${ofmOwner} must send setFeeManagerOverride(pool, 0x0000000000000000000000000000000000000000) itself`)
         if (ofmDefault !== ADDR.noDiscount) warnings.push(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: clearing an override falls back to it, so OFF does not restore the undiscounted fee until setDefaultFeeManager(${ADDR.noDiscount}) runs`)
     }
     const files: Record<string, any> = {}
@@ -283,7 +284,6 @@ async function main() {
     try { createGas = await estimate(ADDR.deployer, VINUSAFE.proxyFactory, createData) } catch (e: any) { console.log(`note fresh-Safe gas estimate unavailable (${e.message?.slice(0, 120)}); recorded as null`) }
 
     // ---- Safe-side transactions: only what is still pending, nonces from the live Safe nonce ----
-    const ofm = ABI.ofm
     const tdNow = await tieredTable(PILOT_DISCOUNT)
     const tableNow = whichTable(tdNow.thresholds, tdNow.discounts)
     const drift = (msg: string) => { throw new Error(`${msg}: investigate before generating`) }
@@ -291,19 +291,21 @@ async function main() {
     // every updateInfo file rewrites the token too: the 01alt no-op and every table file are exact only while it is VINU
     const tdToken = await must(PILOT_DISCOUNT, ABI.tiered, 'token')
     if (tdToken !== ADDR.VINU) drift(`TieredDiscount #2 token() is ${tdToken}, not VINU ${ADDR.VINU}: an updateInfo file would change it`)
+    // check.ts pools is a gate of every start/ownership packet: one pass of reads (plan-constants poolGate, shared
+    // with check.ts and audit.ts) gives its verdict, everything that routes through TieredDiscount #2 today (an
+    // immutable pool feeManager, an OFM override, or the OFM default) and the pilot pools' overrides the files and
+    // gates are built from, so none of them can disagree.
+    const gate = await poolGate(factoryPools.flatMap(f => f.pools.map(p => ({ factory: f.factory, pool: p.pool, feeManager: p.feeManager }))), false)
+    const ofmDefault = gate.ofmDefault
+    const td2Refs = gate.td2Refs
     const overrideNow: Record<string, string> = {}
     const liquidityNow: Record<string, string> = {}
     for (const p of PILOT_POOLS) {
-        overrideNow[p] = await must(ADDR.ofm, ofm, 'feeManagerOverride', [p])
+        if (!(p in gate.overrides)) throw new Error(`pilot pool ${p} is not in the live PoolCreated scan`)
+        overrideNow[p] = gate.overrides[p]
         if (![ZERO, PILOT_DISCOUNT].includes(overrideNow[p])) throw new Error(`pool ${p} has an unexpected override ${overrideNow[p]}`)
         liquidityNow[p] = (await must(p, ABI.pool, 'liquidity')).toString()
     }
-    // check.ts pools is a gate of every start/ownership packet: one pass of reads (plan-constants poolGate, shared
-    // with check.ts and audit.ts) gives both its verdict and everything that routes through TieredDiscount #2 today
-    // (an immutable pool feeManager, an OFM override, or the OFM default), so the two can never disagree.
-    const gate = await poolGate(factoryPools.flatMap(f => f.pools.map(p => ({ factory: f.factory, pool: p.pool, feeManager: p.feeManager }))), false, snapshotPools())
-    const ofmDefault = gate.ofmDefault
-    const td2Refs = gate.td2Refs
     // One scan of the Safe's history: executions (canary and table updates) and approvals (gas history).
     const safeCreated = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE.address)?.createdBlock ?? 0
     const safeEvents = { approveHash: ethers.utils.id('ApproveHash(bytes32,address)'), executionSuccess: ethers.utils.id('ExecutionSuccess(bytes32,uint256)') }
@@ -322,7 +324,10 @@ async function main() {
     // An approved pilot pool already ON under table A: the canary may only be the table-A no-op, and a start
     // packet's "pilot" gates (start mode, with the table-B evidence holder) would fail under table A. Only an
     // ownership packet (canary, routing-only gates) or a stop fits this state.
-    if (INTENT === 'start' && td2Refs.length && tableNow === 'A') drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: a start packet's pilot gates (table-B evidence holder) would fail in this state. Use PILOT_INTENT=ownership (the table-A no-op canary, routing-only gates) or PILOT_INTENT=stop`)
+    if (INTENT === 'start' && td2Refs.length && tableNow === 'A') {
+        const ofmOwnerNow = await must(ADDR.ofm, ABI.ofm, 'owner')
+        drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: a start packet's pilot gates (table-B evidence holder) would fail in this state. Use PILOT_INTENT=ownership (the table-A no-op canary, routing-only gates); to switch that pool off, use PILOT_INTENT=stop once the Safe owns the OverridableFeeManager (EOA step 2), or before that the OFM's owner (${ofmOwnerNow}) sends setFeeManagerOverride(pool, 0x0000000000000000000000000000000000000000) itself`)
+    }
     if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const tiersArg = (t: Tier[]) => [
         { name: '_token', type: 'address', value: ADDR.VINU },

@@ -7,7 +7,7 @@
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, codeHash, mapLimit, must, pinReadsAt, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { poolCreatedByFactory, poolOfLog, tieredTable } from './plan-constants'
-import { discountFor, mergeOverrides, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, word, ZERO } from './pilot-constants'
+import { discountFor, mergeOverrides, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, prefetchVinuTransfers, TIERS_A, TIERS_B, Tier, whichTable, word, ZERO } from './pilot-constants'
 import { targetSafe } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
@@ -63,6 +63,8 @@ function byteDiff(a: string, b: string) {
 
 async function main() {
     await assertChain()
+    // the holder fallback's Transfer log scan (history only) runs first: the RPC keeps state for only ~13 blocks
+    await prefetchVinuTransfers()
     const head = parseInt(await provider.send('eth_blockNumber', []), 16)
     // every state read of this run (live state, tables, liquidity, balances, quotes, toggle calls) is at `head`;
     // only the toggles' eth_estimateGas (deliberately left at latest) and eth_gasPrice (takes no block) are unpinned
@@ -215,6 +217,8 @@ async function main() {
     if (toggleBad.length) throw new Error('a toggle simulation failed: ' + JSON.stringify(toggleBad))
 
     // ---- impact estimate from the 90-day swap sample ----
+    // every impact field is labelled 90d: a snapshot surveyed with another SWAP_WINDOW_DAYS would mislabel them
+    if (snapshot.swapWindow?.days !== 90) throw new Error(`state-snapshot.json covers a ${snapshot.swapWindow?.days}-day swap window; the impact fields are 90-day figures: re-run survey.ts without SWAP_WINDOW_DAYS`)
     const impact: any[] = []
     // null when the survey could not price VC in USD: USD figures are then null, never 0
     const vcUsd: number | null = typeof snapshot.prices.vcUsd === 'number' && Number.isFinite(snapshot.prices.vcUsd) ? snapshot.prices.vcUsd : null
@@ -248,6 +252,14 @@ async function main() {
         row.valuation = unvalued ? { complete: false, unvaluedSwaps: unvalued } : maybe ? { complete: false, unvaluedSwaps: null, possiblyUnvaluedSwaps: maybe, note: `token ${unpriced.join(', ')} has no VC price; up to ${maybe} swap(s) under 1 VC may have paid it in and counted as 0 VC (snapshot taken before survey.ts recorded unvalued swaps)` } : { complete: true, unvaluedSwaps: 0 }
         row.worstCaseForegoneVC90d = +(row.lpFeesVC90d * 0.75).toFixed(4)
         for (const k of ['A', 'B']) row[`tiers${k}`].pctOfLpFees = row.lpFeesVC90d ? +((100 * row[`tiers${k}`].lpFeesForegoneVC90d) / row.lpFeesVC90d).toFixed(2) : 0
+        // The swap fee is all LP revenue only while the pool's protocol fee is off: with feeProtocol set, the pool
+        // pays a direction-specific share (fee / feeProtocol0 or 1) to the protocol first, and the sample keeps no
+        // direction per row. Withhold the LP-specific figures then rather than overstate them.
+        if (p.feeProtocol) {
+            row.lpEstimateWithheld = `feeProtocol ${p.feeProtocol} at the survey block: part of each swap fee goes to the protocol (direction-specific), so the LP figures are not computed`
+            for (const f of ['lpFeesVC90d', 'lpFeesUSD90d', 'worstCaseForegoneVC90d']) row[f] = null
+            for (const k of ['A', 'B']) row[`tiers${k}`] = { qualifyingOrigins: row[`tiers${k}`].qualifyingOrigins, qualifyingSwaps: row[`tiers${k}`].qualifyingSwaps, lpFeesForegoneVC90d: null, pctOfLpFees: null }
+        }
         impact.push(row)
     }
     const originBalances = Object.entries(snapshot.origins).map(([a, o]: any) => ({ origin: a, vinu: ethers.utils.formatUnits(o.vinu, 18), tierA_bps: discountFor(BigInt(o.vinu), TIERS_A), tierB_bps: discountFor(BigInt(o.vinu), TIERS_B), isContract: o.codeSize > 0 }))

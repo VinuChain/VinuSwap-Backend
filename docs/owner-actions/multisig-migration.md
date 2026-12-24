@@ -4,7 +4,7 @@ Owner decision: move all contract ownership off the single deployer EOA
 `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` onto a Safe multisig, at minimum cost.
 
 All reads were live on `https://rpc.vinuchain.org` (chain 207), starting at block
-15,718,614 (2026-12-24 09:15 UTC; survey at 15,710,768, 2026-12-23); later reads
+15,720,311 (2026-12-24 13:34 UTC; survey at 15,710,768, 2026-12-23); later reads
 of the same run, including the final Safe nonce check, are at the live head. Data: [`migration-inventory.json`](migration-inventory.json).
 Transactions: [`safe-tx-batch.json`](safe-tx-batch.json) and [`vinusafe/`](vinusafe/).
 Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`
@@ -268,7 +268,9 @@ is refused.
      listed `safeTxHash`, and no `ExecutionFailure`;
    - `nonce()` went up by one;
    - the file's "Check after it executes" command from `PACKET.md` passes
-     (`pilot off B`, or `pilot off A` after the no-op file). It reads the whole
+     (`pilot off B`, or `pilot off A` after the no-op file; `pilot mixed A` or
+     `pilot on A` when an approved pilot pool was already on TieredDiscount #2,
+     the `01alt`-only case: run the exact command the packet prints). It reads the whole
      tier table and the VINU token, not just `thresholds(0)`. An ownership
      packet prints it with `PILOT_ROUTING_ONLY=yes`, so a drained pool or a
      reverting quote never halts the migration; a start packet prints the full
@@ -295,7 +297,8 @@ is refused.
      discounts none of the surveyed traders; with a pilot pool routing through
      TieredDiscount #2 a start aborts (its pilot gates pin the table-B
      evidence holder and would fail under table A), and `PILOT_INTENT=ownership`
-     emits only the `01alt` canary before the canary and nothing after it, with a warning. ON files are generated only
+     emits only the `01alt` canary before the canary, with a warning, and after
+     it nothing, without one. ON files are generated only
      while table B is live, in their own regeneration: a file runs at a fixed
      nonce after whatever takes the earlier nonces, so an ON file queued behind
      `01` or `01b` would run under table A if `01alt`, or any other
@@ -322,7 +325,7 @@ For each step, the EOA sends the same `transferOwnership(target)` data as step 1
 
 | Step | Contract | After this step |
 |---|---|---|
-| 2 | OFM `0xA157…374c` | The Safe can run the pilot toggles. Run the canary's "Check after it executes" command from `PACKET.md` (`pilot off B`, or `off A`; with `PILOT_ROUTING_ONLY=yes` in an ownership packet): default still NoDiscount, and each pilot override as recorded for that file (`0x0`, unless an approved pilot pool was already on TieredDiscount #2, the `01alt`-only case). Then `PILOT_TD2_UNREFERENCED=no check.ts pools` (`PACKET.md` Part 1 prints both): every pool of the nine pinned factories, enumerated live; the current-factory pools route through the OFM with override `0x0`, and no legacy pool references TieredDiscount #2 or carries an OFM override. |
+| 2 | OFM `0xA157…374c` | The Safe can run the pilot toggles. Run the pilot check `PACKET.md` Part 1 prints for this point, the canary's "Check after it executes" (`pilot off B` or `off A`; `pilot mixed A` or `on A` in the `01alt`-only case, where an approved pilot pool was already on TieredDiscount #2; with `PILOT_ROUTING_ONLY=yes` in an ownership packet): default still NoDiscount, and each pilot override as recorded for that file. Then `PILOT_TD2_UNREFERENCED=no check.ts pools` (Part 1 prints both): every pool of the nine pinned factories, enumerated live and including the pinned baseline; the current-factory pools route through the OFM with override `0x0`, except an approved pilot pool already on TieredDiscount #2, and no legacy pool references TieredDiscount #2 or carries an OFM override. |
 | 3 | TieredDiscount #1 `0x5881…579E` | |
 | 4 | Controller `0x47fF…5528` | Also verify factory `0xd74d…3EEe` `owner()` is still the Controller. |
 | 5 | Legacy Controller `0x4bC4…4E76` | Also verify both legacy factories are still owned by it. |
@@ -369,7 +372,7 @@ succeeds (`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction`
 shown in `PACKET.md`). It measures at the Safe's live nonce with no nonce
 override: an overridden slot is priced as already written (EIP-2200), which
 made the earlier figures about 2,800 gas too low for files after the first.
-Measured at block 15,718,614: 105,200 for the table-B canary and 90,800 for the
+Measured at block 15,720,311: 105,200 for the table-B canary and 90,800 for the
 A no-op; `PACKET.md` prints a "gas limit to use" per file, the minimum plus 20%:
 127,000 and 109,000. ON files are generated only once table B is live and are
 measured then; the `a9c33a7` reference (which still carried them) measured
