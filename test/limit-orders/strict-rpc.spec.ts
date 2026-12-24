@@ -46,7 +46,7 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
     it('refuses any other answer: a non-200 status, a wrong id, an error member, no result, or not one JSON-RPC 2.0 object', async () => {
       const ok = (b: any, extra: object = {}) => JSON.stringify({ jsonrpc: '2.0', id: b.id, result: '0x', ...extra })
       const cases: [string, (b: any) => { status?: number; text: string }, RegExp][] = [
-        ['HTTP 500 with a result', (b) => ({ status: 500, text: ok(b) }), /HTTP 500/],
+        ['HTTP 500 with a result', (b) => ({ status: 500, text: ok(b) }), /HTTP 500 /],
         ['HTTP 429', (b) => ({ status: 429, text: ok(b) }), /HTTP 429/],
         ['HTTP 204', () => ({ status: 204, text: '' }), /HTTP 204/],
         ['another id', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id + 1, result: '0x' }) }), /response id \d+ != request id \d+/],
@@ -63,15 +63,42 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       }
       // An error carries the node's code, so a caller can show it.
       reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -32005, message: 'limit' } }) })
-      await httpTransport(url).request('eth_call', []).catch((e) => expect(e.code).to.equal(-32005))
+      const err: any = await httpTransport(url).request('eth_call', []).then(
+        () => expect.fail('resolved'),
+        (e) => e
+      )
+      expect(err.code).to.equal(-32005)
     })
 
-    it('never puts the URL, which can hold credentials, in an error', async () => {
-      reply = () => ({ status: 500, text: 'down' })
-      const secret = url.replace('http://', 'http://user:s3cret@') + '/key-abc123'
-      await httpTransport(secret).request('eth_blockNumber', []).catch((e) => {
-        expect(e.message).to.not.match(/s3cret|key-abc123|127\.0\.0\.1/)
-      })
+    it('never puts the URL, which can hold credentials, in an error, even when the endpoint echoes it', async () => {
+      const secret = url.replace('http://', 'http://user:s3cret@') + '/key-abc123?token=t0k3n'
+      const leak = /s3cret|key-abc123|t0k3n|127\.0\.0\.1/
+      const echo = (b: any) => `${url}/key-abc123?token=t0k3n user:s3cret key-abc123 ${b.id}`
+      const cases: [string, (b: any) => { status?: number; text: string }, RegExp][] = [
+        ['HTTP 500 body', (b) => ({ status: 500, text: echo(b) }), /^eth_blockNumber: HTTP 500 \(\d+-byte body not shown\)$/],
+        ['non-JSON body', (b) => ({ text: echo(b) }), /^eth_blockNumber: response is not JSON \(\d+-byte body not shown\)$/],
+        ['error member', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -1, message: echo(b) } }) }), /^eth_blockNumber: error \{.*<redacted>/],
+      ]
+      for (const [label, r, re] of cases) {
+        reply = r
+        await rejects(httpTransport(secret).request('eth_blockNumber', []), re, label)
+        await httpTransport(secret).request('eth_blockNumber', []).catch((e) => expect(e.message, label).to.not.match(leak))
+      }
+      // A transport failure (nothing listens on port 9) names neither the host nor the key.
+      const down = 'http://user:s3cret@127.0.0.1:9/key-abc123?token=t0k3n'
+      await rejects(httpTransport(down).request('eth_blockNumber', []), /^eth_blockNumber: request failed: /, 'refused')
+      await httpTransport(down).request('eth_blockNumber', []).catch((e) => expect(e.message).to.not.match(leak))
+      // An unparsable URL or another scheme is refused without echoing the input.
+      for (const bad of ['not a url key-abc123', 'ftp://user:s3cret@127.0.0.1/key-abc123', 'ws://127.0.0.1/key-abc123']) {
+        let msg = ''
+        try {
+          httpTransport(bad)
+        } catch (e: any) {
+          msg = e.message
+          expect(e.code, bad).to.equal('RPC_URL')
+        }
+        expect(msg, bad).to.match(/^(invalid RPC URL|RPC URL must be http or https)$/)
+      }
     })
   })
 
@@ -108,7 +135,7 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       await f.r.view(iface, ADDR, 'paused', [], HASH)
       await f.r.code(ADDR, HASH)
       expect(f.seen.map((s) => s.params[1])).to.deep.equal([{ blockHash: HASH, requireCanonical: true }, { blockHash: HASH, requireCanonical: true }])
-      for (const bad of ['latest', '0x10', HASH.slice(0, 64)]) await rejects(f.r.code(ADDR, bad), /is not a 32-byte hash/, bad)
+      for (const bad of ['latest', '0x10', HASH.slice(0, 64), '0X' + HASH.slice(2)]) await rejects(f.r.code(ADDR, bad), /is not a 32-byte hash/, bad)
     })
 
     it('refuses results that are not of their method\'s format', async () => {
@@ -136,20 +163,29 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
     })
 
     it('refuses a log answer that is not an array of this address\'s logs inside the range', async () => {
-      const log = { address: ADDR, topics: [HASH], data: '0x', blockNumber: '0x10', transactionHash: HASH, removed: false }
-      const logs = (answer: unknown) => fake({ eth_getLogs: answer }).r.logs(ADDR, [[HASH]], 16, 32)
-      expect(await logs([log])).to.have.length(1)
+      const log = { address: ADDR, topics: [HASH], data: '0x', blockNumber: '0x10', blockHash: HASH, logIndex: '0x0', transactionHash: HASH, removed: false }
+      const logs = (answer: unknown) => fake({ eth_getLogs: answer }).r.logs(ADDR, [HASH], 16, 32)
+      expect(await logs([log])).to.deep.equal([{ address: utils.getAddress(ADDR), topics: [HASH], data: '0x', blockNumber: 16, blockHash: HASH, logIndex: 0, transactionHash: HASH }])
       expect(await logs([])).to.deep.equal([])
       await rejects(logs(null), /not an array/)
       await rejects(logs({}), /not an array/)
       await rejects(logs([{ ...log, address: '0x' + '22'.repeat(20) }]), /a log from 0x2222/)
       await rejects(logs([{ ...log, blockNumber: '0x21' }]), /a log in block 33, outside 16-32/)
       await rejects(logs([{ ...log, blockNumber: '0xf' }]), /outside 16-32/)
-      await rejects(logs([{ ...log, removed: true }]), /malformed or removed/)
+      // A removed log, or one whose removed flag is missing or not a boolean, is refused.
+      await rejects(logs([{ ...log, removed: true }]), /removed = true, not false/)
+      await rejects(logs([{ ...log, removed: undefined }]), /removed = undefined, not false/)
+      await rejects(logs([{ ...log, removed: 'false' }]), /removed = "false", not false/)
       await rejects(logs([{ ...log, topics: ['0x12'] }]), /is not a 32-byte hash/)
-      await rejects(logs([{ ...log, topics: 'x' }]), /topics is not an array/)
+      await rejects(logs([{ ...log, topics: ['0X' + 'ab'.repeat(32)] }]), /is not a 32-byte hash/) // the prefix is literal 0x
+      await rejects(logs([{ ...log, topics: 'x' }]), /topics is not a non-empty array/)
+      await rejects(logs([{ ...log, topics: [] }]), /topics is not a non-empty array/)
+      await rejects(logs([{ ...log, topics: ['0x' + 'cd'.repeat(32)] }]), /a log with topic 0xcdcd.*which was not asked for/)
+      await rejects(logs([{ ...log, blockHash: null }]), /log\.blockHash.*is not/)
+      await rejects(logs([{ ...log, logIndex: 0 }]), /log\.logIndex.*is not/)
+      await rejects(logs(['x']), /a log is not an object/)
       const f = fake({ eth_getLogs: [] })
-      await f.r.logs(ADDR, [[HASH]], 16, 32)
+      await f.r.logs(ADDR, [HASH], 16, 32)
       expect(f.seen[0].params).to.deep.equal([{ address: ADDR, topics: [[HASH]], fromBlock: '0x10', toBlock: '0x20' }])
     })
 

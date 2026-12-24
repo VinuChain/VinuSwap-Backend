@@ -124,11 +124,29 @@ async function handle(single) {
     stats.cacheHits++
     return { jsonrpc: '2.0', id: single.id, result: cache.get(key) }
   }
-  const out = JSON.parse(await forward(single))
+  const out = envelope(single, await forward(single))
   // Errors are never cached: a missing trie node means the block left the RPC's state window, and the caller forks afresh.
   // A null result (a block or object the node does not have yet) is never cached either.
-  if (key && out && out.error === undefined && out.result !== null && out.result !== undefined) cache.set(key, out.result)
-  return { ...out, id: single.id }
+  if (key && out.error === undefined && out.result !== null) cache.set(key, out.result)
+  return out
+}
+
+// The upstream's answer, forwarded only if it is a JSON-RPC 2.0 response to this request: an object with jsonrpc
+// "2.0", the request's id, and exactly one of result and error. Anything else is never forwarded or cached; the caller
+// gets an error instead.
+function envelope(single, data) {
+  let out
+  try {
+    out = JSON.parse(data)
+  } catch (e) {
+    out = undefined
+  }
+  const has = (k) => out && Object.prototype.hasOwnProperty.call(out, k)
+  const ok =
+    out && typeof out === 'object' && !Array.isArray(out) && out.jsonrpc === '2.0' && has('id') && out.id === single.id && has('result') !== has('error') && (!has('result') || out.result !== undefined)
+  if (ok) return out
+  stats.failures++
+  return { jsonrpc: '2.0', id: single.id, error: { code: -32603, message: 'upstream returned a malformed JSON-RPC response' } }
 }
 
 http

@@ -73,17 +73,26 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
   })
 
   it('never lets LO_PROXY_MAX_DELAY_MS raise the 15 s retry delay cap', async () => {
+    // Reads the start line from all of stdout (it can arrive in pieces), then kills the proxy and waits for it to exit.
     const start = (env: string) =>
       new Promise<string>((resolve, reject) => {
         const p = spawn(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/rpc-proxy.js'), '0'], { env: { ...process.env, LO_UPSTREAM_RPC: 'http://127.0.0.1:9', LO_PROXY_MAX_DELAY_MS: env } })
+        let out = ''
+        let cap: string | undefined
+        const timer = setTimeout(() => p.kill(), 10_000)
         p.stdout!.on('data', (d) => {
-          const m = String(d).match(/retry delay cap (\d+) ms/)
-          if (m) {
+          out += String(d)
+          const m = out.match(/retry delay cap (\d+) ms/)
+          if (m && cap === undefined) {
+            cap = m[1]
             p.kill()
-            resolve(m[1])
           }
         })
-        p.on('exit', (code) => reject(new Error(`proxy exited ${code}`)))
+        p.on('exit', () => {
+          clearTimeout(timer)
+          if (cap !== undefined) resolve(cap)
+          else reject(new Error(`proxy exited without a start line: ${out}`))
+        })
       })
     expect(await start('999999')).to.equal('15000')
     expect(await start('')).to.equal('15000')
@@ -103,6 +112,34 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
     const t0 = Date.now()
     expect((await call('eth_blockNumber')).result).to.equal('0x1')
     expect(Date.now() - t0).to.be.lessThan(5_000) // 300 ms cap here, against the server's 120 s
+  })
+
+  it('forwards or caches only a JSON-RPC 2.0 response to the request, never a malformed envelope', async () => {
+    const storage = ['0x' + '44'.repeat(20), '0x0', '0x10']
+    const raw = (res: http.ServerResponse, body: string) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(body)
+    }
+    for (const bad of [
+      (id: number) => JSON.stringify({ jsonrpc: '2.0', id: id + 1, result: '0x2a' }), // another request's id
+      (id: number) => JSON.stringify({ jsonrpc: '1.0', id, result: '0x2a' }),
+      (id: number) => JSON.stringify({ id, result: '0x2a' }), // no jsonrpc
+      (id: number) => JSON.stringify({ jsonrpc: '2.0', result: '0x2a' }), // no id
+      (id: number) => JSON.stringify({ jsonrpc: '2.0', id, result: '0x2a', error: { code: 1, message: 'x' } }), // both
+      (id: number) => JSON.stringify({ jsonrpc: '2.0', id }), // neither
+      (id: number) => JSON.stringify([{ jsonrpc: '2.0', id, result: '0x2a' }]), // an array
+      () => 'not json',
+    ]) {
+      handler = (body, res) => raw(res, bad(body.id))
+      seen.length = 0
+      const out = await call('eth_getStorageAt', storage, 7)
+      expect(out, bad(7)).to.deep.equal({ jsonrpc: '2.0', id: 7, error: { code: -32603, message: 'upstream returned a malformed JSON-RPC response' } })
+      // Not cached: the next request reaches the node again.
+      await call('eth_getStorageAt', storage, 7)
+      expect(seen, bad(7)).to.have.length(2)
+    }
+    handler = (body, res) => answer(res, body.id, '0x2a')
+    expect(await call('eth_getStorageAt', storage, 7)).to.deep.equal({ jsonrpc: '2.0', id: 7, result: '0x2a' })
   })
 
   it('forwards only read methods', async () => {

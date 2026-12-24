@@ -1,7 +1,8 @@
 // Strict JSON-RPC reads for the §9.3 handover checks (handover-lib.ts, deploy.ts, safe-acceptance.ts).
 //
-// Every read the validator makes goes through StrictReader, and anything it cannot vouch for throws, so a lagging,
-// inconsistent, erroring or malformed RPC answer stops the check instead of passing it:
+// Every read the validator makes goes through StrictReader, and anything it cannot vouch for throws, so an erroring or
+// malformed RPC answer stops the check instead of passing it (handover-lib adds the checks for a node that is behind
+// the deployment or inconsistent within a run):
 //   - over HTTP, a response must be HTTP 200 with one JSON-RPC 2.0 object carrying the request's id, no `error` member
 //     and a `result` member;
 //   - every result must have the exact shape and format the method defines (quantities, 20- and 32-byte hex, byte data);
@@ -17,15 +18,30 @@ export interface Transport {
   request(method: string, params: unknown[]): Promise<unknown>
 }
 
-/// A JSON-RPC endpoint over HTTP(S). The URL can hold credentials, so errors never include it.
+/// A JSON-RPC endpoint over HTTP(S). The URL can hold credentials, so errors never include it or any part of it, even
+/// when the endpoint echoes it back: a body that is not a JSON-RPC answer is never shown, and a node's error and a
+/// transport error are shown with every part of the URL redacted.
 export function httpTransport(url: string, timeoutMs = 30_000): Transport {
-  const u = new URL(url)
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    throw Object.assign(new Error('invalid RPC URL'), { code: 'RPC_URL' }) // Node's own error carries the input
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw Object.assign(new Error('RPC URL must be http or https'), { code: 'RPC_URL' })
   const lib = u.protocol === 'http:' ? http : https
+  // The host too (some providers put the key in a subdomain), and each path segment and query value on its own.
+  const parts = [...u.pathname.split('/'), ...[...u.searchParams.values()]]
+  const secrets = [u.href, u.host + u.pathname, u.host, u.hostname, u.pathname.length > 1 ? u.pathname : '', u.search, u.username, u.password, ...parts]
+    .flatMap((x) => [x, safeDecode(x)])
+    .filter((x) => x.length > 1)
+    .sort((a, b) => b.length - a.length)
+  const scrub = (text: string) => secrets.reduce((t, x) => t.split(x).join('<redacted>'), text).slice(0, 160)
   let nextId = 1
   const post = (body: string) =>
     new Promise<{ status: number; text: string }>((resolve, reject) => {
       const req = lib.request(
-        { hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search, method: 'POST', auth: u.username ? `${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}` : undefined, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }, timeout: timeoutMs },
+        { hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search, method: 'POST', auth: u.username ? `${safeDecode(u.username)}:${safeDecode(u.password)}` : undefined, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }, timeout: timeoutMs },
         (res) => {
           let text = ''
           res.setEncoding('utf8')
@@ -42,18 +58,25 @@ export function httpTransport(url: string, timeoutMs = 30_000): Transport {
   return {
     async request(method, params) {
       const id = nextId++
-      const { status, text } = await post(JSON.stringify({ jsonrpc: '2.0', id, method, params }))
-      if (status !== 200) throw rpcError(method, `HTTP ${status}: ${text.slice(0, 120)}`)
+      let status: number
+      let text: string
+      try {
+        ;({ status, text } = await post(JSON.stringify({ jsonrpc: '2.0', id, method, params })))
+      } catch (e: any) {
+        throw rpcError(method, `request failed: ${scrub(String(e?.message ?? e))}`, typeof e?.code === 'string' ? e.code : 'RPC_TRANSPORT')
+      }
+      // A body that is not a JSON-RPC answer is never shown: only its size (it can echo the request URL in any form).
+      if (status !== 200) throw rpcError(method, `HTTP ${status} (${text.length}-byte body not shown)`)
       let body: any
       try {
         body = JSON.parse(text)
       } catch {
-        throw rpcError(method, `response is not JSON: ${text.slice(0, 120)}`)
+        throw rpcError(method, `response is not JSON (${text.length}-byte body not shown)`)
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw rpcError(method, 'response is not one JSON-RPC object')
       if (body.jsonrpc !== '2.0') throw rpcError(method, 'response is not JSON-RPC 2.0')
       if (body.id !== id) throw rpcError(method, `response id ${JSON.stringify(body.id)} != request id ${id}`)
-      if ('error' in body) throw rpcError(method, `error ${JSON.stringify(body.error).slice(0, 160)}`, body.error?.code)
+      if ('error' in body) throw rpcError(method, `error ${scrub(JSON.stringify(body.error) ?? 'null')}`, typeof body.error?.code === 'number' ? body.error.code : 'RPC_ERROR')
       if (!('result' in body)) throw rpcError(method, 'response has no result')
       return body.result
     },
@@ -71,14 +94,22 @@ export function eip1193Transport(p: { request(args: { method: string; params?: u
   }
 }
 
+function safeDecode(x: string) {
+  try {
+    return decodeURIComponent(x)
+  } catch {
+    return x
+  }
+}
+
 function rpcError(method: string, detail: string, code?: unknown) {
   return Object.assign(new Error(`${method}: ${detail}`), { code: code ?? 'RPC_MALFORMED' })
 }
 
-const QUANTITY = /^0x(0|[1-9a-f][0-9a-f]*)$/i
-const DATA = /^0x([0-9a-f]{2})*$/i
-const HASH = /^0x[0-9a-f]{64}$/i
-const ADDRESS = /^0x[0-9a-f]{40}$/i
+const QUANTITY = /^0x(0|[1-9a-fA-F][0-9a-fA-F]*)$/
+const DATA = /^0x([0-9a-fA-F]{2})*$/
+const HASH = /^0x[0-9a-fA-F]{64}$/
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/
 
 export interface Snapshot {
   number: number
@@ -104,6 +135,8 @@ export interface LogRecord {
   topics: string[]
   data: string
   blockNumber: number
+  blockHash: string
+  logIndex: number
   transactionHash: string
 }
 
@@ -185,22 +218,29 @@ export class StrictReader {
     }
   }
 
-  /// Logs of one address over [fromBlock, toBlock]. Each log must be from that address, inside that range, and not
-  /// removed. An empty list is not proof that nothing happened: the caller requires the logs it knows must exist.
-  async logs(addr: string, topics: (string | string[] | null)[], fromBlock: number, toBlock: number): Promise<LogRecord[]> {
-    const out: any = await this.get('eth_getLogs', [{ address: addr, topics, fromBlock: utils.hexValue(fromBlock), toBlock: utils.hexValue(toBlock) }])
+  /// Logs of one address over [fromBlock, toBlock] whose first topic is one of `topic0s`. Each log must be from that
+  /// address, inside that range, have one of those first topics, and say `removed: false`. An empty list is not proof
+  /// that nothing happened: callers judge state, and treat logs as corroboration.
+  async logs(addr: string, topic0s: string[], fromBlock: number, toBlock: number): Promise<LogRecord[]> {
+    const out: any = await this.get('eth_getLogs', [{ address: addr, topics: [topic0s], fromBlock: utils.hexValue(fromBlock), toBlock: utils.hexValue(toBlock) }])
     if (!Array.isArray(out)) throw rpcError('eth_getLogs', 'result is not an array')
+    const wanted = topic0s.map((t) => t.toLowerCase())
     return out.map((l: any) => {
-      if (!l || typeof l !== 'object' || l.removed === true) throw rpcError('eth_getLogs', 'a log is malformed or removed')
+      if (!l || typeof l !== 'object' || Array.isArray(l)) throw rpcError('eth_getLogs', 'a log is not an object')
+      if (l.removed !== false) throw rpcError('eth_getLogs', `a log has removed = ${JSON.stringify(l.removed)}, not false`)
+      if (!Array.isArray(l.topics) || l.topics.length === 0) throw rpcError('eth_getLogs', 'log.topics is not a non-empty array')
       const log: LogRecord = {
         address: address('log.address', l.address),
-        topics: Array.isArray(l.topics) ? l.topics.map((t: unknown) => hash('log.topic', t)) : (() => { throw rpcError('eth_getLogs', 'log.topics is not an array') })(),
+        topics: l.topics.map((t: unknown) => hash('log.topic', t)),
         data: data('log.data', l.data),
         blockNumber: quantity('log.blockNumber', l.blockNumber),
+        blockHash: hash('log.blockHash', l.blockHash),
+        logIndex: quantity('log.logIndex', l.logIndex),
         transactionHash: hash('log.transactionHash', l.transactionHash),
       }
       if (log.address.toLowerCase() !== addr.toLowerCase()) throw rpcError('eth_getLogs', `a log from ${log.address}, not ${addr}`)
       if (log.blockNumber < fromBlock || log.blockNumber > toBlock) throw rpcError('eth_getLogs', `a log in block ${log.blockNumber}, outside ${fromBlock}-${toBlock}`)
+      if (!wanted.includes(log.topics[0].toLowerCase())) throw rpcError('eth_getLogs', `a log with topic ${log.topics[0]}, which was not asked for`)
       return log
     })
   }

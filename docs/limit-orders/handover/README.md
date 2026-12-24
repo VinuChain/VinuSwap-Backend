@@ -24,9 +24,16 @@ Each run has two outcomes:
 - **PASS** (exit code 0, `ok: true`).
 - **STOP** (exit code 1), which prints the reasons and what to do.
 
-Act only on a run that passes. On a STOP, fix and run again only if every reason is one the STOP message names as fixable: a wrong input, a stale file, a failed request, a node that is behind, or a step not yet run. Otherwise follow §9.3 step 4: abandon before acceptance, or pause and abandon after it.
+Act only on a run that passes. On a STOP, fix and run again only if every reason is one of the fixable kinds that the STOP message names for its phase:
 
-A run that ends with an error is a STOP too. Any problems it found before the error are listed in the error message and still apply.
+| Phase | Fixable kinds | Otherwise (§9.3 step 4) |
+| --- | --- | --- |
+| Before acceptance (generate or validate) | a wrong input, a stale file, a failed request, a node that is behind, a step not yet run | do not sign or execute; abandon this deployment and restart from step 1 |
+| After acceptance (`LO_PHASE=post-accept`) | a wrong input, a failed request, a node that is behind | do not publish or unpause; pause from the Safe if unpaused, §9.4 for any order, then abandon |
+
+A run that ends with an error is a STOP too, with the same rule for its phase. The error message lists any problems found before the error; they still apply.
+
+The script checks its inputs and the Safe file's schema before its first RPC request, and the RPC's chain id before anything else is read.
 
 ## What the checks read
 
@@ -34,19 +41,41 @@ Every read goes through [`strict-rpc.ts`](../../../scripts/limit-orders/strict-r
 
 - **The JSON-RPC answer:** an HTTP 200 response with one JSON-RPC 2.0 object, the request's id, no error and a result.
 - **Each result:** the exact format its method defines. A view result must be its canonical ABI encoding.
-- **State reads:** `eth_call` and `eth_getCode` run at one snapshot block, named by its hash with `requireCanonical`. That block must have the same hash at the end of the run.
-- **Logs:** the log scan requires the logs that must exist, because a node answers an empty list for blocks it does not have. These are the constructor's `OwnershipTransferred(0, Deployer EOA)`, then the nomination before acceptance, or the transfer to VinuSafe after it.
+- **State reads:** `eth_call` and `eth_getCode` run at one snapshot block, named by its hash with `requireCanonical`. That block must have the same hash at the end of the run. When validating a Safe file, the Safe nonce is read again at the latest block last: a latest block below the snapshot, or the snapshot height with another hash, stops the run.
+- **Code:** the runtime equals the artifact with the immutables masked, every reference to one immutable holds the same value, and the immutables are the expected router, WVC, factory and deploy block.
+- **Logs:** every returned log must be well formed, not removed, of a requested event, and in a block that is canonical at its height. Any `Unpaused` or `OrderPlaced` log stops the run. The ownership logs must be exactly, in order: the constructor's `OwnershipTransferred(0, Deployer EOA)` from the deploy transaction, in its block; the nomination `OwnershipTransferStarted(Deployer EOA, VinuSafe)`; and after acceptance `OwnershipTransferred(Deployer EOA, VinuSafe)`. A missing one stops the run too, because a node answers an empty list for blocks it does not have.
+
+The logs corroborate. The state carries the safety claim, as the next section shows.
 
 The public chain-207 RPC serves state only about 10 blocks back (blocks come only with transactions). If a run reaches it after that window, it stops with a "missing trie node" error. Run it again.
 
+## Why the state carries safety
+
+In [`LimitOrderSettlement.sol`](../../../contracts/limit-orders/LimitOrderSettlement.sol):
+
+- `nextOrderId` is written only by its initialiser, `= 1` (line 70), and by `nextOrderId++` in `placeOrder` (line 102). It never goes down.
+- `fill` and `cancelOrder` revert `UnknownOrder` for an order that does not exist (`_knownOrder`, lines 307-310; `fill` reaches it through `_fillableOrder`, line 314).
+- `pause` and `unpause` change only the paused flag (lines 268-275).
+
+So the audited runtime at the address, `owner()`, `pendingOwner()`, `paused() == true` and `nextOrderId() == 1`, all read at one block hash, show that no order was ever placed and that the contract is paused at that block. That holds whatever the node's log answer says, so safety does not depend on the log list being complete. A node that leaves out an `OrderPlaced` log still answers `nextOrderId() == 2`, and one that leaves out an `Unpaused` log still answers `paused() == false`: both stop the run (tested in `handover.spec.ts`).
+
+The log checks stay. A bad or unexpected log that a node does return is still a STOP. An unpause followed by a re-pause with no order placed leaves the state clean; its `Unpaused` log is evidence of a compromised deployer and stops the handover (rehearsed in `handover.fork.spec.ts`).
+
+Optional extra evidence, not needed for the claim:
+
+- the log scan covered the deploy block to the snapshot in one chunk (fewer than 100,000 blocks), so one answer covers the window;
+- the same read-only run repeated against a second RPC (below).
+
+## Freshness before owner 2 executes
+
+A node that is behind the chain head, but past the deployment, answers a consistent older state, and the checks cannot tell. Before owner 2 executes, compare the run's snapshot block (`state.block` in the output) with the chain head from an independent source, such as a block explorer, and run again if the head is further ahead than the time since the run allows.
+
+No pre-accept check can fully close this window: the Deployer EOA owns the contract until acceptance and can act after any check. The post-acceptance run is the deciding check. It reads at the latest block, and `owner() == VinuSafe` with `pendingOwner() == 0` can hold only at or after the acceptance block, so it cannot pass on a state from before acceptance. Nothing is published or unpaused until it passes.
+
 ## Trust boundary
 
-The checks stop on an RPC that is lagging, inconsistent, erroring or malformed. They cannot detect an RPC that lies consistently, giving answers that are wrong but agree with each other.
+The checks stop on an RPC answer that is erroring or malformed, on a node that is behind the deployment, and on answers that disagree within a run (a changed block hash, a latest block that goes back, a log in a block that is not canonical). A node that is only behind the chain head is covered by the freshness step above. The checks cannot detect an RPC that lies consistently, giving answers that are wrong but agree with each other.
 
-To cover that, repeat every run against a second, independently run chain-207 RPC, with `LO_RPC_URL=<url>`, and act only if both pass. An RPC node that #45 runs itself qualifies.
+To cover that, repeat the read-only validation against a second, independently run chain-207 RPC with `LO_RPC_URL=<url>`: `safe-acceptance.ts` with `LO_SAFE_TX` set to the same file, and again with `LO_PHASE=post-accept` after execution. Act only if both pass. Never generate a second file this way. `deploy.ts` refuses `LO_RPC_URL` in send mode, so its checks read the network its signer sends to. An RPC node that #45 runs itself qualifies as the second RPC.
 
 **Stated limit:** on 2026-12-25, no second public chain-207 RPC served reads. The other endpoints in public chain lists did not answer, required a sign-up, or failed `eth_blockNumber`. Unless #45 runs its own node, a consistently lying RPC is not detected.
-
-## Remaining gap
-
-Before acceptance, the nomination's log shows that the log scan reached the nomination block. If a backend's logs lag, an `Unpaused` event after the nomination could be missed until the post-acceptance run. That run requires the acceptance's own log, so its scan covers the whole window through acceptance (§9.3 step 4).

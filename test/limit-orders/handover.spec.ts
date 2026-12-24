@@ -10,9 +10,10 @@ import { expect } from 'chai'
 import { artifacts, ethers, network } from 'hardhat'
 import { utils } from 'ethers'
 import { OUT, standardInput } from '../../scripts/limit-orders/verify-input'
-import { TEMPLATE_PATH, SELECTORS, EXPECTED, SAFE_ABI, LOG_CHUNK, creationData, deployTxChecks, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
-import { advice, runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
-import { StrictReader, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
+import { TEMPLATE_PATH, SELECTORS, EXPECTED, SAFE_ABI, LOG_CHUNK, LOG_PROBLEMS, artifactInfo, creationData, deployTxChecks, nominate, postDeployReads, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
+import { advice, errorAdvice, runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
+import { refuseSend } from '../../scripts/limit-orders/deploy'
+import { StrictReader, Transport, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
 import { ProviderError } from 'hardhat/internal/core/providers/errors'
 import { deployStack } from './shared/fixture'
 
@@ -57,10 +58,11 @@ describe('LimitOrderSettlement handover artefacts', function () {
   // The local Hardhat network through the same strict reader the CLI uses.
   const local = () => new StrictReader(eip1193Transport(network.provider))
 
-  // A scripted chain-207 node, answering raw JSON-RPC: the audited runtime at AT, created by TX from the Deployer EOA
-  // with the audited input in block 100 (the constructor's OwnershipTransferred(0, Deployer EOA) log), VinuSafe
-  // nominated in block 120, and the snapshot at block 150. Each test overrides only what it tests; a function answer
-  // may throw, as a failed request would. `seen` records the block every state read named and every log filter.
+  // A scripted chain-207 node, answering raw JSON-RPC: the audited runtime at AT with the expected immutables (router,
+  // WVC, factory, deploy block 100), created by TX from the Deployer EOA with the audited input in block 100 (the
+  // constructor's OwnershipTransferred(0, Deployer EOA) log), VinuSafe nominated in block 120, and the snapshot at block
+  // 150. Each test overrides only what it tests; a function answer may throw, as a failed request would, and a view
+  // answer { raw } is returned as those bytes. `seen` records the block every state read named and every log filter.
   const AT = '0x00000000000000000000000000000000000000A7'
   const TX = utils.hexZeroPad('0x07', 32)
   const H = (n: number) => utils.hexZeroPad(utils.hexValue(n), 32)
@@ -69,24 +71,42 @@ describe('LimitOrderSettlement handover artefacts', function () {
   const zero = ethers.constants.AddressZero
   let lo: utils.Interface
   const topic = (e: string) => lo.getEventTopic(e)
-  const ownership = (event: string, from: string, to: string, block: number) => ({
-    address: AT, topics: [topic(event), utils.hexZeroPad(from, 32), utils.hexZeroPad(to, 32)], data: '0x', blockNumber: utils.hexValue(block), transactionHash: H(9000 + block), removed: false,
+  const log = (topics: string[], block: number, extra: Record<string, unknown> = {}) => ({
+    address: AT, topics, data: '0x', blockNumber: utils.hexValue(block), blockHash: H(block), logIndex: '0x0', transactionHash: H(9000 + block), removed: false, ...extra,
   })
+  const ownership = (event: string, from: string, to: string, block: number, extra: Record<string, unknown> = {}) =>
+    log([topic(event), utils.hexZeroPad(from, 32), utils.hexZeroPad(to, 32)], block, extra)
   let EVENTS: any[]
   let ACCEPTED: Record<string, any>
+  let CTOR: any
+  // The audited runtime with each immutable's references filled in: the code a chain-207 deployment would hold.
+  const IMMUTABLES = () => ({ ROUTER: EXPECTED.router, WVC: EXPECTED.wvc, FACTORY: EXPECTED.factory, DEPLOY_BLOCK: 100 } as Record<string, string | number>)
+  async function runtime(values: Record<string, string | number>, perRef: (name: string, i: number, v: string | number) => string | number = (_n, _i, v) => v) {
+    const info = await artifactInfo()
+    const code = utils.arrayify(info.deployedBytecode)
+    for (const [id, refs] of Object.entries(info.immutableReferences)) {
+      const name = info.immutableNames[id]
+      refs.forEach((ref, i) => code.set(utils.arrayify(utils.hexZeroPad(utils.hexlify(perRef(name, i, values[name])), 32)), ref.start))
+    }
+    return utils.hexlify(code)
+  }
+  let CODE: string
   before(async () => {
     lo = new utils.Interface((await artifacts.readArtifact('LimitOrderSettlement')).abi)
-    EVENTS = [ownership('OwnershipTransferred', zero, EXPECTED.deployer, 100), ownership('OwnershipTransferStarted', EXPECTED.deployer, EXPECTED.vinuSafe, 120)]
+    CTOR = ownership('OwnershipTransferred', zero, EXPECTED.deployer, 100, { transactionHash: TX })
+    EVENTS = [CTOR, ownership('OwnershipTransferStarted', EXPECTED.deployer, EXPECTED.vinuSafe, 120)]
     ACCEPTED = { owner: EXPECTED.vinuSafe, pendingOwner: zero, events: [...EVENTS, ownership('OwnershipTransferred', EXPECTED.deployer, EXPECTED.vinuSafe, 140)] }
+    CODE = await runtime(IMMUTABLES())
+    const info = await artifactInfo()
+    expect(Object.values(info.immutableNames).sort()).to.deep.equal(['DEPLOY_BLOCK', 'FACTORY', 'ROUTER', 'WVC'])
   })
   async function chain(over: Record<string, any> = {}) {
-    const art = await artifacts.readArtifact('LimitOrderSettlement')
     const safeI = new utils.Interface(SAFE_ABI)
     const a: Record<string, any> = {
       chainId: 207,
       tx: { hash: TX, from: EXPECTED.deployer.toLowerCase(), to: null, input: await creationData(), blockNumber: '0x64', blockHash: H(100) },
       receipt: { transactionHash: TX, contractAddress: AT.toLowerCase(), status: '0x1', blockNumber: '0x64', blockHash: H(100) },
-      code: art.deployedBytecode,
+      code: CODE,
       blockNumber: 150,
       blockHash: (n: number) => H(n),
       ROUTER: EXPECTED.router, WVC: EXPECTED.wvc, FACTORY: EXPECTED.factory, DEPLOY_BLOCK: 100,
@@ -95,9 +115,10 @@ describe('LimitOrderSettlement handover artefacts', function () {
       ...over,
     }
     const v = (k: string, ...args: any[]) => (typeof a[k] === 'function' ? a[k](...args) : a[k])
-    const seen = { blocks: [] as unknown[], logs: [] as any[], calls: 0 }
+    const seen = { blocks: [] as unknown[], logs: [] as any[], calls: 0, requests: 0 }
     const transport = {
       async request(method: string, params: any[]): Promise<unknown> {
+        seen.requests++
         switch (method) {
           case 'eth_chainId': return utils.hexValue(v('chainId'))
           case 'eth_blockNumber': return utils.hexValue(v('blockNumber'))
@@ -121,7 +142,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
               return safeI.encodeFunctionResult(f, [v(f.name === 'nonce' ? 'nonce' : 'safeTxHash')])
             }
             const f = lo.getFunction(t.data.slice(0, 10))
-            return lo.encodeFunctionResult(f, [v(f.name)])
+            const value = v(f.name)
+            return value && typeof value === 'object' && 'raw' in value ? value.raw : lo.encodeFunctionResult(f, [value])
           }
         }
         throw new Error(`unexpected ${method}`)
@@ -204,68 +226,98 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(advice({ ok: true, problems: [] }, false)).to.equal(undefined)
     expect(advice({ ok: true, problems: [] }, true)).to.equal(undefined)
     const pre = advice({ ok: false, problems: ['x'] }, false)!
-    expect(pre).to.match(/^STOP: a pre-accept check failed\. Do not sign or execute\. Only if every reason above is /)
+    expect(pre).to.match(/^STOP: a pre-accept check failed\. Do not sign or execute\. Only if every reason is a wrong input, a stale file, a failed request, a node that is behind or a step not yet run, /)
     expect(pre).to.match(/Otherwise follow §9\.3 step 4: abandon this deployment/)
     const post = advice({ ok: false, problems: ['x'] }, true)!
-    expect(post).to.match(/^STOP: a post-acceptance check failed\. Do not publish and do not unpause\. Only if every reason above is /)
+    expect(post).to.match(/^STOP: a post-acceptance check failed\. Do not publish and do not unpause\. Only if every reason is a wrong input, a failed request or a node that is behind, /)
     expect(post).to.match(/Otherwise follow §9\.3 step 4: pause from the Safe if unpaused/)
+    // A run that did not complete gets the same per-phase rule over the error and the problems it carries.
+    expect(errorAdvice(false)).to.match(/^STOP: the check did not complete\. Do not sign or execute\. .*Only if every reason is a wrong input, a stale file, a failed request, a node that is behind or a step not yet run, .*abandon this deployment/)
+    expect(errorAdvice(true)).to.match(/^STOP: the check did not complete\. Do not publish and do not unpause\. .*pause from the Safe now\. Only if every reason is a wrong input, a failed request or a node that is behind, .*pause from the Safe if unpaused/)
   })
 
   it('the state checks report every difference as a problem, in either phase', async () => {
     // The scripted chain passes as it stands, in each phase, so each case below changes only what it tests.
     expect((await stateChecks((await chain()).r, AT, TX, 'pre-accept')).problems).to.deep.equal([])
     expect((await stateChecks((await chain(ACCEPTED)).r, AT, TX, 'post-accept')).problems).to.deep.equal([])
-    const placed = { address: AT, topics: [topic('OrderPlaced')], data: '0x', blockNumber: utils.hexValue(100 + LOG_CHUNK + 5), transactionHash: H(7), removed: false }
-    const noCtor = 'no OwnershipTransferred(0, Deployer EOA) log in the deploy block: the log scan is incomplete or the constructor did not run'
-    const noStart = 'no OwnershipTransferStarted(Deployer EOA, VinuSafe) log since the deploy block: step 3 has not run or the log scan is incomplete'
-    const noAccept = 'no OwnershipTransferred(Deployer EOA, VinuSafe) log since the deploy block: the acceptance has not run or the log scan is incomplete'
+    const placed = log([topic('OrderPlaced'), H(1), utils.hexZeroPad(EXPECTED.router, 32)], 100 + LOG_CHUNK + 5, { transactionHash: H(7), data: H(0) })
+    const { noCtor, noStart, noAccept } = LOG_PROBLEMS
+    const nominatedTo = (who: string, block: number) => ownership('OwnershipTransferStarted', EXPECTED.deployer, who, block)
     let hashReads = 0
-    const pre: [Record<string, any>, string[]][] = [
+    const pre: [Record<string, any>, (string | RegExp)[]][] = [
       [{ tx: { hash: TX, from: EXPECTED.deployer, to: null, input: '0x00', blockNumber: '0x64', blockHash: H(100) } }, ['deploy transaction input != audited creation code + expected constructor arguments']],
       [{ tx: { hash: TX, from: EXPECTED.router, to: null, input: await creationData(), blockNumber: '0x64', blockHash: H(100) } }, [`deploy transaction sent by ${EXPECTED.router}, not the Deployer EOA`]],
       [{ tx: { hash: TX, from: EXPECTED.deployer, to: AT, input: await creationData(), blockNumber: '0x64', blockHash: H(100) } }, ['deploy transaction is not a contract creation']],
       [{ receipt: { transactionHash: TX, contractAddress: EXPECTED.router, status: '0x1', blockNumber: '0x64', blockHash: H(100) } }, [`deploy transaction created ${EXPECTED.router}, not ${AT}`]],
       [{ tx: null }, [`deploy transaction ${TX} not found`]],
       // A snapshot before the deployment: nothing after it can be judged.
-      [{ blockNumber: 99 }, ["snapshot block 99 precedes the deploy transaction's block 100"]],
+      [{ blockNumber: 99 }, ["the node is behind: snapshot block 99 precedes the deploy transaction's block 100"]],
       // No code, or other code: the getters may not exist, so the checks stop there.
       [{ code: '0x' }, ['runtime code differs from the artifact']],
       [{ code: '0x', receipt: { transactionHash: TX, contractAddress: AT, status: '0x0', blockNumber: '0x64', blockHash: H(100) } }, ['deploy transaction reverted', 'runtime code differs from the artifact']],
       [{ code: '0x6000' }, ['runtime code differs from the artifact']],
       [{ ROUTER: EXPECTED.wvc }, ['ROUTER()']],
+      // The runtime's immutables are compared with the expected wiring and the deploy block; every reference to one
+      // immutable must hold the same value, or the code is not the artifact.
+      [{ code: await runtime({ ...IMMUTABLES(), ROUTER: EXPECTED.wvc }) }, ["the runtime's ROUTER immutable != the expected ROUTER"]],
+      [{ code: await runtime({ ...IMMUTABLES(), WVC: EXPECTED.factory, FACTORY: EXPECTED.wvc }) }, ["the runtime's WVC immutable != the expected WVC", "the runtime's FACTORY immutable != the expected FACTORY"]],
+      [{ code: await runtime({ ...IMMUTABLES(), DEPLOY_BLOCK: 101 }) }, ["the runtime's DEPLOY_BLOCK immutable != the expected deploy block"]],
+      [{ code: await runtime(IMMUTABLES(), (n, i, v) => (n === 'ROUTER' && i === 1 ? EXPECTED.wvc : v)) }, ['runtime code differs from the artifact']],
       [{ WVC: EXPECTED.router, FACTORY: EXPECTED.router }, ['WVC()', 'FACTORY()']],
       [{ DEPLOY_BLOCK: 99 }, ["DEPLOY_BLOCK() 99 != the deploy transaction's block 100"]],
       [{ DEPLOY_BLOCK: 151 }, ["DEPLOY_BLOCK() 151 != the deploy transaction's block 100", 'DEPLOY_BLOCK() 151 is after the snapshot block 150']],
       // The other phase's ownership, or no nomination yet, stops the pre-accept checks.
-      [ACCEPTED, ['owner() != Deployer EOA', 'pendingOwner() != VinuSafe']],
+      [ACCEPTED, ['owner() != Deployer EOA', 'pendingOwner() != VinuSafe', /^the ownership logs since the deploy block are not exactly the expected sequence: /]],
       [{ pendingOwner: zero, events: EVENTS.slice(0, 1) }, ['pendingOwner() != VinuSafe', noStart]],
       [{ owner: EXPECTED.router }, ['owner() != Deployer EOA']],
       [{ paused: false }, ['paused() != true']],
       [{ nextOrderId: 2 }, ['nextOrderId() == 2, expected 1']],
-      [{ blockNumber: 100 + 2 * LOG_CHUNK, events: [...EVENTS, placed] }, ['1 Unpaused/OrderPlaced log(s) since the deploy block']],
-      // A node that answers [] for blocks it does not have looks clean: the logs that must exist are missing.
+      [{ blockNumber: 100 + 2 * LOG_CHUNK, events: [...EVENTS, placed] }, [`OrderPlaced log in block ${100 + LOG_CHUNK + 5} (tx ${H(7)})`]],
+      // A node that answers [] for blocks it does not have: the logs that must exist are missing.
       [{ logs: () => [] }, [noCtor, noStart]],
       [{ events: EVENTS.slice(1) }, [noCtor]],
+      // The constructor's log must come from the deploy transaction, in its block, with the receipt's block hash.
+      [{ events: [{ ...CTOR, transactionHash: H(8) }, EVENTS[1]] }, [noCtor]],
+      [{ events: [{ ...CTOR, blockNumber: '0x65', blockHash: H(101) }, EVENTS[1]] }, [noCtor]],
+      [{ events: [{ ...CTOR, blockHash: H(100100) }, EVENTS[1]] }, [noCtor, `1 log(s) name block hash ${H(100100)} for block 100, whose canonical hash is ${H(100)}`]],
+      // Every returned log's block must be canonical at its height; here the receipt's block is not either.
+      [{ blockHash: (n: number) => (n === 100 ? H(100100) : H(n)) }, ["the deploy transaction's block 100 is not the canonical block at that height", `1 log(s) name block hash ${H(100)} for block 100, whose canonical hash is ${H(100100)}`]],
+      // A malformed ownership log is a problem, even one that otherwise matches.
+      [{ events: [{ ...CTOR, data: '0x01' }, EVENTS[1]] }, ['malformed ownership log in block 100 (tx ' + TX + '): 3 topics, data 0x01']],
+      [{ events: [{ ...CTOR, topics: CTOR.topics.slice(0, 2) }, EVENTS[1]] }, ['malformed ownership log in block 100 (tx ' + TX + '): 2 topics, data 0x', noCtor]],
+      // The ownership logs must be exactly the expected sequence: no other nomination, before or after.
+      [{ events: [CTOR, nominatedTo(EXPECTED.router, 110), EVENTS[1]] }, [`the ownership logs since the deploy block are not exactly the expected sequence: OwnershipTransferred(${zero}, ${EXPECTED.deployer}) in block 100; OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.router}) in block 110; OwnershipTransferStarted(${EXPECTED.deployer}, ${EXPECTED.vinuSafe}) in block 120`]],
+      [{ events: [...EVENTS, nominatedTo(EXPECTED.vinuSafe, 130)] }, [/^the ownership logs since the deploy block are not exactly the expected sequence: /]],
+      // A malformed extra ownership log is reported, and named in the sequence problem without failing the run.
+      [{ events: [...EVENTS, { ...nominatedTo(EXPECTED.vinuSafe, 130), topics: [topic('OwnershipTransferStarted'), utils.hexZeroPad(EXPECTED.deployer, 32)] }] }, [`malformed ownership log in block 130 (tx ${H(9130)}): 2 topics, data 0x`, /expected sequence: .*OwnershipTransferStarted\(0x12BD0b15D5010De455DCe7944265Fe1D35a84023, \?\) in block 130$/]],
       // The snapshot block changed hash while the checks ran (a reorg, or a second backend on another branch).
       [{ blockHash: (n: number) => (n === 150 && hashReads++ > 0 ? H(150150) : H(n)) }, [`block 150 changed hash during the checks (${H(150)} then ${H(150150)})`]],
     ]
-    for (const [over, problems] of pre) {
-      hashReads = 0
-      expect((await stateChecks((await chain(over)).r, AT, TX, 'pre-accept')).problems, JSON.stringify(over)).to.deep.equal(problems)
+    const same = (got: string[], want: (string | RegExp)[], label: string) => {
+      expect(got, label).to.have.length(want.length)
+      want.forEach((w, i) => (typeof w === 'string' ? expect(got[i], label).to.equal(w) : expect(got[i], label).to.match(w)))
     }
-    const post: [Record<string, any>, string[]][] = [
+    for (const [over, problems] of pre as [Record<string, any>, (string | RegExp)[]][]) {
+      hashReads = 0
+      same((await stateChecks((await chain(over)).r, AT, TX, 'pre-accept')).problems, problems, JSON.stringify(over).slice(0, 300))
+    }
+    const post: [Record<string, any>, (string | RegExp)[]][] = [
       [{}, ['owner() != VinuSafe', 'pendingOwner() != 0', noAccept]], // the acceptance has not executed
       [{ ...ACCEPTED, owner: EXPECTED.deployer }, ['owner() != VinuSafe']],
-      [{ ...ACCEPTED, paused: false, events: [...ACCEPTED.events, { ...placed, topics: [topic('Unpaused')], blockNumber: '0x8c' }] }, ['paused() != true', '1 Unpaused/OrderPlaced log(s) since the deploy block']],
+      [{ ...ACCEPTED, paused: false, events: [...ACCEPTED.events, log([topic('Unpaused')], 141, { transactionHash: H(7), data: H(0) })] }, ['paused() != true', `Unpaused log in block 141 (tx ${H(7)})`]],
+      // The nomination is required after acceptance too, and the acceptance must follow it.
+      [{ ...ACCEPTED, events: [CTOR, ACCEPTED.events[2]] }, [noStart]],
+      [{ ...ACCEPTED, events: [CTOR, { ...ACCEPTED.events[2], blockNumber: '0x6e', blockHash: H(110) }, EVENTS[1]] }, [/^the ownership logs since the deploy block are not exactly the expected sequence: /]],
       [{ ...ACCEPTED, tx: { hash: TX, from: EXPECTED.deployer, to: null, input: '0x00', blockNumber: '0x64', blockHash: H(100) } }, ['deploy transaction input != audited creation code + expected constructor arguments']],
-      [{ ...ACCEPTED, logs: () => [] }, [noCtor, noAccept]],
+      [{ ...ACCEPTED, logs: () => [] }, [noCtor, noStart, noAccept]],
     ]
-    for (const [over, problems] of post) {
+    for (const [over, problems] of post as [Record<string, any>, (string | RegExp)[]][]) {
       const c = await chain(over)
-      expect((await stateChecks(c.r, AT, TX, 'post-accept')).problems, JSON.stringify(over)).to.deep.equal(problems)
+      same((await stateChecks(c.r, AT, TX, 'post-accept')).problems, problems, JSON.stringify(over).slice(0, 300))
       // The CLI's post-accept run is the same checks, and it stops on them.
       const cli = await runSafeAcceptance((await chain(over)).r, { settlement: AT, deployTx: TX, phase: 'post-accept' })
-      expect(cli).to.deep.include({ ok: false, mode: 'post-accept', problems })
+      expect(cli).to.deep.include({ ok: false, mode: 'post-accept' })
+      same(cli.problems, problems, 'cli')
       expect(advice(cli, true)).to.match(/^STOP/)
     }
   })
@@ -303,9 +355,146 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(seenThenFail).to.be.instanceOf(Error)
     expect(seenThenFail.code).to.equal('TIMEOUT')
     expect(seenThenFail.message).to.equal('timeout [problems found before this failure: paused() != true]')
-    // A malformed answer is a failed read too (strict-rpc.spec.ts covers each format).
-    await stateChecks((await chain({ paused: () => { throw Object.assign(new Error('eth_call: paused() returned non-canonical data'), { code: 'RPC_MALFORMED' }) } })).r, AT, TX, 'pre-accept')
-      .then(() => expect.fail('passed'), (e) => expect(e.code).to.equal('RPC_MALFORMED'))
+    // A malformed answer is a failed read too (strict-rpc.spec.ts covers each format): here a bool encoded as 2.
+    await stateChecks((await chain({ paused: { raw: utils.hexZeroPad('0x02', 32) } })).r, AT, TX, 'pre-accept').then(
+      () => expect.fail('passed'),
+      (e) => {
+        expect(e.code).to.equal('RPC_MALFORMED')
+        expect(e.message).to.match(/^eth_call: paused\(\) returned non-canonical data/)
+      }
+    )
+    // The problems found before a failure survive it, wherever it happens: inside the deploy-transaction checks (the
+    // canonical-block read), inside the code checks (a getter after an immutable), and inside the chunked log scan
+    // (a later chunk, after a bad log in an earlier one).
+    const carried: [Record<string, any>, string][] = [
+      [{ tx: { hash: TX, from: EXPECTED.router.toLowerCase(), to: null, input: await creationData(), blockNumber: '0x64', blockHash: H(100) }, blockHash: fail }, `deploy transaction sent by ${EXPECTED.router}, not the Deployer EOA`],
+      [{ code: await runtime({ ...IMMUTABLES(), ROUTER: EXPECTED.wvc }), ROUTER: fail }, "the runtime's ROUTER immutable != the expected ROUTER"],
+      [
+        { blockNumber: 100 + 2 * LOG_CHUNK, logs: (f: any) => { if (Number(f.fromBlock) > 100) throw timeout(); return [CTOR, log([topic('Unpaused')], 105, { data: H(0) })] } },
+        `Unpaused log in block 105 (tx ${H(9105)})`,
+      ],
+    ]
+    for (const [over, found] of carried) {
+      const e = await stateChecks((await chain(over)).r, AT, TX, 'pre-accept').then(() => expect.fail('passed'), (x) => x)
+      expect(e.code, found).to.equal('TIMEOUT')
+      expect(e.message, found).to.equal(`timeout [problems found before this failure: ${found}]`)
+    }
+  })
+
+  it('the state carries safety: an order placed or an unpause that the logs omit still stops every phase', async () => {
+    // nextOrderId is written only at its initialiser (= 1) and by placeOrder's nextOrderId++, and paused only by
+    // pause/unpause (handover README). A node that leaves out the OrderPlaced or Unpaused log cannot hide either.
+    const cases: [Record<string, any>, string][] = [
+      [{ nextOrderId: 2 }, 'nextOrderId() == 2, expected 1'],
+      [{ paused: false }, 'paused() != true'],
+    ]
+    for (const [over, problem] of cases) {
+      const pre = await chain(over)
+      expect((await stateChecks(pre.r, AT, TX, 'pre-accept')).problems, problem).to.deep.equal([problem])
+      // The logs returned held no OrderPlaced or Unpaused log.
+      expect(pre.seen.logs.length).to.be.greaterThan(0)
+      const v = await validateSafeTx((await chain(over)).r, file(), template(), AT, { deployTx: TX })
+      expect(v, problem).to.deep.include({ ok: false, problems: [problem] })
+      const post = await runSafeAcceptance((await chain({ ...ACCEPTED, ...over })).r, { settlement: AT, deployTx: TX, phase: 'post-accept' })
+      expect(post, problem).to.deep.include({ ok: false, problems: [problem] })
+      expect(advice(post, true)).to.match(/^STOP/)
+    }
+  })
+
+  it('the Safe file validation stops when the latest block goes back or a block changes hash during or after the checks', async () => {
+    let heads = 0
+    const back = await validateSafeTx((await chain({ blockNumber: () => (heads++ < 1 ? 150 : 149) })).r, file(), template(), AT, { deployTx: TX })
+    expect(back).to.deep.include({ ok: false, problems: ['the node went back: its latest block 149 precedes the snapshot block 150'] })
+    // Block 150 is read four times: the snapshot, the state checks' end, the latest block, and the final recheck.
+    const at = (k: number) => {
+      let reads = 0
+      return (n: number) => (n === 150 && ++reads === k ? H(150150) : H(n))
+    }
+    expect(await validateSafeTx((await chain({ blockHash: at(3) })).r, file(), template(), AT, { deployTx: TX })).to.deep.include({
+      ok: false,
+      problems: [`block 150 changed hash during the checks (${H(150)} then ${H(150150)})`],
+    })
+    expect(await validateSafeTx((await chain({ blockHash: at(4) })).r, file(), template(), AT, { deployTx: TX })).to.deep.include({
+      ok: false,
+      problems: [`block 150 changed hash after the checks (${H(150)} then ${H(150150)})`],
+    })
+  })
+
+  it('step 2 reads each value once at one block at or after the deployment, and a nomination whose check fails names its transaction', async () => {
+    const c = await chain({ pendingOwner: zero })
+    const ok = await postDeployReads(c.r, AT, EXPECTED.deployer, 100)
+    expect(ok.problems).to.deep.equal([])
+    expect(ok.reads).to.deep.include({ block: 150, blockHash: H(150), runtimeMatches: true, paused: true, DEPLOY_BLOCK: 100, nextOrderId: 1 })
+    expect(c.seen.calls).to.equal(8) // ROUTER, WVC, FACTORY, then paused, owner, pendingOwner, DEPLOY_BLOCK, nextOrderId
+    for (const b of c.seen.blocks) expect(b).to.deep.equal(PIN)
+    const behind = await postDeployReads((await chain({ pendingOwner: zero })).r, AT, EXPECTED.deployer, 151)
+    expect(behind.problems).to.deep.equal(['the node is behind: its latest block 150 precedes the deploy block 151; run the reads again'])
+    const wrong: [Record<string, any>, string[]][] = [
+      [{ pendingOwner: zero, DEPLOY_BLOCK: 99 }, ['DEPLOY_BLOCK() 99 != the deploy block 100']],
+      [{ pendingOwner: zero, code: await runtime({ ...IMMUTABLES(), DEPLOY_BLOCK: 99 }) }, ["the runtime's DEPLOY_BLOCK immutable != the expected deploy block"]],
+      [{}, ['pendingOwner() != 0']],
+      [{ pendingOwner: zero, paused: false, nextOrderId: 2 }, ['paused() != true', 'nextOrderId() != 1']],
+      [{ pendingOwner: zero, code: '0x6000' }, ['runtime code differs from the artifact']],
+    ]
+    for (const [over, problems] of wrong) expect((await postDeployReads((await chain(over)).r, AT, EXPECTED.deployer, 100)).problems, JSON.stringify(over).slice(0, 200)).to.deep.equal(problems)
+
+    // The nomination is sent; the check after it fails on a failed read: the error names the nomination's hash.
+    const s = await deployStack()
+    const failing = new StrictReader({ async request() { throw timeout() } })
+    const e = await nominate(s.owner, s.settlement.address, failing).then(() => expect.fail('passed'), (x) => x)
+    expect(e.code).to.equal('TIMEOUT')
+    expect(e.message).to.match(/^nominated in 0x[0-9a-f]{64} \(block \d+\), but the check after it failed: timeout$/)
+    expect(await s.settlement.pendingOwner()).to.equal(EXPECTED.vinuSafe)
+  })
+
+  it('deploy.ts send mode refuses LO_RPC_URL, any chain but 207 on the reader or the signer, and an unapproved bytecode hash', () => {
+    const hash = utils.hexZeroPad('0xc0de', 32)
+    const ok = { chainId: 207, signerChainId: 207, approved: hash, bytecodeHash: hash }
+    expect(refuseSend(ok)).to.equal(undefined)
+    expect(refuseSend({})).to.equal(undefined)
+    expect(refuseSend({ ...ok, rpcUrl: 'http://second.example' })).to.match(/^LO_RPC_URL is set/)
+    expect(refuseSend({ rpcUrl: '' })).to.match(/^LO_RPC_URL is set/)
+    expect(refuseSend({ ...ok, chainId: 31337 })).to.equal('chain 31337 is not 207')
+    expect(refuseSend({ ...ok, signerChainId: 1 })).to.equal("the signer's chain 1 is not 207")
+    expect(refuseSend({ ...ok, approved: undefined })).to.match(/^creation bytecode hash 0x0+c0de != LO_APPROVED_BYTECODE_HASH \(unset\)$/)
+    expect(refuseSend({ ...ok, approved: '' })).to.match(/\(unset\)$/)
+    expect(refuseSend({ ...ok, approved: utils.hexZeroPad('0x01', 32) })).to.match(/^creation bytecode hash /)
+  })
+
+  it('the CLI checks its inputs and the Safe file before its first RPC request, then the chain id', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lo-entry-'))
+    try {
+      const badFile = path.join(tmp, 'bad.json')
+      fs.writeFileSync(badFile, JSON.stringify({ ...file(), operation: 1 }))
+      const goodFile = path.join(tmp, 'good.json')
+      fs.writeFileSync(goodFile, JSON.stringify(file()))
+      let requests = 0
+      const counting: Transport = { async request() { requests++; throw new Error('no request may be made') } }
+      const r = new StrictReader(counting)
+      const refused: [Record<string, any>, RegExp][] = [
+        [{ settlement: '0x1234', deployTx: TX }, /set LO_SETTLEMENT/],
+        [{ settlement: AT, deployTx: '0x12' }, /set LO_DEPLOY_TX/],
+        [{ settlement: AT, deployTx: TX, safeTx: '' }, /LO_SAFE_TX is set but empty/],
+        [{ settlement: AT, deployTx: TX, safeTx: path.join(tmp, 'missing.json') }, /ENOENT/],
+      ]
+      for (const [opts, re] of refused) {
+        await runSafeAcceptance(r, { ...opts, requireChainId: 207 } as any).then(() => expect.fail(JSON.stringify(opts)), (e) => expect(e.message).to.match(re))
+      }
+      const schema = await runSafeAcceptance(r, { settlement: AT, deployTx: TX, safeTx: badFile, requireChainId: 207 })
+      expect(schema).to.deep.include({ ok: false, mode: 'validated', problems: ['operation 1 != 0 (CALL)'] })
+      expect(requests).to.equal(0)
+      // Then the chain id, before anything else is read.
+      const other = await chain({ chainId: 1 })
+      await runSafeAcceptance(other.r, { settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207 }).then(
+        () => expect.fail('ran on chain 1'),
+        (e) => expect(e.message).to.equal('connected to chain 1; this script runs against chain 207 only')
+      )
+      expect(other.seen.requests).to.equal(1)
+      const right = await runSafeAcceptance((await chain()).r, { settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207 })
+      expect(right).to.deep.include({ ok: true, mode: 'validated' })
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 
   it('the Safe file validation passes only when the file, the nonce, the simulation and the state agree, all at one block', async () => {
@@ -319,7 +508,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ acceptance: reverting }, [/^eth_call of acceptOwnership\(\) from VinuSafe failed \(-32000\)/]],
       [{ acceptance: '0x01' }, [/returned 0x01, expected 0x$/]],
       [{ pendingOwner: zero, events: EVENTS.slice(0, 1), acceptance: reverting }, [/failed \(-32000\)/, /^pendingOwner\(\) != VinuSafe$/, /^no OwnershipTransferStarted/]],
-      [{ ...ACCEPTED, acceptance: reverting }, [/failed \(-32000\)/, /^owner\(\) != Deployer EOA$/, /^pendingOwner\(\) != VinuSafe$/]],
+      [{ ...ACCEPTED, acceptance: reverting }, [/failed \(-32000\)/, /^owner\(\) != Deployer EOA$/, /^pendingOwner\(\) != VinuSafe$/, /^the ownership logs since the deploy block are not exactly the expected sequence: /]],
       [{ receipt: { transactionHash: TX, contractAddress: EXPECTED.router, status: '0x1', blockNumber: '0x64', blockHash: H(100) } }, [/^deploy transaction created /]],
       [{ code: '0x6000', acceptance: reverting }, [/failed \(-32000\)/, /^runtime code differs/]],
       [{ nonce: 6 }, [/^nonce 5 != VinuSafe\.nonce\(\) 6: regenerate the file$/]],

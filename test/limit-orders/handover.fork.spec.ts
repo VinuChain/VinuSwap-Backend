@@ -11,7 +11,7 @@ import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { FORK_ENABLED, LIVE, forkLatest, impersonate, now, unfork } from './shared/fork'
 import {
-  EXPECTED, SAFE_ABI, SELECTORS, SafeTxFile, approvedHashSignatures, deploy, nominate, postDeployReads,
+  EXPECTED, LOG_PROBLEMS, SAFE_ABI, SELECTORS, SafeTxFile, approvedHashSignatures, deploy, nominate, postDeployReads,
   codeChecks, preDeployComparison, runtimeMatches, safeTxHash, stateChecks,
 } from '../../scripts/limit-orders/handover-lib'
 import { runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
@@ -51,7 +51,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const cmp = await preDeployComparison(rd, deployer.address)
     expect(cmp.constructorArgs).to.deep.equal([LIVE.ROUTER, LIVE.WVC, LIVE.FACTORY, EXPECTED.deployer])
     const d = await deploy(deployer)
-    const post = await postDeployReads(rd, d.address, deployer.address)
+    const post = await postDeployReads(rd, d.address, deployer.address, d.block)
     expect(post.problems).to.deep.equal([])
     const n = await nominate(deployer, d.address, rd)
     const settlement = await ethers.getContractAt('LimitOrderSettlement', d.address)
@@ -142,7 +142,8 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const out = path.join(tmp, 'accept.json')
     expect((await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, out })).ok).to.equal(true)
 
-    // A compromised deployer toggles pause; the reads look clean again, only the log betrays it.
+    // A compromised deployer toggles pause. The reads show no order was ever placed (nextOrderId == 1) and the contract
+    // paused, so nothing is at risk; the Unpaused log is the corroborating evidence that stops the handover anyway.
     const nonce = await safe.nonce()
     await (await settlement.connect(deployer).unpause()).wait()
     await (await settlement.connect(deployer).pause()).wait()
@@ -151,7 +152,8 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
 
     const check = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, safeTx: out })
     expect(check.ok).to.equal(false)
-    expect(check.problems).to.deep.equal(['1 Unpaused/OrderPlaced log(s) since the deploy block'])
+    expect(check.problems).to.have.length(1)
+    expect(check.problems[0]).to.match(/^Unpaused log in block \d+ \(tx 0x[0-9a-f]{64}\)$/)
 
     // Abort: nothing executes. The deployment is abandoned (owner still the deployer, Safe nonce unchanged).
     expect(await settlement.owner()).to.equal(EXPECTED.deployer)
@@ -212,7 +214,9 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     expect(forged.problems).to.include('deploy transaction input != audited creation code + expected constructor arguments')
     expect(forged.problems.join('; ')).to.match(/DEPLOY_BLOCK\(\) \d+ != the deploy transaction's block \d+/)
     // Nor did the audited constructor's OwnershipTransferred(0, Deployer EOA) log appear.
-    expect(forged.problems).to.include('no OwnershipTransferred(0, Deployer EOA) log in the deploy block: the log scan is incomplete or the constructor did not run')
+    expect(forged.problems).to.include(LOG_PROBLEMS.noCtor)
+    // Its runtime carries the first deployment's DEPLOY_BLOCK, not its own creation block.
+    expect(forged.problems).to.include("the runtime's DEPLOY_BLOCK immutable != the expected deploy block")
 
     // The right settlement with the wrong transaction (here the nomination).
     const wrongTx = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: n.txHash })
@@ -275,7 +279,8 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     const post = await stateChecks(rd, d.address, d.txHash, 'post-accept', r.blockNumber)
     expect(post.problems).to.include('paused() != true')
     expect(post.problems).to.include('nextOrderId() == 2, expected 1')
-    expect(post.problems.join('; ')).to.match(/2 Unpaused\/OrderPlaced log\(s\)/)
+    expect(post.problems.filter((p) => /^Unpaused log in block /.test(p))).to.have.length(1)
+    expect(post.problems.filter((p) => /^OrderPlaced log in block /.test(p))).to.have.length(1)
     const cli = await runSafeAcceptance(rd, { chainId, settlement: d.address, deployTx: d.txHash, phase: 'post-accept' })
     expect(cli.ok).to.equal(false)
 

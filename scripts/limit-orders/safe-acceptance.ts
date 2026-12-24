@@ -8,8 +8,9 @@
 //   LO_SETTLEMENT=0x... LO_DEPLOY_TX=0x... LO_SAFE_TX=<file> npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu
 //       validates an existing file only (an empty LO_SAFE_TX is refused). Run it again immediately before the owners
 //       sign, and again after execution with LO_PHASE=post-accept for the post-acceptance checks. LO_PHASE is
-//       pre-accept (the default) or post-accept; any other value is refused. LO_RPC_URL repeats the run against a second
-//       RPC (docs/limit-orders/handover/README.md).
+//       pre-accept (the default) or post-accept; any other value is refused. LO_RPC_URL repeats a validation of the same
+//       file, or the post-accept run, against a second RPC; never generate a second file that way
+//       (docs/limit-orders/handover/README.md).
 //
 // LO_DEPLOY_TX is the deployment's transaction hash, which deploy.ts prints: every phase checks that this transaction
 // created the settlement from the audited creation code (handover-lib's deployTxChecks).
@@ -20,7 +21,7 @@
 import fs from 'fs'
 import path from 'path'
 import { ethers } from 'hardhat'
-import { CHAIN_ID, SafeTxFile, TEMPLATE_PATH as TEMPLATE, buildSafeTx, isTxHash, networkReader, stateChecks, validateSafeTx } from './handover-lib'
+import { CHAIN_ID, SafeTxFile, TEMPLATE_PATH as TEMPLATE, buildSafeTx, isTxHash, networkReader, safeFileProblems, stateChecks, validateSafeTx } from './handover-lib'
 import { StrictReader } from './strict-rpc'
 
 export interface RunOptions {
@@ -30,6 +31,7 @@ export interface RunOptions {
   out?: string // where to write a generated file
   phase?: 'pre-accept' | 'post-accept'
   chainId?: number // the chain the file must name: 207 (the default); the fork rehearsal passes its local chain id
+  requireChainId?: number // refuse an RPC whose chain id differs, checked after the local checks (the CLI passes 207)
 }
 
 export interface RunResult {
@@ -51,22 +53,28 @@ export async function runSafeAcceptance(r: StrictReader, opts: RunOptions): Prom
   if (!isTxHash(opts.deployTx)) throw new Error('set LO_DEPLOY_TX to the deployment transaction hash that deploy.ts printed')
   if (opts.safeTx === '') throw new Error('LO_SAFE_TX is set but empty: name the file to validate, or unset it to generate one')
   const chainId = opts.chainId ?? CHAIN_ID
+  const template: SafeTxFile = JSON.parse(fs.readFileSync(TEMPLATE, 'utf8'))
+  const validating = opts.safeTx !== undefined && opts.phase !== 'post-accept'
+  let tx: SafeTxFile | undefined
+  let file: string | undefined
+  if (validating) {
+    // Everything that needs no RPC is checked before the first request.
+    file = opts.safeTx
+    tx = JSON.parse(fs.readFileSync(file!, 'utf8'))
+    const schema = safeFileProblems(tx, template, settlement, chainId)
+    if (schema.length) return { ok: false, mode: 'validated', problems: schema, file, callOk: false }
+  }
+  if (opts.requireChainId !== undefined) {
+    const connected = await r.chainId()
+    if (connected !== opts.requireChainId) throw new Error(`connected to chain ${connected}; this script runs against chain ${opts.requireChainId} only`)
+  }
 
   if (opts.phase === 'post-accept') {
     const post = await stateChecks(r, settlement, opts.deployTx, 'post-accept')
     return { ok: post.problems.length === 0, mode: 'post-accept', problems: post.problems, state: post.reads }
   }
 
-  const template: SafeTxFile = JSON.parse(fs.readFileSync(TEMPLATE, 'utf8'))
-  const validating = opts.safeTx !== undefined
-  let tx: SafeTxFile
-  let file: string | undefined
-  if (validating) {
-    file = opts.safeTx
-    tx = JSON.parse(fs.readFileSync(file!, 'utf8'))
-  } else {
-    tx = await buildSafeTx(r, template, settlement, chainId)
-  }
+  if (!validating) tx = await buildSafeTx(r, template, settlement, chainId)
   const result = await validateSafeTx(r, tx, template, settlement, { chainId, deployTx: opts.deployTx })
   if (!validating && result.ok) {
     // Written only once it passes, so signers never see a file that failed validation.
@@ -76,23 +84,39 @@ export async function runSafeAcceptance(r: StrictReader, opts: RunOptions): Prom
   return { ...result, mode: validating ? 'validated' : 'generated', file, tx }
 }
 
+// The fixable kinds of reason per phase (§9.3 step 4); any other reason means following §9.3 step 4's failure path.
+const RERUN = {
+  pre: 'Only if every reason is a wrong input, a stale file, a failed request, a node that is behind or a step not yet run, fix that and run again, and act only on a run that passes.',
+  post: 'Only if every reason is a wrong input, a failed request or a node that is behind, fix that and run again, and act only on a run that passes.',
+}
+const FAILURE = {
+  pre: 'Otherwise follow §9.3 step 4: abandon this deployment and restart from step 1.',
+  post: 'Otherwise follow §9.3 step 4: pause from the Safe if unpaused, §9.4 for any order, then abandon.',
+}
+
 /// What the operator must do after a run: nothing more if it passed, otherwise stop. The reasons say why; §9.3 step 4
 /// says what follows (fix an input and run again, or abandon the deployment).
 export function advice(result: RunResult, post: boolean): string | undefined {
   if (result.ok) return undefined
   return post
-    ? 'STOP: a post-acceptance check failed. Do not publish and do not unpause. Only if every reason above is a wrong input, a failed request or a node that is behind, fix that and run again, and act only on a run that passes. Otherwise follow §9.3 step 4: pause from the Safe if unpaused, §9.4 for any order, then abandon.'
-    : 'STOP: a pre-accept check failed. Do not sign or execute. Only if every reason above is a wrong input, a stale file, a failed request, a node that is behind or a step not yet run, fix that and run again, and act only on a run that passes. Otherwise follow §9.3 step 4: abandon this deployment and restart from step 1.'
+    ? `STOP: a post-acceptance check failed. Do not publish and do not unpause. ${RERUN.post} ${FAILURE.post}`
+    : `STOP: a pre-accept check failed. Do not sign or execute. ${RERUN.pre} ${FAILURE.pre}`
+}
+
+/// What the operator must do when a run did not complete: the same rule over the error and the problems it lists.
+export function errorAdvice(post: boolean): string {
+  return post
+    ? `STOP: the check did not complete. Do not publish and do not unpause. The error and the problems it lists, found before it failed, are the reasons: a listed paused() != true means pause from the Safe now. ${RERUN.post} ${FAILURE.post}`
+    : `STOP: the check did not complete. Do not sign or execute. The error and the problems it lists, found before it failed, are the reasons. ${RERUN.pre} ${FAILURE.pre}`
 }
 
 async function main() {
-  const reader = networkReader()
-  const chainId = await reader.chainId()
-  if (chainId !== CHAIN_ID) throw new Error(`connected to chain ${chainId}; this script runs against chain ${CHAIN_ID} only`)
   const phase = process.env.LO_PHASE ?? 'pre-accept' // only an unset LO_PHASE means the default; an empty one is refused
   if (phase !== 'pre-accept' && phase !== 'post-accept') throw new Error(`LO_PHASE=${phase}: set pre-accept (the default) or post-accept`)
   const post = phase === 'post-accept'
+  const reader = networkReader()
   const result = await runSafeAcceptance(reader, {
+    requireChainId: CHAIN_ID,
     settlement: process.env.LO_SETTLEMENT as string,
     deployTx: process.env.LO_DEPLOY_TX as string,
     safeTx: process.env.LO_SAFE_TX,
@@ -110,7 +134,7 @@ async function main() {
 if (require.main === module) {
   main().catch((e) => {
     console.error(e)
-    console.error('STOP: the check did not complete. Do not sign, execute or publish. Problems the error lists were found before it failed and still apply (a post-acceptance paused() != true means pause from the Safe now, §9.3 step 4). Fix the error and run again; act only on a run that passes.')
+    console.error(errorAdvice(process.env.LO_PHASE === 'post-accept'))
     process.exitCode = 1
   })
 }
