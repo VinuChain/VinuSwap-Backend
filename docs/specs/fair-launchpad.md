@@ -891,25 +891,27 @@ with WVC enters F-LOCKS' scan like any other.
 **Eligibility.** `@vinu/registry` (Lists#119) lists the audited
 `LaunchFactory` addresses as an **append-only list**. A replacement factory
 is added, and old entries are never removed, so earlier launch tokens keep
-their status. A token is a launch token when `launchOf(token)` on any listed
-factory returns a launch. The frontend reads it live over RPC, never from a
+their status. A token is a launch token when `launchOf(token)` on any
+factory in the effective factory union (below) returns a launch. The frontend reads it live over RPC, never from a
 token list or from user input. The token is deployed only at graduation
 (section 5.3), so every launch token belongs to a graduated launch, and
 always has code and a pool. Its pool comes from the launch record, not the
 whitelist. Its status comes from `LaunchSale` reads. Classification and
 sale-page eligibility use the effective factory union (the registry
-revision's list, the compiled-in list and the stored factory union;
-"Which factory list" below); only `commit` needs the current revision's
-own list. If that union is empty, nothing is read and every token
-follows F-LOCKS unchanged.
-The registry is the only source that authorises `commit`. During a
-database restore (section 8, "Policy source and freshness") the gate
-and restore builds also compile in every factory in this repository's
-deployment record, and the restore merges them into the stored factory
-union, so they stay in every later response after the restore too, including one recorded in section 6's step 3c and
-not yet listed; such a factory counts for classification like any
-other compiled-in factory (launch token status, the sale page served
-with `commit` withheld), never for `commit`.
+revision's list, the compiled-in list and the stored factory union, and
+at the swap ticket also every factory list received in the tab;
+"Which factory list" below), on every surface; only `commit` needs the current revision's
+own list. If the effective factory union is empty, nothing is read
+and every token follows F-LOCKS unchanged. The registry is the only
+source that authorises `commit`. Every frontend build compiles in every
+factory in this repository's deployment record, including one recorded
+in section 6's step 3c and not yet listed, beside the registry's list
+at build time, so a recorded factory stays classified on a cold
+instance with MongoDB down and the registry excluding it; a database
+restore (section 8, "Policy source and freshness") also merges them
+into the stored factory union. Such a factory counts for classification like any other
+compiled-in factory (launch token status, the sale page served with
+`commit` withheld), never for `commit`.
 
 **Which factory list.** The server pages (token page, launch pool page
 and sale page) use the union of the factory list compiled into the build
@@ -991,7 +993,7 @@ compiled-in list):
 - the registry read fails: the factory list is append-only, so a factory
   in the union above (the list compiled into the build, the policy
   route's last good snapshot of any age, or its stored factory union) is
-  still listed. The page is served
+  still in the effective factory union. The page is served
   (`no-store`) with `commit` withheld until a policy response with
   `source: read` (a fresh registry read)
   succeeds; `graduate()`, `claim()` and `refund()` stay offered, because
@@ -1139,10 +1141,11 @@ first. It's a permanent record (section 4.4).
   as the server page's (T17), disclosed. It isn't closed by withholding the
   quote, because that would change F-LOCKS' behaviour for ordinary unknown
   tokens, which the ticket's acceptance criteria forbid.
-- **Several listed factories.** A launch returned by any factory decides.
-  If none returns one and at least one read failed, the first case above
-  applies. Only when every listed factory answers "no launch" is the token
-  not a launch token.
+- **Several factories.** A launch returned by any factory in the
+  effective factory union decides. If none returns one and at least one
+  read failed, the first case above applies. Only when every factory in
+  the effective factory union answers "no launch" is the token not a
+  launch token.
 
   Neither rule changes F-LOCKS for a token outside the launchpad.
 - **A launch token's own reads fail.** That covers `launchOf` succeeding
@@ -1424,7 +1427,9 @@ audited contracts, not from the indexer.
   the ref changes in GitHub's repository activity API, below), never
   from a 404 alone:
   1. first, the operator pauses publication to the Lists repository's
-     `main` until the update below succeeds, and reads the record's
+     `main` until the update below succeeds (enforced in the Lists
+     repository's settings, so no push or merge to `main` can land, and
+     checked by the activity re-reads below), and reads the record's
      generation and mark; then reconciles every ref change since the
      activity checkpoint (below), not only this rewrite's, so a removal
      nobody noticed (an unseen `A → C → A`) is fenced too, then writes
@@ -1442,7 +1447,12 @@ audited contracts, not from the indexer.
      and a mark write can fail), the operator first publishes one on the
      current generation, with the same conditional majority write and a
      cutoff of now, so `commit` stays withheld and refreshes keep failing
-     in that generation. Logging comes before the database update, so an
+     in that generation. If that write isn't majority-acknowledged (for
+     example MongoDB still serves reads but rejects the write), the
+     operator instead deploys the restore's gate build (a minimum one
+     above every generation ever issued, logged first) and waits the
+     20 s drain before waiting for evidence, so every instance answers
+     factory-only meanwhile. Logging comes before the database update, so an
      interruption between the two can only leave a logged generation
      that was never published, which is harmless because generation
      numbers can be skipped; it never leaves a published generation the
@@ -1458,11 +1468,17 @@ audited contracts, not from the indexer.
      floor to the new history's tip as confirmed (also logged), and
      clears the mark. The update is conditional on the record still
      holding the generation and mark (with its cutoff) the operator read
-     before reconciling; if another mark was published since (a second
-     rewrite detected meanwhile), the update matches nothing and the
-     operator restarts from reconciliation, so a mark whose removed
-     commits weren't reconciled is never cleared. Publication to `main`
-     then resumes. Fence and
+     before reconciling, or, once the operator has published a mark for
+     incomplete evidence, that mark and cutoff; if the record changed
+     (for example a mark published by a second detection), the update
+     matches nothing and the operator restarts from reconciliation. The
+     condition can't detect every second rewrite, because a mark write
+     requires no existing mark and a plain reset publishes none, so the
+     operator also re-reads the activity API and `main`'s tip just
+     before the update and again after it, before publication resumes:
+     any ref change after the logged checkpoint starts another recovery
+     with a higher generation, and publication stays paused until that
+     one completes. Publication to `main` then resumes. Fence and
      generation are always read together from this one record, so no
      reader can pair an old fence with a new generation;
   2. every snapshot record carries the generation it was read in, and a
@@ -1553,7 +1569,9 @@ audited contracts, not from the indexer.
   Policy reads stay off from before the restore until the repaired
   record is in place:
   1. before restoring, the operator pauses publication to the Lists
-     repository's `main` (no merges or pushes) until step 3 completes,
+     repository's `main` (no merges or pushes, enforced in the Lists
+     repository's settings and checked by step 3's activity re-read)
+     until step 3 completes,
      so the registry can't move while the procedure captures it. The
      operator first logs a new generation `G` (one above the highest the
      log shows as ever issued) and deploys a gate build whose minimum
@@ -1615,7 +1633,12 @@ audited contracts, not from the indexer.
      response carries, also to a tab on an older bundle) and those of
      its registry read, so classification is kept and policy fails
      closed;
-  2. the operator restores the database;
+  2. the operator logs the restore job's ID, then restores the
+     database. If a resume finds step 2 not logged complete but a job ID
+     logged, the operator checks that job's terminal state with the
+     backup provider, outside the restored database, logs step 2
+     complete if the job succeeded, and never starts a second restore
+     for a job that succeeded;
   3. before any database write, the operator re-reads the activity API
      and `main`'s tip, because a reset or a new listing between steps 1
      and 3 can't open an incident (every refresh fails, so nothing
@@ -1678,22 +1701,26 @@ audited contracts, not from the indexer.
   database restored (or skipped, for a lost record).
 
   An interrupted restore resumes from the log. The operator first reads
-  the record. If the database hasn't been restored since the upsert and
-  the record already shows the logged generation with the logged fence
-  and floor, `G` was published: the operator doesn't write the
+  the record. If the database hasn't been restored since `G`'s entry
+  was finalized (which is logged before the upsert) and the record
+  already shows the logged generation with the logged fence and floor,
+  `G` was published: the operator doesn't write the
   record again (a repeated upsert could clear a mark set since in `G`),
   only closes the reconciled incidents and resumes publication to
-  `main`. Otherwise (the record is missing or older) the operator can't
+  `main`. Otherwise (the record is missing or older, or the database
+  was restored since) the operator can't
   rule out that `G` was published and then lost, which would make a `G`
   snapshot stored meanwhile eligible again, and the database may have
   been lost or restored again, rolling back the union merge too, so `G`
   is never republished: the operator reserves a strictly higher
   generation, with a fence at least the logged one when `G`'s entry has
-  one, and resumes by the last completed step. If restore step 1 or 2
-  isn't complete, the operator restarts from restore step 1 with the
-  new generation (keeping a union copy already logged) and then runs
-  restore steps 2 and 3. Once restore step 2 is done or doesn't apply,
-  the operator redeploys the restore build with the new generation as
+  one, and resumes by the last completed step, deciding each step on
+  its own: if restore step 1 isn't complete, the operator restarts from
+  restore step 1 with the new generation (keeping a union copy already
+  logged); then runs restore step 2 only if it is neither logged as
+  done nor skipped (and a logged job ID is checked first, as in step
+  2); then restore step 3. If restore step 1 is complete and step 2 is
+  done or skipped, the operator redeploys the restore build with the new generation as
   the minimum, removes every earlier production deployment as in
   restore step 1, waits at least 20 s and reruns restore step 3 from its
   start (a fresh activity and tip re-read, which catches a reset during
@@ -1712,9 +1739,10 @@ audited contracts, not from the indexer.
      same-generation snapshot or a mark set since;
   2. otherwise, if the record already shows the logged generation,
      fence and floor, the operator, without writing the record, closes
-     the reconciled incidents (closing is idempotent) and then finishes
-     its step 3 (the redeploy with that generation as the build's
-     minimum);
+     the reconciled incidents (closing is idempotent), finishes its
+     step 3 (the redeploy with that generation as the build's minimum)
+     and resumes publication to `main`, after the same activity and tip
+     re-read as in its step 1;
   3. otherwise the operator logs a strictly higher generation and
      reruns its steps from step 1.
 
@@ -2110,7 +2138,7 @@ F-LAUNCH (FE#147) tests section 8:
   RPC): the ticket refetches the policy and repeats the lookups before
   the quote request and before the wallet prompt;
 - the route unreachable after the tab received a factory list: a token
-  of a listed factory first selected after the failure is found as a
+  of a factory in the tab's union first selected after the failure is found as a
   launch token from the tab's list, and its quote and signature are
   withheld;
 - the policy route unreachable after the ticket stored a positive: the
@@ -2370,10 +2398,16 @@ F-LAUNCH (FE#147) tests section 8:
   only in a removed commit: its tokens stay launch tokens through the
   gate build's compiled-in deployment record;
 - a factory recorded in step 3c and not yet listed, during a restore
-  and after it, through a later build without it compiled in: it stays
-  classified through the stored factory union, its sale page is served
-  with `commit` withheld, and `commit` stays withheld until the
+  and after it: it stays classified through every build's compiled-in
+  deployment record (also on a cold instance with MongoDB down and the
+  registry excluding it) and the stored factory union, its sale page is
+  served with `commit` withheld, and `commit` stays withheld until the
   registry lists it;
+- an ordinary recovery switched to the restore procedure, with restore
+  step 2 logged as done (database already restored) and with it
+  skipped (record only missing), each interrupted before restore step 1
+  finishes: the resume reruns restore step 1, doesn't run step 2, then
+  runs step 3;
 - an operator interrupted between the restore build and restore step
   2: the resume restarts from restore step 1, restores, and doesn't
   publish over the unrestored database;
@@ -2383,8 +2417,8 @@ F-LAUNCH (FE#147) tests section 8:
   compare `ahead` of the floor `A`;
 - an ordinary recovery interrupted after its database update and
   before its redeploy: the resume finishes the redeploy with the
-  build's minimum raised, without writing the record, and closes the
-  reconciled incidents;
+  build's minimum raised, without writing the record, closes the
+  reconciled incidents and resumes publication to `main`;
 - an unreadable store (the union copy fails) with an activity record
   that doesn't reach back, a backup older than a factory, and that
   factory listed only in a removed commit the evidence can't identify
@@ -2488,10 +2522,28 @@ F-LAUNCH (FE#147) tests section 8:
 - an empty registry with a recorded, unlisted factory compiled into
   the gate build: its tokens stay launch tokens and its sale page is
   served with `commit` withheld;
-- a second rewrite detected between an ordinary recovery's
-  finalization and its update: the conditional update matches nothing,
-  the operator reconciles again, and the second rewrite's removed
-  commits are fenced before any mark is cleared;
+- a second rewrite between an ordinary recovery's finalization and its
+  update, in three cases: no mark in force and a second detection
+  publishes one (the conditional update matches nothing and the
+  operator reconciles again); a mark already in force (the second
+  detection can't change it, and the activity re-read before the update
+  starts another recovery); a plain second reset (no mark at all, and
+  the re-read catches it). In each, the second rewrite's removed
+  commits are fenced before publication resumes;
+- an ordinary recovery that published a mark for incomplete evidence:
+  its update's condition uses that mark and cutoff, so it matches once
+  the evidence is verified;
+- the operator's mark write rejected while recovery-state reads still
+  succeed, with incomplete evidence: the gate build is deployed and
+  drained, and every instance answers factory-only until the entry is
+  finalized;
+- a crash after the database restore succeeded and before step 2's
+  completion was logged: the resume finds the logged job ID, confirms
+  the job succeeded with the backup provider, logs step 2 complete and
+  doesn't restore again;
+- a restore switched from an ordinary recovery with restore step 2
+  logged as done, interrupted during restore step 1: the resume doesn't
+  restore the database again;
 - two consecutive interruptions after restore step 2 completed, the
   second right after the higher generation is reserved: the next resume
   reads the step completions under the restore operation ID and doesn't
@@ -2658,20 +2710,20 @@ F-LAUNCH (FE#147) tests section 8:
   `@vinu/registry` on `main`, readable at the same commit SHA as the
   verified list and the blacklist. F-LAUNCH's policy route depends on it.
   The frontend's eligibility reads use only the registry's addresses,
-  plus, during and after a database restore, the deployment record's
-  factories (compiled into the gate and restore builds and merged into
-  the stored factory union; classification only, never `commit`;
-  section 8).
+  plus the deployment record's factories, compiled into every build and
+  merged into the stored factory union by a restore (classification
+  only, never `commit`; section 8).
   `main` is published fast-forward only: a rollback is a new revert
   commit, never a reset or a force push, and a fenced SHA is never
   published as `main`'s tip again (re-land its content as a new commit).
-  During a frontend database restore, publication to `main` pauses
-  until the operator's procedure completes (section 8, "Policy source
-  and freshness").
+  During a frontend database restore or an ordinary rewrite recovery,
+  publication to `main` pauses until the operator's procedure says it
+  resumes (section 8, "Policy source and freshness").
   After a rewrite, a lagging replica can keep the abandoned policy
   usable until the route detects the rewrite (a `diverged` result) or
-  the operator recovers (confirms the rewrite, logs the new generation,
-  fence and starting floor first, then fences the removed commits, sets
+  the operator recovers (confirms the rewrite, pauses publication to
+  `main`, logs the new generation, fence and starting floor first, then
+  fences the removed commits, sets
   that generation and starting floor and clears the mark in one update,
   and redeploys with the new generation as the build's minimum; section
   8, "Policy source and freshness", gives the steps), a
@@ -2687,7 +2739,8 @@ F-LAUNCH (FE#147) tests section 8:
 - **F-LOCKS (VinuSwap-Frontend#132)**: nothing changes. Section 8 leaves
   F-LOCKS' page output unchanged for every token outside the launchpad, and
   for any token whose `launchOf` read fails with no positive result (from
-  any listed factory, or already kept by the ticket), and the swap
+  any factory in the effective factory union, or already kept by the
+  ticket), and the swap
   ticket's behaviour for those tokens unchanged too.
 - **F-LAUNCH (VinuSwap-Frontend#147)**: section 8's table, the sale page
   and its factory check, the launch pool page, the `no-store` policy route
