@@ -168,30 +168,32 @@ let BLOCK;
 
 ## Output at block 15,720,370 (2026-12-24 13:44:20 UTC)
 
-This is the latest run of the script above, with its revert lines decoded
-for reading. This node returns a reverting call's `Error(string)` data as
-the call's result, so the script prints those lines as `raw:0x08c379a0…`.
-They are shown here as `REVERT "<reason>"`, with the reason ABI-decoded. A
-revert with no data comes back as the node error `execution reverted`, which
-the script prints as `REVERT:processing response error (…)`, shown here as
-`REVERT (no reason string)`. Every other line is as printed. A re-run at
-block 15,722,479 printed the same lines, apart from the block, the
+This is the retained run of the script above, the one the spec cites, with its
+revert lines decoded for reading. The node returns a call that reverts with a
+reason as a JSON-RPC error (code 3) carrying the `Error(string)` data. ethers
+v5 returns that data as the call's result (`checkError` in
+`@ethersproject/providers`), so the script prints those lines as
+`raw:0x08c379a0…`. They are shown here as `REVERT "<reason>"`, with the reason
+ABI-decoded. A revert with no data comes back as the node error
+`execution reverted` (code -32000, no data), which the script prints as
+`REVERT:processing response error (…)`, shown here as
+`REVERT (no reason string)`. Every other line is as printed. The script's
+self-test first fed the `positions(1)` length check 10-, 11- and 12-word
+fixtures: only the 11-word one passed. A copy of the script that appends one
+word to the live response exited with code 1
+(`FAILED: positions(1) returned 384 bytes, expected 352 (11 words)`). A re-run
+at block 15,722,479 printed the same lines, apart from the block, the
 `[mutable]` block hash, the simulated pool address and the gas estimates,
-which differ between runs. Its self-test first fed the
-`positions(1)` length check 10-, 11- and 12-word fixtures: only the 11-word
-one passed. A copy of the script that appends one word to the live response
-exited with code 1 (`FAILED: positions(1) returned 384 bytes, expected 352
-(11 words)`). `vc_getRules` takes an epoch, not a block, so it reads the
-current epoch's rules (`[current epoch]`). The chain-ID read takes no block,
-and the latest-block read selects this block; every other contract,
+which differ between runs. `vc_getRules` takes an epoch, not a block, so it
+reads the current epoch's rules (`[current epoch]`). The chain-ID read takes
+no block, and the latest-block read selects this block; every other contract,
 storage, code and gas-estimate read is pinned to it. The pool address a
-simulated `createStandardPool` returns differs between runs, because each
-run uses fresh random token addresses, and the `eth_estimateGas` figures
-are only corroboration: section 5.5's bound rests on the pool's runtime
-size.
-Earlier runs, at blocks 15,716,285, 15,716,879, 15,717,147 and 15,720,162,
-read the same configuration values with earlier versions of the script; the
-file keeps only this one.
+simulated `createStandardPool` returns differs between runs, because each run
+uses fresh random token addresses, and the `eth_estimateGas` figures are only
+corroboration: section 5.5's bound rests on the pool's runtime size. Earlier
+runs, at blocks 15,716,285, 15,716,879, 15,717,147 and 15,720,162, read the
+same configuration values with earlier versions of the script; the file keeps
+only this one.
 
 ```text
 self-test: 10 and 12 words refused, 11 accepted

@@ -40,8 +40,10 @@ they buy:
    nobody can trade it or add it to a pool before then. Graduation always
    creates a fresh pool itself, at exactly the sale price, with the locked
    liquidity already in it. Whether nobody can stop a launch from
-   graduating also rests on an unproven consensus property (section 5.5);
-   if a launch can't graduate, every buyer refunds in full.
+   graduating by taking its candidate pools also rests on an unproven
+   consensus property and a checked gas bound (section 5.5). The Controller
+   owner's configuration powers can still block graduation (section 7). If
+   a launch can't graduate, every buyer refunds in full.
 4. **Signals on the token page.** The token page and the **Swap route** show
    the lock, the vesting and the sale rules before anyone buys.
 
@@ -96,8 +98,10 @@ verified quotes are in the PR description.
 - vesting is mandatory and capped;
 - buyers can't sell before graduation, and the launch's pool is always a
   fresh one that graduation creates and seeds itself. Nobody being able to
-  block graduation rests on section 5.5's ordering property (unproven; a
-  deployment gate), and a launch that can't graduate refunds;
+  block graduation by taking its candidate pools rests on section 5.5's
+  ordering property (unproven; a deployment gate) and its gas bound. The
+  Controller owner's configuration powers can still block it (section 7),
+  and a launch that can't graduate refunds;
 - the sale has no privileged migration signer;
 - the owner has no power over funds.
 
@@ -121,7 +125,8 @@ script at `latest`. The script marks sampled ordinary state, such as the
 Safe's nonce, a position and NPM's NFT supply, `[mutable]`: user activity
 or Safe transactions change it, and it only shows that the read works. Earlier
 runs at blocks 15,716,285, 15,716,879, 15,717,147 and 15,720,162 read the
-same configuration values; the evidence file keeps only the latest run.
+same configuration values; the evidence file keeps only the run at block
+15,720,370.
 
 | Fact | Live value | Source |
 |---|---|---|
@@ -155,8 +160,10 @@ What this means for the launchpad:
   early. So the launchpad deploys the launch token only inside graduation,
   at an address that depends on the previous block's hash, and graduation
   always creates a fresh pool itself (section 5.5). The fresh pool is
-  unconditional; that nobody can block graduation also rests on section
-  5.5's ordering property, which is unproven.
+  unconditional. That nobody can block graduation by taking its candidate
+  pools also rests on section 5.5's ordering property, which is unproven,
+  and its gas bound; the Controller owner's configuration powers can still
+  block it (section 7).
 - **One block holds at most four new pools.** Deploying a pool costs at
   least 4,431,600 gas in code deposit alone, and a block holds at most
   20,500,000 gas, counted by gas limit. Five pools would need at least
@@ -417,10 +424,10 @@ unbounded loops.
 ### 4.5 `LaunchVesting`
 
 - `createLaunch` deploys it before the sale and the token exist. Its
-  immutables are `factory`, `launchId`, `beneficiary`, `cliff`, `duration`
+  immutables are `launchFactory`, `launchId`, `beneficiary`, `cliff`, `duration`
   and `amount` (`= T`). It has no revoke and no owner.
 - **Start.** `start(token)` can only be called by the launch's own sale
-  (`msg.sender == factory.saleOf(launchId)`), only once, and only during
+  (`msg.sender == launchFactory.saleOf(launchId)`), only once, and only during
   `graduate()`, after `LaunchSale` has transferred exactly `amount` of
   `token` to it. It requires `token.balanceOf(this) >= amount`, stores
   `token`, and sets `startTime = block.timestamp`. Before `start()`,
@@ -659,14 +666,19 @@ orders and include:
 
 It also runs at least one fork launch with the launch token in each order.
 
+In these steps, `launchFactory` is the `LaunchFactory` that deployed the
+sale, and `vinuSwapFactory` is the live VinuSwapFactory (the `factory`
+constructor argument in section 4.2).
+
 `graduate()` runs in one transaction. If any step fails, the whole call
-reverts, and anyone can call it again. The launch becomes `Failed` only once
-the graduation window closes, so funds can never be stuck.
+reverts, and anyone can call it again. A launch that reached the soft cap
+becomes `Failed` only once the graduation window closes (one below it fails
+at `endTime`, section 5.2), so funds can never be stuck.
 
 0. **Checks.** The state is `Ended` with `C ≥ softCap`, before
-   `endTime + 7 days`. `VinuSwapFactory.owner() == controller`,
-   `Controller.defaultTickSpacing(factory, 10000) == 200`, and
-   `Controller.defaultFeeManager(factory)` still equals the launch's
+   `endTime + 7 days`. `vinuSwapFactory.owner() == controller`,
+   `Controller.defaultTickSpacing(vinuSwapFactory, 10000) == 200`, and
+   `Controller.defaultFeeManager(vinuSwapFactory)` still equals the launch's
    snapshot (section 4.2). These are checked when `graduate()` runs, not
    watched in between. While either default differs from the snapshot,
    graduation reverts. If the Controller owner restores both within the
@@ -678,11 +690,12 @@ the graduation window closes, so funds can never be stuck.
    - proceeds `R − Q`;
    - sold tokens `sold = R · S / H` (at least `Σ tokens` over all buyers);
    - LP tokens `L = Q · S / H`, which pairs with `Q` at `P`.
-2. **Token.** Call `factory.deployToken(launchId)` (sections 4.2 and 5.5).
+2. **Token.** Call `launchFactory.deployToken(launchId)` (sections 4.2
+   and 5.5).
    The whole supply is minted to `LaunchSale`. Record `token` in
    `LaunchSale` at once.
 3. **Pool.** Call
-   `Controller.createStandardPool(factory, token, WVC, 10000, sqrtPriceX96(P))`.
+   `Controller.createStandardPool(vinuSwapFactory, token, WVC, 10000, sqrtPriceX96(P))`.
    The pool is new, so this creates and initialises it at exactly `P`, with
    no liquidity in it. Check that `pool.tickSpacing() == 200`,
    `pool.feeManager()` equals the snapshot, and `slot0().sqrtPriceX96`
@@ -722,7 +735,9 @@ the graduation window closes, so funds can never be stuck.
 8. **Finish.** Record the `tokenId` and the graduation time (public getters
    `token()`, `pool()`, `lpTokenId()` and `graduatedAt()`). `graduatedAt` is
    set last, and `claim()` requires it to be set. So claims open only after
-   the lock, the leftovers and the vesting have all succeeded. Emit `Graduated(launchId, token, pool, tokenId, liquidity, unlockTime, sqrtPriceX96)`.
+   the lock, the leftovers, the proceeds payment and the vesting have all
+   succeeded.
+   Emit `Graduated(launchId, token, pool, tokenId, liquidity, unlockTime, sqrtPriceX96)`.
    Claims open in the same block.
 
 ### 5.4 Anti-sniper rules (summary)
@@ -834,10 +849,12 @@ block can't hold five pool creations), which section 6's preflight checks
 before deployment. It doesn't make anyone send an attempt, and it doesn't
 get an attempt included in a block: inclusion is ordinary transaction
 inclusion. So graduation needs one included attempt before
-`endTime + 7 days`. To stop an otherwise valid, included attempt by
-exhausting its candidates, an attacker would need to take all five
-candidates in every block that includes an attempt. That needs either a
-change to the chain's rules, or a failure of the ordering property.
+`endTime + 7 days`. To stop one otherwise valid, included attempt by
+exhausting candidates, an attacker must take all five of that block's
+candidates. To prevent graduation for the whole window by candidate
+exhaustion alone, they must do that in every block that includes such an
+attempt. Either needs a change to the chain's rules, or a failure of the
+ordering property.
 Candidate exhaustion isn't the only way graduation can fail: the Controller
 owner's configuration powers can make every attempt invalid (section 7). In
 every case, the outcome is liveness only: if no attempt has succeeded by
@@ -957,7 +974,7 @@ reviewed change to this spec describes it.
 | Controller owner, or any of the Controller's share accounts | `collectProtocolFees(pool, …)` (`Controller.sol:210–262`) | moves the protocol fee already accrued (only after `setFeeProtocol`) to the Controller's fixed share accounts. It can't touch the Launch LP's liquidity or its LP fees |
 | Controller owner | `setDefaultTickSpacing(factory, 10000, x)` or `setDefaultFeeManager(factory, y)`, to **any** value that differs from the launch's snapshot (zero included) | the effect is per launch, at the moment `graduate()` runs (section 5.3, step 0). A tick spacing other than 200 blocks every launch that hasn't graduated. A fee-manager change blocks each launch whose snapshot differs from the new default. A launch created after the change snapshots the new, non-zero manager, so it can graduate while earlier launches can't. If the owner restores a launch's snapshot values within its window, that launch can graduate again. If not, it fails and refunds after its window (section 5.2) |
 | Controller owner | `transferFactoryOwnership` | detaches the factory, so `createStandardPool` reverts. That blocks every launch that hasn't graduated, whatever its snapshot, and makes `createLaunch` revert (section 4.2, step 2). Pools check the factory's current owner (`onlyFactoryOwner`, `VinuSwapPool.sol:116–119, 801, 812–816`), so the new owner also gains `setFeeProtocol` (10–25% of swap fees) and `collectProtocol`, which pays accrued protocol fees to any recipient it chooses, on every graduated launch pool. The Launch LP's liquidity and its already-accrued LP fees stay out of reach. Later swaps credit LPs the swap fee minus the protocol share (`VinuSwapPool.sol:691–700`). A blocked launch can graduate again only if the factory's new owner hands ownership back to the Controller within its window. If not, it fails and refunds after its window |
-| Controller owner | `createPool(…)` with any parameters | can't make graduation use a pool it created: graduation only uses a candidate with no pool and creates that pool itself (unconditional). It can't block graduation within one block, because it is subject to the same one-block limit as anyone. Across blocks that holds only if section 5.5's ordering property does (unproven; a deployment gate). If not, the effect is liveness only: the launch refunds (T21) |
+| Controller owner | `createPool(…)` with any parameters | can't make graduation use a pool it created: graduation only uses a candidate with no pool and creates that pool itself (unconditional). It can't block graduation within one block, because it is subject to the same one-block limit as anyone. Across blocks that holds only if section 5.5's ordering property does (unproven; a deployment gate). If not, the effect is liveness only: the launch refunds (T21). This covers only taking candidates: the owner's configuration powers in the rows above can block graduation regardless |
 
 ## 8. Launch-token page and swap policy
 
@@ -1083,7 +1100,9 @@ policy: the verified list, the blacklist and the `LaunchFactory` list
   - a launch ID with no sale (`saleOf(launchId)` is zero) → **404**;
   - in the effective list but not in the current revision's own list, or
     the registry read failed → **200 `no-store`** with `commit` withheld
-    (P4); `graduate()`, `claim()` and `refund()` stay offered;
+    (P4); `graduate()`, `claim()` and `refund()` stay offered on the same
+    conditions as the sale-state table below: the matching sale state, and
+    for `claim()` and `refund()` a buyer who hasn't settled;
   - any sale read fails → **503 `no-store`**, with no commit button.
 
   The commit flow repeats the factory check against a fresh registry read
@@ -1103,12 +1122,14 @@ launch"** (a launch has no token address before graduation, so it can't be
 verified); a collision warning if the planned symbol matches a verified
 registry symbol; the sale rules (price, hard and soft cap, window, amount
 raised and oversubscription ratio); the share of the raise paired into the
-Launch LP (`lpQuoteBps`), with the LP quote `Q` and the proceeds `R − Q`
-both if the sale fills and if it raises only `softCap`; the planned Launch
-LP lock (permanent, or the timed duration and `lpBeneficiary`) and vesting
-(amount, cliff,
-duration); the team's share of the supply that isn't burned, both if the
-sale fills and if it raises only `softCap` (section 5.1); and the inherited
+Launch LP (`lpQuoteBps`), with the LP quote `Q` and the base proceeds
+`R − Q` both if the sale fills and if it raises only `softCap`, and a note
+that `proceedsRecipient` also receives any WVC the mint doesn't take
+(`Q − D`, section 5.3, step 6), so it receives `R − D` in all; the planned
+Launch LP lock (permanent, or the timed duration and `lpBeneficiary`) and
+vesting (amount, cliff, duration); the team's share of the supply that isn't
+burned, both if the sale fills and if it raises only `softCap` (section
+5.1); and the inherited
 powers (section 7), including that a change to the Controller's defaults
 blocks graduation while it lasts, and makes the launch fail and refund if it
 lasts until the graduation window closes. The buyer acknowledges a
@@ -1356,7 +1377,7 @@ Actors:
 | T2 | The team dumps its allocation | `T` ≤ 20%; nothing before a cliff of ≥ 90 days; linear accrual over a total duration of ≥ 365 days, with the cliff shorter than the duration; no revoke and no owner (section 4.5) | `release()` reverts before `start()`; nothing releasable before the cliff; `vested(t)` matches section 4.5's formula at the cliff, the middle and the end; supply invariants hold |
 | T3 | The token is minted, taxed, paused or blacklisted later | `LaunchToken` has no owner and no such code | the token's ABI has no privileged functions; transfers are exact |
 | T4 | A sniper buys before others at a lower price | Fixed price, pro-rata fills | allocations are the same whatever the commit order |
-| T5 | The launch pool is created early: at a bad price, with edge ticks filled to `maxLiquidityPerTick`, with many tiny ticks, or with liquidity just above `P` | Graduation only uses a candidate with no pool, and creates it itself at `P` (safety, unconditional). The candidates depend on the previous block's hash, and one block can take at most four of the five (liveness, given the ordering property, section 5.5) | **synthetic fork tests**, both token orders, with the fork's block gas limit raised so the setup fits: pools created for candidates 0–3 (by `createStandardPool` and by the owner's `createPool`), then graduation picks candidate 4 and mints at exactly `P`; all five taken makes `graduate()` revert, and a later block succeeds. **Production-limit checks**: the live pool runtime × 200 × 5 > `MaxBlockGas`, and `graduate()`'s measured gas limit fits beside at most three pool creations in a 20,500,000 block |
+| T5 | The launch pool is created early: at a bad price, with edge ticks filled to `maxLiquidityPerTick`, with many tiny ticks, or with liquidity just above `P` | Graduation only uses a candidate with no pool, and creates it itself at `P` (safety, unconditional). The candidates depend on the previous block's hash, and one block can take at most four of the five (liveness against candidate exhaustion, given the ordering property and the checked gas bound, section 5.5; the Controller owner's configuration powers are a separate way to block graduation, section 7) | **synthetic fork tests**, both token orders, with the fork's block gas limit raised so the setup fits: pools created for candidates 0–3 (by `createStandardPool` and by the owner's `createPool`), then graduation picks candidate 4 and mints at exactly `P`; all five taken makes `graduate()` revert, and a later block succeeds. **Production-limit checks**: the live pool runtime × 200 × 5 > `MaxBlockGas`, and `graduate()`'s measured gas limit fits beside at most three pool creations in a 20,500,000 block |
 | T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot values when it runs, and reverts otherwise; refunds if they're still changed when the window closes (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work after the window; each default changed and then restored within the window, then graduation succeeds; two launches created on opposite sides of a fee-manager change, where only the later one can graduate, then the original manager restored within the earlier launch's window, after which the earlier one graduates too |
 | T7 | Standard pools are switched off, so graduation can't happen | Fail and refund after `endTime + 7 days` | defaults zeroed, then `Failed`, then `refund()` returns every commitment |
 | T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | ownership grants no extra authority over funds: the same caller, in fixtures that differ only in who owns the factory, gets the same effect on funds from every public function, with independent roles (buyer, fee recipient, beneficiary) held fixed, including fee-recipient rotation, buyer claims and refunds, and permissionless graduation, fee collection and release, which pay only their prescribed recipients; the pause leaves existing launches working |
@@ -1373,7 +1394,7 @@ Actors:
 | T19 | The creator commits to their own sale to fake demand | Allowed: they pay the same price. The page shows the amount raised and the oversubscription ratio, not a buyer count, which is easy to fake with many addresses | — (residual, disclosed) |
 | T20 | Validators manipulate timestamps | Every window is hours or days long, so a few seconds of drift doesn't matter | — |
 | T21 | The chain's rules change after deployment so that one block can hold five pool creations, or the ordering property in section 5.5 doesn't hold | Section 6's preflight checks the rules before deployment. The ordering property is an unproven assumption, and its audit is a deployment gate (section 5.5). If either fails, an attacker who takes all five candidates in every block that includes a graduation attempt, until the window closes, can stop a launch from graduating. Buyers then refund in full. Running sales graduate or refund. The owner pauses new launches. If the gas rules changed, they stay paused until a factory with more candidates is deployed. If the ordering property fails, more candidates only raise the cost, because the attacker can spread pool creations over several blocks: new launches stay paused until a reviewed redesign, or the conditional-liveness amendment, is merged | a test of repeated failed graduations through `endTime + 7 days`, then `Failed` and full refunds; a sparse-retry test, with failed attempts several blocks apart and no attempt in the blocks between, through `endTime + 7 days`, then `Failed` and full refunds, and a variant where a later sparse attempt graduates; a no-attempt test, where nobody calls `graduate()` and at `endTime + 7 days` the launch is `Failed` and every buyer refunds in full; BE#49 re-runs step 0's chain reads; residual, disclosed |
-| T22 | A validator or block producer reorders transactions to take every candidate | One block can't hold five pool creations, whoever orders it (T5). Taking candidates across blocks needs the ordering property to fail (T21) | covered by T5 and T21 |
+| T22 | A validator or block producer reorders transactions to take every candidate | Given the checked gas bound, one block can't hold five pool creations, whoever orders it (T5). Taking candidates across blocks needs the ordering property to fail (T21). This covers candidate exhaustion only; the Controller owner's configuration powers are listed in section 7 | covered by T5 and T21 |
 
 ## 10. Test obligations handed to LP-CONTRACT (#32)
 
@@ -1557,9 +1578,12 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   page load and the wallet prompt (nothing sent; WVC only ever to
   `saleOf(launchId)`), and two otherwise comparable launches at
   `lpQuoteBps` 5,000 and 10,000 each showing their own share, LP quote and
-  proceeds at both caps before the acknowledgement; in `Failed`, the refund
+  base proceeds at both caps before the acknowledgement, with the note that
+  the WVC the mint doesn't take (`Q − D`) also goes to `proceedsRecipient`
+  (at 10,000 bps the base proceeds are zero); in `Failed`, the refund
   action disappears once the buyer has refunded, and in `Graduated`, the
-  claim action once they have claimed.
+  claim action once they have claimed, including with a failed registry
+  read.
 - P8: the token page's pool link returns 200 for an eligible launch pool; a
   launch pool on the pool-address blacklist returns 404, with both tokens
   verified and with a launch read failing, and gets no link and no route; a
@@ -1739,7 +1763,7 @@ quote appears on its page.
   - Whether the LP is locked depends on the strategy and the recipient. The
     default `positionRecipient` can withdraw at once.
 - **VinuSwap, read live:** the read-only RPC script and its output
-  (its latest run, at block 15,720,370) are in
+  (the retained run, at block 15,720,370) are in
   [`fair-launchpad-evidence.md`](fair-launchpad-evidence.md), and section 3
   lists every value. `rpc.vinuchain.org` prunes history, so a replay at the
   original block needs an archive node. Source
