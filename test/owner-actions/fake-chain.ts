@@ -192,6 +192,8 @@ export class FakeChain {
         if (to - from + 1 > LOG_RANGE) throw rpcError(`too wide blocks range, the limit is ${LOG_RANGE}`)
         const addrs = (Array.isArray(f.address) ? f.address : [f.address]).map(a => A(a!))
         const topic = f.topics?.[0]
+        // only the event topic is modelled: a filter on an indexed argument would get every log back, so it is refused
+        if ((f.topics ?? []).slice(1).some(t => t != null)) throw new Error(`fake chain: no model for eth_getLogs filtering on indexed topics ${JSON.stringify(f.topics)}`)
         const out: any[] = []
         const log = (address: string, block: number, topics: string[], data: string) => out.push({ address, blockNumber: ethers.utils.hexValue(block), topics, data, transactionHash: ethers.constants.HashZero, logIndex: '0x0' })
         if (topic === TRANSFER && addrs.length === 1 && addrs[0] === A(this.s.addr.VINU)) {

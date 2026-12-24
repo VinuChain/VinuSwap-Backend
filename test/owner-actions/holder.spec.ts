@@ -345,6 +345,9 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             let e: any = null
             await f.send('eth_getLogs', [{ address: ADDR.VINU, topics: [ethers.utils.id('Transfer(address,address,uint256)')], fromBlock: '0x1', toBlock: 'latest' }]).catch((x: any) => (e = x))
             expect(e?.message ?? 'answered').to.contain('toBlock "latest" is not modelled')
+            e = null // a filter on an indexed argument (here: mints only) is refused, not answered with every Transfer
+            await f.send('eth_getLogs', [{ address: ADDR.VINU, topics: [ethers.utils.id('Transfer(address,address,uint256)'), ethers.utils.hexZeroPad('0x00', 32)], fromBlock: '0x1', toBlock: '0x2' }]).catch((x: any) => (e = x))
+            expect(e?.message ?? 'answered').to.contain('filtering on indexed topics')
         }
         expect(await strict.send('eth_getCode', [LOW, ethers.utils.hexValue(250_000)])).to.equal('0x')
         // a child stops before its script loads unless the script is in a cache/oa-holder-* copy of this repo (an
