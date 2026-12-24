@@ -319,9 +319,13 @@ Safe modules []
 
 ## Re-run at block 15,720,162 (2026-12-24 13:12:22 UTC)
 
-This run used the script above, which now also counts `positions(1)`'s raw
-return words before decoding (exactly 11; ABI decoding would ignore a
-trailing word). Every configuration value is the same as at block
+This run used the script as it stood at commit 4980546, not the one
+above: it decoded `positions(1)` from one call and counted the raw
+return words (exactly 11; ABI decoding would ignore a trailing word) on
+a second, separate call at the same block, so the count checked a
+different response from the one decoded. The re-run at block
+15,720,370 below is the first in which one response is length-checked
+and then decoded. Every configuration value is the same as at block
 15,717,147. Only `[mutable]` lines, the random token addresses and the gas
 estimates differ. Revert reasons are shown decoded, as above.
 
