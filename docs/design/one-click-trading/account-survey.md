@@ -222,9 +222,12 @@ The `authority` is recovered from the tuple. The outer transaction has its own s
 
 > Disallow `tx.origin` from setting code. This would make the simple batching use cases impossible, but could be relaxed in the future.
 
-**Backwards compatibility** (L492-L494):
+**Backwards compatibility** (L483, L492-L494). These are invariants the EIP says it **breaks**, not ones it keeps:
 
-> `tx.origin == msg.sender` can only be true in the topmost frame of execution. Once an account has been delegated, it can invoke multiple calls per transaction.
+> This EIP breaks a few invariants:
+
+> `tx.origin == msg.sender` can only be true in the topmost frame of execution.
+> Once an account has been delegated, it can invoke multiple calls per transaction.
 
 **Security: setting code as `tx.origin`** (L556-L562):
 

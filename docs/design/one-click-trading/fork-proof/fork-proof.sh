@@ -14,10 +14,10 @@
 # on the fork (to switch on the VINU discount pilot's override, exactly as the pilot plans).
 # Nothing is ever sent to a live network.
 #
-# Usage: scripts/design/one-click-fork/fork-proof.sh [output.json]
-# Env:   FORK_URL (default https://rpc.vinuchain.org), FORK_BLOCK (default: the fork RPC's latest
-#        block minus 5; the public RPC keeps only recent state, so an old pinned block fails with
-#        "missing trie node"),
+# Usage: docs/design/one-click-trading/fork-proof/fork-proof.sh [output.json]
+# Env:   FORK_URL (default https://rpc.vinuchain.org; only its host is written to the output),
+#        FORK_BLOCK (default: the fork RPC's head block when the script starts; the public RPC
+#        keeps only about 15-20 blocks of state, so an older block fails with "missing trie node"),
 #        PORT (default 18546), FOUNDRY_BIN (directory holding anvil/cast/forge; default PATH).
 # Needs: Foundry 1.11.0 (anvil/cast/forge with Prague, `cast send --auth` and `--force`, which
 #        skips cast's confirmation prompt before it sends an EIP-7702 authorization), node >= 18.
@@ -54,7 +54,7 @@ if "$CAST" chain-id --rpc-url "$RPC" >/dev/null 2>&1; then
 fi
 
 if [ -z "${FORK_BLOCK:-}" ]; then
-    FORK_BLOCK=$(( $("$CAST" block-number --rpc-url "$FORK_URL") - 5 ))
+    FORK_BLOCK="$("$CAST" block-number --rpc-url "$FORK_URL")"
 fi
 
 "$ANVIL" --fork-url "$FORK_URL" --fork-block-number "$FORK_BLOCK" --hardfork prague \
@@ -160,7 +160,7 @@ for t in A DELEGATE B SET_SESSION C D REVOKE E; do
 done
 
 node "$HERE/summarize.js" "$WORK" "$OUT" <<EOF
-{"forkUrl":"$FORK_URL","forkBlock":$FORK_BLOCK,"chainId":$CHAIN_ID,
+{"forkHost":"$(node -e 'console.log(new URL(process.argv[1]).host)' "$FORK_URL")","forkBlock":$FORK_BLOCK,"chainId":$CHAIN_ID,
  "anvil":"$("$ANVIL" --version | head -1)","hardfork":"prague",
  "addresses":{"trader":"$TRADER","sessionKey":"$SESSION","fixture":"$FIXTURE","vinu":"$VINU","wvc":"$WVC",
    "router":"$ROUTER","overridableFeeManager":"$OFM","tieredDiscount2":"$TD2","pool":"$POOL","deployerEoa":"$DEPLOYER"},

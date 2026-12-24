@@ -68,8 +68,8 @@ for (const [key, what] of Object.entries(CASES)) {
 const delegation = '0xef0100' + A.fixture.slice(2).toLowerCase()
 const result = {
     ticket: 'https://github.com/VinuChain/VinuSwap-Backend/issues/24',
-    generatedBy: 'scripts/design/one-click-fork/fork-proof.sh',
-    fork: { url: meta.forkUrl, block: meta.forkBlock, chainId: meta.chainId, hardfork: meta.hardfork, anvil: meta.anvil },
+    generatedBy: 'docs/design/one-click-trading/fork-proof/fork-proof.sh',
+    fork: { rpcHost: meta.forkHost, block: meta.forkBlock, chainId: meta.chainId, hardfork: meta.hardfork, anvil: meta.anvil },
     addresses: A,
     setup: {
         poolFee: meta.poolFee,
