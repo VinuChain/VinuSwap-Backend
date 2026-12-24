@@ -902,7 +902,10 @@ no factory, nothing is read and every token follows F-LOCKS unchanged.
 page and swap ticket) uses the union of the factory list compiled into the
 build and the latest good list from the policy route, whatever that list's
 age. A factory is never removed, so a stale list can only miss a newer
-factory, never wrongly include one. A registry outage alone therefore never
+factory, never wrongly include one. The server pages read it on every
+regeneration, and the swap ticket takes it from the same policy response
+it checks before every quote and before signing, so a factory added after
+a tab opened is seen at the next check. A registry outage alone therefore never
 turns a known launch token into "not a launch token".
 
 A launch that hasn't graduated has no token address, so it never reaches
@@ -1010,8 +1013,9 @@ like any other pool. A launch pool page has:
 - the blacklist rule: if either token is blacklisted, F-LOCKS' blacklisted
   behaviour applies.
 
-F-LAUNCH tests that the token page's pool link returns 200, and that no
-link is shown for a pool on the pool-address blacklist.
+F-LAUNCH tests that the token page's pool link returns 200 for an eligible
+launch pool, and that no link is shown for a pool on the pool-address
+blacklist.
 
 **Launch LP lock display.** Read `LaunchLpVault.recordOf(lpTokenIdOf(launch))`
 first. It's a permanent record (section 4.4).
@@ -1376,6 +1380,11 @@ F-LAUNCH (FE#147) tests section 8:
 - a factory only in the policy route's last good snapshot, more than 60 s
   into a registry outage: its tokens stay launch tokens, and its sale page
   is served with `commit` withheld;
+- a factory added to the registry after a tab opened: the ticket treats its
+  tokens as launch tokens from its next policy check;
+- a graduated launch whose token is on the compiled-in blacklist, during a
+  registry outage: the sale page shows the blacklisted label, keeps
+  `claim()` and shows no swap link;
 - a positive `launchOf` kept after a later failure, including after a
   reload; with `sessionStorage` denied, one positive and one failed
   factory read decides "launch token", a reload asks for both
