@@ -967,9 +967,13 @@ anything else. It never serves a factory the registry doesn't list:
   (`no-store`) with `commit` withheld until a policy response with
   `source: read` (a fresh registry read)
   succeeds; `graduate()`, `claim()` and `refund()` stay offered, because
-  they send no new funds. A graduated launch shows "status couldn't be
-  checked" in place of the label and no swap link, unless the compiled-in
-  blacklist already has the token, which then shows the blacklisted label. If the factory is in
+  they send no new funds. A graduated launch's label and swap link follow
+  the server pages' rule (section 8, "Policy source and freshness"): a
+  `fallback` snapshot up to 60 s old still gives them. Only when the
+  policy read fails (no valid response, or older than 60 s) does it show
+  "status couldn't be checked" in place of the label and no swap link,
+  unless the compiled-in blacklist already has the token, which then
+  shows the blacklisted label. If the factory is in
   neither list → **503 `no-store`**.
 
 The commit flow repeats the factory check against a fresh registry read
@@ -1180,13 +1184,22 @@ audited contracts, not from the indexer.
     on an instance; and after a failed refresh, serves its last good
     snapshot (`source: fallback`) and retries on the first request at
     least 5 s after the failure, doubling that wait after each further
-    failure up to a cap of 10 s. It doesn't copy `tokenList.tsx`'s
+    failure up to a cap of 10 s. A refresh, both steps below together,
+    has a 4 s deadline; one that hasn't finished by then is a failed
+    refresh, and requests waiting on it get the last good snapshot as
+    `fallback`. It doesn't copy `tokenList.tsx`'s
     `REVALIDATE_BACKOFF_MS`, which is 60 s (`src/common/tokenList.tsx:32`)
-    and would hold a snapshot past the 60 s limit after one failure. With
-    this schedule a read reused until 15 s gets retries at about 20, 30,
-    40 and 50 s before it turns 60 s old, so one failed refresh followed
-    by recovery never interrupts quotes, and `commit` returns at the first
-    successful retry;
+    and would hold a snapshot past the 60 s limit after one failure, nor
+    its 10 s `WHITELIST_FETCH_TIMEOUT_MS` (line 33). Refreshes are driven
+    by requests. While requests keep arriving at least every 5 s, even when
+    every refresh hangs until its deadline, a read reused until 15 s gets
+    refreshes starting at about 15, 24, 38 and 52 s before it turns 60 s
+    old, so one failed refresh followed by recovery doesn't interrupt
+    quotes, and `commit` returns at the first successful retry. With
+    sparser requests the first refresh can come late (for example at
+    58 s); then, once the registry has recovered, quotes can be withheld
+    for at most 14 s (the 10 s wait cap plus the 4 s deadline) after the
+    snapshot turns 60 s old;
   - returns the verified list, the blacklist and the `LaunchFactory` list
     from **one read of one registry revision**, with that revision's
     identifier, `readAt` and `servedAt` (both server time), plus the
@@ -1224,6 +1237,15 @@ audited contracts, not from the indexer.
      go stale, so this read doesn't affect `readAt`, and an `Age` on it is
      harmless. The SHA is the revision identifier.
 
+  Revisions only move forward. When the SHA differs from the newest one
+  the instance holds (in memory or in the store), the route checks, within
+  the same 4 s deadline, how the two are related (for example with
+  GitHub's compare API). If the new SHA is an ancestor of the held one, an
+  older revision was observed later (a lagging replica, or a request that
+  was sent earlier but answered later), so the read counts as failed and
+  is neither served nor stored. A descendant, or a revision unrelated to
+  the held one (a rewritten `main`), is accepted.
+
   If either step fails, the route may serve its last good snapshot only
   with that snapshot's own `readAt`, never a new one. It must keep that
   snapshot through an outage of any length, in durable storage shared by
@@ -1232,19 +1254,29 @@ audited contracts, not from the indexer.
   (database `vinuswap`, used by `src/pages/api/aliases.ts:40–44` and
   `src/pages/api/update_db.ts`, FE e905229). Writes must be safe when
   instances refresh concurrently and finish out of order:
-  - the snapshot (verified list, blacklist, revision, `readAt`) is one
-    record, replaced atomically and only by a conditional update whose
-    new `readAt` is later than the stored one, so an older read never
-    replaces a newer one;
+  - the snapshot (verified list, blacklist, that revision's factory
+    list, revision, `readAt`) is one record, replaced atomically and only
+    by a conditional update whose new `readAt` is later than the stored
+    one and whose revision passed the forward-only check above against
+    the stored revision, so an older read never replaces a newer one. A stored `readAt`
+    more than 1 s later than the writer's own clock doesn't block the
+    update, and no instance serves one;
   - the factory union is a separate record, merged with an atomic set
     union (such as `$addToSet` with `$each`), never a read-merge-write,
-    so it never loses a factory that any instance has seen.
+    so it never loses a factory that any instance has seen;
+  - after a read, the route writes the union first and the snapshot only
+    once the union write has succeeded, so every factory in a stored
+    snapshot is also in the stored union.
 
-  A store failure doesn't fail a good registry read: the route still
-  returns `source: read`, keeps the read in memory, and retries the write
-  at its next refresh. A cold instance that can reach neither the store
-  nor the registry has no snapshot, so only the compiled-in list applies
-  (T17). Past 60 s the snapshot never passes the policy age check, but its factory
+  Every store call has a 1 s timeout (including the driver's server
+  selection, whose default is 30 s), and the route never waits for a
+  store write before answering. A store failure doesn't fail a good
+  registry read: the route still returns `source: read`, keeps the read
+  in memory, and retries the write at its next refresh. After a failed
+  refresh it serves whichever last good snapshot has the later `readAt`:
+  its own in memory or the stored one. A cold instance that can reach
+  neither the store nor the registry has no snapshot, so only the
+  compiled-in list applies (T17). Past 60 s the snapshot never passes the policy age check, but its factory
   list stays usable, because that list is append-only.
 
   The ticket adds the time since its own request. It measures that with
@@ -1270,8 +1302,14 @@ audited contracts, not from the indexer.
   - `Date` elapsed is negative (the clock went back), or the two clocks
     disagree by more than 5 s.
 
-  Server times are compared only with each other, and browser times only
-  with each other, so neither side's clock offset matters.
+  Server times are compared only with server times, and browser times
+  only with browser times, so the browser's clock offset doesn't matter.
+  `readAt` and `servedAt` can come from different server instances, so
+  the spec assumes instance clocks synchronised (NTP) to within 1 s. An
+  instance serving a snapshot that another instance read (from the store)
+  reports its `readAt` 1 s earlier than stored, so skew within that bound
+  never makes the age look smaller than it is. A negative server age
+  (`servedAt` earlier than `readAt`) counts as a failed policy read.
 - **The policy read fails or is too old.** For a launch token, the ticket
   fetches no quote and submits nothing for signing. It says the token's
   status couldn't be checked, and retries. A token outside the launchpad
@@ -1285,11 +1323,15 @@ one its lock state. It does this:
 - before every quote request;
 - again right before it asks the wallet to sign the swap.
 
-When a policy read fails, the ticket runs the launch lookup against the
-compiled-in list and the last factory list it received in this tab, kept
-in memory for the tab's life (with the stored factory union). A token
-found to be a launch token that way is treated as a launch token whose
-policy read failed: no quote, nothing submitted. A failed policy read
+The ticket's factory list is always the union of the compiled-in list
+and every factory list (both fields) it has received in this tab, kept in
+`sessionStorage` under `launch-factories:207` so it survives a reload
+(with "Storage unavailable" above, in memory for the current page only);
+the list is append-only, so a later response that lacks a factory doesn't
+remove it. When a policy read fails, the
+ticket runs the launch lookup against that union. A token found to be a
+launch token that way is treated as a launch token whose policy read
+failed: no quote, nothing submitted. A failed policy read
 leaves a token that isn't a launch token on F-LOCKS' behaviour.
 
 What happens on a change:
@@ -1498,12 +1540,44 @@ F-LAUNCH (FE#147) tests section 8:
 - N concurrent requests to one instance of the policy route cause one
   upstream ref read; a read is reused for at most 15 s with its original
   `readAt`; after a failed refresh the route retries at least 5 s later,
-  doubling up to 10 s; one failed refresh followed by recovery never
-  interrupts the ticket's quotes, and `commit` returns at the first
-  successful retry;
+  doubling up to 10 s; with a request every 5 s, one failed refresh
+  followed by recovery doesn't interrupt the ticket's quotes, and
+  `commit` returns at the first successful retry; with a read at 0 s, a
+  first refresh failing at 58 s and recovery at 59 s, quotes resume within
+  14 s of the snapshot turning 60 s old;
+- a cold instance after a partial write (the union write succeeded and
+  the snapshot write failed, or the union write failed so the snapshot
+  write was skipped): it serves the previous stored snapshot with that
+  revision's own three lists, and every factory in any stored snapshot
+  is in the union;
 - two instances whose refreshes finish in reversed order: the store keeps
   every factory either saw, and the snapshot with the later `readAt`; a
-  store write that fails still returns `source: read`;
+  store write that fails still returns `source: read`; a union write that
+  fails leaves the stored snapshot unchanged;
+- a hanging ref request, a hanging read at the SHA and a hanging store:
+  each answer within the 4 s refresh deadline or the 1 s store timeout,
+  with `fallback` where a snapshot exists, and the refresh schedule above
+  holds;
+- a warm instance idle past 60 s whose refresh fails while the store
+  holds a 20-second-old snapshot from another instance: it serves the
+  stored one;
+- a stored `readAt` in the future (an instance clock ahead by more than
+  1 s): not served and doesn't block newer snapshots; a response with
+  `servedAt` earlier than `readAt` is a failed policy read; a snapshot
+  served from the store reports `readAt` 1 s earlier than stored, and with
+  two instance clocks 1 s apart the reported age is never smaller than
+  the real one;
+- two reads arriving in reversed order, where the later-sent one
+  observes an older revision (an ancestor of the held one): it is a
+  failed read, the newer revision and its blacklist stay, in memory and
+  in the store; a rewritten `main` (unrelated revision) is accepted;
+- a refresh starting at 57 s that hangs: it fails at its 4 s deadline,
+  the expired snapshot is rejected rather than served as valid, and quotes
+  resume once a later refresh succeeds;
+- a tab that received a factory, then a valid `fallback` from another
+  instance that lacks it: a token of that factory first selected
+  afterwards is still a launch token, also after a reload with the route
+  unreachable (and, with `sessionStorage` denied, until the reload);
 - a graduated launch whose token is on the compiled-in blacklist, during a
   registry outage: the sale page shows the blacklisted label, keeps
   `claim()` and shows no swap link;
@@ -1519,8 +1593,9 @@ F-LAUNCH (FE#147) tests section 8:
 - the sale page's checks: an unlisted factory and an unknown launch ID get
   404; with the registry down, a factory in the compiled-in or last good
   list gets 200 `no-store` with `commit` withheld (a graduated launch
-  showing `claim()`, "status couldn't be checked" and no swap link), and a
-  factory in neither gets 503; and every sale state gets its HTTP
+  with a snapshot over 60 s old, or none, showing `claim()`, "status
+  couldn't be checked" and no swap link; with a 10-second-old `fallback`,
+  showing its label and swap link), and a factory in neither gets 503; and every sale state gets its HTTP
   status, Cache-Control and action, including a blacklisted token after
   graduation, which keeps `claim()` and gets no swap link;
 - the fee-manager disclosure, using T6's two launches on opposite sides of
@@ -1543,16 +1618,20 @@ F-LAUNCH (FE#147) tests section 8:
   page's `commit`, and lets a launch token's token page, launch pool page
   and graduated sale page render with that policy (label and swap link
   shown);
-- rejected, so no quote or signature, the token page and launch pool page
-  return 503 and a graduated sale page shows "status couldn't be checked":
-  no valid response; an age over 60 s, including a fresh HTTP response
-  carrying an old `readAt`, a response delayed in transit, a quote held
-  until the policy expires before signing, and a device sleep between
-  quote and signing during which the blacklist changes (a fresh read is
-  required and blocks the swap); and a clock set back (the policy is
-  discarded and a fresh read is required before signing);
+- rejected by the server's age check, so no quote or signature, the
+  token page and launch pool page return 503 and a graduated sale page
+  shows "status couldn't be checked": no valid response; a response with
+  `servedAt − readAt` over 60 s, such as a fresh HTTP response carrying an
+  old `readAt`; and a negative server age;
+- invalidated in the browser only (the server pages are unaffected): a
+  response delayed in transit past 60 s, a quote held until the policy
+  expires before signing, a device sleep between quote and signing, and
+  a clock set back. Each discards the ticket's policy, and the mandatory
+  fresh read before signing decides: with the blacklist changed during
+  the sleep it blocks the swap, and with the policy unchanged and under
+  60 s old it allows signing;
 - a ref-advertisement response with a non-zero `Age` counts as a failed
-  read: with a last good snapshot under 60 s old the route returns it as
+  read: with a last good snapshot at most 60 s old the route returns it as
   `fallback` (accepted as above), and otherwise the result is rejected; a
   response that still lists a token as verified after the registry
   dropped it is accepted only while its age is at most 60 s;
