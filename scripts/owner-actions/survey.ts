@@ -5,7 +5,7 @@
 // Writes docs/owner-actions/state-snapshot.json. Uses only read methods
 // (see lib.ts READ_METHODS); there is no signer and no key handling.
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, blockAtTimestamp, call, codeHash, getLogs, mapLimit, must, pad32, provider, writeJson } from './lib'
+import { ABI, ADDR, assertChain, blockAtTimestamp, call, codeHash, getLogs, mapLimit, must, pad32, provider, RPC_URL, writeJson } from './lib'
 
 const SWAP_WINDOW_DAYS = Number(process.env.SWAP_WINDOW_DAYS || 90)
 
@@ -320,7 +320,7 @@ async function main() {
 
     writeJson('docs/owner-actions/state-snapshot.json', {
         generatedBy: 'scripts/owner-actions/survey.ts',
-        rpc: 'https://rpc.vinuchain.org', chainId: 207,
+        rpc: RPC_URL, chainId: 207,
         head: { block: head, timestamp: parseInt(headBlock.timestamp, 16), date: new Date(parseInt(headBlock.timestamp, 16) * 1000).toISOString(), avgBlockTimeSec: blockTime },
         safeInfrastructure: { canonicalAddressesCodeSize: canonical, vinuSafe, safesFromProxyFactory: safes },
         ownership: { contracts: owners, controllerPayees, deployerNonce, contractsCreatedByDeployer: created, ownershipEventsNamingDeployer: ownershipLogs, currentOwnerOfThoseContracts: ownedNow },

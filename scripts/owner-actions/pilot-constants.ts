@@ -118,6 +118,10 @@ export async function fundVinu(holder: string, amount: bigint) {
  * discount keys on tx.origin, which a contract never is. With no trader at all and no discount to
  * show, the largest EOA of the scan is used. Balances are always read live.
  */
+/** The holder pin from the environment ('' = none). A PILOT_HOLDER that is set, even to '', decides alone:
+ *  the HOLDER alias counts only while PILOT_HOLDER is unset, so a printed PILOT_HOLDER='' clears both. */
+export const holderPin = () => (process.env.PILOT_HOLDER !== undefined ? process.env.PILOT_HOLDER : process.env.HOLDER ?? '').trim()
+
 export async function pickHolder(traders: string[], tiers: Tier[] | null, need: boolean): Promise<Holder> {
     const reaches = (v: bigint) => !!tiers && discountFor(v, tiers) > 0
     const fallback = async (note: string, requested?: string): Promise<Holder> => {
@@ -128,9 +132,9 @@ export async function pickHolder(traders: string[], tiers: Tier[] | null, need: 
         const best = await largest([...new Set([...traders.map(a => ethers.utils.getAddress(a)), ...(await vinuHolderScan())])])
         return reaches(best.vinu) ? best : null
     }
-    const env = process.env.PILOT_HOLDER || process.env.HOLDER
+    const env = holderPin()
     if (env) {
-        const address = ethers.utils.getAddress(env.trim())
+        const address = ethers.utils.getAddress(env)
         if (address === ethers.constants.AddressZero) throw new Error('PILOT_HOLDER is the zero address')
         if ((await codeHash(address)).size > 0) throw new Error(`PILOT_HOLDER ${address} is a contract: the discount keys on tx.origin, so the holder must be an EOA`)
         const vinu = await vinuOf(address)

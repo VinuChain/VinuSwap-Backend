@@ -5,7 +5,9 @@ import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
 
-export const RPC_URL = process.env.VINUSWAP_RPC_URL || 'https://rpc.vinuchain.org'
+// Pinned, never read from the environment: VINUSWAP_RPC_URL (the deploy and fork variable) or any other
+// shell value must not decide which chain state the evidence, the audit and the gates read.
+export const RPC_URL = 'https://rpc.vinuchain.org'
 export const CHAIN_ID = 207
 export const LOG_RANGE = 100_000 // rpc.vinuchain.org: "too wide blocks range, the limit is 100000"
 
@@ -16,9 +18,17 @@ const READ_METHODS = new Set([
     'eth_gasPrice', 'eth_estimateGas',
 ])
 
+// pinReadsAt(block): state reads that ask for 'latest' read that block instead (index of the block tag per method),
+// so one run's evidence comes from one block. eth_estimateGas is not pinned (reported as measured at the latest block).
+const BLOCK_TAG_INDEX: Record<string, number> = { eth_call: 1, eth_getBalance: 1, eth_getCode: 1, eth_getTransactionCount: 1, eth_getStorageAt: 2 }
+let pinnedBlock: string | null = null
+export function pinReadsAt(block: number) { pinnedBlock = ethers.utils.hexValue(block) }
+
 class ReadOnlyProvider extends ethers.providers.StaticJsonRpcProvider {
     async send(method: string, params: Array<any>): Promise<any> {
         if (!READ_METHODS.has(method)) throw new Error(`read-only provider refuses ${method}`)
+        const k = BLOCK_TAG_INDEX[method]
+        if (pinnedBlock && k !== undefined && params[k] === 'latest') params = [...params.slice(0, k), pinnedBlock, ...params.slice(k + 1)]
         for (let attempt = 0; ; attempt++) {
             try {
                 return await super.send(method, params)

@@ -86,8 +86,14 @@ const MD_FILES = fs.readdirSync(DOCS).filter(f => f.endsWith('.md'))
 // addresses documented as empty: the canonical Safe contracts (absent on chain 207) and the synthetic
 // fork-funded evidence holder (pilot-constants FALLBACK_HOLDER, never a live account)
 // (read on first use: a scoped stop audit never needs the survey snapshot)
+// and a PILOT_HOLDER pin the fork-funded fallback replaced (recorded in discount-pilot.json as `requested`, never used:
+// it may be any address, even an unused one, and is checked only by the holder rules)
+const supersededPin = (): string[] => {
+    const h = JSON.parse(fs.readFileSync(path.join(DOCS, 'discount-pilot.json'), 'utf8')).simulations?.holder
+    return h?.source === 'fork-funded' && typeof h.requested === 'string' ? [h.requested.toLowerCase()] : []
+}
 let expectedEmptySet: Set<string> | null = null
-const expectedEmpty = () => (expectedEmptySet ??= new Set([...Object.values(JSON.parse(fs.readFileSync(path.join(DOCS, 'state-snapshot.json'), 'utf8')).safeInfrastructure.canonicalAddressesCodeSize).map((c: any) => c.address.toLowerCase()), FALLBACK_HOLDER.toLowerCase()]))
+const expectedEmpty = () => (expectedEmptySet ??= new Set([...Object.values(JSON.parse(fs.readFileSync(path.join(DOCS, 'state-snapshot.json'), 'utf8')).safeInfrastructure.canonicalAddressesCodeSize).map((c: any) => c.address.toLowerCase()), FALLBACK_HOLDER.toLowerCase(), ...supersededPin()]))
 
 let failures = 0
 const fail = (msg: string) => { failures++; console.log(`FAIL ${msg}`) }
@@ -347,6 +353,8 @@ async function auditSafeFiles(head: number) {
     const ofmOwner = await must(ADDR.ofm, ABI.ofm, 'owner')
     const ofmDefault = await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager')
     const actions = batch.safeTransactions.map((t: any) => expectedSafeAction(t.file, pools))
+    // migration.ts generates no start/ownership packet without it (every printed gate requires it)
+    if (intent !== 'stop' && ofmDefault !== ADDR.noDiscount) fail(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: every gate of this packet would fail and OFF would not restore the undiscounted fee`)
     // a stop must switch off exactly the selected pools that are on now, no more and no fewer
     if (intent === 'stop') {
         const need = pools.filter(p => liveOverride[p] === PILOT_DISCOUNT).sort()
@@ -459,7 +467,7 @@ async function auditSafeFiles(head: number) {
         const fromStranger = await simulate(STRANGER, file.to, file.data)
         if (!refusedNotOwner(fromStranger, STRANGER)) fail(`${t.file}: from an unrelated address the inner call ${fromStranger.ok ? 'succeeds' : `reverts with "${fromStranger.reason ?? fromStranger.error}"`}, not onlyOwner's refusal`)
         // one simulation: it reads safeTxHash from the Safe, recomputes it off chain (EIP-712), and runs the signing path
-        const exec = await simulateSafeExec(targetSafe(), file.to, file.data, file.nonce, true)
+        const exec = await simulateSafeExec(spec, file.to, file.data, file.nonce, true, nonce)
         if (exec.safeTxHash !== t.safeTxHash) fail(`${t.file}: safeTxHash ${t.safeTxHash} != live getTransactionHash ${exec.safeTxHash}`)
         if (!exec.safeTxHashMatchesLocalEip712) fail(`${t.file}: off-chain EIP-712 hash differs from the Safe's getTransactionHash`)
         if (!exec.uiExecutable) fail(`${t.file}: ${exec.uiProblem}`)
@@ -479,6 +487,9 @@ async function auditSafeFiles(head: number) {
         if (t.simulated?.innerCallFromSafe?.ok !== true || t.simulated?.innerCallFromUnrelatedAddressRefusedNotOwner !== true) fail(`${t.file}: safe-tx-batch.json does not record the inner call succeeding from the Safe and refused from an unrelated address`)
         out.push({ file: t.file, nonce: file.nonce, safeTxHash: exec.safeTxHash, approveAndExecute: exec })
     }
+    // every file was simulated at the nonce read once above: it must not have moved during the run
+    const nonceAfter = Number(await must(SAFE, ABI.safe, 'nonce'))
+    if (nonceAfter !== nonce) fail(`the Safe nonce moved from ${nonce} to ${nonceAfter} during this audit: re-run it`)
     if (failures === failuresBefore) ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the set this state requires (${intent === 'stop' ? 'OFF for the selected pools on now' : 'derived from the live canary history, table, TieredDiscount #2 references and overrides'}), in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce; unrelated address refused; OFM default ${ofmDefault === ADDR.noDiscount ? 'NoDiscount' : ofmDefault}; ${needTd2 ? `table ${liveTable ?? 'neither'} live` : 'TieredDiscount #2 not read (no file depends on it)'}${needTd2 ? `; token ${liveToken === ADDR.VINU ? 'VINU' : liveToken}${actions.some(writesInfo) ? ', table A before every updateInfo' : ''}${actions.some((a: any) => a?.kind === 'on') ? ', table B live for every ON' : ''}` : ''}; the Safe shown (threshold, owners, nonce), the command environment, ${intent === 'stop' ? '' : 'the canary, the evidence holder, '}each file's recorded signing path and gas, the recorded pilot state and every stateAfter match this run and live state${intent === 'stop' ? ` (foreign overrides: ${foreignLive.length ? foreignLive.join(', ') : 'none'})` : ''}${actions.some(setsB) ? '; nothing else routes through TieredDiscount #2' : ''}${intent === 'stop' ? '; OFF exactly for the selected pools on now' : ''}`)
     return { files: out, ignored: IGNORED_FILES }
 }

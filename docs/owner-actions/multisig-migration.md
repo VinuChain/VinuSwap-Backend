@@ -4,7 +4,7 @@ Owner decision: move all contract ownership off the single deployer EOA
 `0x12BD0b15D5010De455DCe7944265Fe1D35a84023` onto a Safe multisig, at minimum cost.
 
 All reads were live on `https://rpc.vinuchain.org` (chain 207) at block
-15,715,434 (2026-12-24 01:23 UTC; survey at 15,710,768, 2026-12-23). Data: [`migration-inventory.json`](migration-inventory.json).
+15,716,193 (2026-12-24 03:12 UTC; survey at 15,710,768, 2026-12-23). Data: [`migration-inventory.json`](migration-inventory.json).
 Transactions: [`safe-tx-batch.json`](safe-tx-batch.json) and [`vinusafe/`](vinusafe/).
 Regenerate with `npx ts-node --transpile-only scripts/owner-actions/migration.ts`
 (`PILOT_INTENT=ownership` for only the canary and the EOA steps, which needs no
@@ -267,11 +267,11 @@ is refused.
      refuses to generate ON files if TieredDiscount #2 does not hold the table of
      the last one (someone else changed it). A stop does not read the table's
      history at all (it reads only what OFF needs). If anything already routes
-     through TieredDiscount #2 before the canary (a pool's feeManager, an OFM
-     override, or the OFM default), it generates only the table-A no-op,
-     because table B would change those fees. After the canary, an OFM default
-     other than NoDiscount aborts generation, because OFF falls back to that
-     default and would not restore the undiscounted fee. After the table-A
+     through TieredDiscount #2 before the canary (a pool's feeManager or an OFM
+     override), it generates only the table-A no-op, because table B would
+     change those fees. An OFM default other than NoDiscount aborts generation,
+     before or after the canary, because every gate requires NoDiscount and OFF
+     falls back to that default, so it would not restore the undiscounted fee. After the table-A
      canary, `PILOT_INTENT=start` emits only `01b` (table B), since table A
      discounts none of the surveyed traders; with anything routing through
      TieredDiscount #2 it emits neither, and warns. ON files are generated only
@@ -345,7 +345,7 @@ succeeds (`safe-tx-batch.json` → `simulated.approveAndExecute.execTransaction`
 shown in `PACKET.md`). It measures at the Safe's live nonce with no nonce
 override: an overridden slot is priced as already written (EIP-2200), which
 made the earlier figures about 2,800 gas too low for files after the first.
-Measured at block 15,715,434: 105,200 for the table-B canary and 90,800 for the
+Measured at block 15,716,193: 105,200 for the table-B canary and 90,800 for the
 A no-op; `PACKET.md` prints a "gas limit to use" per file, the minimum plus 20%:
 127,000 and 109,000. ON files are generated only once table B is live and are
 measured then; the `a9c33a7` reference (which still carried them) measured

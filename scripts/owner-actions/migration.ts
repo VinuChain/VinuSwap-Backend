@@ -154,10 +154,13 @@ async function stopMain() {
     for (const [file, tx] of Object.entries(files)) {
         const fromSafe = await sim(SAFE.address, tx.to, tx.data, ownerIs(SAFE.address, tx.to))
         const fromStranger = await sim(STRANGER, tx.to, tx.data)
-        const exec = await simulateSafeExec(SAFE, tx.to, tx.data, tx.nonce, true)
+        const exec = await simulateSafeExec(SAFE, tx.to, tx.data, tx.nonce, true, safeLive.nonce)
         if (!fromSafe.ok || !refusedNotOwner(fromStranger, STRANGER) || !exec.ok) throw new Error(`${file}: Safe-side simulation failed (fromSafe ${JSON.stringify(fromSafe)}, stranger ${JSON.stringify(fromStranger)}, exec ${JSON.stringify(exec)})`)
         safeTransactions.push({ file: `vinusafe/${file}.json`, fileKeccak: fileKeccak(tx), nonce: tx.nonce, safeTxHash: exec.safeTxHash, to: tx.to, functionName: tx.functionName, data: tx.data, stateAfter: stateAfter[file], simulated: { innerCallFromSafe: fromSafe, innerCallFromUnrelatedAddressRefusedNotOwner: refusedNotOwner(fromStranger, STRANGER), approveAndExecute: exec } })
     }
+    // every file was simulated at the nonce verified above: it must not have moved during the run
+    const nonceAfter = Number(await must(SAFE.address, ABI.safe, 'nonce'))
+    if (nonceAfter !== safeLive.nonce) throw new Error(`the Safe nonce moved from ${safeLive.nonce} to ${nonceAfter} during generation: run migration.ts again`)
     selectionGuard()
     const prev = previousBatch()
     const carried = prev && prev.targetSafe?.address === SAFE.address && prev.eoaTransactions
@@ -311,8 +314,8 @@ async function main() {
     const lastUpdate = updates[updates.length - 1]
     const expectedTable = lastUpdate?.table ?? 'A' // TieredDiscount #2 held table A before any Safe update
     // OFF clears an override back to the OFM default, so the pilot works only while the default is NoDiscount.
-    // A TieredDiscount #2 default before the canary only blocks table B (01alt alone, below); after it, ON and OFF would be ineffective.
-    if (ofmDefault !== ADDR.noDiscount && (ofmDefault !== PILOT_DISCOUNT || canary.done)) drift(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: clearing an override would fall back to it, so the pilot's OFF would not restore the undiscounted fee`)
+    // Every printed gate (check.ts pilot and pools) requires the NoDiscount default too, so no packet is generated without it.
+    if (ofmDefault !== ADDR.noDiscount) drift(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: clearing an override would fall back to it, so the pilot's OFF would not restore the undiscounted fee, and every gate of the packet would fail. The OFM's owner must first set it back with setDefaultFeeManager(${ADDR.noDiscount}), a transaction outside this packet`)
     if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const tiersArg = (t: Tier[]) => [
         { name: '_token', type: 'address', value: ADDR.VINU },
@@ -386,10 +389,13 @@ async function main() {
     for (const [file, tx] of Object.entries(files)) {
         const fromSafe = await sim(SAFE.address, tx.to, tx.data, ownerIs(SAFE.address, tx.to))
         const fromStranger = await sim(STRANGER, tx.to, tx.data)
-        const exec = await simulateSafeExec(SAFE, tx.to, tx.data, tx.nonce, true)
+        const exec = await simulateSafeExec(SAFE, tx.to, tx.data, tx.nonce, true, safeLive.nonce)
         if (!fromSafe.ok || !refusedNotOwner(fromStranger, STRANGER) || !exec.ok) throw new Error(`${file}: Safe-side simulation failed (fromSafe ${JSON.stringify(fromSafe)}, stranger ${JSON.stringify(fromStranger)}, exec ${JSON.stringify(exec)})`)
         safeTransactions.push({ file: `vinusafe/${file}.json`, fileKeccak: fileKeccak(tx), nonce: tx.nonce, safeTxHash: exec.safeTxHash, to: tx.to, functionName: tx.functionName, data: tx.data, stateAfter: stateAfter[file], simulated: { innerCallFromSafe: fromSafe, innerCallFromUnrelatedAddressRefusedNotOwner: refusedNotOwner(fromStranger, STRANGER), approveAndExecute: exec } })
     }
+    // every file was simulated at the nonce verified above: it must not have moved during the run
+    const nonceAfter = Number(await must(SAFE.address, ABI.safe, 'nonce'))
+    if (nonceAfter !== safeLive.nonce) throw new Error(`the Safe nonce moved from ${safeLive.nonce} to ${nonceAfter} during generation: run migration.ts again`)
 
     // Real cost of a Safe transaction on this Safe: gasUsed of its past approveHash / execTransaction txs.
     const pastGas: Record<string, number[]> = { approveHash: [], executionSuccess: [] }

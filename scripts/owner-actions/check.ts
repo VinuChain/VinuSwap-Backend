@@ -16,21 +16,29 @@
 //
 // A pool expected OFF may have no liquidity (a drained pool can still be switched off): its
 // override and fee checks still run, and only the quotes are skipped. A pool expected ON must
-// have liquidity. PILOT_ROUTING_ONLY=yes (every pilot check a stop or ownership packet prints)
+// have liquidity. PILOT_ACTIVATE=<pool,...> (the gate before ON files) names selected pools expected off
+// that are about to be switched on: each must have liquidity, the holder must qualify under table B
+// (or the fork-funded fallback is reported as such), and quotes with the pilot switched on by state
+// override must answer and show the discount; it needs table B and full mode.
+// PILOT_ROUTING_ONLY=yes (every pilot check a stop or ownership packet prints)
 // requires only what routes each swap: each pool's override, the OFM default (NoDiscount), the
 // OFM fee of each pool expected off (the undiscounted fee), and the table when it is A or B. With
 // it, TieredDiscount #2's owner and fees, the pools' fee() of each pool expected on, the holder
 // balances, liquidity and quotes only report (a failed read is a WARN), so nothing unrelated to the
 // overrides can block a stop. TieredDiscount #2's token is required whenever the table is (A or B).
 // The non-holder's expected fee follows its live VINU balance (anyone can send it VINU).
+// PILOT_ROUTING_ONLY=no (what a start packet prints) or unset is full mode; anything else is refused.
+// `pools` with PILOT_TD2_UNREFERENCED=yes (the gate before a table-B updateInfo file) also refuses an
+// approved pilot pool on TieredDiscount #2: nothing may route through it when its table changes.
 //
-// Optional env: PILOT_HOLDER=<EOA holding VINU> (default: pilot-constants.ts pickHolder: the largest
+// Optional env: PILOT_HOLDER=<EOA holding VINU>, or PILOT_HOLDER='' for no pin (HOLDER is an alias used
+// only while PILOT_HOLDER is unset) (default: pilot-constants.ts pickHolder: the largest
 // live balance among the survey's traders; if none reaches a tier where a discount is expected, the
 // largest EOA from the full VINU Transfer scan; if none does, the fork-funded fallback),
 // PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD trio of safe-constants.ts.
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, must, provider, simulate } from './lib'
-import { APPROVED_PILOT_POOLS, discountFor, expectedFee, Holder, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
+import { APPROVED_PILOT_POOLS, discountFor, expectedFee, Holder, holderPin, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, ZERO } from './pilot-constants'
 import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, MIGRATION_ORDER, tableUpdates, tieredTable } from './plan-constants'
 import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
 
@@ -78,6 +86,10 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     if (process.env.PILOT_STOPPING) throw new Error('PILOT_STOPPING was renamed: use PILOT_ROUTING_ONLY=yes')
     const routing = process.env.PILOT_ROUTING_ONLY === 'yes'
     if (process.env.PILOT_ROUTING_ONLY && !['yes', 'no'].includes(process.env.PILOT_ROUTING_ONLY)) throw new Error('PILOT_ROUTING_ONLY must be yes, no or unset')
+    const activate = (process.env.PILOT_ACTIVATE || '').split(',').filter(a => a.trim()).map(a => ethers.utils.getAddress(a.trim()))
+    for (const p of activate) if (!PILOT_POOLS.includes(p) || want[p]) throw new Error(`PILOT_ACTIVATE names ${p}, which is not a selected pilot pool expected off`)
+    if (activate.length && (routing || table !== 'B')) throw new Error('PILOT_ACTIVATE needs full mode and table B (the pilot is switched on only under table B)')
+    if (activate.length) console.log(`PILOT_ACTIVATE: ${activate.join(', ')} about to be switched on: liquidity, a qualifying holder and pilot-on quotes are required`)
     if (routing) console.log(`PILOT_ROUTING_ONLY=yes: required are each pool's override, the OFM default, the OFM fee of each pool expected off${table === 'any' ? '' : ` and table ${table} with the VINU token`}; TieredDiscount #2's owner and fees, the fee() of each pool expected on, the holders, liquidity and quotes are informational`)
     // routing first: what decides every swap's fee manager
     for (const pool of PILOT_POOLS) {
@@ -108,17 +120,18 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     let nonVinu: bigint | null = null
     // the evidence must show a discount only where a pool is expected on; in routing-only mode the holder
     // lines are informational, so the largest survey trader is used without the full VINU Transfer scan
-    const needDiscount = Object.values(want).some(Boolean) && !routing
+    const needDiscount = (Object.values(want).some(Boolean) || activate.length > 0) && !routing
     await soft(routing, 'holder balances', async c => {
         const traders = Object.keys(require('../../docs/owner-actions/state-snapshot.json').origins)
         // routing-only: informational, so never the full VINU Transfer scan (no survey trader and no pin: skip)
-        if (routing && !traders.length && !(process.env.PILOT_HOLDER || process.env.HOLDER)) throw new Error('skipped in routing-only mode: no survey trader and no PILOT_HOLDER, and the holder lines are informational (no VINU Transfer scan)')
+        if (routing && !traders.length && !holderPin()) throw new Error('skipped in routing-only mode: no survey trader and no PILOT_HOLDER, and the holder lines are informational (no VINU Transfer scan)')
         const h = await pickHolder(traders, tiers, needDiscount)
         holder = h
         nonVinu = BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [NON_HOLDER])).toString())
         const tierOf = (v: bigint) => (tiers ? `tier ${discountFor(v, tiers)} bps under the ${table === 'any' ? 'live' : `table-${table}`} thresholds` : 'table unknown')
         console.log(`holder ${h.address} (${h.source}): ${ethers.utils.formatUnits(h.vinu, 18)} VINU (${tierOf(h.vinu)})`)
         if (h.betterLive) c(false, `holder ${h.address} reaches no tier under the ${table === 'any' ? 'live' : `table-${table}`} thresholds while the live address ${h.betterLive} does: unset PILOT_HOLDER or set it to a qualifying address`)
+        if (activate.length) c(h.qualifies && (h.source === 'fork-funded' || discountFor(h.vinu, tiers!) > 0), `holder ${h.address} (${h.source}) qualifies under table B for the pools about to be switched on${h.source === 'fork-funded' ? ' (fork-funded fallback: no live holder qualifies; diagnostic evidence)' : ''}`)
         if (h.source === 'fork-funded') console.log(`     no live holder qualifies (${h.note}): the holder checks below use the fork-funded fallback, funded by state override (diagnostic evidence, not a live holder)`)
         // anyone can send VINU to this address: its expected fee follows its live balance, not an assumed zero
         console.log(`non-holder ${NON_HOLDER}: ${ethers.utils.formatUnits(nonVinu, 18)} VINU (${tierOf(nonVinu)})`)
@@ -158,7 +171,8 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
         })
         await soft(routing, `liquidity and quotes for ${pool}`, async c => {
             const liquidity = BigInt((await must(pool, ABI.pool, 'liquidity')).toString())
-            if (expectOn && !routing) c(liquidity > 0n, `pool has liquidity (${liquidity})`)
+            const activating = activate.includes(pool)
+            if ((expectOn || activating) && !routing) c(liquidity > 0n, `pool has liquidity (${liquidity})${activating ? ' (about to be switched on)' : ''}`)
             else console.log(`     pool liquidity ${liquidity}${routing ? ' (routing only: quotes skipped)' : liquidity === 0n ? ' (drained: the quotes are skipped; the override and fee checks above still apply)' : ''}`)
             const fee = f.fee
             if (liquidity === 0n || routing || wantHolder === null || wantNon === null || !holder || fee === null) return // for a pool expected ON (full mode) the FAIL above names a drained pool
@@ -173,6 +187,14 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
             if (qH === null || qN === null) return
             const discounted = expectOn && wantHolder < wantNon
             c(discounted ? qH.gt(qN) : expectOn && wantHolder > wantNon ? qH.lt(qN) : qH.eq(qN), `quoter 100 token1 -> token0: holder ${qH} vs non-holder ${qN} (${discounted ? 'holder must get more' : expectOn && wantHolder > wantNon ? 'non-holder has the larger discount: holder must get less' : 'must be equal'})`)
+            if (activating) {
+                // the same quotes with this pool's override set to TieredDiscount #2 (state override): what ON will do
+                const on = overrideTo(pool, PILOT_DISCOUNT)
+                const pH = await quote(h.address, t1, t0, fee, amountIn, mergeOverrides(h.funding ?? {}, on))
+                const pN = await quote(NON_HOLDER, t1, t0, fee, amountIn, on)
+                c(pH !== null && pN !== null, `with the pilot switched on (state override): quoter answers (holder ${pH ?? 'reverted'}, non-holder ${pN ?? 'reverted'})`)
+                if (pH !== null && pN !== null) c(wantHolder < wantNon ? pH.gt(pN) : pH.eq(pN), `with the pilot switched on: holder ${pH} vs non-holder ${pN} (${wantHolder < wantNon ? 'holder must get more' : 'must be equal'})`)
+            }
         })
     }
 }
@@ -195,8 +217,9 @@ async function canary() {
  * Every pool of the nine pinned factories (plan-constants FACTORY_CONTROLLERS), enumerated live from
  * their PoolCreated logs, not from a file. A current-factory pool must route through the OFM with
  * override 0x0, except an approved pilot pool (selected or not: stopping one pool leaves the other
- * running), which may be TieredDiscount #2. A legacy-factory pool must never reference TieredDiscount
- * #2 (its feeManager is immutable), and if it routes through the OFM, its override must be 0x0. Also
+ * running), which may be TieredDiscount #2 unless PILOT_TD2_UNREFERENCED=yes. A legacy-factory pool
+ * must never reference TieredDiscount #2 (its feeManager is immutable), and its OFM override must be
+ * 0x0 whatever its feeManager. Also
  * the OFM default (NoDiscount) and the Controller's default for the current factory (the OFM). Any
  * failed read aborts with exit 1 (fail-closed).
  */
@@ -208,13 +231,16 @@ async function pools() {
     const current = all.filter(p => p.factory === ADDR.factory)
     const legacy = all.filter(p => p.factory !== ADDR.factory)
     check(current.length > 0, `${current.length} current-factory pools and ${legacy.length} legacy-factory pools found from PoolCreated logs up to block ${head} (${FACTORY_CONTROLLERS.length} factories)`)
+    if (process.env.PILOT_TD2_UNREFERENCED && !['yes', 'no'].includes(process.env.PILOT_TD2_UNREFERENCED)) throw new Error('PILOT_TD2_UNREFERENCED must be yes, no or unset')
+    const strict = process.env.PILOT_TD2_UNREFERENCED === 'yes'
+    if (strict) console.log('PILOT_TD2_UNREFERENCED=yes: no pool may route through TieredDiscount #2, approved pilot pools included (a table change would move their fees)')
     let poolFailures = 0
     const poolCheck = (ok: boolean, msg: string) => { if (!ok) poolFailures++; check(ok, msg) }
     let on = 0
     for (const { pool, feeManager: fm } of current) {
         const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
         const pilot = APPROVED_PILOT_POOLS.includes(pool)
-        const okOverride = ov === ZERO || (pilot && ov === PILOT_DISCOUNT)
+        const okOverride = ov === ZERO || (pilot && ov === PILOT_DISCOUNT && !strict)
         if (ov === PILOT_DISCOUNT && pilot) { on++; console.log(`     pilot ON: ${pool}${PILOT_POOLS.includes(pool) ? '' : ' (approved, not in this PILOT_POOLS selection)'}`) }
         if (fm !== ADDR.ofm || !okOverride) poolCheck(false, `pool ${pool}: feeManager ${fm}, override ${ov}${pilot ? ' (pilot pool)' : ''}`)
     }
@@ -222,10 +248,9 @@ async function pools() {
     for (const { pool, factory, feeManager: fm } of legacy) {
         managers[fm] = (managers[fm] ?? 0) + 1
         if (fm === PILOT_DISCOUNT) poolCheck(false, `legacy pool ${pool} (factory ${factory}): feeManager is TieredDiscount #2`)
-        if (fm === ADDR.ofm) {
-            const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
-            if (ov !== ZERO) poolCheck(false, `legacy pool ${pool} (factory ${factory}) routes through the OFM with override ${ov}`)
-        }
+        // every legacy pool's OFM override must be 0x0 (inert unless its immutable feeManager is the OFM, but never expected)
+        const ov = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool])
+        if (ov !== ZERO) poolCheck(false, `legacy pool ${pool} (factory ${factory}) has OFM override ${ov}${fm === ADDR.ofm ? ' and routes through the OFM' : ' (its feeManager is not the OFM)'}`)
     }
     console.log(`     legacy pools by feeManager: ${Object.entries(managers).map(([m, n]) => `${m} ×${n}`).join(', ') || 'none'}`)
     check(poolFailures === 0, `every one of the ${current.length} current-factory pools routes through the OFM with override 0x0${on ? `, except ${on} pilot pool(s) on TieredDiscount #2` : ''}; none of the ${legacy.length} legacy pools references TieredDiscount #2 or has an OFM override`)

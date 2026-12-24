@@ -133,10 +133,10 @@ export async function executedSafeTxHashes(safe: string, fromBlock: number, toBl
  * minimum plus 20%, rounded up to 1,000. (Every file is measured against the state it will meet:
  * the Safe files touch distinct slots, and OFF files are generated only while their pool is on.)
  */
-export async function simulateSafeExec(safe: SafeSpec, to: string, data: string, nonce: number, targetOwnerSlot0: boolean) {
+/** `liveNonce`: the Safe nonce the caller verified (gas is measured at it); the caller re-checks it once at the end. */
+export async function simulateSafeExec(safe: SafeSpec, to: string, data: string, nonce: number, targetOwnerSlot0: boolean, liveNonce: number) {
     const hash = await safeTxHash(safe.address, to, data, nonce)
     const hashLocal = safeTxHashLocal(safe.address, to, data, nonce)
-    const liveNonce = Number(await must(safe.address, ABI.safe, 'nonce'))
     const byAddr = (a: string, b: string) => (BigInt(a) < BigInt(b) ? -1 : 1)
     const existingApprovals: string[] = []
     for (const o of safe.owners) if (BigInt((await must(safe.address, SAFE_IFACE, 'approvedHashes', [o, hash])).toString()) === 1n) existingApprovals.push(o)

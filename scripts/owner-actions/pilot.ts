@@ -5,7 +5,7 @@
 //
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, codeHash, mapLimit, must, provider, refusedNotOwner, simulate, writeJson } from './lib'
+import { ABI, ADDR, assertChain, codeHash, mapLimit, must, pinReadsAt, provider, refusedNotOwner, simulate, writeJson } from './lib'
 import { poolCreatedByFactory, poolOfLog, tieredTable } from './plan-constants'
 import { discountFor, mergeOverrides, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, word, ZERO } from './pilot-constants'
 import { targetSafe } from './safe-constants'
@@ -64,6 +64,9 @@ function byteDiff(a: string, b: string) {
 async function main() {
     await assertChain()
     const head = parseInt(await provider.send('eth_blockNumber', []), 16)
+    // every state read of this run (live state, tables, liquidity, balances, quotes, toggle calls) is at `head`;
+    // only the toggles' eth_estimateGas runs at the latest block
+    pinReadsAt(head)
 
     // ---- live state (re-read, not taken from the snapshot), every read pinned to `head` (liveState.block) ----
     // The pool list itself is live too: every PoolCreated log of the current factory up to `head`, so a

@@ -3,7 +3,7 @@
 // what migration.ts happened to write).
 import { ethers } from 'ethers'
 import { ABI, ADDR, call, codeHash, getLogs, mapLimit, must, pad32, provider } from './lib'
-import { APPROVED_PILOT_POOLS, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, ZERO } from './pilot-constants'
+import { APPROVED_PILOT_POOLS, holderPin, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, ZERO } from './pilot-constants'
 import { APPROVED_SAFE, executedSafeTxHashes, safeTxHashLocal, targetSafe } from './safe-constants'
 
 /**
@@ -20,8 +20,8 @@ export function runEnv(): Record<string, string> {
         env.EXPECT_THRESHOLD = String(SAFE.threshold)
     }
     if (process.env.PILOT_POOLS) env.PILOT_POOLS = PILOT_POOLS.join(',')
-    const holderEnv = process.env.PILOT_HOLDER || process.env.HOLDER
-    if (holderEnv) env.PILOT_HOLDER = ethers.utils.getAddress(holderEnv.trim())
+    const holderEnv = holderPin()
+    if (holderEnv) env.PILOT_HOLDER = ethers.utils.getAddress(holderEnv)
     return env
 }
 

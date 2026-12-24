@@ -50,7 +50,8 @@ const pwsh = (cmd: string, extra0: Env = {}, stop = false) => {
     const restored = Object.keys(extra).filter(k => k in ENV && extra[k] !== ENV[k])
     if (!extras.length && !restored.length && !stop) return parts.join(' ')
     const tail = [stop || extras.length || restored.length ? '$rc=$LASTEXITCODE' : '', ...extras.map(k => `$env:${k}=$null`), ...restored.map(k => `$env:${k}=${q(ENV[k])}`), stop ? `if ($rc -ne 0) { throw '${cmd.split(' ')[0]} failed: stop here' }` : ''].filter(Boolean)
-    return `${parts.join(' ')}; ${tail.join('; ')}`
+    // a command that cannot even start sets no exit code: reset it so $rc is $null (non-zero), never the previous 0
+    return `$global:LASTEXITCODE=$null; ${parts.join(' ')}; ${tail.join('; ')}`
 }
 
 function decode(data: string) {
@@ -86,19 +87,20 @@ const gas = (n: number) => n.toLocaleString('en-US')
  */
 function pilotCheck(table: string, on: Record<string, boolean>): [string, Env] {
     // full mode (start) pins the evidence holder pilot.ts chose, so every check uses that one holder;
-    // a fork-funded fallback is not pinned (check.ts finds that no live holder qualifies on its own)
+    // a fork-funded fallback is not pinned (check.ts finds that no live holder qualifies on its own).
+    // Without a pin the holder variables are printed empty, so a PILOT_HOLDER or HOLDER left in the shell
+    // cannot choose the holder (check.ts: a PILOT_HOLDER that is set, even to '', makes HOLDER ignored).
     const h = batch.state.evidenceHolder
-    const pin: Env = h && h.source !== 'fork-funded' && !ENV.PILOT_HOLDER ? { PILOT_HOLDER: h.address } : {}
+    const pin: Env = ENV.PILOT_HOLDER ? {} : h && h.source !== 'fork-funded' && batch.state.intent === 'start' ? { PILOT_HOLDER: h.address } : { PILOT_HOLDER: '', HOLDER: '' }
     // the mode and the pool scope are always explicit, so a PILOT_ROUTING_ONLY or PILOT_POOLS left in the
-    // shell cannot weaken a full-mode gate or narrow it (check.ts treats anything but 'yes' as full mode)
-    let stopping: Env = batch.state.intent === 'start' ? { ...pin, PILOT_ROUTING_ONLY: 'no' } : { PILOT_ROUTING_ONLY: 'yes' }
+    // shell cannot weaken a full-mode gate or narrow it (check.ts accepts only yes, no or unset)
+    let stopping: Env = { ...pin, PILOT_ROUTING_ONLY: batch.state.intent === 'start' ? 'no' : 'yes' }
     // a stop gates only the pools it can switch: a pool with a foreign override (warned at generation)
     // gets no OFF file, and expecting 0x0 for it would block the other pool's OFF
     const foreign: string[] = batch.state.intent === 'stop' ? batch.state.foreignOverrides ?? [] : []
     if (foreign.length) {
         on = Object.fromEntries(Object.entries(on).filter(([p]) => !foreign.includes(p)))
         if (!Object.keys(on).length) throw new Error('pilotCheck: every selected pool has a foreign override; nothing to check')
-        stopping = { ...stopping, PILOT_POOLS: Object.keys(on).join(',') }
     }
     const pools = Object.keys(on)
     stopping = { ...stopping, PILOT_POOLS: pools.join(',') }
@@ -157,10 +159,29 @@ export function render(): string {
         ...(st.intent === 'start' ? [['pilot.ts', {}] as [string, Env]] : []),
         ['migration.ts', { PILOT_INTENT: st.intent }], ['packet.ts', {}], ['audit.ts', { PILOT_INTENT: st.intent }],
     ]
+    // Files whose prerequisites can change between the audit and the execution get their own check before they
+    // execute, and the gates carry the same requirement: a table-B updateInfo file (01, 01b) needs nothing routing
+    // through TieredDiscount #2; an ON file needs its pool liquid, a qualifying holder and working pilot-on quotes.
+    const isTableB = (t: any) => /\/(01-canary-|01b-)/.test(t.file)
+    const genState = { table: st.tieredDiscount2Table ?? 'any', on: st.pilotOn }
+    const beforeOf = (t: any): { table: string; on: Record<string, boolean> } => {
+        const prev = batch.safeTransactions.filter((u: any) => u.nonce < t.nonce).sort((a: any, b: any) => b.nonce - a.nonce)[0]
+        return prev ? prev.stateAfter : genState
+    }
+    const onPoolOf = (t: any) => {
+        if (!/-pilot-on-/.test(t.file)) return null
+        const before = beforeOf(t)
+        const flipped = Object.keys(t.stateAfter.on).filter(p => t.stateAfter.on[p] && !before.on[p])
+        if (flipped.length !== 1) throw new Error(`${t.file}: an ON file must switch exactly one pool on (stateAfter ${JSON.stringify(t.stateAfter)}, before ${JSON.stringify(before)})`)
+        return flipped[0]
+    }
+    const withActivate = ([c, e]: [string, Env], pools: string[]): [string, Env] => (pools.length ? [c, { ...e, PILOT_ACTIVATE: pools.join(',') }] : [c, e])
+    const strictPools: [string, Env] = ['check.ts pools', { PILOT_TD2_UNREFERENCED: 'yes' }]
+    const activating = batch.safeTransactions.map(onPoolOf).filter((p: string | null): p is string => !!p)
     // a stop's only gate is routing: ownership, canary and pool-wide checks can fail for reasons OFF does not depend on
     const checks: [string, Env][] = STOP
         ? (Object.keys(st.pilotOn).some(p => !(st.foreignOverrides ?? []).includes(p)) ? [pilotCheck('any', st.pilotOn)] : [])
-        : [[`check.ts ownership ${ownershipCheck}`, {}], ...(st.canary.done ? [['check.ts canary', {}] as [string, Env]] : []), ['check.ts pools', {}], pilotCheck(st.tieredDiscount2Table ?? 'any', st.pilotOn)]
+        : [[`check.ts ownership ${ownershipCheck}`, {}], ...(st.canary.done ? [['check.ts canary', {}] as [string, Env]] : []), batch.safeTransactions.some(isTableB) ? strictPools : ['check.ts pools', {}], withActivate(pilotCheck(st.tieredDiscount2Table ?? 'any', st.pilotOn), activating)]
     L.push(`Before signing anything, regenerate and check (all read-only). ${Object.keys(ENV).length ? `The commands carry the environment this packet was generated with (${Object.keys(ENV).map(k => `\`${k}\``).join(', ')}); without it they would regenerate for a different Safe or pool selection, and \`migration.ts\` refuses that unless \`CONFIRM_SELECTION_CHANGE=yes\`.` : 'It was generated with no selection environment (the approved Safe and both pilot pools).'}`)
     L.push('')
     // The gates belong to the state this packet was generated from. Regenerating rewrites the batch, so the
@@ -180,6 +201,7 @@ export function render(): string {
     // one script block: a throw ends the whole sequence (separate pasted statements would run on)
     L.push('```powershell')
     L.push('& {')
+    L.push("  $ErrorActionPreference='Stop'")
     for (const [c, e] of regen) L.push(`  ${pwsh(c, e, true)}`)
     L.push('}')
     L.push('```')
@@ -193,7 +215,8 @@ export function render(): string {
         L.push('')
         L.push('```powershell')
         L.push('& {')
-        L.push(`  ${guard}; if ($LASTEXITCODE -ne 0) { throw 'safe-tx-batch.json is not the batch this packet was rendered from: run the gates of the regenerated PACKET.md' }`)
+        L.push("  $ErrorActionPreference='Stop'")
+        L.push(`  $global:LASTEXITCODE=$null; ${guard}; if ($LASTEXITCODE -ne 0) { throw 'safe-tx-batch.json is not the batch this packet was rendered from: run the gates of the regenerated PACKET.md' }`)
         for (const [c, e] of checks) L.push(`  ${pwsh(c, e, true)}`)
         L.push('}')
         L.push('```')
@@ -261,7 +284,15 @@ export function render(): string {
         if (pending[0].step === 1 && !st.canary.done) L.push(`3. After step 1 only, run ${canaryHow}. Before step 2, ${both(['check.ts canary', {}])} must pass: it finds the Safe's \`ExecutionSuccess\` for the canary's hash. Stop if it fails.`)
         else if (!st.canary.done) L.push(`3. The canary has not been executed yet: run ${canaryHow}, and ${both(['check.ts canary', {}])} must pass before the next step.`)
         else L.push(`3. The canary is done (${both(['check.ts canary', {}])} passes).`)
-        L.push(`4. After step ${steps.length}, run ${both(['check.ts ownership post', {}])}.`)
+        // step 2 moves the OFM (the pilot toggles' contract): check the routing right after it, with the canary's table
+        if (pending.some((x: any) => x.step === 2)) {
+            const canaryTxs = batch.safeTransactions.filter((t: any) => /\/01(alt)?-canary-/.test(t.file))
+            const after = st.canary.done
+                ? both(pilotCheck(st.tieredDiscount2Table ?? 'any', st.pilotOn))
+                : canaryTxs.length ? canaryTxs.map((t: any) => `${both(pilotCheck(t.stateAfter.table, t.stateAfter.on))} (if \`${t.file.split('/')[1].split('-')[0]}\` was executed)`).join(', or ') : `the "Check after it executes" command of the canary file that was executed`
+            L.push(`4. Right after step 2 (it moves the OverridableFeeManager to the Safe), also run ${both(['check.ts pools', {}])} and the pilot check ${after}.`)
+        }
+        L.push(`${pending.some((x: any) => x.step === 2) ? 5 : 4}. After step ${steps.length}, run ${both(['check.ts ownership post', {}])}.`)
     }
     L.push('')
     L.push('Never send `renounceOwnership()`, `Controller.transferFactoryOwnership(...)` or `factory.setOwner(...)`.')
@@ -293,6 +324,9 @@ export function render(): string {
             L.push(`| Approvals at generation | ${ex.existingApprovals.length ? ex.existingApprovals.map((a: string) => `\`${short(a)}\``).join(', ') : 'none'}; "Sign On-Chain" still needed from ${ex.approvalsStillNeeded} owner${ex.approvalsStillNeeded === 1 ? '' : 's'}${ex.approvalsStillNeeded ? ` (simulated: ${ex.approvers.map((a: string) => `\`${short(a)}\``).join(', ')}, ${ok(ex.approveHash.every((a: any) => a.ok))})` : ''} |`)
             L.push(`| execTransaction | from an owner who has not approved (simulated: \`${short(ex.executor)}\`; executable from the VinuSafe UI: ${ok(ex.uiExecutable)}): ${ok(ex.execTransaction.ok)}; with no approvals it reverts with \`GS025\`: ${ok(ex.withoutApprovalRevertsGS025)} |`)
             L.push(`| Gas | measured minimum ${gas(ex.execTransaction.minGasLimit)} (at nonce ${ex.execTransaction.measuredAtNonce}); **gas limit to use: ${gas(ex.execTransaction.gasLimitToUse)}** |`)
+            if (isTableB(t)) L.push(`| Check before it executes | ${both(strictPools)} (nothing may route through TieredDiscount #2 when its table changes) |`)
+            const onPool = onPoolOf(t)
+            if (onPool) L.push(`| Check before it executes | ${both(withActivate(pilotCheck(beforeOf(t).table, beforeOf(t).on), [onPool]))} (the pool still has liquidity, the holder qualifies, and the quotes with the pilot switched on show the discount) |`)
             L.push(`| Check after it executes | ${both(pilotCheck(t.stateAfter.table, t.stateAfter.on))} |`)
             L.push('')
             L.push(`Data: \`${file.data}\``)
@@ -303,7 +337,7 @@ export function render(): string {
         L.push('1. Open the VinuSafe UI on chain 207 and connect to the Safe. Check that the address it shows is exactly the target Safe above. The UI loads a file into whichever Safe is connected; it does not check the file\'s `safeAddress`.')
         L.push('2. "Load a transaction file" → pick the file. Check that "Nonce" and "Hash" equal the values in the file\'s table above, and that "Arguments" match. If they differ, stop and regenerate.')
         L.push(`3. Owners who have not approved yet, one after another, until ${threshold - 1} approval${threshold > 2 ? 's' : ''} exist (the file's "Approvals at generation" row says how many are still needed; the UI shows "Sign On-Chain" only while fewer exist): "Sign On-Chain" (sends \`approveHash\`), then "Export Transaction" and pass the file on.`)
-        L.push(`4. Then an owner who has not approved (the ${threshold}${threshold === 2 ? 'nd' : threshold === 3 ? 'rd' : 'th'} signature): load it, check nonce and hash again, then "Execute" with at least the file's gas limit to use. An owner who already approved can't execute from the UI: it shows them "You have already signed this transaction" and no Execute button. So never let every owner approve; the last one executes instead.`)
+        L.push(`4. Then an owner who has not approved (the ${threshold}${threshold === 2 ? 'nd' : threshold === 3 ? 'rd' : 'th'} signature): load it, check nonce and hash again, run the file's "Check before it executes" command if its table has one (stop if it fails), then "Execute" with at least the file's gas limit to use. An owner who already approved can't execute from the UI: it shows them "You have already signed this transaction" and no Execute button. So never let every owner approve; the last one executes instead.`)
         L.push('5. Check the receipt has `ExecutionSuccess` with that hash, the Safe nonce went up by one, and the file\'s "Check after it executes" command passes.')
         L.push('')
         const has = (re: RegExp) => batch.safeTransactions.some((t: any) => re.test(t.file))
