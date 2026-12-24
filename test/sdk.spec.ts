@@ -9,6 +9,7 @@ import hre from 'hardhat'
 hre.tracer.enabled = false
 
 import { ethers } from "hardhat"
+import type { Contract, ContractFactory } from "ethers"
 import { time } from "@nomicfoundation/hardhat-network-helpers"
 
 import VinuSwap from '../sdk/core'
@@ -24,18 +25,18 @@ const expect = chai.expect
 
 let deployer: any
 
-let controllerBlueprint : hre.ethers.ContractFactory
-let tieredDiscountBlueprint : hre.ethers.ContractFactory
-let noDiscountBlueprint : hre.ethers.ContractFactory
-let factoryBlueprint : hre.ethers.ContractFactory
-let poolContractBlueprint: ethers.ContractFactory
-let quoterBlueprint : hre.ethers.ContractFactory
-let routerBlueprint : hre.ethers.ContractFactory
-let nftDescriptorLibraryBlueprint : hre.ethers.ContractFactory
-let positionDescriptorBlueprint : hre.ethers.ContractFactory
-let positionManagerBlueprint : hre.ethers.ContractFactory
+let controllerBlueprint : ContractFactory
+let tieredDiscountBlueprint : ContractFactory
+let noDiscountBlueprint : ContractFactory
+let factoryBlueprint : ContractFactory
+let poolContractBlueprint: ContractFactory
+let quoterBlueprint : ContractFactory
+let routerBlueprint : ContractFactory
+let nftDescriptorLibraryBlueprint : ContractFactory
+let positionDescriptorBlueprint : ContractFactory
+let positionManagerBlueprint : ContractFactory
 
-let erc20Blueprint : hre.ethers.ContractFactory
+let erc20Blueprint : ContractFactory
 let noDiscountContract : any
 let factoryContract : any
 let poolContract: any

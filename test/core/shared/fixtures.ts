@@ -25,7 +25,7 @@ async function tokensFixture(): Promise<any> {
 // Monday, October 5, 2020 9:00:00 AM GMT-05:00
 export const TEST_POOL_START_TIME = 1601906400
 
-export const poolFixture: any = async function (): any {
+export const poolFixture: any = async function (): Promise<any> {
   const { factory } = await factoryFixture()
   const { token0, token1, token2 } = await tokensFixture()
 

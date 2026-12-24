@@ -1,7 +1,9 @@
-import { Fixture } from 'ethereum-waffle'
 import { ethers } from 'hardhat'
 import { v3RouterFixture } from './externalFixtures'
-import { constants } from 'ethers'
+import { constants, Wallet } from 'ethers'
+
+// The shape of ethereum-waffle's Fixture (that package is not a dependency here); these fixtures take only the wallets
+export type Fixture<T> = (wallets: Wallet[]) => Promise<T>
 
 const completeFixture: Fixture<{
   weth9: any

@@ -9,6 +9,7 @@ import hre from 'hardhat'
 hre.tracer.enabled = false
 
 import { ethers } from "hardhat"
+import type { Contract, ContractFactory } from "ethers"
 import { time } from "@nomicfoundation/hardhat-network-helpers"
 import { splitSignature } from 'ethers/lib/utils'
 
@@ -17,18 +18,18 @@ const expect = chai.expect
 
 let deployer: any
 
-let controllerBlueprint : hre.ethers.ContractFactory
-let tieredDiscountBlueprint : hre.ethers.ContractFactory
-let overridableFeeManagerBlueprint : hre.ethers.ContractFactory
-let noDiscountBlueprint : hre.ethers.ContractFactory
-let factoryBlueprint : hre.ethers.ContractFactory
-let poolContractBlueprint: ethers.ContractFactory
-let routerBlueprint : hre.ethers.ContractFactory
-let nftDescriptorLibraryBlueprint : hre.ethers.ContractFactory
-let positionDescriptorBlueprint : hre.ethers.ContractFactory
-let positionManagerBlueprint : hre.ethers.ContractFactory
+let controllerBlueprint : ContractFactory
+let tieredDiscountBlueprint : ContractFactory
+let overridableFeeManagerBlueprint : ContractFactory
+let noDiscountBlueprint : ContractFactory
+let factoryBlueprint : ContractFactory
+let poolContractBlueprint: ContractFactory
+let routerBlueprint : ContractFactory
+let nftDescriptorLibraryBlueprint : ContractFactory
+let positionDescriptorBlueprint : ContractFactory
+let positionManagerBlueprint : ContractFactory
 
-let erc20Blueprint : hre.ethers.ContractFactory
+let erc20Blueprint : ContractFactory
 let noDiscountContract : any
 let factoryContract : any
 let poolContract: any
@@ -69,7 +70,7 @@ export default async function getPermitNFTSignature(
     spender: string,
     tokenId,
     deadline,
-    permitConfig
+    permitConfig?
     ) {
     const [nonce, name, version, chainId] = await Promise.all([
         permitConfig?.nonce ?? positionManager.positions(tokenId).then((p) => p.nonce),
@@ -117,7 +118,7 @@ export default async function getPermitNFTSignature(
     )
     }
 
-const checkQuery = async (methodName : string, params : Array<any>, expected : Array<any>, referenceContract : ethers.Contract | undefined = undefined) => {
+const checkQuery = async (methodName : string, params : Array<any>, expected : Array<any>, referenceContract : Contract | undefined = undefined) => {
     if (!referenceContract) {
         referenceContract = poolContract
     }
@@ -1171,7 +1172,7 @@ describe('test VinuSwapPool', function () {
 
             describe('controller usage', function () {
                 let controllerContract : any
-                let mockPoolBlueprint :  hre.ethers.ContractFactory
+                let mockPoolBlueprint :  ContractFactory
                 let mockPoolContract : any
                 let alice, bob, charlie, dan
 

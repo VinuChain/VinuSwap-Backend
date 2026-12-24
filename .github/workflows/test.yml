@@ -51,6 +51,11 @@ jobs:
           rm -rf ~/.cache/hardhat-nodejs/compilers-v2
           npx hardhat compile || { fix_solc_perms; npx hardhat compile; }
 
+      - name: Typecheck
+        # The tsconfig project (tests, hardhat.config.ts and what they import). After
+        # compile: sdk/core.ts imports the typechain-types that compile generates.
+        run: npx tsc --noEmit -p .
+
       - name: Contract sizes (EIP-170 headroom)
         # NFPM and Factory sit within ~300 bytes of the 24576-byte limit; the
         # hardhat network allows unlimited size, so this is the only visible gauge
