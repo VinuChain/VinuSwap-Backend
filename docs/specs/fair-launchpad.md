@@ -129,7 +129,7 @@ evidence file records two re-runs.
 | **VinuSafe** `0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a` | `VERSION()` = `1.4.1`, `getThreshold()` = 2, `getOwners()` = 3 owners, `nonce()` = 22 | Safe proxy |
 | VinuSafe internals at block 15,716,879 | singleton (storage slot 0) `0x4C8E030234284C3A857cFA413b0D793aB8844429`; `getModulesPaginated(0x1, 10)` = no modules; guard slot = 0; fallback handler `0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850` | a module or guard would bypass or change the 2-of-3 rule |
 | `vc_getRules` (current epoch, read at block 15,716,879) | `Blocks.MaxBlockGas` = **20,500,000**; `Economy.Gas.MaxEventGas` = **10,028,000**; `EventGas` = 28,000 | In [VinuChain/VinuChain](https://github.com/VinuChain/VinuChain) at `183d158`: the node enforces `MaxBlockGas` per block, dropping events past the limit (`gossip/c_block_callbacks.go`, `spillBlockEvents`). It counts each transaction's gas **limit**, not the gas used (`eventcheck/epochcheck/epoch_check.go`, `CalcGasPowerUsed`). An event may use at most `MaxEventGas`, including its own `EventGas`, so one transaction's gas limit can't exceed 10,000,000, minus any parent and extra-data gas |
-| Runtime size of a VinuSwap pool (VINU/WVC 10000) at block 15,716,879 | **22,158 bytes**, so deploying one costs at least 22,158 × 200 = **4,431,600 gas** in code deposit alone | every pool has the same bytecode. This is the lower bound section 5.5 uses |
+| Runtime size of a VinuSwap pool (VINU/WVC 10000) at block 15,716,879 | **22,158 bytes**, so deploying one costs at least 22,158 × 200 = **4,431,600 gas** in code deposit alone | every pool's runtime has the same **length**. The bytes differ only in the immutables the constructor embeds (`factory`, `token0`, `token1`, `fee`, `tickSpacing`, …; `VinuSwapPool.sol:44–53`), which don't change the length. This is the lower bound section 5.5 uses |
 | `eth_estimateGas` of `createStandardPool(factory, A, B, 10000, 2^96)` from a random address, three fresh pairs | 4,681,924 – 4,681,936 gas across runs (4,681,926 at block 15,716,879) | corroborates the lower bound. An estimate can overstate the cost, so the bound rests on the code deposit |
 
 What this means for the launchpad:
@@ -582,9 +582,11 @@ the graduation window closes, so funds can never be stuck.
    `endTime + 7 days`. `VinuSwapFactory.owner() == controller`,
    `Controller.defaultTickSpacing(factory, 10000) == 200`, and
    `Controller.defaultFeeManager(factory)` still equals the launch's
-   snapshot (section 4.2). If the Controller owner changed either default,
-   graduation reverts, and the launch fails and refunds after the window
-   (section 7).
+   snapshot (section 4.2). These are checked when `graduate()` runs, not
+   watched in between. While either default differs from the snapshot,
+   graduation reverts. If the Controller owner restores both within the
+   window, graduation works again. If either still differs when the window
+   closes, the launch fails and refunds (section 7).
 1. **Amounts** (integer arithmetic, rounding down):
    - raised `R` (section 5.2);
    - LP quote `Q = R · lpQuoteBps / 10⁴`;
@@ -730,7 +732,7 @@ make that impossible within one block:
   graduation, whose own pool and token use about 5–6M gas. This holds even
   for an attacker who sees the graduation in the mempool and gets every
   transaction of theirs ordered first. It also holds for the Controller
-  owner's `createPool`, which deploys the same pool bytecode. The factory
+  owner's `createPool`, which deploys the same pool creation code, so its runtime has the same length. The factory
   writes `getPool` only after deploying a pool (`VinuSwapFactory.sol:46–51`
   at `11931b8`; the T5 fork tests run against the live factory), so there's
   no cheaper way to make `getPool` non-zero.
@@ -832,7 +834,7 @@ the Deployer EOA today, and VinuSafe after
 | OverridableFeeManager owner | `setFeeManagerOverride(pool, …)` / `setDefaultFeeManager` | can only **lower** the swap fee (`actualFee <= fee`), down to zero LP fee revenue, or halt swaps after graduation with a reverting manager. Graduation itself makes no swap, so it isn't affected. It can't take LP funds ([OWNERSHIP.md](../OWNERSHIP.md)) |
 | Controller owner | `setFeeProtocol(pool, …)` | takes 10–25% of the swap fees as protocol fee |
 | Controller owner, or any of the Controller's share accounts | `collectProtocolFees(pool, …)` (`Controller.sol:210–262`) | moves the protocol fee already accrued (only after `setFeeProtocol`) to the Controller's fixed share accounts. It can't touch the Launch LP's liquidity or its LP fees |
-| Controller owner | `setDefaultTickSpacing(factory, 10000, x)` or `setDefaultFeeManager(factory, y)`, to **any** value that differs from the launch's snapshot (zero included) | every launch that hasn't graduated yet can't graduate (section 5.3, step 0). It fails and refunds after the window (section 5.2) |
+| Controller owner | `setDefaultTickSpacing(factory, 10000, x)` or `setDefaultFeeManager(factory, y)`, to **any** value that differs from the launch's snapshot (zero included) | while the change lasts, no launch that hasn't graduated can graduate (section 5.3, step 0). If the owner restores the snapshot values within the window, graduation works again. If not, the launch fails and refunds after the window (section 5.2) |
 | Controller owner | `transferFactoryOwnership` | detaches the factory, so `createStandardPool` reverts. Same effect as above |
 | Controller owner | `createPool(…)` with any parameters | can't block a launch: it can't know the token's address early, and it is subject to the same one-block limit as anyone (section 5.5) |
 
@@ -940,7 +942,8 @@ the second. Before `commit` is offered, the sale page shows:
 - the team's share of the supply that isn't burned, both if the sale fills
   and if it raises only `softCap` (section 5.1);
 - the inherited powers (section 7), including that a change to the
-  Controller's defaults makes the launch fail and refund.
+  Controller's defaults blocks graduation while it lasts, and makes the
+  launch fail and refund if it lasts until the graduation window closes.
 
 The buyer must acknowledge a pre-commit warning before the first `commit`.
 It's stored like the token acknowledgement, under
@@ -1115,7 +1118,7 @@ Actors:
 | T3 | The token is minted, taxed, paused or blacklisted later | `LaunchToken` has no owner and no such code | the token's ABI has no privileged functions; transfers are exact |
 | T4 | A sniper buys before others at a lower price | Fixed price, pro-rata fills | allocations are the same whatever the commit order |
 | T5 | The launch pool is created early: at a bad price, with edge ticks filled to `maxLiquidityPerTick`, with many tiny ticks, or with liquidity just above `P` | Graduation only uses a candidate with no pool, and creates it itself at `P` (safety, unconditional). The candidates depend on the previous block's hash, and one block can take at most four of the five (liveness, given the ordering property, section 5.5) | **synthetic fork tests**, both token orders, with the fork's block gas limit raised so the setup fits: pools created for candidates 0–3 (by `createStandardPool` and by the owner's `createPool`), then graduation picks candidate 4 and mints at exactly `P`; all five taken makes `graduate()` revert, and a later block succeeds. **Production-limit checks**: the live pool runtime × 200 × 5 > `MaxBlockGas`, and `graduate()`'s measured gas limit fits beside at most three pool creations in a 20,500,000 block |
-| T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot unchanged, then reverts; refunds after the window (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work |
+| T6 | The Controller's defaults change between `createLaunch` and graduation | Graduation requires the snapshot values when it runs, and reverts otherwise; refunds if they're still changed when the window closes (section 7) | each default changed to zero and to another valid value, then graduation reverts, then refunds work after the window; each default changed and then restored within the window, then graduation succeeds |
 | T7 | Standard pools are switched off, so graduation can't happen | Fail and refund after `endTime + 7 days` | defaults zeroed, then `Failed`, then `refund()` returns every commitment |
 | T8 | The launchpad owner's key is compromised | The owner can only pause new launches and hand over ownership | every public function, called by the owner, can't move funds; the pause leaves existing launches working |
 | T9 | Fee-manager or Controller owner abuse on a launch pool | Inherited trust, disclosed (section 7) and shown on the pool page (F-TRUST #129, F-LAUNCH) | F-LAUNCH shows these values |
@@ -1189,10 +1192,17 @@ threat T1–T16 and T21 above. At minimum:
 - the section 6 rehearsal, with both Safe transactions executed through the
   impersonated owners, and the validation scripts' hash check;
 - invariants and fuzzing:
-  - token conservation: `Σ tokens owed to buyers` + tokens in the Launch LP
-    + `T` + tokens sent to the dead address + the remainder held by
-    `LaunchSale` `== totalSupply`;
-  - every buyer's owed tokens are covered: `Σ tokens ≤ sold`;
+  - token conservation, checked once in the state right after
+    `graduate()`, from the amounts graduation itself moved:
+    `token.balanceOf(LaunchSale) == sold`, `token.balanceOf(LaunchVesting)
+    == T`, the dead address received exactly `(S − sold)` plus the LP
+    allocation the mint didn't take, and `sold` + the launch tokens the
+    mint took (its return value) + `T` + that burned amount
+    `== totalSupply`. It uses the mint's own figures, not the pool's or the
+    position's later balances, which trading changes;
+  - buyers stay covered after every `claim()`: the tokens still owed to
+    buyers who haven't claimed are at most `token.balanceOf(LaunchSale)`,
+    and `Σ tokens claimed + Σ tokens owed ≤ sold`;
   - WVC solvency: `Σ refunds + Σ charged == Σ commits`, and graduation pays
     out exactly `R ≤ Σ charged` (LP quote, proceeds, and the WVC the mint
     didn't take), so every buyer can always claim or refund, in every
