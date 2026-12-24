@@ -87,11 +87,11 @@ All on-chain reads were taken from `https://rpc.vinuchain.org` (chain 207) on 20
    - **L. Zero fee, native output.** The swap pays the router and plain `unwrapWETH9` pays the trader. The payee is unchanged, and the router is clean.
    - **M. Legacy router 1,** native VC in, USDT out on the legacy USDT/WVC 0.25% pool. The gross (1348082 raw USDT) equals the legacy quoter's quote and the same swap without a referral, and the fee is `floor(gross × 50 / 10000)` = 6740. The receipt holds `Transfer(legacy router → payee)`, and the legacy router keeps nothing.
    - **N. Discount through the fee path.** On the same legacy pool, a trader holding exactly the tier-0 threshold of VINU got 1345635 raw USDT gross both with and without the referral fee, against 1345466 for a trader without VINU. The VINU balance was set with `hardhat_setStorageAt` on the fork.
-   - **O. Balance-dependent edge.** This was a multi-hop exact output of 1e26 VINU (VINU ← WVC ← USDT on legacy 1) by a trader holding 5e25 VINU less than the tier-0 threshold, so that receiving the output first lifts them over it. It cost 39304 raw USDT when the output was paid to the trader, and 39309 when it was paid to the router and then swept, as the fee step requires.
+   - **O. Balance-dependent edge.** This was a multi-hop exact output of 100 million VINU (raw 1e26; VINU ← WVC ← USDT on legacy 1) by a trader holding 50 million VINU less than the tier-0 threshold, so that receiving the output first lifts them over it. It cost 39304 raw USDT when the output was paid to the trader, and 39309 when it was paid to the router and then swept, as the fee step requires.
 7. **The discount reads `tx.origin`, and is live on the legacy pools.**
    - `TieredDiscount.computeFee` calls `computeFeeFor(fee, tx.origin)`, which reads the VINU balance of `tx.origin` when each pool prices its swap. The repo's tests prove that this holds through router → pool → OverridableFeeManager: an EOA that holds the discount token is discounted, and a calling contract that holds it is not (`test/vinuswap-deltas.spec.ts`, "TieredDiscount follows tx.origin through router -> pool -> OverridableFeeManager").
    - **Current factory:** the live `OverridableFeeManager.defaultFeeManager()` is NoDiscount `0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be`, and the USDT/WVC pool has no override, so the discount is off there until the Phase 5 discount pilot.
-   - **Legacy pools:** the five legacy pools in the allowlist return `feeManager()` = TieredDiscount `0x58818859dD0179498c530f549270F40fEB48579E` directly, so the discount is live there today. The tiers are 1e29 VINU for 5%, 5e29 for 10%, 1e30 for 25%, 5e30 for 50% and 1e31 for 75%.
+   - **Legacy pools:** the five legacy pools in the allowlist return `feeManager()` = TieredDiscount `0x58818859dD0179498c530f549270F40fEB48579E` directly, so the discount is live there today. The tiers are 100 billion VINU for 5%, 500 billion for 10%, 1 trillion for 25%, 5 trillion for 50% and 10 trillion for 75% (raw 1e29, 5e29, 1e30, 5e30 and 1e31; VINU has 18 decimals).
    - VinuSwap-Frontend ADR 0002 already relies on `tx.origin` staying the trader's EOA.
 8. **Protocol fees.** `slot0().feeProtocol` is 0 on the current-factory USDT/WVC, VINU/WVC and VINU/USDT pools. The legacy pools still return 85 (5/5) and accrue protocol fees to the legacy Controller, so this spec doesn't claim that VinuSwap has no fee income. The off-chain option below is rejected on enforcement and operations, not on funding.
 
@@ -166,15 +166,16 @@ The widget refuses to start, with an error naming the field, if:
 
 Before confirmation it also refuses a `feeRecipient` that equals the connected trader, which would make the trader pay themselves and break the displayed figures. It also refuses one that equals any token on the chosen route, intermediates included.
 
-**Configuration transport in iframe mode.** In iframe mode, the embed script passes `feeBips` and `feeRecipient` to `/embed` in the iframe URL's query, as it already passes the tokens. VinuSwap-Frontend's `public/widget.js` builds that URL, and `/embed` is served with `frame-ancestors *`. The rules:
+**Configuration transport in iframe mode.** In iframe mode, the embed script passes `feeBips` and `feeRecipient` to `/embed` in the iframe URL's query, next to the tokens. VinuSwap-Frontend's `public/widget.js` builds that URL, and `/embed` is served with `frame-ancestors *`. The script lowercases token addresses; it passes `feeRecipient` with its case unchanged, so the EIP-55 check still applies. The rules:
 
 - `/embed` honours the referral fields only when it is framed (`window.top !== window.self`). As a top-level page it ignores them and swaps with no fee, so a shared `/embed?...` link can't charge a fee under VinuSwap's name.
 - The swap route `/` and every other route never read the referral fields.
+- Button mode (`data-mode="button"`) opens `/` in a new tab, so it carries no referral fee. If referral fields are set together with button mode, the script reports an error in the integrator's console and renders nothing, so an integrator can't believe they are earning when they are not.
 - When framed, the fee row says the fee is set by the embedding site, and names its origin where the browser exposes it (`location.ancestorOrigins`, or else `document.referrer`).
 
 The remaining risk is a hostile site that frames `/embed` with its own fee. That is the integrator case: the fee is disclosed and capped at 1%.
 
-**Route and router.** The widget chooses its route as VinuSwap's swap route does. It quotes each candidate with that route's own quoter, and takes the best net output (or least input) after the fee. Every route lies within one router's factory. The chosen router is used for:
+**Route and router.** The widget chooses its route by VinuSwap's swap-route rule (VinuSwap-Frontend `src/common/swapRoute.ts`): the best direct route, unless the best multi-hop route beats it by more than 1% (`MULTI_HOP_PREFERENCE_BPS` = 100), in output for exact input or in required input for exact output. It quotes each candidate with that route's own quoter. Every candidate carries the same `feeBips`, and the net `gross − floor(gross × feeBips / 10000)` never decreases as the gross grows, so ranking candidates on gross output gives the same choice as ranking them net of the fee, apart from rounding ties. Every route lies within one router's factory. The chosen router is used for:
 
 - the ERC-20 approval (the spender);
 - the `multicall` and its fee step;
@@ -216,10 +217,17 @@ Native VC input:
 - `msg.value` is the exact input amount, or `amountInMaximum` for exact output.
 - Every native-input swap includes `refundETH()` (step 3). The router wraps only the VC a swap actually uses, and any unspent VC left in it could be taken by anyone's `refundETH`.
 
-**Limits from slippage.** Let `s` be the trader's slippage tolerance in basis points.
+**Limits from slippage.** Let `s` be the trader's slippage tolerance in basis points. The limits are:
 
 - **Exact input:** `netMin = floor(simNet × (10000 − s) / 10000)`, where `simNet` is the simulated net output.
 - **Exact output:** `amountInMaximum = ceil(simIn × (10000 + s) / 10000)`, where `simIn` is the simulated input.
+
+The limits are built into the transaction being simulated, so the widget derives them in this order:
+
+1. **Provisional limits.** Apply the formulas to the trader-addressed quote: its net output after the fee for exact input, or its input for exact output. For an ERC-20 input, the approval must cover the exact input amount, or the provisional `amountInMaximum`.
+2. **First simulation.** After any approval, simulate the transaction with the provisional limits (and, for native exact output, `msg.value` = the provisional `amountInMaximum`). That gives `simNet` or `simIn`.
+3. **Final limits.** Apply the formulas to `simNet` or `simIn`, and build the final calldata and value. If the final `amountInMaximum` exceeds the allowance, ask for more allowance first.
+4. **Final simulation.** Simulate that exact final transaction (see **The simulation sets the figures**). It must succeed, and it supplies the displayed figures. The widget never signs calldata it hasn't simulated in its final form.
 
 The widget refuses to build a swap whose quoted net output, `netMin`, or exact-output amount is 0 ("amount too small"). A zero minimum would let the swap pay the trader nothing.
 
@@ -249,7 +257,7 @@ The exchange rate shown is net of the fee. The rows are present whenever `feeBip
 **Quotes and simulation.**
 
 - **Quotes choose the route.** The quoter executes `pool.swap`, so a `tx.origin`-keyed fee manager prices a quote for whoever `tx.origin` is. Before a wallet connects, the widget may show indicative quotes from no particular address. Once a wallet connects, every quote is an `eth_call` from the trader's address, refreshed on connect and before confirmation. An anonymous quote can differ for a trader who is eligible for a discount.
-- **The simulation sets the figures.** Before asking the wallet to sign, the widget runs `eth_call` on the exact transaction it will send, from the trader's address, with the same value. It pins the simulation and the router balance read to the same block. The confirmation figures come from that simulation:
+- **The simulation sets the figures.** Before asking the wallet to sign, the widget runs `eth_call` on the exact final transaction it will send (step 4 of **Limits from slippage**), from the trader's address, with the same value. It pins the simulation and the router balance read to the same block. The confirmation figures come from that simulation:
   - an exact-input method returns its output, which gives `simGross` (and `simNet` after the fee);
   - an exact-output method returns its input (`amountIn`), which gives `simIn`. Its output is the signed `amountOut`.
 
@@ -305,9 +313,10 @@ So the official widget's guarantee is on chain, and the display is the disclosur
   - for native output, the fee recomputed from the receipt and the decoded input equals the payee's delta.
 - **Discount (fork).** A tier-0 VINU holder on a legacy pool gets the same gross with and without the referral fee (case N).
 - **Configuration rejection (unit).** Each invalid `feeBips` and `feeRecipient` listed above is refused before any transaction is built, with an error naming the field. That includes a fee above 100, each router as payee, the trader as payee, and a route token as payee.
-- **Transport (unit).** `/embed` as a top-level page, and `/`, ignore referral fields in the URL. Framed `/embed` honours them and labels the fee as set by the embedding site.
+- **Transport (unit).** `/embed` as a top-level page, and `/`, ignore referral fields in the URL. Framed `/embed` honours them and labels the fee as set by the embedding site. The embed script keeps `feeRecipient`'s case, and refuses referral fields in button mode.
 - **Simulation and route (unit or fork).**
   - A transaction that reverts with empty data counts as a failed simulation, and the wallet does not open.
+  - The transaction the wallet is asked to sign is byte-identical, in calldata and value, to the final simulated one.
   - A refreshed simulation that fails the signed limits forces a new confirmation.
   - A route whose quoted `sqrtPriceX96After` sits at the price limit is declined.
   - A zero minimum is refused.
