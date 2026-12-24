@@ -10,12 +10,13 @@ Research date: 2026-12-24. Sources are repo code, audit PDFs in those repos, EIP
 
 - **(a) The session key as an EOA.** Designed and supported in MetaMask Delegation Framework / ERC-7715, Coinbase Spend Permissions, and Alchemy Modular Account v2 (runtime validation). Also possible at contract level in Ithaca Account, and in Kernel only by installing the EOA as an executor, which bypasses Kernel's permission policies.
 - **(b) The signer of the outer transaction that submits the UserOp bundle.** The only path for Kernel permissions and for Smart Sessions UserOps. That is normally a bundler. Before EntryPoint v0.9 the direct `handleOps` caller may be an intermediary contract, so it need not be `tx.origin`; v0.9 requires them to be the same EOA (see Background below). A session-key EOA can submit the bundle itself ("self-bundling"), and is then `tx.origin`.
+- **(b′) A relay that is not ERC-4337.** Porto / Ithaca Account's normal path: Ithaca's relay sends intents through its Orchestrator, so the relay is `tx.origin` (section 6, "Normal path is a relay").
 - **(c) The user's EOA.** Only when the user's wallet signs the outer transaction.
 
 What this means for the VinuSwap constraints:
 
-- A discount based on `balanceOf(tx.origin)` reads the **session key's** VINU balance in case (a), and the bundler's in case (b). It never reads the user's. In this repo the read is `computeFeeFor(fee, tx.origin)` at `contracts/periphery/TieredDiscount.sol:54`.
-- Payback is keyed on the transaction sender (see the design doc, "VinuChain node" facts), so it would refund the session key or the bundler.
+- A discount based on `balanceOf(tx.origin)` reads the **session key's** VINU balance in case (a), and the bundler's or relay's in cases (b) and (b′). It never reads the user's. In this repo the read is `computeFeeFor(fee, tx.origin)` at `contracts/periphery/TieredDiscount.sol:54`.
+- Payback is keyed on the transaction sender (see the design doc, "VinuChain node" facts), so it would refund the session key, the bundler or the relay.
 - Case (a) meets "no relayer, no bundler, no paymaster", but the session key must hold native VC for gas.
 - `msg.sender` at the DEX is a separate question. Account-execution systems (Alchemy, Kernel, Safe, Ithaca, and the MetaMask Delegation Framework itself) can call the DEX **from the user's account**. The permissions MetaMask's extension exposes cannot: they allow only token transfers, so tokens leave the user's account before any swap (section 2, "No swap permission"). Spend Permissions moves tokens **to the spender**, which then trades as itself.
 
