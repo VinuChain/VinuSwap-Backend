@@ -1256,7 +1256,10 @@ audited contracts, not from the indexer.
       stored revision and it adopted that one, or because a rewrite
       mark is in force; all fields present;
     - `factories-only`: the route has factory lists but no snapshot it
-      can serve (below); only the factory union and `servedAt`, with no
+      can serve (below); only the factory union (which, in every
+      response, includes the route's own compiled-in factory list, so a
+      tab on an older bundle still gets a newer build's factories) and
+      `servedAt`, with no
       revision, verified list, blacklist or `readAt`. It is always a
       failed policy read, but its factories still count for eligibility.
 
@@ -1329,7 +1332,9 @@ audited contracts, not from the indexer.
   So `main` is published fast-forward only: a rollback is a new revert
   commit, never a reset or a force push, and a fenced commit (below) never
   becomes `main`'s tip again (section 12, Lists#119). After a reset or
-  rewrite, every refresh that observes the new history fails, which fails
+  rewrite, every refresh whose compare against the held revision
+  returns `behind` or `diverged` fails (one holding only a common
+  ancestor sees the new history as `ahead`, below), which fails
   closed: `commit`, which needs `source: read`, is withheld at once, and
   launch-token quotes and signatures on the held snapshot, now a
   `fallback`, stay subject to both freshness limits (`age ≤ 60 s` and
@@ -1488,7 +1493,9 @@ audited contracts, not from the indexer.
   its build's minimum, and that was sent later than the read behind the
   instance's cached state, discards the cached recovery state and every
   snapshot at once (an earlier-sent read answered late is ignored, as
-  the latest send time wins), so the instance answers factory-only until a valid
+  the latest send time wins; the discarding read's send time is kept as
+  the latest, so a reply sent before it and answered after it is
+  ignored too and can't reinstate the discarded state), so the instance answers factory-only until a valid
   read; a read that times out or errors keeps the cached state until it
   expires, as above. The operator keeps a recovery log outside this
   database, in the recovery runbook: every generation ever issued, its
@@ -1501,7 +1508,15 @@ audited contracts, not from the indexer.
   mark, beside an older snapshot and factory union) as well as missing.
   Policy reads stay off from before the restore until the repaired
   record is in place:
-  1. before restoring, the operator reconciles the log's open
+  1. before restoring, the operator pauses publication to the Lists
+     repository's `main` (no merges or pushes) until step 3 completes,
+     so the registry can't move while the procedure captures it. The
+     operator first logs a new generation `G` (one above the highest the
+     log shows as ever issued) and deploys a gate build whose minimum
+     generation is `G`, without waiting for any evidence, and removes
+     every earlier production deployment as below: from then on every
+     instance answers factory-only, whatever the record holds. The
+     operator then reconciles the log's open
      incidents, and any reset or rewrite that no incident or recovery
      covers, and reads `main`'s tip from the Lists repository directly.
      The current history can't show what a reset removed (`C` reset to
@@ -1514,57 +1529,74 @@ audited contracts, not from the indexer.
      `force_push`; read live on Vinuchain-Lists, it reaches back to
      `main`'s creation on 2025-11-23 with no `force_push`). Every SHA
      that was ever `main`'s tip and isn't an ancestor of the current tip
-     is fenced. If that record doesn't reach back to the last logged
-     recovery or provisioning, the operator doesn't publish `G` until
-     the removed revisions are verified another way, and policy reads
-     stay off meanwhile (the build's minimum stays at `G`). The operator
-     then logs, before any database write or deployment, a new
-     generation `G` (one above the highest the log shows as ever
-     issued), its final fence (the cumulative fence plus every commit
-     removed by such an unrecovered rewrite), those commits' factory
-     lists, its starting floor (that tip) and, if the store can still be
-     read, a copy of the stored factory union. The pre-restore factory
-     set is every factory listed at that tip (an append-only list, so it
-     holds every factory `main`'s current history has listed), every
-     factory in the log's lists for fenced commits (the abandoned
-     histories) and that copy, so it holds every factory any registry
-     read could have returned. The operator deploys a build whose
-     minimum generation is `G` and whose compiled-in factory list holds
-     the whole pre-restore factory set, so every factory stays
-     classified in every factory-only response while the stored union
-     is rolled back, and removes every earlier production deployment of
-     the frontend (`vercel remove`): promoting a deployment doesn't
-     disable the one before it, and Vercel's skew protection serves a
-     request for a deployment that no longer exists from the current
-     one. Every instance that can still serve the route now treats the
-     record (generation below `G`) as a failed read and answers
-     factory-only, with the build's factories and those of its registry
-     read, so classification is kept and policy fails closed. The
-     operator then waits at least 20 s, so any recovery state an
-     instance cached before this step (15 s validity plus one 4 s
-     refresh in flight) has expired;
+     is fenced. The operator then logs for `G`, before any database
+     write or further deployment, its fence (the cumulative fence plus every
+     commit removed by such an unrecovered reset or rewrite), those
+     commits' factory lists and its starting floor (that tip). If the
+     activity record doesn't reach back to the last logged recovery or
+     provisioning, the fence is logged as provisional, marked
+     incomplete, and the procedure continues through step 2, but step 3
+     doesn't publish `G` until the removed revisions are verified
+     another way and the final fence is logged; policy reads stay off
+     meanwhile, because the deployed build's minimum is `G`. The
+     operator then deploys the restore build, also with minimum
+     generation `G`, whose compiled-in factory list holds every factory listed at that tip
+     (an append-only list, so it holds every factory `main`'s current
+     history has listed) and every factory in the log's lists for fenced
+     commits (the abandoned histories), and removes every earlier
+     production deployment of the frontend (`vercel remove`): promoting
+     a deployment doesn't disable the one before it, and Vercel's skew
+     protection serves a request for a deployment that no longer exists
+     from the current one. Every instance that can still serve the route
+     now treats the record (generation below `G`) as a failed read and
+     answers factory-only, with its build's factories (which every
+     response carries, also to a tab on an older bundle) and those of
+     its registry read, so classification is kept and policy fails
+     closed. The operator then waits at least 20 s, so any recovery
+     state an instance cached before this step (15 s validity plus one
+     4 s refresh in flight) has expired, and only then, just before the
+     restore, copies the stored factory union to the log, if the store
+     can still be read; no instance stores a new factory after that,
+     because every refresh now fails;
   2. the operator restores the database;
-  3. any incident opened since step 1 is reconciled and logged for `G`
-     the same way, before any database write. The operator merges the
-     pre-restore factory set into the restored factory union, and only
-     once that merge has succeeded (the union and the recovery state
-     are separate documents, and MongoDB makes a write atomic only
-     within one document), in one upsert (a plain update matches
-     nothing when the record is missing), sets generation `G`, the
-     logged fence, the logged starting floor and no mark, so a mark
-     restored with the backup doesn't keep every refresh failing; the
-     reconciled incidents are then closed in the log. Policy reads
-     resume at each instance's next recovery-state re-read.
+  3. before any database write, the operator re-reads the activity API
+     and `main`'s tip, because a reset or a new listing between steps 1
+     and 3 can't open an incident (every refresh fails, so nothing
+     compares `diverged`). With publication paused the tip shouldn't
+     have moved; if it has, any newly removed commits join the fence,
+     their factory lists are logged, the starting floor moves to the new
+     tip, and any incident opened since step 1 is reconciled the same
+     way; the final fence and floor for `G` are logged. The pre-restore
+     factory set is every factory listed at the new tip, every factory
+     in the log's lists for fenced commits and the union copy from step
+     1, so it holds every factory any registry read could have
+     returned. The operator merges that set into the restored factory
+     union, and only once that merge has succeeded (the union and the
+     recovery state are separate documents, and MongoDB makes a write
+     atomic only within one document), in one upsert (a plain update
+     matches nothing when the record is missing), sets generation `G`,
+     the logged final fence, the logged starting floor and no mark, so a
+     mark restored with the backup doesn't keep every refresh failing;
+     the reconciled incidents are then closed in the log, and
+     publication to `main` resumes. Policy reads resume at each
+     instance's next recovery-state re-read.
 
   A recovery-state record lost without a restore (deleted, or found
   missing) follows the same procedure, skipping step 2, because an
   unrecovered mark is lost with it.
 
   A recovery interrupted after logging and before the database update
-  resumes from the log: the operator first reads the record to see
-  whether the logged generation was already published, and if not
-  publishes it, or a higher one logged first, never a lower one, so a
-  published generation is never reused and its fence never shrinks.
+  resumes from the log: the operator first reads the record. If it
+  already shows the logged generation with the logged fence and floor,
+  `G` was published: the operator doesn't write the record again (a
+  repeated upsert could clear a mark set since in `G`), only closes the
+  reconciled incidents. Otherwise (the record is missing or older) the
+  operator can't rule out that `G` was published and then lost, which
+  would make a `G` snapshot stored meanwhile eligible again, so `G` is
+  never republished: the operator logs a strictly higher generation
+  with the same fence and floor, redeploys with it as the build's
+  minimum, and repeats the remaining steps with it under that gate. So
+  a published generation is never reused and its fence never shrinks.
 
   Each refresh is bound to its own recovery-state
   read: its registry read is accepted, served and written only after that
@@ -1672,8 +1704,9 @@ audited contracts, not from the indexer.
   the route has any factory list but no snapshot it can serve (that
   case, no snapshot record because the first snapshot write failed, or
   only a stored `readAt` in the future), it answers with a factory-only
-  response: the union of the stored factory union and every snapshot's
-  factory list it holds, `servedAt`, `source: factories-only`, and no
+  response: the union of the stored factory union, every snapshot's
+  factory list it holds and the route's own compiled-in factory list,
+  `servedAt`, `source: factories-only`, and no
   revision, verified list, blacklist or `readAt`. A comparison still
   unresolved at the deadline gives the same factory-only response. Every
   surface uses a factory-only response's factories for eligibility, so
@@ -2173,15 +2206,41 @@ F-LAUNCH (FE#147) tests section 8:
   procedure without its restore step, publishing the logged `G` (one
   above the highest generation logged before the procedure started) with
   its fence and starting floor after the union merge;
-- a fresh tab between the restore and the union merge, with a factory
-  listed only in a fenced commit and the registry healthy, and with a
-  factory learned after the backup and the registry down: both stay
-  launch tokens through step 1's compiled-in pre-restore factory set,
-  in every factory-only response;
-- an operator interrupted between the union merge and the upsert, and
-  after the upsert before closing incidents: no reader sees `G` before
-  the merge has succeeded, and resuming republishes the logged `G` with
-  the logged (final) fence, which never shrinks;
+- a fresh tab, and a tab still on the bundle from before step 1,
+  between the restore and the union merge, with a factory listed only
+  in a fenced commit and the registry healthy, and with a factory
+  listed at step 1's tip but missing from the backup, with the registry
+  down: both stay launch tokens, because every factory-only response
+  carries the route's compiled-in list;
+- a reset of `main` between steps 1 and 3, and a new factory listed
+  between them: step 3's re-read fences the removed commit and moves
+  the floor, so a lagging replica's removed tip is refused, and the new
+  factory is merged into the union before `G` is published;
+- an activity record that doesn't reach back: `G` is logged with a
+  provisional fence, the minimum-`G` build is deployed and the restore
+  runs, but `G` isn't published until the final fence is logged, and
+  every instance stays factory-only meanwhile;
+- an operator interrupted between the union merge and the upsert: no
+  reader sees `G` before the merge has succeeded, and resuming finds the
+  record not at `G`, logs `G + 1` with the same final fence and floor,
+  redeploys with minimum `G + 1` and publishes that, never `G`; the same
+  when `G` was published and the record then lost: a stored `G`
+  snapshot is never served;
+- an operator interrupted after the upsert, before closing incidents,
+  with a mark set in `G` since: resuming verifies the record without
+  writing it, keeps the mark, and closes only the reconciled incidents;
+- `main` at `A` during step 1, then advanced to `C` with a new factory
+  and reset to `A` without an alert before step 3: step 3's activity
+  re-read fences `C` and merges its factories, so a lagging `C` is
+  refused although it would compare `ahead` of the floor `A`, and the
+  new factory stays a launch token with the registry down;
+- a fast-forward on `main` attempted during the procedure: publication
+  is paused, so the captured tip stays current; if the tip moved anyway,
+  step 3's re-read moves the floor and merges its factories, so a
+  blacklist entry or factory it added survives the restore;
+- a healthy record with an activity record that doesn't reach back:
+  from the gate build's deployment every instance answers factory-only,
+  before any evidence is gathered, until `G` is published;
 - a restore of a pre-recovery backup that includes its record (older
   generation, shorter fence) and the abandoned snapshot: warm and cold
   instances of the build with minimum `G` both treat it as a failed read
@@ -2196,7 +2255,10 @@ F-LAUNCH (FE#147) tests section 8:
   after the backup, the registry then unavailable and a fresh tab: the
   operator's merge keeps that factory, so its tokens stay launch
   tokens; the same for a factory listed only in a fenced commit,
-  absent from the current registry and the build;
+  absent from the current registry and the pre-recovery build: after
+  publication the test reads the persisted union directly and finds it,
+  and a later build without that factory compiled in still classifies
+  it;
 - a restore while a detected rewrite is still an open incident, from a
   backup taken before its mark: after the upsert, a lagging replica's
   abandoned tip is refused (fenced), in the new generation too;
@@ -2205,16 +2267,16 @@ F-LAUNCH (FE#147) tests section 8:
   missing: it discards the cached state at once and answers
   factory-only; one whose read times out keeps the cached state until
   it expires; a read sent before a recovery and answered after a later
-  read showed the new generation is ignored, not a discard;
+  read showed the new generation is ignored, not a discard; after a
+  discard, a valid reply sent before the discarding read and answered
+  after it is ignored and doesn't reinstate the discarded state;
 - a recovery after a reset, with a lagging replica returning a commit
   older than the new history's tip: behind the starting floor, a failed
   read;
 - a restore after a reset from `C` to `A` that the route only ever saw
   as `behind` (no incident), with a lagging replica returning `C`: the
   activity API's ref changes put `C` in the fence, so it is refused
-  though it would compare `ahead` of the floor `A`; with an activity
-  record that doesn't reach back to the last recovery, `G` isn't
-  published and every instance stays factory-only;
+  though it would compare `ahead` of the floor `A`;
 - the alert channel and the mark write both failing, with no later
   invocation: the function-log alert reaches the independent monitored
   destination; the same with the alert channel's destination down;
@@ -2380,6 +2442,9 @@ F-LAUNCH (FE#147) tests section 8:
   `main` is published fast-forward only: a rollback is a new revert
   commit, never a reset or a force push, and a fenced SHA is never
   published as `main`'s tip again (re-land its content as a new commit).
+  During a frontend database restore, publication to `main` pauses
+  until the operator's procedure completes (section 8, "Policy source
+  and freshness").
   After a rewrite, a lagging replica can keep the abandoned policy
   usable until the route detects the rewrite (a `diverged` result) or
   the operator recovers (confirms the rewrite, logs the new generation,
