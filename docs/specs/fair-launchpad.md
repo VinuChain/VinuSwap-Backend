@@ -1515,17 +1515,18 @@ F-LAUNCH (FE#147) tests section 8, one obligation per requirement:
   as an intermediate (an acknowledged unverified selected token routed
   through it) gives no wallet prompt for that route, while a verified
   intermediate with a valid policy read and a successful `launchOf` stays
-  eligible and, with those reads mocked to throw, the ticket makes no sale,
-  vault, vesting or `positions()` call for it, at quote time or before
-  signing.
+  eligible: with only its sale, vault, vesting and `positions()` mocks set
+  to throw, each mock records zero calls and the route reaches both the
+  quote and the wallet prompt.
 - P12: the policy read failing, and returning 60,001 ms-old policy: token
   and launch pool pages 503 `no-store`; a graduated sale page keeps
   `claim()` with no label or swap link; the ticket fetches no quote and
   submits nothing, including when the read fails between the quote and the
-  signature; under both the failed and the 60,001 ms-old read, a known
-  launch token on the compiled-in blacklist, and one in the carried-over
-  set, still get F-LOCKS' blacklisted output, and a launch pool on the
-  pool-address blacklist still returns 404.
+  signature; under both the failed and the 60,001 ms-old read, two known
+  launch tokens, one only on the compiled-in blacklist and one only in the
+  carried-over set, both absent from the stale response's runtime
+  blacklist, each still get F-LOCKS' blacklisted output, and a launch pool
+  on the pool-address blacklist still returns 404.
 - P13: the policy route sends `no-store`; a registry response with a
   non-zero `Age` or from the framework cache is a failed read, and a slow
   read counts its age from when it was sent; at each decision, policy whose
