@@ -10,6 +10,12 @@
 // guard prints the cause and a fix, and hands the tracer a promise that never settles, so the tracer stays off for
 // this run. Hardhat keeps the rejected start promise, so a task that needs the network still fails with the same
 // error through Hardhat's own error handling, and a task that doesn't (`hardhat clean`) runs.
+//
+// The tracer creates its switch only once that start resolves, but its provider wrapper calls switch.enable() before
+// every traced request (`--trace` turns tracing on when the task starts). A traced eth_call sent before the start
+// resolves, or after it failed, throws "Cannot read properties of undefined (reading 'enable')" instead of reaching
+// the provider. The second extender therefore installs a no-op switch, which the tracer replaces with its real one
+// once the provider starts and keeps if the start fails.
 import { extendEnvironment } from 'hardhat/config'
 import type {} from 'hardhat-tracer' // its type augmentations (hre.tracer, config.tracer); the plugin itself loads below
 
@@ -22,6 +28,7 @@ extendEnvironment((hre) => {
   original = provider.init
   provider.init = function (this: unknown) {
     return original!.call(this).catch((e: unknown) => {
+      hre.tracer.enabled = false
       console.error(
         `hardhat-tracer is off for this run: the Hardhat network provider failed to start: ${(e as Error)?.message ?? e}\n` +
           'If a file in artifacts/build-info is corrupt, run `npx hardhat clean` and compile again.'
@@ -38,4 +45,6 @@ extendEnvironment((hre) => {
   const provider = hre.network.provider as unknown as { init?: Init }
   if (original) provider.init = original
   original = undefined
+  const tracer = hre.tracer as { switch?: unknown }
+  if (tracer.switch === undefined) tracer.switch = { verboseEnabled: false, enable: async () => {}, disable: async () => {} }
 })
