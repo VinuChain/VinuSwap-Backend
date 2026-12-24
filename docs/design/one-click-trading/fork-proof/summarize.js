@@ -32,7 +32,7 @@ const CASES = {
     LINK: 'Trader links the session key in the linked-balance view (after the owner points TieredDiscount #2 token at it)',
     F: 'Session key (0 VINU again) sends the same batch after the link',
     REVOKE: 'Trader self-sends a type-4 tx delegating to the zero address (delegation removal)',
-    E: 'Session key sends the batch after revocation',
+    E: 'Session key sends the batch after delegation removal',
 }
 
 const cases = {}

@@ -7,8 +7,11 @@ interface IBalanceOf {
 
 /// @title LinkedBalanceFixture
 /// @notice TEST FIXTURE for the VinuSwap-Backend#24 fork proof only (case F). It is NOT a design
-/// candidate: links never expire, one holder can link any number of keys, and nothing caps or
-/// revokes them. It shows that the VINU discount could follow the trader to a session key if the
+/// candidate: links never expire, one holder can link any number of keys, nothing caps or
+/// revokes them, and the linked key never consents, so anyone can link any address (a VINU
+/// holder's own EOA included) to themselves and replace that address's balance with their own.
+/// A real design needs the linked key's consent, or a rule that a link never lowers an
+/// address's own balance. It shows that the VINU discount could follow the trader to a session key if the
 /// TieredDiscount owner pointed `token` at a view like this one (a protocol change).
 /// @dev Deployed only on a local anvil fork. Never deploy it to a live network.
 contract LinkedBalanceFixture {

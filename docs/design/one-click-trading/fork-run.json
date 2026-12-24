@@ -3,16 +3,16 @@
   "generatedBy": "docs/design/one-click-trading/fork-proof/fork-proof.sh",
   "fork": {
     "rpcHost": "rpc.vinuchain.org",
-    "block": 15716788,
+    "block": 15716882,
     "chainId": 207,
     "hardfork": "prague",
     "anvil": "anvil Version: 1.11.0"
   },
   "addresses": {
-    "trader": "0xee1F4a7B81DBEA23A53744D9a56eA24a6698D2c5",
-    "sessionKey": "0x1bfC7Ac97813F60602eEec4f8e1e4FAfAeA4B2a1",
-    "fixture": "0xcaC60a57Ef63A8d7C806654a83702e4479e8A327",
-    "linkedBalanceFixture": "0x8159420bCD7A67F187d8c8700061088a917fdD70",
+    "trader": "0x9764C43C3dEFE42C45fec50D8126379E769d4051",
+    "sessionKey": "0x2b23C6d1C549D515BbaFb2d108e3671Fe8C92B1A",
+    "fixture": "0xbE4AbFdc9076B92949E7fa0EFC2fE21919c1675A",
+    "linkedBalanceFixture": "0x4164bB65287CE3f219F2ca29b74528F653c9028E",
     "vinu": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
     "wvc": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
     "router": "0x48f450475a8b501A7480C1Fd02935a7327F713Ad",
@@ -30,14 +30,14 @@
     "vinuBalanceSlot": 0
   },
   "delegation": {
-    "codeAfterDelegate": "0xef0100cac60a57ef63a8d7c806654a83702e4479e8a327",
+    "codeAfterDelegate": "0xef0100be4abfdc9076b92949e7fa0efc2fe21919c1675a",
     "isDelegationIndicator": true,
     "codeAfterRevoke": "0x"
   },
   "cases": {
     "A": {
       "what": "Plain swap the trader sends from its EOA (no delegation)",
-      "txHash": "0xa6704e96f831af991d728a9e7478e025f4129d8d43212e640305158a45d2a1c8",
+      "txHash": "0x4cf39eebbc1089e2fbf6693829122ccefa57d5347000553cacb2eb0ba26e6f08",
       "type": 2,
       "status": 1,
       "from": "trader",
@@ -64,7 +64,7 @@
     },
     "DELEGATE": {
       "what": "Trader self-sends a type-4 tx delegating its EOA to the fixture",
-      "txHash": "0xd23cccf127bb8e8a1593779a0f4663a8ff79f59540f4f821844eb8fe164aec17",
+      "txHash": "0x7cecc48af7d34dc202934fe32f0b2c7b9bbcb8bc6395cc05d80ba3bd22552a38",
       "type": 4,
       "status": 1,
       "from": "trader",
@@ -84,7 +84,7 @@
     },
     "B": {
       "what": "Trader self-sends a batch (approve + swap) to its own delegated EOA",
-      "txHash": "0xebe267a932ab5278ce1bfa9d14a79ced53942f8ec3871aceb1ca31f83faa89b4",
+      "txHash": "0x8a11a02c12808aa89d7176947e7d054d2359a66efc8915b584309cd7a05c9cb9",
       "type": 2,
       "status": 1,
       "from": "trader",
@@ -117,7 +117,7 @@
     },
     "SET_SESSION": {
       "what": "Trader self-sends setSession(sessionKey, expiry, [WVC, router])",
-      "txHash": "0x30d5bd764d2c451048ef4384cb6a6b93f74b0fce4399472e93407e6bf503243b",
+      "txHash": "0x2a08aac505d86575933cf2c9aed6f216b7178a524a85d86d721de1c2a4fec5a1",
       "type": 2,
       "status": 1,
       "from": "trader",
@@ -131,7 +131,7 @@
     },
     "C": {
       "what": "Session key (0 VINU) sends the same batch to the trader's delegated EOA",
-      "txHash": "0xddc0f58184787a681e2733119c11a2f226d253e51a9384547a319c67d20a7515",
+      "txHash": "0xa9d5e3293033a90262d440581f451d47959892b4c876d3b6d12f94764333fa61",
       "type": 2,
       "status": 1,
       "from": "sessionKey",
@@ -164,7 +164,7 @@
     },
     "D": {
       "what": "Session key holding 10 T VINU sends the same batch",
-      "txHash": "0x6ce246c944aa0e04ecd71b8ea3c03baa9718ff9430d33d8f011747c7c35963f4",
+      "txHash": "0xd380158bc03951325c35ed12f51d602902896d885b1540fda48a1cf820f4470b",
       "type": 2,
       "status": 1,
       "from": "sessionKey",
@@ -197,7 +197,7 @@
     },
     "LINK": {
       "what": "Trader links the session key in the linked-balance view (after the owner points TieredDiscount #2 token at it)",
-      "txHash": "0x04f5a0a63a4cc1f4386429a6515c4c144d3d4be1e89d64322b81fbace71c8786",
+      "txHash": "0x1f69e24bf5253b1997cfdb4567c37546bf4cdc1d3edc1b000d97ee7effebea4d",
       "type": 2,
       "status": 1,
       "from": "trader",
@@ -211,7 +211,7 @@
     },
     "F": {
       "what": "Session key (0 VINU again) sends the same batch after the link",
-      "txHash": "0xb5e541efc1596db3a0f7e5e43265e5d5d584dc7f7926d6449a0088d47c0b1bb6",
+      "txHash": "0x22be66b0e05398ee6e465ac12c7bf5beaa30e16d2517adf69fb71de3c35304c0",
       "type": 2,
       "status": 1,
       "from": "sessionKey",
@@ -244,7 +244,7 @@
     },
     "REVOKE": {
       "what": "Trader self-sends a type-4 tx delegating to the zero address (delegation removal)",
-      "txHash": "0xb978546e620d6d417892b8bafe5674e01b9efda39e9759ce19b4dfd157173ed8",
+      "txHash": "0x07bcbd65fe54b91de725efe161ea98875fb8107999637653eb82302dbdec8abd",
       "type": 4,
       "status": 1,
       "from": "trader",
@@ -263,8 +263,8 @@
       "vinuReceivedByTrader": []
     },
     "E": {
-      "what": "Session key sends the batch after revocation",
-      "txHash": "0x8a99aaaf3dc780e951c7a9f4730e85147c6c08ade7f6012de0f412297d000bc6",
+      "what": "Session key sends the batch after delegation removal",
+      "txHash": "0xce41f56597d7c05eb9b64a6beead1cfee88a7765b6ffa6fc3a5ee78b61e89f97",
       "type": 2,
       "status": 1,
       "from": "sessionKey",
