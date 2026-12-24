@@ -43,7 +43,9 @@ const I = new ethers.utils.Interface([
   'function factory() view returns (address)',
   'function WETH9() view returns (address)',
   'function lock(uint256,uint256,uint256)',
-  'function positions(uint256) view returns (uint96,address,address,address,uint24,int24,int24,uint128,uint256,uint256,uint128,uint128,uint256)',
+  // VinuSwap's positions() returns 11 words: nonce, operator, token0, token1, fee, tickLower, tickUpper,
+  // liquidity, feeGrowthInside0LastX128, feeGrowthInside1LastX128, lockedUntil (owed amounts are in tokensOwed())
+  'function positions(uint256) view returns (uint96,address,address,address,uint24,int24,int24,uint128,uint256,uint256,uint256)',
   'function totalSupply() view returns (uint256)',
   'function ownerOf(uint256) view returns (address)',
   'function getOwners() view returns (address[])',
@@ -74,7 +76,8 @@ let BLOCK;
   console.log('Controller.defaultFeeManager(factory)', await call(A.controller, 'defaultFeeManager', [A.factory]));
   for (const f of [100, 500, 2500, 3000, 5000, 10000]) console.log('defaultTickSpacing', f, await call(A.controller, 'defaultTickSpacing', [A.factory, f]));
   console.log('NPM.factory', await call(A.npm, 'factory'), 'NPM.WETH9', await call(A.npm, 'WETH9'), 'NPM.totalSupply', await call(A.npm, 'totalSupply'));
-  console.log('Safe VERSION', await call(A.safe, 'VERSION'), 'threshold', await call(A.safe, 'getThreshold'), 'owners', await call(A.safe, 'getOwners'), 'nonce', await call(A.safe, 'nonce'));
+  console.log('Safe VERSION', await call(A.safe, 'VERSION'), 'threshold', await call(A.safe, 'getThreshold'), 'owners', await call(A.safe, 'getOwners'));
+  console.log('[mutable] Safe nonce', await call(A.safe, 'nonce'));
   console.log('Safe code size', ((await p.getCode(A.safe, BLOCK)).length - 2) / 2);
   // selectors present in live bytecode
   const sel = (s) => ethers.utils.id(s).slice(2, 10);
@@ -95,33 +98,43 @@ let BLOCK;
   console.log('eth_call createStandardPool(VINU,WVC,10000) again', await call(A.controller, 'createStandardPool', [A.factory, A.vinu, A.wvc, 10000, price1], rnd));
   // lock on someone else's NFT from a random address must revert
   const owner1 = await call(A.npm, 'ownerOf', [1]);
-  console.log('NPM.ownerOf(1)', owner1, 'positions(1)', await call(A.npm, 'positions', [1]));
+  const pos = await call(A.npm, 'positions', [1]);
+  const w = pos.split(',');
+  console.log('[mutable] NPM.ownerOf(1)', owner1, 'positions(1)', w.length, 'fields; liquidity', w[7], '; lockedUntil', w[10]);
   console.log('eth_call lock(1, now+1d) from random', await call(A.npm, 'lock', [1, b.timestamp + 86400, b.timestamp + 600], rnd));
   // Controller is single-step Ownable: no acceptOwnership/pendingOwner
   console.log('Controller.pendingOwner', await call(A.controller, 'pendingOwner'));
   // Added for the graduation design (section 5.5) and the handover preflight (section 6)
+  // vc_getRules takes an epoch, not a block, so this reads the current epoch's rules
   const rules = await p.send('vc_getRules', ['latest']);
-  console.log('vc_getRules MaxBlockGas', rules.Blocks.MaxBlockGas, 'MaxEventGas', rules.Economy.Gas.MaxEventGas);
+  console.log('[current epoch] vc_getRules MaxBlockGas', rules.Blocks.MaxBlockGas, 'MaxEventGas', rules.Economy.Gas.MaxEventGas);
   const cs = new ethers.utils.Interface(['function createStandardPool(address,address,address,uint24,uint160) returns (address)']);
   for (let k = 0; k < 3; k++) {
     const a = ethers.Wallet.createRandom().address, c = ethers.Wallet.createRandom().address;
-    const g = await p.estimateGas({ from: rnd, to: A.controller, data: cs.encodeFunctionData('createStandardPool', [A.factory, a, c, 10000, price1]) });
-    console.log('estimateGas createStandardPool(new,new,10000) from random', g.toString(), '| x5 > MaxBlockGas:', g.mul(5).gt(rules.Blocks.MaxBlockGas));
+    const g = ethers.BigNumber.from(await p.send('eth_estimateGas', [{ from: rnd, to: A.controller, data: cs.encodeFunctionData('createStandardPool', [A.factory, a, c, 10000, price1]) }, ethers.utils.hexValue(BLOCK)]));
+    console.log('estimateGas createStandardPool(new,new,10000) from random', g.toString(), '(an estimate; corroboration only)');
   }
+  const poolCode = await p.getCode('0x5174703D6Ae67c044459bC41E55019A03b52B9cC', BLOCK);
+  const poolBytes = (poolCode.length - 2) / 2;
+  console.log('VINU/WVC pool runtime bytes', poolBytes, '| code deposit gas', poolBytes * 200, '| x5', poolBytes * 1000, '> MaxBlockGas:', poolBytes * 1000 > rules.Blocks.MaxBlockGas);
+  const g = rules.Economy.Gas, d = rules.Dag;
+  console.log('effective tx gas-limit cap', g.MaxEventGas - g.EventGas - (d.MaxParents - d.MaxFreeParents) * g.ParentGas - d.MaxExtraData * g.ExtraDataGas);
   const sm = new ethers.Contract(A.safe, ['function getModulesPaginated(address,uint256) view returns (address[],address)'], p);
-  console.log('Safe singleton (slot 0)', ethers.utils.getAddress('0x' + (await p.getStorageAt(A.safe, 0)).slice(26)));
-  console.log('Safe guard slot', await p.getStorageAt(A.safe, '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8'));
-  console.log('Safe fallback handler', ethers.utils.getAddress('0x' + (await p.getStorageAt(A.safe, '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5')).slice(26)));
-  console.log('Safe modules', JSON.stringify((await sm.getModulesPaginated('0x0000000000000000000000000000000000000001', 10))[0]));
+  console.log('Safe singleton (slot 0)', ethers.utils.getAddress('0x' + (await p.getStorageAt(A.safe, 0, BLOCK)).slice(26)));
+  console.log('Safe guard slot', await p.getStorageAt(A.safe, '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8', BLOCK));
+  console.log('Safe fallback handler', ethers.utils.getAddress('0x' + (await p.getStorageAt(A.safe, '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5', BLOCK)).slice(26)));
+  console.log('Safe modules', JSON.stringify((await sm.getModulesPaginated('0x0000000000000000000000000000000000000001', 10, { blockTag: BLOCK }))[0]));
   // blockhash(block.number - 1) is available to contracts: init code NUMBER 1 SWAP1 SUB BLOCKHASH, returned as 32 bytes
-  console.log('blockhash(number-1) via eth_call', await p.call({ data: '0x43600190034060005260206000f3' }));
+  console.log('[mutable] blockhash(number-1) via eth_call', await p.call({ data: '0x43600190034060005260206000f3' }, BLOCK));
 })();
 ```
 
 ## Output at block 15,716,285 (2026-12-24 03:26:20 UTC)
 
 This is the first run, before the script gained the last block of reads
-(gas rules, pool gas, Safe internals, `blockhash`).
+(gas rules, pool size and gas, Safe internals, `blockhash`), the corrected
+11-field `positions()` decoding and block pinning. Revert reasons and
+`positions(1)` were decoded by hand from its raw output.
 
 ```text
 block 15716285 ts 1798082780 2026-12-24T03:26:20.000Z chainId 207
@@ -156,14 +169,19 @@ eth_call lock(1, now+1d) from random REVERT "Not approved"
 Controller.pendingOwner REVERT (no reason string)
 ```
 
-## Re-run at block 15,716,759 (2026-12-24 04:37:43 UTC)
+## Re-run at block 15,716,879 (2026-12-24 04:56:02 UTC)
 
-Every value from the first run is unchanged. The pool address that a
-simulated `createStandardPool` returns differs, because each run uses fresh
-random token addresses.
+Every configuration value from the first run is unchanged. Lines marked
+`[mutable]` are ordinary state (the Safe's nonce, a position, the latest
+block hash), not configuration. `vc_getRules` takes an epoch, not a block,
+so it reads the current epoch's rules (`[current epoch]`). Every other call
+is pinned to this block. The pool address that a simulated
+`createStandardPool` returns differs between runs, because each run uses
+fresh random token addresses. The `eth_estimateGas` figures are only
+corroboration: section 5.5's bound rests on the pool's runtime size.
 
 ```text
-block 15716759 ts 1798087063 2026-12-24T04:37:43.000Z chainId 207
+block 15716879 ts 1798088162 2026-12-24T04:56:02.000Z chainId 207
 Controller.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
 Factory.owner 0x47fF80713b1d66DdA47237AB374F3080E2075528
 OFM.owner 0x12BD0b15D5010De455DCe7944265Fe1D35a84023
@@ -175,7 +193,8 @@ defaultTickSpacing 3000 60
 defaultTickSpacing 5000 0
 defaultTickSpacing 10000 200
 NPM.factory 0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe NPM.WETH9 0xEd8c5530a0A086a12f57275728128a60DFf04230 NPM.totalSupply 33
-Safe VERSION 1.4.1 threshold 2 owners 0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279,0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE,0x864bDC3E088dcC201262F0102af61FbdAbB1A511 nonce 22
+Safe VERSION 1.4.1 threshold 2 owners 0x5d0F30Cf17d3a08d76a108f23e2062ae533D5279,0x2DFE6AAC8b6666424EF5E20A06861AAc46d410dE,0x864bDC3E088dcC201262F0102af61FbdAbB1A511
+[mutable] Safe nonce 22
 Safe code size 171
 Controller has createStandardPool(address,address,address,uint24,uint160) true
 Controller has createPool(address,address,address,uint24,int24,address,uint160) true
@@ -185,26 +204,28 @@ Controller has transferFactoryOwnership(address,address) true
 Controller has renounceOwnership() true
 Controller has transferOwnership(address) true
 NPM has lock(uint256,uint256,uint256) true
-eth_call createStandardPool(new,new,3000) from random 0x29FB9db14aA000Ee7e7D2524F414fC8080D9c83D
+eth_call createStandardPool(new,new,3000) from random 0xeA37bf59f6bb9322c2398b10371230586EB6A402
 eth_call createStandardPool(new,new,2500) from random REVERT "Tick spacing not set"
 eth_call createPool from random (owner-only) REVERT "Ownable: caller is not the owner"
 getPool(VINU,WVC,10000) 0x5174703D6Ae67c044459bC41E55019A03b52B9cC
 eth_call createStandardPool(VINU,WVC,10000) again REVERT (no reason string)
-NPM.ownerOf(1) 0x12BD0b15D5010De455DCe7944265Fe1D35a84023 positions(1) 11 words; liquidity 0x440bdceba9a; lockedUntil 0
+[mutable] NPM.ownerOf(1) 0x12BD0b15D5010De455DCe7944265Fe1D35a84023 positions(1) 11 fields; liquidity 4676108860058 ; lockedUntil 0
 eth_call lock(1, now+1d) from random REVERT "Not approved"
 Controller.pendingOwner REVERT (no reason string)
-vc_getRules MaxBlockGas 20500000 MaxEventGas 10028000
-estimateGas createStandardPool(new,new,10000) from random 4681926 | x5 > MaxBlockGas: true
-estimateGas createStandardPool(new,new,10000) from random 4681936 | x5 > MaxBlockGas: true
-estimateGas createStandardPool(new,new,10000) from random 4681924 | x5 > MaxBlockGas: true
+[current epoch] vc_getRules MaxBlockGas 20500000 MaxEventGas 10028000
+estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
+estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
+estimateGas createStandardPool(new,new,10000) from random 4681926 (an estimate; corroboration only)
+VINU/WVC pool runtime bytes 22158 | code deposit gas 4431600 | x5 22158000 > MaxBlockGas: true
+effective tx gas-limit cap 9980000
 Safe singleton (slot 0) 0x4C8E030234284C3A857cFA413b0D793aB8844429
 Safe guard slot 0x0000000000000000000000000000000000000000000000000000000000000000
 Safe fallback handler 0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850
 Safe modules []
-blockhash(number-1) via eth_call 0x0000218c0000006314c50a4228ec95162101ba304a77d09e0373a0c398f08997
+[mutable] blockhash(number-1) via eth_call 0x0000218c000004aee85d455dc7307c64450712edb29982c301755d67ce46ff09
 ```
 
-On VinuChain the first 8 bytes of a block hash encode the epoch and the
-Lamport time. The remaining 24 bytes are a hash, and they're what makes the
-launch token's candidate addresses unknown before the block (spec section
-5.5).
+On VinuChain a block hash is the ID of the block's Atropos event. Its first
+8 bytes encode the epoch and the Lamport time, and the remaining 24 bytes
+are a hash. Spec section 5.5 explains why a transaction computed from it
+can't land in that block or an earlier one.
