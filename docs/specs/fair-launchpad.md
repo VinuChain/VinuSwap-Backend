@@ -37,8 +37,11 @@ they buy:
    cliff. Nobody can revoke it or speed it up.
 3. **Anti-sniper rules.** Every buyer pays the same price, so being first
    gives no advantage. The launch token doesn't exist until graduation, so
-   nobody can trade it, add it to a pool or create its pool early. The pool
-   opens at exactly the sale price, with the locked liquidity already in it.
+   nobody can trade it or add it to a pool before then. Graduation always
+   creates a fresh pool itself, at exactly the sale price, with the locked
+   liquidity already in it. Whether nobody can stop a launch from
+   graduating also rests on an unproven consensus property (section 5.5);
+   if a launch can't graduate, every buyer refunds in full.
 4. **Signals on the token page.** The token page and the **Swap route** show
    the lock, the vesting and the sale rules before anyone buys.
 
@@ -72,7 +75,7 @@ verified quotes are in the PR description.
 | Sale mechanism | bonding curve (three shapes supported; constant-product is the "default and most-used"); buyers can buy **and sell** on it | one fixed price per event; overflow (pro-rata) commitments, no individual cap | continuous clearing auction: bids spread over blocks, one clearing price per block | **fixed price, overflow pro-rata**, no individual cap (section 5.2) |
 | Does being first help? | yes: the curve price rises with each buy | no: pro-rata at one price | somewhat: one clearing price per block, but "early bidders tend to get a better average price" | **no**: one price, pro-rata |
 | Below target | stays on the curve with no pool ("never graduating if demand is insufficient"); no refund, but buyers can sell back into the curve | the sale still proceeds | `exitBid` refunds everything | **refund all** below `softCap`, or if not graduated within 7 days |
-| Pool after the sale | migration to CPMM, signed by a permissioned migration wallet | "seeded and listed on Pancake as soon as the event ends" (who seeds it and whether it's locked: not documented) | anyone can `migrate` into a v4 pool at the clearing price | **permissionless atomic graduation**: deploys the token and creates its VinuSwap v3 pool at exactly `P` (sections 5.3, 5.5) |
+| Pool after the sale | migration to CPMM, signed by a permissioned migration wallet | "seeded and listed on Pancake as soon as the event ends" (who seeds it and whether it's locked: not documented) | anyone can `migrate` into a v4 pool at the clearing price | **permissionless atomic graduation**: deploys the token and always creates a fresh VinuSwap v3 pool at exactly `P`; if it can't graduate within 7 days, everyone refunds (sections 5.3, 5.5) |
 | LP lock | 90% of LP burned, 10% locked under a platform Fee Key (Raydium config); fees through Burn & Earn | not documented | not enforced by default: "a `positionRecipient` who will withdraw the liquidity position immediately" is a listed risk; an optional timelocked recipient exists | **always locked** in an ownerless vault: permanent by default, ≥ 365 days if timed; fees go to the creator |
 | Team vesting | optional: cliff plus linear unlock; locked share capped at 30% by default | supported, but "current … launches are conducted without any lockups" | not part of the auction | **capped at 20%**; cliff ≥ 90 days; ≥ 365 days in total; no revoke |
 | Anti-sniper claim | no dedicated feature documented | no anti-bot rule documented | the stated design goal: "Sniping and last-minute gaming become ineffective" | same price for all; the token doesn't exist before graduation; the pool opens at `P` with locked LP (section 5.4) |
@@ -91,8 +94,10 @@ verified quotes are in the PR description.
 
 - the LP lock is mandatory and enforced on chain;
 - vesting is mandatory and capped;
-- buyers can't sell before graduation, and nobody can create or seed the
-  pool before it;
+- buyers can't sell before graduation, and the launch's pool is always a
+  fresh one that graduation creates and seeds itself. Nobody being able to
+  block graduation rests on section 5.5's ordering property (unproven; a
+  deployment gate), and a launch that can't graduate refunds;
 - the sale has no privileged migration signer;
 - the owner has no power over funds.
 
@@ -128,7 +133,7 @@ evidence file records two re-runs.
 | `VinuSwapFactory.owner()` at block 15,716,879 | the Controller, as above | `createStandardPool` works only while this holds |
 | **VinuSafe** `0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a` | `VERSION()` = `1.4.1`, `getThreshold()` = 2, `getOwners()` = 3 owners, `nonce()` = 22 | Safe proxy |
 | VinuSafe internals at block 15,716,879 | singleton (storage slot 0) `0x4C8E030234284C3A857cFA413b0D793aB8844429`; `getModulesPaginated(0x1, 10)` = no modules; guard slot = 0; fallback handler `0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850` | a module or guard would bypass or change the 2-of-3 rule |
-| `vc_getRules` (current epoch, read at block 15,716,879; `Upgrades.Shanghai` read at block 15,717,053) | `Blocks.MaxBlockGas` = **20,500,000**; `Economy.Gas.MaxEventGas` = **10,028,000**; `EventGas` = 28,000; `Upgrades.Shanghai` = **true** (EIP-3860's initcode limit applies, section 4) | In [VinuChain/VinuChain](https://github.com/VinuChain/VinuChain) at `183d158`: the node enforces `MaxBlockGas` per block, dropping events past the limit (`gossip/c_block_callbacks.go`, `spillBlockEvents`). It counts each transaction's gas **limit**, not the gas used (`eventcheck/epochcheck/epoch_check.go`, `CalcGasPowerUsed`). An event may use at most `MaxEventGas`, including its own `EventGas`, so one transaction's gas limit can't exceed 10,000,000, minus any parent and extra-data gas |
+| `vc_getRules` (current epoch, read at block 15,716,879; `Upgrades.Shanghai` read at block 15,717,053) | `Blocks.MaxBlockGas` = **20,500,000**; `Economy.Gas.MaxEventGas` = **10,028,000**; `EventGas` = 28,000; `Upgrades.Shanghai` = **true** (EIP-3860's initcode limit applies, section 4) | In [VinuChain/VinuChain](https://github.com/VinuChain/VinuChain) at `183d158`: the node enforces `MaxBlockGas` per block, dropping events past the limit (`gossip/c_block_callbacks.go`, `spillBlockEvents`). It counts each transaction's gas **limit**, not the gas used (`eventcheck/epochcheck/epoch_check.go`, `CalcGasPowerUsed`). An event may use at most `MaxEventGas`, including its own `EventGas`, so one transaction's gas limit can't exceed 10,000,000, minus the event's parent, extra-data, vote and proof gas (section 4: 9,944,672 with the most parents, extra data and votes) |
 | Runtime size of a VinuSwap pool (VINU/WVC 10000) at block 15,716,879 | **22,158 bytes**, so deploying one costs at least 22,158 × 200 = **4,431,600 gas** in code deposit alone | every pool's runtime has the same **length**. The bytes differ only in the immutables the constructor embeds (`factory`, `token0`, `token1`, `fee`, `tickSpacing`, …; `VinuSwapPool.sol:44–53`), which don't change the length. This is the lower bound section 5.5 uses |
 | `eth_estimateGas` of `createStandardPool(factory, A, B, 10000, 2^96)` from a random address, three fresh pairs | 4,681,924 – 4,681,936 gas across runs (4,681,926 at block 15,716,879) | corroborates the lower bound. An estimate can overstate the cost, so the bound rests on the code deposit |
 
@@ -214,7 +219,14 @@ corner.
 
 Every transaction must also fit VinuChain's gas rules (section 3): one
 transaction's gas **limit** can't exceed `MaxEventGas − EventGas`
-(10,000,000), less any parent and extra-data gas. `createLaunch`,
+(10,000,000), less the event's own payload gas: parents beyond the free
+ones, extra data, block votes, an epoch vote and misbehaviour proofs
+(`CalcGasPowerUsed`, `eventcheck/epochcheck/epoch_check.go`). With the most
+parents and extra data that's 9,980,000. With live rules, the most block
+votes (64, `basiccheck.MaxBlockVotesPerEvent`) and an epoch vote cost
+`1,024 + 64 × 512 + 1,536 = 35,328` more, leaving 9,944,672. Each
+misbehaviour proof costs 71,536, so a 9,000,000 limit still fits beside 13
+of them. `createLaunch`,
 `graduate()` and the factory's deployment must each run within a gas limit
 of **9,000,000**, measured in the fork tests at the parameter corners that
 cost the most.
@@ -786,7 +798,7 @@ itself guarantees that the deployer key never runs a live launchpad.
 
 | # | Who | Action | Check afterwards |
 |---|---|---|---|
-| 0 | anyone | Preflight reads. **VinuSafe:** `VERSION() == "1.4.1"`, `getThreshold() == 2`, `getOwners()` equal to the three owners recorded in the rehearsal, singleton (storage slot 0) equal to the one in section 3, `getModulesPaginated(0x1, 10)` empty, and the guard slot zero. **VinuSwap:** `VinuSwapFactory.owner() == controller`, `Controller.defaultFeeManager(factory) != 0`, `Controller.defaultTickSpacing(factory, 10000) == 200`, `NPM.factory() == factory`, `NPM.WETH9() == WVC`. **Chain:** from `vc_getRules`, `MaxBlockGas` < 5 × 200 × the runtime size of a live VinuSwap pool (22,158 bytes today, so 22,158,000; section 5.5), with a fresh-pair `eth_estimateGas` of `createStandardPool(…, 10000, …)` as corroboration; and `MaxEventGas − EventGas − (MaxParents − MaxFreeParents) × ParentGas − MaxExtraData × ExtraDataGas` > 9,000,000 (9,980,000 today). **Ordering property:** the audit (#33) has established section 5.5's ordering property, or the reviewed amendment that makes liveness conditional is merged; the step records a link to that result | all hold, or stop |
+| 0 | anyone | Preflight reads. **VinuSafe:** `VERSION() == "1.4.1"`, `getThreshold() == 2`, `getOwners()` equal to the three owners recorded in the rehearsal, singleton (storage slot 0) equal to the one in section 3, `getModulesPaginated(0x1, 10)` empty, and the guard slot zero. **VinuSwap:** `VinuSwapFactory.owner() == controller`, `Controller.defaultFeeManager(factory) != 0`, `Controller.defaultTickSpacing(factory, 10000) == 200`, `NPM.factory() == factory`, `NPM.WETH9() == WVC`. **Chain:** from `vc_getRules`, `MaxBlockGas` < 5 × 200 × the runtime size of a live VinuSwap pool (22,158 bytes today, so 22,158,000; section 5.5), with a fresh-pair `eth_estimateGas` of `createStandardPool(…, 10000, …)` as corroboration; and `MaxEventGas − EventGas − (MaxParents − MaxFreeParents) × ParentGas − MaxExtraData × ExtraDataGas − (BlockVotesBaseGas + 64 × BlockVoteGas + EpochVoteGas)` > 9,000,000 (9,944,672 today). **Ordering property:** the audit (#33) has established section 5.5's ordering property, or the reviewed amendment that makes liveness conditional is merged; the step records a link to that result | all hold, or stop |
 | 1 | deployer | Deploy `LaunchFactory(controller, factory, npm, wvc, pendingOwner_ = VinuSafe)` from the audited commit | `owner() == 0`, `pendingOwner() == VinuSafe`, `paused() == true`, `vault() != 0`; runtime bytecode matches the audited build (immutables accounted for) |
 | 2a | anyone | Run the acceptance-file validation script. It doesn't trust the file: it rebuilds the transaction from independent inputs, with `to` = the `LaunchFactory` address from step 1's deployment receipt, `value` 0, operation `CALL`, all gas and refund fields 0, and `data` = exactly `0x79ba5097` (`acceptOwnership()`, no arguments). It computes VinuSafe's `getTransactionHash(…)` at the **current** `nonce()`, and rejects the file if its `to`, `data`, operation or hash differ in any way. Each signing owner checks that hash on their signer's screen. Then an `eth_call` of `acceptOwnership()` **from VinuSafe** must succeed | passes, or stop |
 | 2b | VinuSafe | Execute `acceptOwnership()` from the acceptance file, as its own Safe transaction: owner 1 `approveHash`, owner 2 executes | receipt has `ExecutionSuccess`; `owner() == VinuSafe`; `pendingOwner() == 0`; `paused() == true`; no `LaunchCreated` event exists |
@@ -1033,14 +1045,29 @@ first. It's a permanent record (section 4.4).
     return **503 `no-store`**. They never return a 404, or a page without
     its warning.
   - **Verified launch token:** its token page is F-LOCKS' verified page
-    without the launch section, with `Cache-Control: no-store`. Its launch
+    without the launch section, with `Cache-Control: no-store`, when
+    F-LOCKS can render it (a whitelisted pool contains the token).
+    Otherwise, as when the launch pool is its only pool, the token page
+    returns **503 `no-store`**, never a 404. Its launch
     pool page returns **503 `no-store`**, because that page exists only
     through the launch record.
   - **Swap ticket:** shows no quote for an unverified launch token. A
     verified launch token selects normally.
+- **Policy on the server pages.** For a known launch token (precedence
+  rules 2, 4 and 5 after a positive `launchOf`), the token page, the launch
+  pool page and a graduated sale page read the verified list and the
+  blacklist from the same source as the policy route, with the same
+  `age ≤ 60 s` rule (without the browser term). They don't use the whitelist
+  cache or the compiled-in blacklist alone: a token counts as blacklisted
+  if either the compiled-in list or the fresh one has it, so F-LOCKS' own
+  blacklisting is never undone. If that read fails or is too old, these
+  pages return **503 `no-store`**. Tokens outside the launchpad keep
+  F-LOCKS' sources and output, unchanged.
 - **Cache lifetime.** A status change, such as verifying or blacklisting a
-  token, takes effect within the page's cache lifetime (`s-maxage=60`,
-  stale for up to 300 s).
+  launch token, takes effect on these pages within their cache lifetime
+  (`s-maxage=60`, stale for up to 300 s), because every regeneration reads
+  fresh policy. The swap ticket doesn't rely on the page: it checks the
+  policy itself before quoting and before signing.
 
 **Swap route.** The same rules apply on every way a token can enter the swap
 ticket: the picker, import-by-address, URL parameters, and the token or pool
@@ -1064,15 +1091,26 @@ audited contracts, not from the indexer.
   route that:
   - sends `Cache-Control: no-store`;
   - keeps no server cache older than 60 s;
-  - returns the verified list and the blacklist, with `readAt` (the time of
-    the registry read behind them) and `servedAt`, both server time.
+  - returns the verified list and the blacklist from **one read of one
+    registry revision**, with that revision's identifier, `readAt` and
+    `servedAt`, both server time.
 
-  If the registry read fails, the route may serve its last good snapshot
-  only with that snapshot's own `readAt`, never a new one. The ticket
-  accepts a response only if `servedAt − readAt ≤ 60 s`. The route
-  isn't cached anywhere, so `servedAt` is the time of the ticket's own
-  request, give or take the round trip. Both times come from the server, so
-  the browser's clock doesn't matter.
+  `readAt` must bound the data's real age, not just the route's last
+  fetch. The route reads the registry from its origin with every cache
+  bypassed, and sets `readAt` to the time it sent that request, minus any
+  `Age` the response reports. If the origin sits behind a cache that
+  doesn't report its age, the route can't prove freshness and must read
+  another source that can. If the registry read fails, the route may serve
+  its last good snapshot only with that snapshot's own `readAt`, never a
+  new one.
+
+  The ticket adds the time since its own request, measured with the
+  browser's monotonic clock (`performance.now()`, not `Date`):
+  `age = (servedAt − readAt) + (now at use − now at request)`. It
+  checks `age ≤ 60 s` before every quote request and again right before
+  it asks the wallet to sign. If the age is over 60 s, it fetches the
+  policy again. Server times are compared only with each other, and
+  browser times only with each other, so neither clock's offset matters.
 - **The policy read fails or is too old.** For a launch token, the ticket
   fetches no quote and submits nothing for signing. It says the token's
   status couldn't be checked, and retries. A token outside the launchpad
@@ -1183,8 +1221,8 @@ threat T1–T16 and T21 above. At minimum:
   `graduate()` revert;
 - the gas budgets: `createLaunch`, `graduate()` (including the full
   five-candidate scan) and the factory's deployment each succeed with a gas
-  limit of 9,000,000 at their costliest corner, below the 9,980,000
-  transaction cap;
+  limit of 9,000,000 at their costliest corner, below the 9,944,672
+  transaction cap (section 4);
 - money in and out (section 4.3): `commit` with mismatched `msg.value`,
   with a failing `transferFrom`, and below the minimum; a second `claim` or
   `refund`; a mint on a fork where NPM holds a native balance, checking the
@@ -1206,8 +1244,9 @@ threat T1–T16 and T21 above. At minimum:
 - invariants and fuzzing:
   - token conservation, checked once in the state right after
     `graduate()`, from the amounts graduation itself moved:
-    `token.balanceOf(LaunchSale) == sold`, `token.balanceOf(LaunchVesting)
-    == T`, the dead address received exactly `(S − sold)` plus the LP
+    `token.balanceOf(LaunchSale) == sold`; when `T > 0`,
+    `token.balanceOf(LaunchVesting) == T`, and when `T = 0`, no
+    `LaunchVesting` was deployed (its address is zero) and `T` counts as 0; the dead address received exactly `(S − sold)` plus the LP
     allocation the mint didn't take, and `sold` + the launch tokens the
     mint took (its return value) + `T` + that burned amount
     `== totalSupply`. It uses the mint's own figures, not the pool's or the
@@ -1230,6 +1269,8 @@ F-LAUNCH (FE#147) tests section 8:
 - `T = 0`, and every lock display state;
 - every failure case, including a failing `launchOf`, which leaves F-LOCKS'
   output unchanged, and a failing `LaunchVesting` read;
+- a verified launch token whose only pool is its launch pool, with a
+  failed launch read: 503 `no-store`, not a 404;
 - a positive `launchOf` kept after a later failure, including after a
   reload, and several factories
   where one read fails and another returns a launch, or returns none;
@@ -1237,9 +1278,15 @@ F-LAUNCH (FE#147) tests section 8:
   404, a failed registry read gets 503, and every sale state gets its HTTP
   status, Cache-Control and action, including a blacklisted token after
   graduation, which keeps `claim()` and gets no swap link;
+- the server pages' policy read: a blacklist change across a page-cache
+  expiry shows on the regenerated page, a failed or stale read gives 503
+  `no-store` for a launch token, and a token outside the launchpad keeps
+  F-LOCKS' output;
 - the policy route: `no-store`, and no quote or signature when the read
-  fails or `servedAt − readAt > 60 s`. That includes a fresh HTTP response
-  carrying an old `readAt`, and a degraded response that still lists a
+  fails or the age above is over 60 s. That includes a fresh HTTP response
+  carrying an old `readAt`, an upstream 200 with an `Age` that makes the
+  data too old, a response delayed in transit, a quote held until the
+  policy expires before signing, and a degraded response that still lists a
   token as verified after the registry dropped it;
 - a policy read that fails between the quote and the signature: nothing is
   submitted for any launch token, verified or not;

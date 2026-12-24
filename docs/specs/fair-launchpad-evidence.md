@@ -238,7 +238,9 @@ Safe modules []
 This run used the script above, which also prints `Upgrades.Shanghai`.
 Every configuration value is the same as at block 15,716,879. Only
 `[mutable]` lines, the random token addresses and the gas estimates
-differ.
+differ. The script's "effective tx gas-limit cap" subtracts only parent
+and extra-data gas. Spec section 4 also subtracts the most block votes and
+an epoch vote, which gives 9,944,672.
 
 ```text
 block 15717053 ts 1798089644 2026-12-24T05:20:44.000Z chainId 207
