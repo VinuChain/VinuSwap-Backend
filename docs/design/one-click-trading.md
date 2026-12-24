@@ -105,7 +105,7 @@ Setup on the fork only: three throwaway keys made for the run (trader, session k
 | — | Trader → its own address: `setSession(sessionKey, expiry, [WVC, router])` | trader | — | — |
 | C | Session key (0 VINU) → trader's address: `executeAsSession([approve, exactInputSingle])` | **session key** | **10,000** (no discount) | trader |
 | D | As C, after writing 10 T VINU into the session key's balance | session key | 2,500 | trader |
-| — | Owner (impersonated) calls `TieredDiscount #2.updateInfo(linkedBalanceFixture, same tiers)`; session key set back to 0 VINU; trader calls `link(sessionKey)` | trader (link) | — | — |
+| — | Session key set back to 0 VINU; owner (impersonated) calls `TieredDiscount #2.updateInfo(linkedBalanceFixture, same tiers)`; trader calls `link(sessionKey)` | trader (link) | — | — |
 | F | As C, session key at 0 VINU, linked to the trader | session key | **2,500** | trader |
 | — | Trader self-sends type 4 authorizing the zero address; code becomes empty (`0x`) | trader | — | — |
 | E | Session key → trader's address: `executeAsSession(...)` after the delegation is removed | session key | not called | nobody |

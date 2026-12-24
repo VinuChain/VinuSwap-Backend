@@ -6,7 +6,7 @@
 #   A. a plain self-sent swap (no delegation),
 #   B. a self-sent batch through the trader's own delegated EOA,
 #   C. a batch a separate session key sends to the trader's delegated EOA,
-#   D. case C after the session key is given the same VINU holding as the trader,
+#   D. case C after the session key is given 10 T VINU (the trader's starting balance),
 #   F. case C (session key back at 0 VINU) after the TieredDiscount owner points `token` at a
 #      linked-balance view and the trader links the session key (a protocol change, on the fork),
 #   E. a session-key call after the trader removes the delegation.
@@ -151,7 +151,7 @@ EXPIRY=$(( DEADLINE + 3600 ))
 TX_SET_SESSION="$(send --private-key "$TRADER_PK" "$TRADER" 'setSession(address,uint64,address[])' "$SESSION" "$EXPIRY" "[$WVC,$ROUTER]")"
 TX_C="$(send --private-key "$SESSION_PK" "$TRADER" 'executeAsSession((address,uint256,bytes)[])' "$CALLS")"
 
-# D. Same as C after the session key also holds 10 T VINU.
+# D. Same as C after 10 T VINU is written into the session key's balance.
 set_vinu "$SESSION" "$TIER_TOP"
 TX_D="$(send --private-key "$SESSION_PK" "$TRADER" 'executeAsSession((address,uint256,bytes)[])' "$CALLS")"
 
