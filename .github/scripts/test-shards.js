@@ -4,11 +4,11 @@
 //
 //   node .github/scripts/test-shards.js run <shard> <total> <report.json>
 //     Asks Hardhat for the files `npm test` would run (its own test-file discovery, so a new test file is picked up
-//     with no change here), assigns them to <total> shards, runs this shard's files with
-//     `npm test -- <files>` (the unsharded command, which runs without hardhat-tracer; see testScriptProblem) and writes
-//     <report.json>. Mocha runs with .github/scripts/shard-reporter.js (same output as the spec reporter), so the
-//     report also lists the files Mocha actually loaded and each file's time. Exits with the test run's exit code,
-//     or 1 if the run exited 0 without printing Mocha's summary or without writing the reporter's file.
+//     with no change here), assigns them to <total> shards, runs this shard's files with `npm test -- <files>` (the
+//     unsharded command, which runs without hardhat-tracer; see testScriptProblem) and writes <report.json>. Mocha runs
+//     with .github/scripts/shard-reporter.js (same output as the spec reporter), so the report also lists the files
+//     Mocha actually loaded and each file's time. Exits with the test run's exit code, or 1 if the run exited 0 without
+//     printing Mocha's summary or without writing the reporter's file.
 //
 //   node .github/scripts/test-shards.js verify <reports-dir>
 //     Reads every shard's report and fails unless each shard 1..total reported, all saw the same file list, every
@@ -130,10 +130,10 @@ function counts(output) {
 const TEST_SCRIPT_RE = /^node scripts\/run_hardhat_with_ts_node_files\.js test(?:\s+--?[A-Za-z][\w-]*)*$/
 
 // It must also pass no flag that loads hardhat-tracer (scripts/tracer-request.js): hardhat.config.ts loads the plugin
-// only for those, and loaded, even switched off with --disabletracer, its hooks make the full suite take 2.6-2.9x as long (#121). A
-// shard that traced every transaction ran several times slower still, and its runner died while tracing (shard 1 of
-// run 51741546105, while sharding: #88 and #90). The shard reporter also checks, inside the test process, that the
-// plugin wasn't loaded, so verify catches it however it got loaded.
+// only for those, and loaded, even switched off with --disabletracer, its hooks make the full suite take 2.6-2.9x as
+// long (#121). A shard that traced every transaction ran several times slower still, and its runner died while tracing
+// (shard 1 of run 51741546105, while sharding: #88 and #90). The shard reporter also checks, inside the test process,
+// that the plugin wasn't loaded, so verify catches it however it got loaded.
 function testScriptProblem(script) {
   if (typeof script === 'string' && TEST_SCRIPT_RE.test(script.trim())) {
     // Required here, not at the top: the "Compile & test" job checks out only .github/scripts to run verify.

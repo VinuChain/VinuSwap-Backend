@@ -13,10 +13,10 @@ import "@nomicfoundation/hardhat-toolbox"
 
 import "hardhat-contract-sizer"
 
-// When loaded, hardhat-tracer re-reads every artifact after each compilation job, without waiting for the read. Hardhat compiles
-// jobs in parallel (the limit-order build adds one 0.8.26 job per source override), so that read can catch another
-// job's artifact half-written and leave the tracer's decoder rejected. Park the decoder while the jobs compile and
-// refresh it once, after every artifact is on disk.
+// When loaded, hardhat-tracer re-reads every artifact after each compilation job, without waiting for the read. Hardhat
+// compiles jobs in parallel (the limit-order build adds one 0.8.26 job per source override), so that read can catch
+// another job's artifact half-written and leave the tracer's decoder rejected. Park the decoder while the jobs compile
+// and refresh it once, after every artifact is on disk.
 subtask(TASK_COMPILE_SOLIDITY_COMPILE_JOBS).setAction(async (args, hre: any, runSuper) => {
     const decoder = hre.tracer?.decoder
     if (!decoder) {

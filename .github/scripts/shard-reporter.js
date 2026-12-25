@@ -7,8 +7,8 @@
 //            a test in (an empty describe, a grep that matches nothing) gets no time, and test-shards.js verify
 //            reports it;
 //   tracerLoaded: whether hardhat-tracer was loaded in this test process (its module in require.cache, or hre.tracer
-//            set). The shards must run without it (#121: its hooks make the full suite take 2.6-2.9x as long even switched off), and
-//            verify fails a shard unless this is false.
+//            set). The shards must run without it (#121: its hooks make the full suite take 2.6-2.9x as long even
+//            switched off), and verify fails a shard unless this is false.
 // hardhat.config.ts selects this reporter only when TEST_SHARD_TIMES is set, so `npm test` is unchanged elsewhere.
 'use strict'
 
