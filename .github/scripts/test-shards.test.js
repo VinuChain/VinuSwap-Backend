@@ -126,13 +126,17 @@ for (const [name, [mutate, problem]] of Object.entries(failures)) {
   })
 }
 
-test('testScriptProblem accepts only the single Hardhat test command', () => {
-  const cmd = 'node scripts/run_hardhat_with_ts_node_files.js test'
-  assert.equal(testScriptProblem(`${cmd} --trace`), null)
+test('testScriptProblem accepts only the single Hardhat test command, with the tracer off', () => {
+  const cmd = 'node scripts/run_hardhat_with_ts_node_files.js test --disabletracer'
   assert.equal(testScriptProblem(cmd), null)
-  assert.equal(testScriptProblem(`${cmd} --trace --bail`), null)
+  assert.equal(testScriptProblem(`${cmd} --bail`), null)
   for (const bad of [`${cmd} && node other.js`, `${cmd} test/a.spec.ts`, `${cmd}; true`, `${cmd} | tee log`, 'hardhat test', undefined]) {
     assert.notEqual(testScriptProblem(bad), null, String(bad))
+  }
+  // hardhat-tracer must stay off: without --disabletracer it records every transaction, and --trace prints them all
+  const bare = 'node scripts/run_hardhat_with_ts_node_files.js test'
+  for (const traced of [bare, `${bare} --trace`, `${bare} --traceError`]) {
+    assert.match(testScriptProblem(traced), /--disabletracer/, traced)
   }
 })
 
