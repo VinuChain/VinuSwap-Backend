@@ -183,35 +183,21 @@ Tags v2.0.1 (2025-07-22) and v2.0.2 (2026-08-06) are newer than every report in 
 
 File last changed in commit `bbc3f95844c37612a2f1b9e7477990bb717ecfa0` (2025-10-07). Read at repo HEAD `ac34b0a5761332f33805f910d6aab52ccc495954`. Status: Final. [Link](https://github.com/ethereum/EIPs/blob/bbc3f95844c37612a2f1b9e7477990bb717ecfa0/EIPS/eip-7702.md?plain=1).
 
-**Authorization tuple** (L68, L104, L107-L115):
+The design covers the shape of the authorization tuple, the delegation indicator, clearing it, that a delegated EOA may still originate a transaction, self-sponsoring (allowing `tx.origin` to set code), and why a dapp must not ask for an authorization: see [F2](../one-click-trading.md#f2-eip-7702-sets-code-on-an-eoa-it-does-not-change-who-txorigin-is). The quotes below are only here.
 
-> `authorization_list = [[chain_id, address, nonce, y_parity, r, s], ...]`
+**Authorization checks** (L104, L107-L115):
 
 > Verify the chain ID is 0 or the ID of the current chain.
 
 > Let `authority = ecrecover(msg, y_parity, r, s)`. Where `msg = keccak(MAGIC || rlp([chain_id, address, nonce]))`.
 
-> Verify the code of `authority` is empty or already delegated.
-
 The `authority` is recovered from the tuple. The outer transaction has its own signature (L76-L78), so the two signers can differ.
-
-**Delegation indicator** (L118-L119):
-
-> Set the code of `authority` to be `0xef0100 || address`. This is a delegation indicator.
-
-**Clearing a delegation** (L120-L123):
-
-> If `address` is `0x0000000000000000000000000000000000000000`, do not write the delegation indicator. Clear the account's code by resetting the account's code hash to the empty code hash `0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470`.
 
 **Transaction origination** (L193-L196):
 
-> Modify the restriction put in place by EIP-3607 to allow EOAs whose code is a valid delegation indicator, i.e. `0xef0100 || address`, to originate transactions. Accounts with any other code values may not originate transactions.
+> Accounts with any other code values may not originate transactions.
 
-**Self-sponsoring** (L299-L307):
-
-> Self-sponsoring: allowing `tx.origin` to set code
-
-> Allowing `tx.origin` to set code and execute its own delegated code enables what is called self-sponsoring. It allows users to take advantage of EIP-7702 without relying on any third party infrastructure.
+**Self-sponsoring breaks an invariant** (L299-L307):
 
 > However, that means the EIP breaks the invariant that `msg.sender == tx.origin` only happens in the topmost execution frame of a transaction. This will affect smart contracts containing `require(msg.sender == tx.origin)` style checks.
 
@@ -236,13 +222,7 @@ The `authority` is recovered from the tuple. The outer transaction has its own s
 
 > The authors of this EIP believe the risks of allowing this are acceptable for the reasons outlined in the Rationale section.
 
-**Dapps must not ask for authorizations** (L264-L272), relevant to bring-your-own wallets:
-
-> Applications **must not** expect that they can suggest the user sign an authorization, and therefore it is the duty of the wallet to not provide an interface to do so.
-
-> **There is no safe way to provide this interface**.
-
-**What follows (inference):** the EIP never says a delegated account becomes `tx.origin` when someone else calls it. It uses `tx.origin` for the transaction sender throughout and leaves the opcode unchanged. A session key that sends the outer transaction calling a delegated account is therefore still `tx.origin`. The wallet, not VinuSwap, also chooses which delegate a user's EOA gets.
+**What follows (inference):** the EIP never says a delegated account becomes `tx.origin` when someone else calls it. It uses `tx.origin` for the transaction sender throughout and leaves the opcode unchanged. A session key that sends the outer transaction calling a delegated account is therefore still `tx.origin`.
 
 ## On-chain presence on VinuChain (chain 207)
 
