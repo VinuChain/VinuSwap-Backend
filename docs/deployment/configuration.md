@@ -79,7 +79,7 @@ async function configureProtocolFees(
 ) {
     for (const pool of pools) {
         await controller.setFeeProtocol(pool, feeProtocol, feeProtocol);
-        console.log(`Pool ${pool}: protocol fee set to 1/${feeProtocol}`);
+        console.log(`Pool ${pool}: protocol fee ${feeProtocol === 0 ? 'off' : `1/${feeProtocol}`}`);
     }
 }
 ```
@@ -99,7 +99,7 @@ async function increaseOracleCapacity(
     const slot0 = await pool.slot0();
     console.log('Current cardinality:', slot0.observationCardinality);
 
-    // Each new slot costs about 22,000 gas once. Grow in steps: all 9,763 slots
+    // Each new slot costs about 22,000 gas once. Grow in steps: all 9,764 slots
     // below would need over 200M gas, more than one transaction can use.
     const STEP = 400;
     let next: number = slot0.observationCardinalityNext;
@@ -114,8 +114,9 @@ async function increaseOracleCapacity(
 // about 8.85 s when last measured, so re-measure before relying on this value.
 const SECONDS_PER_BLOCK = 8.85;
 
-// Slots needed for a 24-hour TWAP if every block writes one: 9,763
-await increaseOracleCapacity(pool, Math.ceil((24 * 3600) / SECONDS_PER_BLOCK));
+// Slots needed for a 24-hour TWAP if every block writes one: 9,764. That is one
+// more than the blocks in 24 hours, because N observations span N - 1 blocks.
+await increaseOracleCapacity(pool, Math.ceil((24 * 3600) / SECONDS_PER_BLOCK) + 1);
 ```
 
 The block time is fact F13 in
@@ -183,7 +184,8 @@ async function verifyConfiguration(addresses: {
         console.log(`    Token0: ${token0}`);
         console.log(`    Token1: ${token1}`);
         console.log(`    Fee: ${fee}`);
-        console.log(`    Protocol fee: 1/${slot0.feeProtocol & 0xf} and 1/${slot0.feeProtocol >> 4}`);
+        const share = (n: number) => (n === 0 ? 'off' : `1/${n}`);
+        console.log(`    Protocol fee: ${share(slot0.feeProtocol & 0xf)} and ${share(slot0.feeProtocol >> 4)}`);
     }
 }
 ```

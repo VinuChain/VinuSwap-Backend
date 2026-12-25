@@ -278,7 +278,7 @@ async function getFullQuote(
         slippage: slippagePercent,
         gasEstimate: best.gasEstimate,
         gasCostWei,
-        gasCostETH: ethers.utils.formatEther(gasCostWei)
+        gasCostVC: ethers.utils.formatEther(gasCostWei)
     };
 }
 ```
@@ -379,7 +379,7 @@ class QuoteCache {
 
 ## Best Practices
 
-1. **Always use `callStatic`** - Quoter functions revert with data
+1. **Always use `callStatic`** - Quoter functions are not `view`, so a plain call sends a real transaction
 2. **Cache quotes** - Reduce RPC calls for repeated queries
 3. **Handle failures gracefully** - Routes may not exist
 4. **Consider gas costs** - For small trades, multi-hop may not be worth it
