@@ -220,6 +220,9 @@ describe('Gas report evidence guard', () => {
     expect([parse(pc[1]), parse(pc[2])], 'placement gas range').to.deep.equal([Math.min(...placed), Math.max(...placed)])
     const pvc = (gas: number) => ((gas * Number(pc[5])) / 1e9).toFixed(3)
     expect([pc[3], pc[4]], 'placement VC range').to.deep.equal([pvc(Math.min(...placed)), pvc(Math.max(...placed))])
+    // The same VC range, quoted again in "Why C".
+    const why = once(/Placement costs a measured ([0-9.]+) to ([0-9.]+) VC \(§3\)/, '"Why C" placement cost')
+    expect([why[1], why[2]], '"Why C" placement VC range').to.deep.equal([pvc(Math.min(...placed)), pvc(Math.max(...placed))])
     // §5.9 reserve: the smallest spare over the payout report's cases, and the case the spec names for it.
     const payout = read('gas-report-payout.json')
     const [lowestCase, lowest] = Object.entries(payout).sort((x: any, y: any) => x[1].settlementSpare - y[1].settlementSpare)[0] as [string, any]
