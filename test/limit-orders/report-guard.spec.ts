@@ -6,7 +6,7 @@ import os from 'os'
 import path from 'path'
 import Mocha from 'mocha'
 import { spawnSync } from 'child_process'
-import { PassTracker, reportCheck, writeReport } from './shared/report-guard'
+import { PassTracker, insideDir, reportCheck, writeReport } from './shared/report-guard'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const renderer: { problems(f: any, p: any, q: any): string[]; render(f: any, p: any, q: any): string } = require('../../scripts/limit-orders/gas-report-md')
@@ -60,6 +60,20 @@ describe('Gas report evidence guard', () => {
     const withVc = noVc.fills.find((f: any) => f.upstream)
     delete withVc.upstream.routerVc
     expect(renderer.problems(noVc, payout, parity)).to.deep.equal([`gas fills: "${withVc.name}" lacks the router's VC balance at its upstream block`])
+  })
+
+  it('refuses two rows that record one upstream block with different hashes or router balances', () => {
+    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
+    const rows = [...fills.fills, ...fills.others].filter((r: any) => r.upstream)
+    const pair = rows.flatMap((a: any, i: number) => rows.slice(i + 1).filter((b: any) => b.upstream.number === a.upstream.number).map((b: any) => [a.name, b.name]))[0]
+    expect(pair, 'the committed report has two rows on one upstream block').to.not.equal(undefined)
+    for (const [field, value] of [['hash', '0x' + '00'.repeat(32)], ['routerVc', '1']]) {
+      const bad = clone(fills)
+      const second = [...bad.fills, ...bad.others].find((r: any) => r.name === pair[1])
+      second.upstream[field] = value
+      const want = `gas: "${pair[0]}" and "${pair[1]}" record upstream block ${second.upstream.number} with different hashes or router balances`
+      expect(renderer.problems(bad, payout, parity), field).to.deep.equal([want])
+    }
   })
 
   it('derives FILL_GAS from real-token rows only and refuses a real-token fill at the cap, a missing hop class, a missing synthetic flag or stale constants', () => {
@@ -229,6 +243,11 @@ describe('Gas report evidence guard', () => {
     const reserve = once(/every §11 payout case at its lowest passing gas leaves at least ([0-9,]+), the smallest being an ERC-20 cancel paying a gas-burning EIP-7702 delegated EOA/, '§5.9 smallest spare')
     expect(parse(reserve[1]), '§5.9 smallest spare').to.equal(lowest.settlementSpare)
     expect(lowestCase, 'the case §5.9 names').to.equal('cancel/ERC-20/7702-burner')
+    // §8.1 claims the Hardhat fork's lowest passing limits equal chain 207's own: evm-parity.json must show that.
+    once(/the lowest passing gas limit on the Hardhat fork matches chain 207's own node exactly \(\[`evm-parity\.json`\]\(evm-parity\.json\)\)/, 'exact EVM parity')
+    const parity = read('evm-parity.json')
+    expect(parity.rows.length, 'parity rows').to.be.gt(0)
+    for (const r of parity.rows) expect([r.hardhatFork, r.diff], `parity "${r.name}"`).to.deep.equal([r.chain207, 0])
   })
 
   it('renders the committed report exactly as committed', () => {
@@ -263,6 +282,25 @@ describe('Gas report evidence guard', () => {
     const before = fs.readFileSync(file)
     expect(() => writeReport(file, {}, [])).to.throw('publish docs/ reports with node scripts/limit-orders/write-report.js')
     expect(fs.readFileSync(file).equals(before)).to.equal(true)
+    // Where the file system ignores case, another spelling of the same folder is refused too.
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      const docs = path.resolve(DOCS, '..')
+      const shouted = path.join(path.dirname(docs), path.basename(docs).toUpperCase(), 'limit-orders', 'gas-report-payout.json')
+      expect(() => writeReport(shouted, {}, [])).to.throw('publish docs/ reports with node scripts/limit-orders/write-report.js')
+      expect(fs.readFileSync(file).equals(before)).to.equal(true)
+    }
+  })
+
+  it('compares report paths case-folded on Windows and macOS, and exactly elsewhere', () => {
+    const root = path.resolve('/repo/docs')
+    const upper = path.resolve('/repo/DOCS/limit-orders/gas-report.json')
+    expect(insideDir(root, upper, 'win32')).to.equal(true)
+    expect(insideDir(root, upper, 'darwin')).to.equal(true)
+    expect(insideDir(root, upper, 'linux')).to.equal(false)
+    expect(insideDir(root, root, 'linux')).to.equal(true)
+    expect(insideDir(root, path.resolve('/repo/docs/x.json'), 'linux')).to.equal(true)
+    expect(insideDir(root, path.resolve('/repo/docs-other/x.json'), 'win32')).to.equal(false)
+    expect(insideDir(root, path.resolve('/repo/x.json'), 'win32')).to.equal(false)
   })
 
   it('write-report.js refuses a run that produces no report and leaves the committed file as it was', function () {

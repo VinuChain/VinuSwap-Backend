@@ -49,7 +49,7 @@ export async function requireChain207(rpc: Rpc, label = 'the upstream RPC') {
 // about 10 blocks, spec F13), otherwise the latest. Returned with its hash and timestamp.
 export async function upstreamBlock(remote: Rpc = new ethers.providers.StaticJsonRpcProvider(RPC, CHAIN_ID)): Promise<Upstream & { timestamp: number }> {
   const pinned = process.env.LO_FORK_BLOCK
-  if (pinned !== undefined && !/^[0-9]+$/.test(pinned)) throw new ForkCheckError(`LO_FORK_BLOCK must be a block number, got "${pinned}"`)
+  if (pinned !== undefined && (!/^[0-9]+$/.test(pinned) || !Number.isSafeInteger(Number(pinned)))) throw new ForkCheckError(`LO_FORK_BLOCK must be a block number, got "${pinned}"`)
   await requireChain207(remote)
   const number = pinned !== undefined ? Number(pinned) : Number(await remote.send('eth_blockNumber', []))
   const block = await remote.send('eth_getBlockByNumber', [utils.hexValue(number), false])

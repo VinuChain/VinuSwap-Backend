@@ -73,7 +73,8 @@ function deriveConstants(fills) {
 // gas-report.json: fills and others. Each fill matches its manifest entry (hops, synthetic), its numbers satisfy the
 // §8.1 arithmetic, and x is the same mined at est and at L (the report says so, and PAYOUT_SLACK relies on it). A
 // real-token row and every placement or cancel row names the upstream block it forked from (number, hash, and the
-// router's VC balance there in wei, which the fork then sets to 0); a synthetic row has none.
+// router's VC balance there in wei, which the fork then sets to 0); a synthetic row has none. Rows that name the same
+// upstream block must record the same hash and router balance for it.
 function gasProblems(report) {
   if (!report || !Array.isArray(report.fills) || !Array.isArray(report.others)) return ['gas: fills and others must be arrays']
   const problems = [
@@ -111,6 +112,14 @@ function gasProblems(report) {
     if (isInt(o.est) && isInt(o.x) && (o.x < 1 || o.x > o.est)) problems.push(`gas others: "${o.name}" executed ${o.x} gas, outside 1..est (${o.est})`)
     const u = upstreamProblem('gas others', o, false)
     if (u) problems.push(u)
+  }
+  const blocks = new Map()
+  for (const r of [...report.fills, ...report.others]) {
+    if (!r.upstream || !isInt(r.upstream.number) || !isHash(r.upstream.hash) || typeof r.upstream.routerVc !== 'string') continue // reported above
+    const first = blocks.get(r.upstream.number)
+    if (!first) blocks.set(r.upstream.number, r)
+    else if (first.upstream.hash !== r.upstream.hash || first.upstream.routerVc !== r.upstream.routerVc)
+      problems.push(`gas: "${first.name}" and "${r.name}" record upstream block ${r.upstream.number} with different hashes or router balances`)
   }
   const d = report.derived || {}
   for (const h of ['1', '2', '3']) if (!d.FILL_GAS || !isInt(d.FILL_GAS[h])) problems.push(`gas derived: FILL_GAS(${h}) missing`)

@@ -46,12 +46,19 @@ export class PassTracker {
   }
 }
 
+// True when `target` is `dir` or inside it. Windows and macOS file systems are usually case-insensitive, so there
+// `DOCS/...` or a lower-case drive letter names the same files and is compared case-folded.
+export function insideDir(dir: string, target: string, platform: string = process.platform): boolean {
+  const fold = platform === 'win32' || platform === 'darwin' ? (p: string) => p.toLowerCase() : (p: string) => p
+  const [d, t] = [fold(path.resolve(dir)), fold(path.resolve(target))]
+  return t === d || t.startsWith(d + path.sep)
+}
+
 // Writes `data` to `file`, or throws without writing when anything is missing. The committed files under docs/ are
 // published only by scripts/limit-orders/write-report.js, which also requires the whole run to exit cleanly (no
 // failed hook) and the file to be fresh, so a spec never writes there directly.
 export function writeReport(file: string, data: unknown, problems: string[]) {
-  const target = path.resolve(file)
-  if (target === DOCS || target.startsWith(DOCS + path.sep)) {
+  if (insideDir(DOCS, file)) {
     throw new Error(`${file} was not written: publish docs/ reports with node scripts/limit-orders/write-report.js`)
   }
   if (problems.length) throw new Error(`${file} was not written:\n  - ${problems.join('\n  - ')}`)

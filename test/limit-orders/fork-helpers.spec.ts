@@ -52,12 +52,15 @@ describe('Fork helpers: upstream provenance and setup retries', () => {
   })
 
   it('refuses a malformed LO_FORK_BLOCK without asking the upstream anything', async () => {
-    process.env.LO_FORK_BLOCK = 'latest'
-    const asked: string[] = []
-    const e = await rejection(upstreamBlock(stub('0xcf', asked)))
-    expect(e).to.be.instanceOf(ForkCheckError)
-    expect(e.message).to.equal('LO_FORK_BLOCK must be a block number, got "latest"')
-    expect(asked).to.deep.equal([])
+    // 2^53 + 1 is all digits but not a safe integer: Number() would round it to another block.
+    for (const bad of ['latest', '9007199254740993', '1000000000000000000000']) {
+      process.env.LO_FORK_BLOCK = bad
+      const asked: string[] = []
+      const e = await rejection(upstreamBlock(stub('0xcf', asked)))
+      expect(e, bad).to.be.instanceOf(ForkCheckError)
+      expect(e.message).to.equal(`LO_FORK_BLOCK must be a block number, got "${bad}"`)
+      expect(asked, bad).to.deep.equal([])
+    }
   })
 
   describe('withSetupRetries', () => {
