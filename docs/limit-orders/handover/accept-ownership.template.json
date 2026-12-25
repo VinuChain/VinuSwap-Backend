@@ -1,0 +1,16 @@
+{
+  "description": "VinuSafe accepts ownership of LimitOrderSettlement (spec §9.3 step 4). Fill with scripts/limit-orders/safe-acceptance.ts; never sign a file that script has not just validated.",
+  "chainId": 207,
+  "safe": "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a",
+  "to": "<deployed LimitOrderSettlement address>",
+  "value": "0",
+  "data": "0x79ba5097",
+  "operation": 0,
+  "safeTxGas": "0",
+  "baseGas": "0",
+  "gasPrice": "0",
+  "gasToken": "0x0000000000000000000000000000000000000000",
+  "refundReceiver": "0x0000000000000000000000000000000000000000",
+  "nonce": "<VinuSafe.nonce() when generated>",
+  "nonceRule": "nonce = VinuSafe.nonce() read when the file is generated. If any other Safe transaction executes first, the nonce is stale: regenerate and re-validate. data = acceptOwnership() (selector 0x79ba5097, no arguments); operation 0 = CALL, never DELEGATECALL; value 0; no gas refund."
+}

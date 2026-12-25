@@ -129,14 +129,19 @@ for (const [name, [mutate, problem]] of Object.entries(failures)) {
   })
 }
 
-test('testScriptProblem accepts only the single Hardhat test command', () => {
-  const cmd = 'node scripts/run_hardhat_with_ts_node_files.js test'
-  assert.equal(testScriptProblem(`${cmd} --trace`), null)
+test('testScriptProblem accepts only the single Hardhat test command, with the tracer off', () => {
+  const cmd = 'node scripts/run_hardhat_with_ts_node_files.js test --disabletracer'
   assert.equal(testScriptProblem(cmd), null)
-  assert.equal(testScriptProblem(`${cmd} --trace --bail`), null)
+  assert.equal(testScriptProblem(`${cmd} --bail`), null)
   for (const bad of [`${cmd} && node other.js`, `${cmd} test/a.spec.ts`, `${cmd}; true`, `${cmd} | tee log`, 'hardhat test', undefined]) {
     assert.notEqual(testScriptProblem(bad), null, String(bad))
   }
+  // --disabletracer is required: it overrides --trace and the -v flags, so a shard can't trace even if one is added
+  const bare = 'node scripts/run_hardhat_with_ts_node_files.js test'
+  for (const traced of [bare, `${bare} --trace`, `${bare} --trace-error`]) {
+    assert.match(testScriptProblem(traced), /--disabletracer/, traced)
+  }
+  assert.equal(testScriptProblem(`${cmd} --trace`), null) // tracing stays off: --disabletracer wins
 })
 
 test('parseShardCount rejects anything but a positive integer', () => {
