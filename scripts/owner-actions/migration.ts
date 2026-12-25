@@ -195,6 +195,8 @@ export function planStopFiles(onLive: Record<string, boolean>, safeLive: { nonce
  * The Safe files a start or ownership run writes, from the live state main() read: only what is still pending,
  * from the live nonce (moved from main). `pilotPrerequisite` is the one read, before each ON file. Its warnings
  * are returned, not added to the module's. Reads the module's PILOT_POOLS and SAFE, fixed when the module loads.
+ * The caller must refuse a start with table A live and TieredDiscount #2 referenced first, as main() does: this
+ * function doesn't check it, and in that state its 01b would change live fees.
  */
 export async function planStartFiles({ intent, safeLive, tableNow, overrideNow, canary, updates, td2Refs }: { intent: 'start' | 'ownership'; safeLive: { nonce: number }; tableNow: string | null; overrideNow: Record<string, string>; canary: any; updates: any[]; td2Refs: string[] }, pilotPrerequisite: (p: string) => Promise<any>) {
     const INTENT = intent
@@ -238,7 +240,7 @@ export async function planStartFiles({ intent, safeLive, tableNow, overrideNow, 
             // start carries only 01 and 01alt, after the table-A canary only 01b, and the ON files come
             // from the regeneration after table B is live.
             const onAllowed = INTENT === 'start' && tableNow === 'B'
-            // a start with table A live and TieredDiscount #2 referenced aborted above, so 01b changes no live fee
+            // a start with table A live and TieredDiscount #2 referenced is refused before this point, so 01b changes no live fee
             if (INTENT === 'start' && table === 'A') {
                 files['01b-td2-updateInfo-tiersB'] = safeTxFile('01b_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n++)
                 table = 'B'
