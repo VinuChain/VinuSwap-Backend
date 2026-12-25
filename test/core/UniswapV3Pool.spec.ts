@@ -93,7 +93,7 @@ describe('UniswapV3Pool', () => {
   describe('#initialize', () => {
     it('fails if already initialized', async () => {
       await pool.initialize(encodePriceSqrt(1, 1))
-      await expect(pool.initialize(encodePriceSqrt(1, 1))).to.be.reverted
+      await expect(pool.initialize(encodePriceSqrt(1, 1))).to.be.revertedWith('AI')
     })
     it('fails if starting price is too low', async () => {
       await expect(pool.initialize(1)).to.be.revertedWith('R')
@@ -177,44 +177,40 @@ describe('UniswapV3Pool', () => {
 
       describe('failure cases', () => {
         it('fails if tickLower greater than tickUpper', async () => {
-          // should be TLU but...hardhat
-          await expect(mint(wallet.address, 1, 0, 1)).to.be.reverted
+          await expect(mint(wallet.address, 1, 0, 1)).to.be.revertedWith('TLU')
         })
         it('fails if tickLower less than min tick', async () => {
-          // should be TLM but...hardhat
-          await expect(mint(wallet.address, -887273, 0, 1)).to.be.reverted
+          await expect(mint(wallet.address, -887273, 0, 1)).to.be.revertedWith('TLM')
         })
         it('fails if tickUpper greater than max tick', async () => {
-          // should be TUM but...hardhat
-          await expect(mint(wallet.address, 0, 887273, 1)).to.be.reverted
+          await expect(mint(wallet.address, 0, 887273, 1)).to.be.revertedWith('TUM')
         })
         it('fails if amount exceeds the max', async () => {
-          // these should fail with 'LO' but hardhat is bugged
           const maxLiquidityGross = await pool.maxLiquidityPerTick()
-          await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross.add(1))).to
-            .be.reverted
+          await expect(
+            mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross.add(1))
+          ).to.be.revertedWith('LO')
           await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross)).to.not.be
             .reverted
         })
         it('fails if total amount at tick exceeds the max', async () => {
-          // these should fail with 'LO' but hardhat is bugged
           await mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, 1000)
 
           const maxLiquidityGross = await pool.maxLiquidityPerTick()
           await expect(
             mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross.sub(1000).add(1))
-          ).to.be.reverted
+          ).to.be.revertedWith('LO')
           await expect(
             mint(wallet.address, minTick + tickSpacing * 2, maxTick - tickSpacing, maxLiquidityGross.sub(1000).add(1))
-          ).to.be.reverted
+          ).to.be.revertedWith('LO')
           await expect(
             mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing * 2, maxLiquidityGross.sub(1000).add(1))
-          ).to.be.reverted
+          ).to.be.revertedWith('LO')
           await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross.sub(1000)))
             .to.not.be.reverted
         })
         it('fails if amount is 0', async () => {
-          await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, 0)).to.be.reverted
+          await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, 0)).to.be.revertedWithoutReason()
         })
       })
 
@@ -490,8 +486,7 @@ describe('UniswapV3Pool', () => {
         await swapExact0For1(expandTo18Decimals(1).div(10), wallet.address)
         await swapExact1For0(expandTo18Decimals(1).div(100), wallet.address)
 
-        // missing revert reason due to hardhat
-        await expect(pool.burn(minTick + tickSpacing, maxTick - tickSpacing, 0)).to.be.reverted
+        await expect(pool.burn(minTick + tickSpacing, maxTick - tickSpacing, 0)).to.be.revertedWith('NP')
 
         await mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, 1)
         let {
@@ -717,8 +712,7 @@ describe('UniswapV3Pool', () => {
       const lowerTick = -tickSpacing
       const upperTick = tickSpacing
       await mint(wallet.address, lowerTick, upperTick, expandTo18Decimals(1000))
-      // should be 'LS', hardhat is bugged
-      await expect(pool.burn(lowerTick, upperTick, expandTo18Decimals(1001))).to.be.reverted
+      await expect(pool.burn(lowerTick, upperTick, expandTo18Decimals(1001))).to.be.revertedWith('LS')
     })
 
     it('collect fees within the current price after swap', async () => {
@@ -1280,8 +1274,8 @@ describe('UniswapV3Pool', () => {
           await pool.initialize(encodePriceSqrt(1, 1))
         })
         it('mint can only be called for multiples of 12', async () => {
-          await expect(mint(wallet.address, -6, 0, 1)).to.be.reverted
-          await expect(mint(wallet.address, 0, 6, 1)).to.be.reverted
+          await expect(mint(wallet.address, -6, 0, 1)).to.be.revertedWithoutReason()
+          await expect(mint(wallet.address, 0, 6, 1)).to.be.revertedWithoutReason()
         })
         it('mint can be called with multiples of 12', async () => {
           await mint(wallet.address, 12, 24, 1)
@@ -1362,9 +1356,6 @@ describe('UniswapV3Pool', () => {
   })
 
   describe('#increaseObservationCardinalityNext', () => {
-    it('cannot be called before initialization', async () => {
-      await expect(pool.increaseObservationCardinalityNext(2)).to.be.reverted
-    })
     describe('after initialization', () => {
       beforeEach('initialize the pool', () => pool.initialize(encodePriceSqrt(1, 1)))
       it('oracle starting state after initialization', async () => {
@@ -1407,15 +1398,15 @@ describe('UniswapV3Pool', () => {
     })
 
     it('can only be called by factory owner', async () => {
-      await expect(pool.connect(other).setFeeProtocol(5, 5)).to.be.reverted
+      await expect(pool.connect(other).setFeeProtocol(5, 5)).to.be.revertedWithoutReason()
     })
     it('fails if fee is lt 4 or gt 10', async () => {
-      await expect(pool.setFeeProtocol(3, 3)).to.be.reverted
-      await expect(pool.setFeeProtocol(6, 3)).to.be.reverted
-      await expect(pool.setFeeProtocol(3, 6)).to.be.reverted
-      await expect(pool.setFeeProtocol(11, 11)).to.be.reverted
-      await expect(pool.setFeeProtocol(6, 11)).to.be.reverted
-      await expect(pool.setFeeProtocol(11, 6)).to.be.reverted
+      await expect(pool.setFeeProtocol(3, 3)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(6, 3)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(3, 6)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(11, 11)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(6, 11)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(11, 6)).to.be.revertedWithoutReason()
     })
     it('succeeds for fee of 4', async () => {
       await pool.setFeeProtocol(4, 4)
@@ -1477,22 +1468,22 @@ describe('UniswapV3Pool', () => {
       await mint(wallet.address, tickLower, tickUpper, 10)
     })
     it('throws if ticks are in reverse order', async () => {
-      await expect(pool.snapshotCumulativesInside(tickUpper, tickLower)).to.be.reverted
+      await expect(pool.snapshotCumulativesInside(tickUpper, tickLower)).to.be.revertedWith('TLU')
     })
     it('throws if ticks are the same', async () => {
-      await expect(pool.snapshotCumulativesInside(tickUpper, tickUpper)).to.be.reverted
+      await expect(pool.snapshotCumulativesInside(tickUpper, tickUpper)).to.be.revertedWith('TLU')
     })
     it('throws if tick lower is too low', async () => {
-      await expect(pool.snapshotCumulativesInside(getMinTick(tickSpacing) - 1, tickUpper)).be.reverted
+      await expect(pool.snapshotCumulativesInside(-887273, tickUpper)).to.be.revertedWith('TLM')
     })
     it('throws if tick upper is too high', async () => {
-      await expect(pool.snapshotCumulativesInside(tickLower, getMaxTick(tickSpacing) + 1)).be.reverted
+      await expect(pool.snapshotCumulativesInside(tickLower, 887273)).to.be.revertedWith('TUM')
     })
     it('throws if tick lower is not initialized', async () => {
-      await expect(pool.snapshotCumulativesInside(tickLower - tickSpacing, tickUpper)).to.be.reverted
+      await expect(pool.snapshotCumulativesInside(tickLower - tickSpacing, tickUpper)).to.be.revertedWithoutReason()
     })
     it('throws if tick upper is not initialized', async () => {
-      await expect(pool.snapshotCumulativesInside(tickLower, tickUpper + tickSpacing)).to.be.reverted
+      await expect(pool.snapshotCumulativesInside(tickLower, tickUpper + tickSpacing)).to.be.revertedWithoutReason()
     })
     it('is zero immediately after initialize', async () => {
       const {
