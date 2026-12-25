@@ -277,6 +277,20 @@ export async function planStartFiles({ intent, safeLive, tableNow, overrideNow, 
     return { files, done, stateAfter, prerequisites, warnings }
 }
 
+/**
+ * The evidence holder pilot.ts chose (start only), as the batch records it, and the warning that no live holder
+ * qualifies, added to `warnings` (moved from main).
+ */
+export function evidenceHolderOf(INTENT: string, warnings: string[]) {
+    let evidenceHolder: { address: string; source: string; requested: string | null } | null = null
+    if (INTENT === 'start') {
+        const h = JSON.parse(fs.readFileSync(path.join(__dirname, '../../docs/owner-actions/discount-pilot.json'), 'utf8')).simulations?.holder
+        evidenceHolder = evidenceHolderRecord(h, RUN_ENV.PILOT_HOLDER)
+        if (h.source === 'fork-funded') warnings.push(`no live holder qualifies under table B: the pilot evidence uses the fork-funded fallback ${h.address} (state-override funding, diagnostic only). The ON files are still generated; whether to activate is BE#19's decision`)
+    }
+    return evidenceHolder
+}
+
 /** Every VinuSwap contract's EOA step, in plan order, done or not, from the live inventory (moved from main). */
 export function eoaStepsOf(inventory: any[], xfer: string) {
     const migrated = inventory.filter(o => MIGRATED(o.status))
@@ -467,12 +481,7 @@ async function main() {
     selectionGuard()
 
     // ---- the evidence holder pilot.ts chose (start only): every full-mode check the packet prints pins it ----
-    let evidenceHolder: { address: string; source: string; requested: string | null } | null = null
-    if (INTENT === 'start') {
-        const h = JSON.parse(fs.readFileSync(path.join(__dirname, '../../docs/owner-actions/discount-pilot.json'), 'utf8')).simulations?.holder
-        evidenceHolder = evidenceHolderRecord(h, RUN_ENV.PILOT_HOLDER)
-        if (h.source === 'fork-funded') warnings.push(`no live holder qualifies under table B: the pilot evidence uses the fork-funded fallback ${h.address} (state-override funding, diagnostic only). The ON files are still generated; whether to activate is BE#19's decision`)
-    }
+    const evidenceHolder = evidenceHolderOf(INTENT, warnings)
 
     // every file was simulated at the nonce verified above: the last read before writing, so a nonce that moved
     // at any point of the run (simulations, receipts, balances) leaves nothing on disk

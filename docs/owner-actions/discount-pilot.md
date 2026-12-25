@@ -95,7 +95,7 @@ balance among them is 24.4 B, about a quarter of tier 0 (100 B). VINU supply is
 
 | Option | Table | Who qualifies today (of the 22 recent traders) | Calldata |
 |---|---|---|---|
-| **A**: keep | as above | nobody | none. Restoring A: `calldata.updateInfo.A_restore`, the same thresholds and discounts as the live table, so the stored table is unchanged |
+| **A**: keep | as above | nobody | none. Restoring A: `calldata.updateInfo.A_restore`, table A as recorded (the baseline). While #2 holds table A, as at this report's block, it leaves #2's table unchanged; after a table-B canary it changes #2's live table back to the recorded baseline. `A_restore.fn` names which, compared exactly with each live table |
 | **B**: thresholds ÷100 | 1 B → 5%, 5 B → 10%, 10 B → 25%, 50 B → 50%, 100 B → 75% | 4 addresses (one at 25%, three at 5%) | below |
 
 Holders outside the trader sample also qualify. A full scan of the VINU
@@ -131,7 +131,8 @@ suggests a cap below 100%, and `updateInfo` can lower it at any time.
 
 Whichever option you pick, this transaction doubles as the Safe canary in the
 [migration](multisig-migration.md): file `vinusafe/01-…tiersB.json`, or
-`01alt-…tiersA-noop.json` for A, which rewrites the live table unchanged.
+`01alt-…tiersA-noop.json` for A, which rewrites #2's table A unchanged: `check.ts td2`, run right
+before it executes, requires #2 to hold exactly table A.
 
 ## Pilot pools
 

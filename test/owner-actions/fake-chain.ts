@@ -1,6 +1,6 @@
 // An in-memory stand-in for chain 207's JSON-RPC, for the offline owner-actions tests: synthetic state,
-// no network, no recorded chain data. It models only the calls the holder cases make (VINU balances and
-// Transfer logs, code, the OverridableFeeManager and its toggles, TieredDiscount, the pilot pools and the Quoter);
+// no network, no recorded chain data. It models only the calls the holder and per-state cases make (VINU and other
+// token balances, VINU Transfer logs, code, the OverridableFeeManager and its toggles, TieredDiscount, the pilot pools and the Quoter);
 // any other method, contract function or log filter is an error that names it. Defaults, as on chain: an address
 // with no entry has no code, nonce 0 and no VINU.
 // Like rpc.vinuchain.org it serves state for only the last STATE_WINDOW blocks (older reads fail with "missing trie
@@ -56,6 +56,10 @@ export type FakeState = {
     controllerDefault: string
     pools: Record<string, { token0: string; token1: string; fee: number; liquidity: string; feeManager: string; createdBlock: number }>
     decimals: Record<string, number>
+    /** balances of the other tokens (wei) by token and holder; absent: 0 */
+    erc20?: Record<string, Record<string, string>>
+    /** pools the Quoter cannot price (it reverts), whatever their liquidity */
+    unquotable?: string[]
 }
 
 const ABI = new ethers.utils.Interface([
@@ -148,6 +152,7 @@ export class FakeChain {
             if (fn.name === 'decimals') return enc('decimals', [18])
         }
         if (s.decimals[to] !== undefined && fn.name === 'decimals') return enc('decimals', [s.decimals[to]])
+        if (s.decimals[to] !== undefined && fn.name === 'balanceOf') return enc('balanceOf', [s.erc20?.[to]?.[A(args[0])] ?? '0'])
         if (to === A(s.addr.ofm)) {
             const slot0 = this.overridden(ov, to, word(0))
             const owner = slot0 !== undefined ? A(ethers.utils.hexDataSlice(slot0, 12)) : A(s.ofm.owner)
@@ -178,7 +183,7 @@ export class FakeChain {
             const q = args[0]
             const pair = (x: { token0: string; token1: string }) => [A(x.token0), A(x.token1)].join()
             const [pool, pp] = Object.entries(s.pools).find(([, x]) => x.fee === q.fee && [pair({ token0: q.tokenIn, token1: q.tokenOut }), pair({ token0: q.tokenOut, token1: q.tokenIn })].includes(pair(x))) ?? []
-            if (!pp || pp.liquidity === '0') throw revert()
+            if (!pp || pp.liquidity === '0' || s.unquotable?.map(A).includes(A(pool!))) throw revert()
             // price 1:1; the fee is what the pool's fee manager charges this quote's tx.origin
             const eff = A(pp.feeManager) === A(s.addr.ofm) ? this.ofmFee(pool!, q.fee, from, ov) : this.feeOf(pp.feeManager, q.fee, from, ov)
             return enc(fn.name, [q.amountIn.mul(1_000_000 - eff).div(1_000_000), 0, 0, 100_000])

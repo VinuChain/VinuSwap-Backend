@@ -131,6 +131,11 @@ async function generate() {
     if (tableOf(tdLegacy) !== 'A') throw new Error('TieredDiscount #1 no longer holds table A (read live): investigate before using this pack')
     if (!tableOf(tdUnref)) throw new Error('TieredDiscount #2 holds neither table A nor B (read live): investigate before using this pack')
     const td2TableNow = tableOf(tdUnref)
+    // Table A as recorded (the baseline) against each live table, exact thresholds and discounts (whichTable, above:
+    // #1 holds table A, #2 table A or B, or the run stopped). After a table-B canary restoring A moves #2's live table.
+    const restoreLabel = 'byte-identical to the table TieredDiscount #1 holds live; ' + (td2TableNow === 'A'
+        ? 'byte-identical to the table TieredDiscount #2 holds live, so restoring A on #2 changes nothing'
+        : "not the table TieredDiscount #2 holds live (table B): restoring A changes #2's live table and returns it to the recorded baseline")
     if (tdUnref.token !== ADDR.VINU || tdLegacy.token !== ADDR.VINU) throw new Error('a TieredDiscount token is no longer VINU')
     const codeL = (await codeHash(ADDR.tieredLegacy)).code
     const codeU = (await codeHash(ADDR.tieredUnreferenced)).code
@@ -313,7 +318,7 @@ async function generate() {
             updateInfo: {
                 target: PILOT_DISCOUNT,
                 B: { fn: 'updateInfo(VINU, thresholds/100, same discounts)', data: encUpdate(TIERS_B) },
-                A_restore: { fn: 'updateInfo(VINU, table A thresholds, same discounts) — byte-for-byte the table TieredDiscount #1 holds and #2 held before the canary', data: encUpdate(TIERS_A) },
+                A_restore: { fn: `updateInfo(VINU, table A thresholds, same discounts): the recorded baseline table A; ${restoreLabel}`, data: encUpdate(TIERS_A) },
             },
         },
         simulations: { method: 'eth_call with state overrides on OFM.feeManagerOverride[pool] (slot keccak(pool,3)) and TieredDiscount.thresholds (slot keccak(2)+i); nothing sent', holder: { address: HOLDER, vinu: holder.vinu.toString(), source: holder.source, requested: holder.requested ?? (holder.source === 'PILOT_HOLDER' ? HOLDER : null), sourceMeans: { PILOT_HOLDER: 'pinned by PILOT_HOLDER', trader: 'largest live VINU balance among the survey origins', scan: 'no survey trader reaches a tier of table B: largest live VINU balance among every EOA in the VINU Transfer history', 'fork-funded': 'no live address reaches a tier of table B: a synthetic address funded by state override (diagnostic only)', fixed: 'no survey trader and no discount to show: the fixed comparison address (never chosen here: this report always needs a table-B discount)' }[holder.source], noLiveHolderQualifies: holder.source === 'fork-funded', funding: holder.funding }, quotes: sims, gasOverheadByTier: { method: 'quoter gasEstimate with the pool overridden to TieredDiscount #2 and a threshold table the holder reaches up to tier k, minus the same quote with no override; tiers walk in order, so each extra tier read costs more gas', gasPriceWei: gasPrice.toString(), rows: gasOverheadByTier }, toggles: toggleSims, toggleGasNote: 'estimateFromCurrentOwner is state-dependent: ON writes a zero slot (about 46.5k); OFF while already off is a no-op write (about 28.5k). OFF while on clears a slot and costs no more than ON; audit.ts re-estimates it live once a pilot pool is on.' },
