@@ -57,7 +57,6 @@ interface FillRow {
   charged: number
   slack: number
   xAtEst: number
-  localBlock: number // the Hardhat block the fill was mined in at L
   upstream: ForkedUpstream | null // the chain-207 block the fork started from, with the router's VC there; null on a local pool
 }
 interface OtherRow {
@@ -85,7 +84,6 @@ async function measureFill(name: string, hops: number, payee: string, tx: Tx, sy
   const x = await executedGas(atL.hash)
   const row: FillRow = {
     name, hops, payee, est, L, capped: L === MAX_FILL_GAS, synthetic, x, charged: charged(x, L), slack: est - x, xAtEst,
-    localBlock: (await ethers.provider.getTransactionReceipt(atL.hash)).blockNumber,
     upstream,
   }
   fills.push(row)
@@ -232,7 +230,6 @@ function saveReport() {
   const { derived, problems } = reportCheck.deriveConstants(fills)
   const report = {
     generated: new Date().toISOString(),
-    method: 'est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over the real-token (synthetic: false) plain fills with h hops) rounded up to 1,000; the synthetic-token row checks the formula at the cap and is not in FILL_GAS, and a real-token fill at the cap stops the report; PAYOUT_SLACK = min(est - x) over the same real-token fills',
     fills,
     others,
     derived,

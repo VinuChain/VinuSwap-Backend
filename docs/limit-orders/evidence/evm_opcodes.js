@@ -18,6 +18,4 @@ const p=new ethers.providers.JsonRpcProvider('https://rpc.vinuchain.org');
    else if (k.startsWith('TSTORE') && BigInt(v.r)!==1n) bad.push(k+' (expected TLOAD to return 1)');
  }
  if(bad.length){console.error('FAILED:',bad); process.exitCode=1;} else console.log('OK: PUSH0/TSTORE/MCOPY supported, BLOBBASEFEE rejected');
- for (const [k,a] of Object.entries({'MultiSendCallOnly v1.4.1':'0x9641d764fc13c8B624c04430C7356C1C7C8102e2','MultiSend v1.4.1':'0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526','SafeProxyFactory v1.4.1':'0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67','Safe singleton v1.4.1':'0x41675C099F32341bf84BFc5382aF534df5C7461a','SafeL2 singleton v1.4.1':'0x29fcB43b46531BcA003ddC8FCB67FFE91900C762'})) console.log(k,a,'codeSize',(await p.getCode(a,bn)).length/2-1);
- const masterCopySlot=await p.getStorageAt('0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a',0,bn); console.log('VinuSafe slot0 (singleton)',masterCopySlot);
 })();
