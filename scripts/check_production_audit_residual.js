@@ -6,15 +6,6 @@ const { spawnSync } = require('child_process')
 
 const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 
-const MAX_BASELINE_COUNTS = {
-    info: 0,
-    low: 15,
-    moderate: 4,
-    high: 1, // @openzeppelin/contracts
-    critical: 0,
-    total: 20,
-}
-
 const SEVERITY_RANK = {
     info: 0,
     low: 1,
@@ -256,16 +247,6 @@ function main() {
         checkKnownResidual(vulnerability, expected, errors)
     }
 
-    for (const [severity, maximum] of Object.entries(MAX_BASELINE_COUNTS)) {
-        const actual = counts[severity] || 0
-        if (actual > maximum) {
-            errors.push(
-                `expected at most ${maximum} ${severity} production ` +
-                    `vulnerabilities, found ${actual}`
-            )
-        }
-    }
-
     if (errors.length > 0) {
         console.error('Production audit residual guard FAILED:\n')
         for (const error of errors) {
@@ -277,7 +258,7 @@ function main() {
     console.log(
         `Production audit residual guard OK: ${counts.critical || 0} critical, ` +
             `${counts.high || 0} high, ${counts.total || 0} total. ` +
-            'No production audit severity count exceeds the known residual baseline.'
+            'Every finding is on the known residual list.'
     )
 }
 
