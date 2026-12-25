@@ -495,8 +495,8 @@ class VinuSwap {
    * Price ratios are raw token1/token0 amounts, not adjusted for token decimals.
    * @param ratioLower The lowest price ratio at which the position will provide liquidity
    * @param ratioUpper The highest price ratio at which the position will provide liquidity
-   * @param amount0Desired How much token0 to provide. Note: this is not the final amount of token0 in the position
-   * @param amount1Desired How much token1 to provide. Note: this is not the final amount of token1 in the position
+   * @param amount0Desired The most token0 to provide. The transaction sends the amount quoteMint returns, rounded up
+   * @param amount1Desired The most token1 to provide. The transaction sends the amount quoteMint returns, rounded up
    * @param slippageRatio A number between 0 and 1 representing the maximum slippage ratio
    * @param recipient Who will receive the NFT
    * @param deadline Deadline for the transaction
@@ -516,16 +516,18 @@ class VinuSwap {
     const {
       tickLower,
       tickUpper,
-      result: slippageBounds,
+      result: { amounts, minimums },
     } = await this.withNewPosition(
       ratioLower,
       ratioUpper,
       amount0Desired,
       amount1Desired,
-      (position) =>
-        position.mintAmountsWithSlippage(
+      (position) => ({
+        amounts: position.mintAmounts,
+        minimums: position.mintAmountsWithSlippage(
           new Percent(Math.floor(slippageRatio * 10_000), 10_000)
-        )
+        ),
+      })
     );
 
     return await this.positionManager.mint({
@@ -534,10 +536,12 @@ class VinuSwap {
       fee: this.fee,
       tickLower,
       tickUpper,
-      amount0Desired,
-      amount1Desired,
-      amount0Min: slippageBounds.amount0.toString(),
-      amount1Min: slippageBounds.amount1.toString(),
+      // Not the caller's amounts: the minimums hold only for these. With more of
+      // one token, a price move toward it takes the extra and still passes them.
+      amount0Desired: amounts.amount0.toString(),
+      amount1Desired: amounts.amount1.toString(),
+      amount0Min: minimums.amount0.toString(),
+      amount1Min: minimums.amount1.toString(),
       recipient,
       deadline: Math.ceil(deadline.getTime() / 1000),
     });

@@ -198,7 +198,8 @@ async function addLiquidity(tokenId: ethers.BigNumber) {
     await (await sdk.token0Contract.approve(config.positionManager, additionalAmount0)).wait();
     await (await sdk.token1Contract.approve(config.positionManager, additionalAmount1)).wait();
 
-    // Accept 0.5% less than the amounts quoted at the current price
+    // Add the amounts quoted at the current price, accepting 0.5% less. Sending
+    // more than the quote would let a price move take the extra tokens.
     const [quote0, quote1] = await sdk.quoteIncreaseLiquidity(
         tokenId,
         additionalAmount0,
@@ -208,8 +209,8 @@ async function addLiquidity(tokenId: ethers.BigNumber) {
     // Increase liquidity
     const result = await sdk.increaseLiquidity(
         tokenId,
-        additionalAmount0,
-        additionalAmount1,
+        quote0,
+        quote1,
         quote0.mul(9950).div(10000),
         quote1.mul(9950).div(10000),
         new Date(Date.now() + 1800_000)

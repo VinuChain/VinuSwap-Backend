@@ -267,6 +267,24 @@ describe('test SDK', function () {
                     expect(await sdk.positionAmount0('1')).to.be.equal('999999999999999999')
                     expect(await sdk.positionAmount1('1')).to.be.equal('714776854860176759')
                 })
+
+                it('stops when the price moves, even if one amount was too large', async function() {
+                    await poolContract.initialize(encodePriceSqrt(BigNumber.from(1)))
+                    await approvePositionManager()
+                    await token1Contract.connect(deployer).approve(routerContract.address, MONE.mul(100))
+
+                    const sdk = (await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider.getSigner())).connect(deployer)
+                    await sdk.mint(0.1, 10, MONE, MONE, 0, deployer.address, await chainDeadline())
+
+                    // The position needs about 1 token1; the caller offers 10
+                    const tx = await sdk.mint(0.5, 2, MONE, MONE.mul(10), 0.005, deployer.address, await chainDeadline())
+                    const { params } = positionManagerContract.interface.parseTransaction(tx).args
+                    const replay = () => positionManagerContract.connect(deployer).callStatic.mint(params)
+                    await replay()
+
+                    await sdk.swapExactInput(TOKEN_1, TOKEN_0, MONE.div(2), 0, deployer.address, await chainDeadline())
+                    await expect(replay()).to.be.revertedWith('Price slippage check')
+                })
             })
 
             describe('positionIdsByOwner', function() {

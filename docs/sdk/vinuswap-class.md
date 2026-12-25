@@ -352,8 +352,8 @@ async mint(
 |-----------|------|-------------|
 | `ratioLower` | `number` | Lower price ratio (raw token1 units per raw token0 unit) |
 | `ratioUpper` | `number` | Upper price ratio (raw token1 units per raw token0 unit) |
-| `amount0Desired` | `BigNumberish` | Desired token0 amount |
-| `amount1Desired` | `BigNumberish` | Desired token1 amount |
+| `amount0Desired` | `BigNumberish` | The most token0 to provide |
+| `amount1Desired` | `BigNumberish` | The most token1 to provide |
 | `slippageRatio` | `number` | Slippage tolerance. Must be a finite number in [0, 1] (e.g., 0.005 = 0.5%). Throws `"slippageRatio must be a finite number between 0 and 1"` if out of range or non-finite. |
 | `recipient` | `string` | NFT recipient address |
 | `deadline` | `Date` | Transaction deadline |
@@ -401,6 +401,8 @@ async increaseLiquidity(
     deadline: Date
 ): Promise<ethers.ContractTransaction>
 ```
+
+Unlike `mint`, this sends your amounts unchanged. Pass the amounts from `quoteIncreaseLiquidity` as the desired amounts, and slightly lower ones as the minimums. If you ask for more of one token than the position needs, a price move toward that token takes the extra and still passes the minimums.
 
 ### quoteIncreaseLiquidity
 
