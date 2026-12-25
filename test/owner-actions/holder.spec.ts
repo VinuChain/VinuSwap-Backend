@@ -264,17 +264,23 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
         it('pilot.ts labels table A as the recorded baseline against each live table: byte-identical only where it is, and a restore after a table-B canary moves #2', () => {
             const approved = require('../../docs/owner-actions/discount-pilot.json').calldata.updateInfo
             const head = 'updateInfo(VINU, table A thresholds, same discounts): the recorded baseline table A; byte-identical to the table TieredDiscount #1 holds live; '
-            const cases: [string, FakeState, string, string][] = [
+            const restoreMovesB = "not the table TieredDiscount #2 holds live (table B): restoring A changes #2's live table and returns it to the recorded baseline"
+            const noOverride = { ofm: { owner: ADDR.deployer, defaultFeeManager: ADDR.noDiscount, overrides: {} } }
+            // [state, the live table, the label's #2 half, the recommendation's start]
+            const cases: [string, FakeState, string, string, string][] = [
                 // before the canary, or after the table-A canary (a no-op): #2 still holds table A
-                ['table A live on #2', chain(BALANCES, preCanary()), 'A', 'byte-identical to the table TieredDiscount #2 holds live, so restoring A on #2 changes nothing'],
-                ['after a table-B canary', chain(BALANCES), 'B', "not the table TieredDiscount #2 holds live (table B): restoring A changes #2's live table and returns it to the recorded baseline"],
+                ['table A live on #2', chain(BALANCES, preCanary()), 'A', 'byte-identical to the table TieredDiscount #2 holds live, so restoring A on #2 changes nothing', 'Unreferenced in this report\'s scope'],
+                ['after a table-B canary, no pool on', chain(BALANCES, noOverride), 'B', restoreMovesB, 'Unreferenced in this report\'s scope'],
+                ['table B with both pilot pools on', chain(BALANCES), 'B', restoreMovesB, 'Referenced now by '],
             ]
-            for (const [name, state, live, td2] of cases) {
+            for (const [name, state, live, td2, why] of cases) {
                 const r = pilot(state, [LOW, RICH])
                 expect(r.code, `${name}\n${r.out}`).to.equal(0)
                 const doc = JSON.parse(fs.readFileSync(path.join(tmpDocs(), 'discount-pilot.json'), 'utf8'))
                 expect(doc.recommendation.tieredDiscount2TableNow, name).to.equal(live)
                 expect(doc.calldata.updateInfo.A_restore.fn, name).to.equal(head + td2)
+                expect(doc.recommendation.why.startsWith(why), `${name}: ${doc.recommendation.why}`).to.equal(true)
+                if (why.startsWith('Referenced')) expect([P1, P2].every(p => doc.recommendation.why.includes(p)), doc.recommendation.why).to.equal(true)
                 // only the label follows the state: both updateInfo calldatas are the approved ones
                 expect([doc.calldata.updateInfo.A_restore.data, doc.calldata.updateInfo.B.data], name).to.deep.equal([approved.A_restore.data, approved.B.data])
             }
@@ -344,16 +350,17 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             const name = (s: string) => s.split(P1).join('P1').split(P2).join('P2')
             type St = { done: number; table: 'A' | 'B'; canary?: 'A' | 'B'; on: [boolean, boolean] }
             /**
-             * Writes what migration.ts writes for a state (its batch record and vinusafe files; its planner, loaded from
-             * the copy, decides the files) and returns packet.ts's render. The simulation record of every file is the
-             * approved batch's first one: packet.ts only prints it, and the live rehearsal covers simulations.
+             * Writes the batch and vinusafe files migration.ts writes for a state, in its record format, and returns packet.ts's
+             * render. Its planner, loaded from the copy, decides the files and the state after each. The chain-derived values
+             * (safeTxHash, simulations, liquidity) are placeholders packet.ts only prints: the approved batch's first
+             * simulation record for every file. The live rehearsal covers those.
              */
             async function packetFor(intent: 'start' | 'ownership' | 'stop', s: St, env: Record<string, string> = {}, recorded: Record<string, any> = {}) {
                 for (const k of Object.keys(require.cache)) if (k.startsWith(tmpOA())) delete require.cache[k]
                 HOLDER_ENV.forEach(k => delete process.env[k])
                 Object.assign(process.env, { ...env, PILOT_INTENT: intent })
                 const m = require(path.join(tmpOA(), 'migration.ts'))
-                const pools: string[] = m.PILOT_POOLS ?? require(path.join(tmpOA(), 'pilot-constants.ts')).PILOT_POOLS
+                const pools: string[] = require(path.join(tmpOA(), 'pilot-constants.ts')).PILOT_POOLS // as migration.ts parsed it
                 HOLDER_ENV.forEach(k => delete process.env[k])
                 const onNow: Record<string, boolean> = Object.fromEntries(pools.map(p => [p, s.on[p === P1 ? 0 : 1]]))
                 const canary = s.canary ? { done: true, table: s.canary, nonce: N - 1, txHash: '0x' + '11'.repeat(32), block: 1 } : { done: false }
@@ -363,30 +370,36 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                 fs.mkdirSync(path.join(tmpDocs(), 'vinusafe'))
                 const safeTransactions = Object.entries(r.files).sort(([, a]: any, [, b]: any) => a.nonce - b.nonce).map(([k, f]: [string, any]) => {
                     fs.writeFileSync(path.join(tmpDocs(), 'vinusafe', `${k}.json`), JSON.stringify(f))
-                    return { file: `vinusafe/${k}.json`, nonce: f.nonce, safeTxHash: '0x' + '22'.repeat(32), to: f.to, functionName: f.functionName, data: f.data, stateAfter: r.stateAfter[k], simulated: BATCH0.safeTransactions[0].simulated }
+                    return { file: `vinusafe/${k}.json`, fileKeccak: ethers.utils.keccak256(ethers.utils.toUtf8Bytes(JSON.stringify(f))), nonce: f.nonce, safeTxHash: '0x' + '22'.repeat(32), to: f.to, functionName: f.functionName, data: f.data, stateAfter: r.stateAfter[k], simulated: BATCH0.safeTransactions[0].simulated }
                 })
                 const steps = BATCH0.eoaTransactions.steps.map((x: any, i: number) => ({ ...x, pending: i >= s.done, ownerAtGeneration: i >= s.done ? 'EOA' : 'SAFE' }))
                 const overrides = Object.fromEntries(pools.map(p => [p, onNow[p] ? TD2 : ZERO]))
                 const state = intent === 'stop'
-                    ? { intent, env, pilotPools: pools, ofmOwner: SAFE, ofmDefault: ADDR.noDiscount, overrides, foreignOverrides: [], pilotOn: onNow, warnings: [] }
-                    : { intent, env, pilotPools: pools, ownership: { eoa: steps.length - s.done, safe: s.done }, tieredDiscount2Table: s.table, tableUpdates: s.canary ? [canary] : [], canary, tieredDiscount2References: [], evidenceHolder: { address: RICH, source: 'trader', requested: null }, pilotOn: onNow, warnings: [], ...recorded }
+                    ? { intent, env, pilotPools: pools, pilotPoolsIsSubset: !!env.PILOT_POOLS, ofmOwner: SAFE, ofmDefault: ADDR.noDiscount, overrides, foreignOverrides: [], pilotOn: onNow, warnings: [] }
+                    : { intent, env, pilotPools: pools, pilotPoolsIsSubset: !!env.PILOT_POOLS, ownership: { eoa: steps.length - s.done, safe: s.done }, tieredDiscount2Table: s.table, tableUpdates: s.canary ? [canary] : [], canary, tieredDiscount2References: [], evidenceHolder: { address: RICH, source: 'trader', requested: null }, pilotOn: onNow, poolLiquidity: Object.fromEntries(pools.map(p => [p, '1000000'])), pilotPrerequisites: r.prerequisites ?? {}, warnings: [], ...recorded }
                 fs.writeFileSync(path.join(tmpDocs(), 'safe-tx-batch.json'), JSON.stringify({ ...BATCH0, eoaTransactions: { ...BATCH0.eoaTransactions, steps }, safeTransactions, state }))
                 fs.copyFileSync(path.join(DOCS0, 'migration-inventory.json'), path.join(tmpDocs(), 'migration-inventory.json'))
                 return require(path.join(tmpOA(), 'packet.ts')).render() as string
             }
-            /** The POSIX form of every check.ts command a packet prints, by where it prints it: the gates, Part 1's step 2, each file's before/after rows. */
+            /**
+             * Every check.ts command a packet prints (POSIX form), by where it prints it: the gates, Part 1's step-2 line, each
+             * file's before/after rows, the rest of Part 1, and anything before Part 1 (a stop's informational checks).
+             */
             function checksOf(md: string) {
+                const out: Record<string, string[]> = {}
+                const add = (k: string, cmds: string[]) => { if (cmds.length) (out[k] ||= []).push(...cmds) }
                 const posix = (text: string) => text.split('`').filter(c => c.includes('owner-actions/check.ts ') && !c.includes('$env:'))
-                const gates = (md.split('run its gates')[1] ?? '').split('```bash\n')[1]?.split('```')[0] ?? ''
-                const out: Record<string, string[]> = { gates: gates.split(' && \\\n  ').filter(c => c.includes('check.ts ')) }
-                const step2 = md.split('\n').find(l => l.includes('Right after step 2'))
-                if (step2) out['step 2'] = posix(step2)
-                for (const sec of md.split('\n### `vinusafe/').slice(1)) {
-                    const f = sec.split('.json`')[0]
-                    for (const when of ['before', 'after']) {
-                        const row = sec.split('\n').find(l => l.startsWith(`| Check ${when} it executes |`))
-                        if (row) out[`${f} ${when}`] = posix(row)
-                    }
+                let fence = '', part = 'informational', file = ''
+                for (const line of md.split('\n')) {
+                    if (line.startsWith('```')) { fence = fence ? '' : line.slice(3); continue }
+                    // the only bash block with check.ts commands is the gate block; PowerShell blocks repeat them
+                    if (fence) { if (fence === 'bash') add('gates', line.split(' && \\').map(c => c.trim()).filter(c => c.includes('owner-actions/check.ts '))); continue }
+                    if (line.startsWith('## Part 1')) part = 'part 1'
+                    if (line.startsWith('## Part 2')) part = 'part 2'
+                    if (line.startsWith('### `vinusafe/')) file = line.split('### `vinusafe/')[1].split('.json`')[0]
+                    const row = line.match(/^\| Check (before|after) it executes \|/)
+                    if (row) add(`${file} ${row[1]}`, posix(line))
+                    else add(line.includes('Right after step 2') ? 'step 2' : part, posix(line))
                 }
                 return out
             }
@@ -394,6 +407,12 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             const brief = (cmd: string) => {
                 const [vars, args] = cmd.split('npx ts-node --transpile-only scripts/owner-actions/check.ts ')
                 const env = Object.fromEntries([...vars.matchAll(/(\w+)='([^']*)'/g)].map(m => [m[1], m[2]]))
+                // every command names the target Safe and the pool scope; every pilot check every variable that decides it, even empty
+                expect([env.TARGET_SAFE, 'PILOT_POOLS' in env], cmd).to.deep.equal([SAFE, true])
+                if (args.startsWith('pilot ')) {
+                    expect(['PILOT_HOLDER', 'PILOT_ROUTING_ONLY', 'PILOT_ACTIVATE'].filter(k => !(k in env)), cmd).to.deep.equal([])
+                    if (env.PILOT_HOLDER === '') expect(env.HOLDER, cmd).to.equal('')
+                }
                 const tags = [['PILOT_ROUTING_ONLY', 'routing'], ['PILOT_POOLS', 'pools'], ['PILOT_EXPECT', 'expect'], ['PILOT_ACTIVATE', 'activate'], ['PILOT_TD2_UNREFERENCED', 'strict']]
                     .filter(([k]) => env[k]).map(([k, t]) => `${t}=${env[k]}`)
                 if (env.PILOT_HOLDER) tags.push(env.PILOT_HOLDER === RICH ? 'pin' : `pin=${env.PILOT_HOLDER}`)
@@ -431,26 +450,29 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                 const offA = F('off A'), offB = F('off B'), onB = F('on B')
                 const mixedB = (a: string, b: string, act = '') => F('mixed B', `expect=P1:${a},P2:${b}${act && ' activate=' + act}`)
                 const anyR = (args: string, extra = '') => `pilot ${args} any routing=yes ${both}${extra && ' ' + extra}`
-                const tag = (p: string) => p.slice(2, 8).toLowerCase()
                 const F01 = '01-canary-td2-updateInfo-tiersB', F01ALT = '01alt-canary-td2-updateInfo-tiersA-noop', F01B = '01b-td2-updateInfo-tiersB'
-                const on1 = `02-pilot-on-${tag(P1)}`, on2 = `03-pilot-on-${tag(P2)}`, off1 = `90-pilot-off-${tag(P1)}`, off2 = `91-pilot-off-${tag(P2)}`
+                const on1 = `02-pilot-on-${tagOf(P1)}`, on2 = `03-pilot-on-${tagOf(P2)}`, off1 = `90-pilot-off-${tagOf(P1)}`, off2 = `91-pilot-off-${tagOf(P2)}`
                 // [state, intent, the packet's checks by place], written by hand
                 const rows: [string, 'start' | 'ownership' | 'stop', St, Record<string, string[]>, Record<string, string>?][] = [
                     ['before the migration (the approved state)', 'start', { done: 0, table: 'A', on: [false, false] }, {
-                        gates: ['ownership pre', 'pools strict=yes', offA], 'step 2': ['pools strict=no', offB, offA],
+                        gates: ['ownership pre', 'pools strict=yes', offA], 'step 2': ['pools strict=no', offB, offA], 'part 1': ['ownership progress', 'canary', 'ownership post'],
+                        [`${F01} before`]: ['td2', 'pools strict=yes'], [`${F01} after`]: [offB], [`${F01ALT} before`]: ['td2'], [`${F01ALT} after`]: [offA],
+                    }],
+                    ['after step 1, the canary not yet executed', 'start', { done: 1, table: 'A', on: [false, false] }, {
+                        gates: ['ownership progress', 'pools strict=yes', offA], 'step 2': ['pools strict=no', offB, offA], 'part 1': ['ownership progress', 'canary', 'ownership post'],
                         [`${F01} before`]: ['td2', 'pools strict=yes'], [`${F01} after`]: [offB], [`${F01ALT} before`]: ['td2'], [`${F01ALT} after`]: [offA],
                     }],
                     ['after step 1 and the table-B canary', 'start', { done: 1, table: 'B', canary: 'B', on: [false, false] }, {
-                        gates: ['ownership progress', 'canary', 'pools strict=no', F('off B', 'activate=P1,P2')], 'step 2': ['pools strict=no', offB],
+                        gates: ['ownership progress', 'canary', 'pools strict=no', F('off B', 'activate=P1,P2')], 'step 2': ['pools strict=no', offB], 'part 1': ['ownership progress', 'canary', 'ownership post'],
                         [`${on1} before`]: [F('off B', 'activate=P1')], [`${on1} after`]: [mixedB('on', 'off')],
                         [`${on2} before`]: [mixedB('on', 'off', 'P2')], [`${on2} after`]: [onB],
                     }],
                     ['after step 1 and the table-A canary: 01b first', 'start', { done: 1, table: 'A', canary: 'A', on: [false, false] }, {
-                        gates: ['ownership progress', 'canary', 'pools strict=yes', offA], 'step 2': ['pools strict=no', offA],
+                        gates: ['ownership progress', 'canary', 'pools strict=yes', offA], 'step 2': ['pools strict=no', offA], 'part 1': ['ownership progress', 'canary', 'ownership post'],
                         [`${F01B} before`]: ['td2', 'pools strict=yes'], [`${F01B} after`]: [offB],
                     }],
                     ['mid-batch (after step 9), ownership', 'ownership', { done: 9, table: 'B', canary: 'B', on: [false, false] }, {
-                        gates: ['ownership progress', 'canary', 'pools strict=no', `pilot off B routing=yes ${both}`],
+                        gates: ['ownership progress', 'canary', 'pools strict=no', `pilot off B routing=yes ${both}`], 'part 1': ['ownership progress', 'canary', 'ownership post'],
                     }],
                     ['migration complete, pilot ON', 'start', { done: 17, table: 'B', canary: 'B', on: [true, true] }, {
                         gates: ['ownership post', 'canary', 'pools strict=no', onB],
@@ -461,15 +483,15 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                     }],
                     ['activation with only P2 selected (PILOT_POOLS=P2)', 'start', { done: 17, table: 'B', canary: 'B', on: [false, false] }, {
                         gates: ['ownership post pools=P2', 'canary pools=P2', 'pools pools=P2 strict=no', 'pilot off B routing=no pools=P2 activate=P2 pin'],
-                        [`02-pilot-on-${tag(P2)} before`]: ['pilot off B routing=no pools=P2 activate=P2 pin'], [`02-pilot-on-${tag(P2)} after`]: ['pilot on B routing=no pools=P2 pin'],
+                        [`02-pilot-on-${tagOf(P2)} before`]: ['pilot off B routing=no pools=P2 activate=P2 pin'], [`02-pilot-on-${tagOf(P2)} after`]: ['pilot on B routing=no pools=P2 pin'],
                     }, { PILOT_POOLS: P2 }],
                     ['stop with both pools on', 'stop', { done: 17, table: 'B', on: [true, true] }, {
-                        gates: [anyR('on')], [`${off1} after`]: [anyR('mixed', 'expect=P1:off,P2:on')], [`${off2} after`]: [anyR('off')],
+                        gates: [anyR('on')], informational: ['ownership progress', 'pools strict=no'], [`${off1} after`]: [anyR('mixed', 'expect=P1:off,P2:on')], [`${off2} after`]: [anyR('off')],
                     }],
                     ['half-way through shutdown (P1 off): only the remaining OFF', 'stop', { done: 17, table: 'B', on: [false, true] }, {
-                        gates: [anyR('mixed', 'expect=P1:off,P2:on')], [`${off2} after`]: [anyR('off')],
+                        gates: [anyR('mixed', 'expect=P1:off,P2:on')], informational: ['ownership progress', 'pools strict=no'], [`${off2} after`]: [anyR('off')],
                     }],
-                    ['after shutdown: no OFF file, and the gate confirms both pools off', 'stop', { done: 17, table: 'B', on: [false, false] }, { gates: [anyR('off')] }],
+                    ['after shutdown: no OFF file, and the gate confirms both pools off', 'stop', { done: 17, table: 'B', on: [false, false] }, { gates: [anyR('off')], informational: ['ownership progress', 'pools strict=no'], }],
                 ]
                 for (const [label, intent, s, want, env] of rows) {
                     const got = outline(await packetFor(intent, s, env))
@@ -500,7 +522,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                 holds('right after step 2, 01alt executed', after01alt, fork('A', [false, false]), [[fork('B', [false, false]), TABLE]])
             })
 
-            it('mixed-state pilot checks: activation and shutdown, either pool first, the check printed after each transaction passes on its state and fails when either override differs', async () => {
+            it('mixed-state pilot checks: activation and shutdown, either pool first, the check printed after each transaction passes on its state and fails when either override it checks differs', async () => {
                 const B = { table: 'B' as const, canary: 'B' as const, done: 17 }
                 const act = checksOf(await packetFor('start', { ...B, on: [false, false] }))
                 const actP2 = checksOf(await packetFor('start', { ...B, on: [false, false] }, { PILOT_POOLS: P2 }))
@@ -558,7 +580,9 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                 ]
                 for (const [label, opts, balances] of states) {
                     const st = (on: [boolean, boolean]) => ({ ...fork('B', on, opts), vinu: balances })
-                    holds(label, off, st([false, false]), [[st([true, false]), OVR(P1)]])
+                    // OFF is judged from the override and from the OFM default it falls back to (NoDiscount)
+                    const wrongDefault = { ...st([false, false]), ofm: { owner: SAFE, defaultFeeManager: TD2, overrides: {} } }
+                    holds(label, off, st([false, false]), [[st([true, false]), OVR(P1)], [wrongDefault, /^FAIL OFM\.defaultFeeManager/]])
                 }
             })
         })

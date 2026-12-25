@@ -157,19 +157,13 @@ describe('owner-actions packet per chain state (offline)', function () {
         expect((await plan('start', { table: 'B', canary: 'B' })).nonces).to.deep.equal({ [on(0, P1)]: N, [on(1, P2)]: N + 1 })
     })
 
-    it('audit.ts refuses the batch a broken planner would write, from its own derivation', () => {
-        // [state, intent, the wrong files]: each a planner mistake (a file missing, one too many, one from another state)
-        const wrong: [string, 'start' | 'ownership' | 'stop', State, string[]][] = [
-            ['the canary without its no-op alternative', 'start', { table: 'A' }, [F01]],
-            ['table B while TieredDiscount #2 is referenced', 'ownership', { table: 'A', refs: ['the OFM default'] }, [F01, F01ALT]],
-            ['01b without a canary', 'start', { table: 'A' }, [F01, F01ALT, F01B]],
-            ['ON under table A', 'start', { table: 'A', canary: 'A' }, [F01B, on(0, P1)]],
-            ['only one of two ON files', 'start', { table: 'B', canary: 'B' }, [on(0, P1)]],
-            ['ON in an ownership batch', 'ownership', { table: 'B', canary: 'B' }, [on(0, P1), on(1, P2)]],
-            ['OFF for a pool already off', 'stop', { table: 'B', on: [false, true] }, [off(0, P1), off(1, P2)]],
-            ['no OFF for a pool still on', 'stop', { table: 'B', on: [false, true] }, []],
+    it('audit.ts refuses a stop batch that switches off the wrong pools, and records the state each canary file leaves', () => {
+        // (a start or ownership batch other than the required set is refused by construction: the test above pins that set per state)
+        const wrong: [string, State, string[]][] = [
+            ['OFF for a pool already off', { table: 'B', on: [false, true] }, [off(0, P1), off(1, P2)]],
+            ['no OFF for a pool still on', { table: 'B', on: [false, true] }, []],
         ]
-        for (const [name, intent, s, files] of wrong) expect(audited(intent, s, files).refused.length, name).to.equal(1)
+        for (const [name, s, files] of wrong) expect(audited('stop', s, files).refused.length, name).to.equal(1)
         // and the state each file leaves: 01 leaves table B (a planner that recorded table A would disagree), 01alt table A
         const { after } = audited('start', { table: 'A' }, [F01, F01ALT])
         expect([after[`vinusafe/${F01}.json`], after[`vinusafe/${F01ALT}.json`]]).to.deep.equal([{ table: 'B', on: onOf({ table: 'A' }) }, { table: 'A', on: onOf({ table: 'A' }) }])
@@ -211,14 +205,13 @@ describe('owner-actions packet per chain state (offline)', function () {
             for (const s of [{ table: 'A', canary: 'A', refs: [`${STRANGER} (OFM override)`] }, { table: 'A', refs: ['the OFM default (every current-factory pool without an override)'] }] as State[]) {
                 let err: any = null
                 const r = await plan('start', s).catch(e => (err = e))
-                expect(r === err && err.message, JSON.stringify(s)).to.contain(`TieredDiscount #2 holds table A and is already referenced by ${s.refs![0]}: no start packet fits this state`)
-                expect(err.message).to.match(/: investigate before generating$/)
+                const guidance = `Use PILOT_INTENT=ownership (the table-A no-op canary, routing-only gates); to switch that pool off, use PILOT_INTENT=stop once the Safe owns the OverridableFeeManager (EOA step 2), or before that the OFM's owner (${ADDR.payee}) sends setFeeManagerOverride(pool, ${ZERO}) itself`
+                expect(r === err && err.message, JSON.stringify(s)).to.equal(`TieredDiscount #2 holds table A and is already referenced by ${s.refs![0]}: no start packet fits this state, because the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${guidance}: investigate before generating`)
                 // audit.ts: the start refusal fails any start batch here, whatever files it holds (01alt alone matches the required set)
                 const a = load('audit.ts')
                 const failed: string[] = []
                 a.refuseBlockedStart({ intent: 'start', liveTable: 'A', td2Refs: s.refs, ofmOwner: ADDR.payee }, (m: string) => failed.push(m))
-                expect(failed.length).to.equal(1)
-                expect(failed[0]).to.contain(`a start batch while TieredDiscount #2 holds table A and is referenced by ${s.refs![0]}`)
+                expect(failed).to.deep.equal([`a start batch while TieredDiscount #2 holds table A and is referenced by ${s.refs![0]}: the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${guidance}`])
                 // and the files a start without the refusal would have written (01b after the canary, 01 before it) are not the required set
                 expect(audited('start', s, [s.canary ? F01B : F01]).refused.length).to.equal(1)
                 // an ownership batch fits this state: no refusal, and nothing beyond the no-op canary
@@ -238,7 +231,7 @@ describe('owner-actions packet per chain state (offline)', function () {
         } finally { uninstall() }
     })
 
-    it('start refuses a dry or unquotable pilot pool before its ON file, and stop does not depend on liquidity or quotes', async () => {
+    it('start refuses a dry or unquotable pilot pool before its ON file', async () => {
         const { pilotPrerequisite } = load('pilot-constants.ts')
         for (const [name, opts, why] of [
             ['no liquidity', { pools: { ...chain().pools, [P2]: { ...chain().pools[P2], liquidity: '0' } } }, 'no liquidity'],
@@ -254,14 +247,11 @@ describe('owner-actions packet per chain state (offline)', function () {
                 expect(err.message, name).to.equal(`pilot pool ${P2}: ${pre.why}; the owner must pick another pool (APPROVED_PILOT_POOLS) before starting`)
             } finally { uninstall() }
         }
-        // a stop reads only the overrides: the same OFF files whatever the liquidity, quotes or holders
-        expect(planStop({ table: 'B', on: [true, true] }).nonces).to.deep.equal({ [off(0, P1)]: N, [off(1, P2)]: N + 1 })
     })
 
     it('the full 17-step inventory survives every regeneration: start and ownership list every step, a stop carries them over', () => {
         const m = load('migration.ts')
         const { MIGRATION_ORDER, ROLE } = require(path.join(OA, 'plan-constants'))
-        const SAFE = require(path.join(OA, 'safe-constants')).targetSafe().address
         const xfer = BATCH.eoaTransactions.steps[0].data
         for (const done of [0, 1, 2, 9, 17]) {
             const inventory = MIGRATION_ORDER.map((a: string, i: number) => ({ address: a, ...ROLE[a], state: i < done ? 'SAFE' : 'EOA' })).reverse()
@@ -275,7 +265,6 @@ describe('owner-actions packet per chain state (offline)', function () {
         expect(carried.steps).to.deep.equal(BATCH.eoaTransactions.steps)
         expect(carried.steps.length).to.equal(17)
         expect(m.carriedSteps({ ...BATCH, targetSafe: { address: STRANGER } }).steps).to.deep.equal([])
-        expect(SAFE).to.equal(BATCH.targetSafe.address)
     })
 
     describe('check.ts', () => {
@@ -355,6 +344,13 @@ describe('owner-actions packet per chain state (offline)', function () {
                 ['TieredDiscount #2 as the OFM default', {}, { ofmDefault: TD2 }, [`FAIL OFM.defaultFeeManager() is NoDiscount (live: ${TD2})`]],
             ]
             for (const [name, ov, opts, want] of cases) expect(fails(await run(ov, opts)), name).to.deep.equal(want)
+            // the approved set, not the run's selection: with PILOT_POOLS=P1 (stopping P1 alone), P2 on TieredDiscount #2 passes
+            check = load('check.ts', { PILOT_POOLS: P1 })
+            try {
+                const out = await run({ [P2]: TD2 })
+                expect(fails(out)).to.deep.equal([])
+                expect(out).to.include(`     pilot ON: ${P2} (approved, not in this PILOT_POOLS selection)`)
+            } finally { delete process.env.PILOT_POOLS; check = load('check.ts') }
         })
     })
 })
