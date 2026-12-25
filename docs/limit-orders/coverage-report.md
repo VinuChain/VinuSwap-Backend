@@ -6,7 +6,6 @@ Measured for ticket #27 with solidity-coverage 0.8.17, last on 2026-12-25. The r
 | --- | ---: | ---: | ---: | ---: |
 | `contracts/limit-orders/LimitOrderSettlement.sol` | 100% | 100% | 100% | 100% |
 | `contracts/limit-orders/LimitOrderMath.sol` | 100% | 100% | 100% | 100% |
-| `contracts/limit-orders/interfaces/ILimitOrderSettlement.sol` | 100% | 100% | 100% | 100% |
 
 ## Command
 
@@ -30,4 +29,4 @@ Some suites depend on exact gas or exact bytecode, which instrumentation changes
 - `LimitOrderSettlement.abi.spec.ts`: the ABI and opcode checks.
 - `verify-input.spec.ts`: the standard-JSON reproduction.
 
-The fork suites (`*.fork.spec.ts`, `LO_FORK=1`) run against chain 207 and are reported in the PR.
+The fork suites (`*.fork.spec.ts`, `LO_FORK=1`) run against chain 207, not in CI.

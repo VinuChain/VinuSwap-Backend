@@ -4,7 +4,7 @@ This is the specification for keeper-filled limit orders on VinuSwap (chain 207)
 
 - Ticket: [VinuSwap-Backend#26](https://github.com/VinuChain/VinuSwap-Backend/issues/26), part of the [Phase 4 map](https://github.com/VinuChain/VinuSwap-Frontend/issues/169).
 - Implemented by: [#27](https://github.com/VinuChain/VinuSwap-Backend/issues/27) (contract and tests), [#77](https://github.com/VinuChain/VinuSwap-Backend/issues/77) (deployment and handover tooling), [#29](https://github.com/VinuChain/VinuSwap-Backend/issues/29) (keeper), [VinuSwap-Frontend#145](https://github.com/VinuChain/VinuSwap-Frontend/issues/145) (Limit tab). Deployed by [#45](https://github.com/VinuChain/VinuSwap-Backend/issues/45). Keeper provisioned by [#47](https://github.com/VinuChain/VinuSwap-Backend/issues/47).
-- Normative interfaces: [`ILimitOrderSettlement.sol`](ILimitOrderSettlement.sol), which holds `ILimitOrderSettlement` (trading) and `ILimitOrderSettlementAdmin` (ownership and pause). Comparison of audited designs: [`research-audited-designs.md`](research-audited-designs.md).
+- Normative interfaces: [`ILimitOrderSettlement.sol`](../../contracts/limit-orders/interfaces/ILimitOrderSettlement.sol), which holds `ILimitOrderSettlement` (trading) and `ILimitOrderSettlementAdmin` (ownership and pause). Comparison of audited designs: [`research-audited-designs.md`](research-audited-designs.md).
 - **Changes go here first.** #27 follows this spec exactly. Any deviation is a pull request against this file before code changes.
 
 The words **must**, **must not** and **may** are normative. Glossary terms (**VC**, **WVC**, **Payback**, **Refund quota**, **Gas refund**, **Fee manager**, **VINU discount**, **VinuSafe**, **Deployer EOA**, **Registry**) follow [VinuSwap-Frontend GLOSSARY.md](https://github.com/VinuChain/VinuSwap-Frontend/blob/main/GLOSSARY.md). This spec adds the following terms:
@@ -40,12 +40,12 @@ Each fact was checked against its primary source on 2026-12-24. Chain reads are 
 
 - `chain_reads.js`: F1 for every current-factory pool, F3 for all six legacy pools, F6–F8, F10, F13 (log range, state retention, block time), and the §10 fee-path owners;
 - `tx_origin_proof.js`: F2;
-- `payback_receipts.js`: F4–F6;
+- `payback_receipts.js`: F4 and F5;
 - `evm_opcodes.js`: F9;
 - `gas_sample.js`: F11, from 40 pinned transaction hashes, asserting the exact counts, per-hop ranges and block range;
-- `payout_gas.js`: the §5.9 payout values against the live WVC, asserting the 60,000 execution revert, the exact gas left at 80,000 and 100,000, the delegated-EOA remainder, the return bomb with enough gas (VC) and at the lowest passing gas (WVC), and the revert-bomb and EOA outcomes;
-- `compile_interface.js`: both interfaces compile;
-- `fill_math_model.py`: §5.4 arithmetic.
+- `payout_gas.js`: the §5.9 payout values against the live WVC, asserting the 60,000 execution revert, the exact gas left at 80,000 and 100,000, the delegated-EOA remainder, the return bomb with enough gas (VC) and at the lowest passing gas (WVC), and the revert-bomb and EOA outcomes.
+
+The tests in [`test/limit-orders`](../../test/limit-orders) check the ABI (`LimitOrderSettlement.abi.spec.ts`) and the §5.4 arithmetic (`LimitOrderSettlement.fuzz.spec.ts`).
 
 | # | Fact | Evidence |
 | --- | --- | --- |
@@ -206,7 +206,7 @@ Consequences, stated so that the frontend and keeper rely on them:
 - The **limit price holds per fill**: `req / fillIn >= minAmountOut / amountIn` (rounding up). All output goes to the recipient, so any price improvement and any **VINU discount** the filler earns raise the trader's proceeds. Nobody else captures them inside the contract.
 - The keeper chooses `fillIn` and `path`. The keeper may pick any path that meets `req`, so price improvement beyond the limit is **not** guaranteed (T2).
 - Pools are only those the router derives from the current factory (F7). Legacy pools are out of reach (F3, N2).
-- The arithmetic was property-tested over 200,000 random orders and 268,839 fills, sampling amounts across the whole uint128 range. Per-fill price was never below the limit, fees summed exactly to `keeperFee`, the sum of `req` stayed within `[minAmountOut, minAmountOut + fills − 1]`, and dust and all-or-nothing rules held ([`evidence/fill_math_model.py`](evidence/fill_math_model.py)). #27 must port that test into its suite.
+- [`LimitOrderSettlement.fuzz.spec.ts`](../../test/limit-orders/LimitOrderSettlement.fuzz.spec.ts) property-tests the arithmetic over 200,000 random orders, sampling amounts across the whole uint128 range. Per-fill price is never below the limit, fees sum exactly to `keeperFee`, the sum of `req` stays within `[minAmountOut, minAmountOut + fills − 1]`, and the dust and all-or-nothing rules hold. It also checks the contract's own arithmetic against the model at 20,000 of those points.
 
 ### 5.5 `cancelOrder(orderId)`
 
@@ -357,7 +357,7 @@ The RPC rejects log ranges wider than 100,001 blocks inclusive (F13), and one `M
   - `FILL_GAS(1) = 295,000`, `FILL_GAS(2) = 413,000` and `FILL_GAS(3) = 529,000`, measured by #27 ([`gas-report.md`](gas-report.md));
   - `BATCH_GAS = 40,000` (**provisional**, #29 measures it), the extra cost of `KeeperBatch` (`refundETH()`, the wrapper call and forwarding to the keeper EOA);
   - `PAYOUT_SLACK = 99,872`, measured by #27.
-  These replace the provisional values (`FILL_GAS(h) = 260,000 + 100,000 × (h − 1)`, `PAYOUT_SLACK = 100,000`). [`gas-report.md`](gas-report.md) has the method and every measurement. In short: plain fills on a chain-207 fork are sent at `L`. `x` is the executed gas from a trace, never the receipt's `gasUsed` (on chain 207 that includes the penalty and subtracts EVM refunds; a Hardhat fork applies no penalty but still subtracts refunds). `FILL_GAS(h)` is 1.1 × the largest `charged` over **real-token** plain fills with `h` hops, rounded up to 1,000, where each fill's `L` is computed with the 1,000,000 cap (that is what "capped limits included" means). A row at the cap checks the formula, not the baseline: no measured real-token fill at up to three hops comes near the cap (the largest measured estimate is 556,235), and the report's capped row uses a synthetic gas-burning token, sent at `L = 1,000,000` and charged on it. Expensive or hostile tokens are covered by the floor's `charged` term, from that fill's own estimate, not by `FILL_GAS`; [`fee-floor.spec.ts`](../../test/limit-orders/fee-floor.spec.ts) shows a capped fill paying the floor covers the keeper's cost, and a fill whose real use outgrows `L` reverts with nothing settled. `PAYOUT_SLACK` is the **smallest** `est − x`, 99,872 (an EOA payee; a contract payee with a plain `receive()` measured 102,087). The keeper estimates `x = est − PAYOUT_SLACK`, so the smallest measured slack never understates `x` for the measured fills. For the three calls measured at the same state (two router swaps and the settlement's creation), the lowest passing gas limit on the Hardhat fork matches chain 207's own node exactly ([`evm-parity.json`](evm-parity.json)). #29 measures `BATCH_GAS` on the charged basis for batched fills, through a PR to this file.
+  [`gas-report.md`](gas-report.md) has the method and every measurement. In short: plain fills on a chain-207 fork are sent at `L`. `x` is the executed gas from a trace, never the receipt's `gasUsed` (on chain 207 that includes the penalty and subtracts EVM refunds; a Hardhat fork applies no penalty but still subtracts refunds). `FILL_GAS(h)` is 1.1 × the largest `charged` over **real-token** plain fills with `h` hops, rounded up to 1,000, where each fill's `L` is computed with the 1,000,000 cap (that is what "capped limits included" means). A row at the cap checks the formula, not the baseline: no measured real-token fill at up to three hops comes near the cap (the largest measured estimate is 556,235), and the report's capped row uses a synthetic gas-burning token, sent at `L = 1,000,000` and charged on it. Expensive or hostile tokens are covered by the floor's `charged` term, from that fill's own estimate, not by `FILL_GAS`; [`fee-floor.spec.ts`](../../test/limit-orders/fee-floor.spec.ts) shows a capped fill paying the floor covers the keeper's cost, and a fill whose real use outgrows `L` reverts with nothing settled. `PAYOUT_SLACK` is the **smallest** `est − x`, 99,872 (an EOA payee; a contract payee with a plain `receive()` measured 102,087). The keeper estimates `x = est − PAYOUT_SLACK`, so the smallest measured slack never understates `x` for the measured fills. For the three calls measured at the same state (two router swaps and the settlement's creation), the lowest passing gas limit on the Hardhat fork matches chain 207's own node exactly ([`evm-parity.json`](evm-parity.json)). #29 measures `BATCH_GAS` on the charged basis for batched fills, through a PR to this file.
 - **UI fee rule** (VinuSwap-Frontend#145). The UI cannot estimate a fill before the order exists, so it uses `uiFloor = ceil(1.2 × BASE_GAS(2) × max(eth_gasPrice, MinGasPrice))`:
   - The default fee for an all-or-nothing order is `2 × BASE_GAS(2) × max(eth_gasPrice, MinGasPrice)`, which is at least `uiFloor`. At today's 40.98 gwei, with #27's measured `FILL_GAS(2) = 413,000`, that is about 0.034 VC (0.037 VC when `tokenIn` is WVC, with the provisional `BATCH_GAS`).
   - For a partial-fill order, the default is scaled up until `floor(fee × minFillIn / amountIn) >= uiFloor`.
@@ -553,7 +553,7 @@ The commands, outcomes and trust boundary of the validation script are in the ha
 - a fill forwarded through a contract: the fee goes to the contract (`msg.sender`), while a fork-installed discounting Fee manager keys on the sending EOA (`tx.origin`);
 - fork tests against chain-207 pools: USDT/WVC `0x2f50d5E141A5B9F148187008DE4795A4Be407112` single hop, and a two-hop path via WVC;
 - a self-fill against a keeper fill with a fork-installed discounting Fee manager override, showing that the discount follows `tx.origin` (F2);
-- coverage and gas reports, whose measured `FILL_GAS` values replace §8.1's provisional constants.
+- a [coverage report](coverage-report.md) and a [gas report](gas-report.md), whose measured `FILL_GAS` values are the §8.1 constants.
 
 The §9.3 handover rehearsal from a fork-impersonated VinuSafe, and the acceptance-file validation script, are [#77](https://github.com/VinuChain/VinuSwap-Backend/issues/77)'s obligations.
 
@@ -572,7 +572,7 @@ A quote change before signing updates these fields or blocks signing.
 
 For a WVC-input order (including every `nativeIn` order), the self-fill action calls `ROUTER.refundETH()` first and warns that the fill may need a retry (T18).
 
-**This spec replaced two of #145's criteria.** #145 was written before D1 and originally asked for a "signed-order flow" and a test that "a signed order is ingested". Under D1 there are no signed orders. Placement is the trader's own `placeOrder` transaction, discovery is through `OrderPlaced` logs (§7.2), and status is `statusOf` and `getOrder` at head (§7.4). #145's brief and that test were updated on 2026-12-24. The test now reads: on a fork with a local keeper, a placed order is discovered from its `OrderPlaced` log, shows its status, fills, and the status round-trips to the UI.
+**#145's end-to-end test:** on a fork with a local keeper, a placed order is discovered from its `OrderPlaced` log, shows its status, fills, and the status round-trips to the UI.
 
 Copy follows §6: the trader's own VINU discount is not promised on keeper fills, and Gas refunds apply to the trader's own transactions. Every confirmed placement, approval, cancel or self-fill shows its refund through #128's shared receipt display.
 

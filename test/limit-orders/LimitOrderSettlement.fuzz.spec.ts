@@ -1,8 +1,8 @@
 // Property and invariant tests for LimitOrderSettlement (spec §5.2 I1-I6, §5.4 arithmetic).
 //
-// 1. The §5.4 property test, ported from docs/limit-orders/evidence/fill_math_model.py: 200,000 random orders with
-//    random legal fills, checked in BigInt exactly as the model does; then the contract's own LimitOrderMath is
-//    checked against the model on 20,000 of those fill points (legal and illegal).
+// 1. The §5.4 property test: 200,000 random orders with random legal fills, checked against a BigInt model
+//    (mathModel below); then the contract's own LimitOrderMath is checked against the model on 20,000 of those fill
+//    points (legal and illegal).
 // 2. Stateful invariant fuzzing: seeded random sequences of placements, fills (legal and illegal amounts, one- and
 //    two-hop paths), cancels (owner and stranger, before and after the deadline), pauses, ownership moves, time
 //    jumps, forced VC and token donations, checked against a ghost model after every step. A legal fill of at least
@@ -33,7 +33,6 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
   this.timeout(3_600_000)
 
   it('ports the §5.4 property test: 200,000 random orders, every fill rule and rounding property holds', async () => {
-    // Exact port of fill_math_model.py (same distributions, same assertions), in BigInt.
     const trials = envInt('LO_MATH_TRIALS', 200_000, 1)
     const { fills, points } = mathModel(trials, 207n, 20_000)
     if (process.env.LO_MATH_TRIALS === undefined) {
@@ -129,7 +128,7 @@ interface Point {
   fee: bigint
 }
 
-// fill_math_model.py, line for line: random orders filled by random legal chunks; asserts per-fill price >= limit,
+// The §5.4 model in BigInt: random orders filled by random legal chunks; asserts per-fill price >= limit,
 // fees sum exactly to keeperFee, the sum of minimums stays in [minOut, minOut + fills - 1], and an open remainder
 // never drops below minFillIn. Collects up to `keep` fill points (each tried candidate, legal or not).
 function mathModel(trials: number, seed: bigint, keep: number) {

@@ -81,7 +81,6 @@ function hops(data) {
   console.log('eth_gasPrice (informational)', (await p.getGasPrice()).toString());
   // The values F11 states. Receipts are immutable, so these must match exactly.
   const want = { blocks: [15622276, 15715065], reverted: 5, h1: { n: 25, min: 133951, max: 154098 }, h2: { n: 8, min: 218074, max: 233863 }, h3: { n: 2, min: 305209, max: 309838 } };
-  if (HASHES.length !== 40) { console.error('FAIL: expected 40 pinned hashes'); bad++; }
   if (JSON.stringify(got) !== JSON.stringify(want)) { console.error('FAIL: differs from F11', JSON.stringify(want)); bad++; }
   if (bad) process.exit(1); console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });
