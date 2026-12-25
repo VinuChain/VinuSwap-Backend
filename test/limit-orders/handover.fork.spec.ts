@@ -11,15 +11,13 @@ import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { FORK_ENABLED, LIVE, forkUpstream, impersonate, now, unfork, withSetupRetries } from './shared/fork'
+import { LIVE, describeFork, forkUpstream, impersonate, now, unfork, withSetupRetries } from './shared/fork'
 import {
   EXPECTED, SELECTORS, SafeTxFile, artifactInfo, codeChecks, creationData, deploy, localSafeTxHash, runtimeMatches, safeTxHash, stateChecks,
 } from '../../scripts/limit-orders/handover-lib'
 import { runDeploy } from '../../scripts/limit-orders/deploy'
 import { runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
 import { StrictReader, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
-
-const describeFork = FORK_ENABLED ? describe : describe.skip
 
 // What the rehearsal needs from VinuSafe (Safe v1.4.1) to sign and execute as its owners would.
 const SAFE_ABI = [
