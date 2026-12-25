@@ -184,7 +184,7 @@ describe('deploy scripts (hardhat smoke)', function () {
 
         // A "factory" whose PoolCreated log names a pool the vendored hash cannot reproduce.
         const fake = await (await ethers.getContractFactory('FakeFactory')).deploy()
-        await fake.emitPoolCreated(a.address, b.address, 3000, ethers.Wallet.createRandom().address)
+        await fake.emitPoolCreated(a.address, b.address, 3000, '0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A') // any address but the real pool (fixed, #126)
         await expect(assertPeripheryInitCodeHash(fake.address)).to.be.rejectedWith('does not reproduce pool')
 
         // The live mainnet factory is pinned to 0xe8b8...; HEAD artifacts embed the local hash.
@@ -196,7 +196,7 @@ describe('deploy scripts (hardhat smoke)', function () {
         const noDiscount = await (await ethers.getContractFactory('NoDiscount')).deploy()
         await pre.assertCode('NoDiscount', noDiscount.address, 'NoDiscount')
         await expect(pre.assertCode('NoDiscount', noDiscount.address, 'HalfDiscount')).to.be.rejectedWith('does not match artifact')
-        await expect(pre.assertCode('nothing', ethers.Wallet.createRandom().address)).to.be.rejectedWith('has no code')
+        await expect(pre.assertCode('nothing', '0xABaBaBaBABabABabAbAbABAbABabababaBaBABaB')).to.be.rejectedWith('has no code') // fixed, never deployed to (#126)
 
         process.env.VINUSWAP_ALLOW_BYTECODE_MISMATCH = noDiscount.address
         await pre.assertCode('NoDiscount', noDiscount.address, 'HalfDiscount')

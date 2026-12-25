@@ -72,7 +72,9 @@ const nextUser = async () => {
         return allUsers[mnemonicCounter++]
     }
 
-    const user = ethers.Wallet.createRandom().connect(ethers.provider)
+    // Derived from the counter, not random: the address goes into calldata, and a random one changes the gas
+    // reporter's figures between runs by 12 gas per zero byte (#126).
+    const user = new ethers.Wallet(ethers.utils.id(`pool.spec user ${mnemonicCounter}`), ethers.provider)
     mnemonicCounter++
     await deployer.sendTransaction({
         to: user.address,
@@ -97,7 +99,10 @@ const newUsers = async (...tokenInfos : Array<Array<[string, BigNumberish]>>) =>
     return users
 }
 
-const farDeadline = async () => await time.latest() + 1000000
+// A fixed deadline (2106-02-07), far past any time this spec reaches. Not the chain clock: it starts at the real time,
+// so a deadline taken from it is different calldata in every run, and the gas reporter's figures move by 12 gas
+// whenever one of its bytes is zero (#126). The expired-deadline tests still use the chain clock.
+const farDeadline = async () => 2 ** 32 - 1
 
 const createPool = async (feeManager : string, fee = FEE, tickSpacing = TICK_SPACING) : Promise<any> => {
     const tx = await factoryContract.createPool(TOKEN_0, TOKEN_1, fee, tickSpacing, feeManager)

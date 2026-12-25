@@ -258,7 +258,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
         s.router.connect(s.stranger).exactInput({
           path,
           recipient: s.stranger.address,
-          deadline: (await time.latest()) + 100,
+          deadline: 2 ** 32 - 1, // fixed, so the gas reporter's figures repeat (#126)
           amountIn: amount,
           amountOutMinimum: 0,
         })

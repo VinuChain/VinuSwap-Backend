@@ -31,7 +31,9 @@ const LIVE = {
     wvcUsdtPool: '0x2f50d5E141A5B9F148187008DE4795A4Be407112',
 }
 
-const deadline = async () => (await time.latest()) + 1000
+// Fixed (2106-02-07), not from the chain clock: the chain starts at the real time, so a clock-based deadline is
+// different calldata in every run and moves the gas reporter's figures (#126).
+const deadline = async () => 2 ** 32 - 1
 
 async function deployStack() {
     const [deployer, alice, bob, carol] = await ethers.getSigners()

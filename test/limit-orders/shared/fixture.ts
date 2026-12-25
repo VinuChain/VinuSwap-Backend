@@ -124,7 +124,9 @@ export async function createPool(
     amount0Min: 0,
     amount1Min: 0,
     recipient: s.lp.address,
-    deadline: (await time.latest()) + 3600,
+    // Fixed (2106-02-07), not from the chain clock: the chain starts at the real time, so a clock-based deadline is
+    // different calldata in every run and moves the gas reporter's figures (#126).
+    deadline: 2 ** 32 - 1,
   })
   return pool
 }
