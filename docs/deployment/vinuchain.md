@@ -377,7 +377,7 @@ main()
 ## Verification
 
 There is **no** `hardhat verify` target for VinuChain: `hardhat.config.ts` has
-no etherscan/customChains entry for chain 207 (#21 adds one). Which contracts
+no etherscan/customChains entry for chain 207 (tracked in #21). Which contracts
 are source-verified on the explorer, fully or partially, is tracked in
 [`docs/owner-actions/verification.md`](../owner-actions/verification.md).
 Provenance is recorded in

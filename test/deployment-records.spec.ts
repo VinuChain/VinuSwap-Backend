@@ -436,12 +436,14 @@ describe('deployment record checks (fixtures)', () => {
 })
 
 // The record's verification note (VinuChain/VinuSwap-Backend#66): it names its source and read date, defers to
-// verification.md, and its counts agree with the committed explorer snapshot. No doc under docs/ may claim that no
-// contract is verified.
+// verification.md, and its counts agree with the committed explorer snapshot. No doc under docs/ may repeat the
+// retired claim in its known phrasings. The pattern is deliberately narrow ("no [live|deployed] contract(s) is/are/
+// has been/have been [source-]verified", read through Markdown emphasis), because a broader one would flag true
+// statements such as "no legacy contract is verified".
 describe('Deployment record verification note', () => {
     const record = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/deployments/vinuchain-207.json'), 'utf8'))
     const note: string = record.provenanceMethod
-    const STALE = /no (?:live |deployed )?contracts? (?:is|are) (?:source[- ])?verified/i
+    const STALE = /\bno (?:live |deployed )?contracts? (?:is|are|has been|have been) (?:source[- ])?verified\b/i
 
     it('defers to verification.md, which exists', () => {
         expect(note).to.match(/source of truth is docs\/owner-actions\/verification\.md/)
@@ -468,9 +470,14 @@ describe('Deployment record verification note', () => {
         expect(full + partial + none).to.equal(total)
     })
 
-    it('appears in no doc under docs/ as a claim that no contract is verified', () => {
+    it('finds the retired claim, in its known phrasings, in no doc under docs/', () => {
+        const plain = (text: string) => text.replace(/[*_`]/g, '').replace(/\s+/g, ' ')
+        for (const phrasing of ['no contract is **source-verified**', 'No live contracts have been verified', 'no contract has been `source verified`'])
+            expect(plain(phrasing), phrasing).to.match(STALE)
+        expect(plain('no legacy contract is verified')).to.not.match(STALE)
         for (const file of files(path.join(ROOT, 'docs'), ['.md', '.json'])) {
-            expect(fs.readFileSync(file, 'utf8').replace(/\s+/g, ' '), rel(file)).to.not.match(STALE)
+            const hit = plain(fs.readFileSync(file, 'utf8')).match(STALE)
+            expect(hit, `${rel(file)} says "${hit?.[0]}": verification status lives in docs/owner-actions/verification.md; point there or reword`).to.equal(null)
         }
     })
 })
