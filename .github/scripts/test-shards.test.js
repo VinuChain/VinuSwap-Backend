@@ -61,9 +61,12 @@ test('assign puts every file in exactly one shard, deterministically', () => {
 test('assign keeps Hardhat order inside a shard and balances by weight', () => {
   const plan = assign(FILES, 2)
   for (const s of plan) assert.deepEqual(s.files, FILES.filter((f) => s.files.includes(f)))
-  // The 67 s swaps file goes alone; the three 15 s default specs and the helper share the other shard.
-  const swaps = plan.find((s) => s.files.includes('test/core/UniswapV3Pool.swaps.spec.ts'))
-  assert.deepEqual(swaps.files, ['test/core/UniswapV3Pool.swaps.spec.ts'])
+  // The 44 s swaps file goes to the empty shard 2 and the three 15 s default specs to shard 1 (which starts at
+  // SHARD1_EXTRA); the near-zero helper then joins the lighter shard 2.
+  assert.deepEqual(plan.map((s) => s.files), [
+    ['test/a.spec.ts', 'test/b.spec.ts', 'test/c.spec.ts'],
+    ['test/core/UniswapV3Pool.swaps.spec.ts', 'test/shared/utilities.ts'],
+  ])
 })
 
 test('shard 1 starts with the static checks it also runs', () => {
@@ -76,7 +79,7 @@ test('shard 1 starts with the static checks it also runs', () => {
 })
 
 test('weightOf gives unknown spec files a default weight and helpers a tiny one', () => {
-  assert.equal(weightOf('test/core/UniswapV3Pool.swaps.spec.ts'), 67)
+  assert.equal(weightOf('test/core/UniswapV3Pool.swaps.spec.ts'), 44)
   assert.equal(weightOf('test/new-thing.spec.ts'), 15)
   assert.equal(weightOf('test/new-thing.test.js'), 15)
   assert.ok(weightOf('test/shared/fixtures.ts') < 1)
