@@ -188,7 +188,8 @@ Balance ≥ 100B VINU →  5% discount
 a `NoDiscount` contract (`0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be`), so
 every current-factory pool charges its base fee. Only the 15 legacy pools apply
 discounts: six through this TieredDiscount, and nine older ones through three
-earlier TieredDiscount contracts. See [OWNERSHIP.md](../OWNERSHIP.md).
+earlier TieredDiscount contracts. See [OWNERSHIP.md](../OWNERSHIP.md) for the six,
+and the [discount pilot](../owner-actions/discount-pilot.md) for all 15.
 
 ### How do I check my fee discount?
 
