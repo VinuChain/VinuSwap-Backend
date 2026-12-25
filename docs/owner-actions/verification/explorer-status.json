@@ -1,7 +1,7 @@
 {
   "generatedBy": "scripts/owner-actions/explorer.ts",
   "api": "https://mainnet.vinuexplorer.org/api/v2",
-  "readAt": "2026-12-23T03:46:32.445Z",
+  "readAt": "2026-12-25T11:56:48.866Z",
   "contracts": [
     {
       "name": "Controller",
@@ -46,7 +46,7 @@
     {
       "name": "NonfungibleTokenPositionDescriptor",
       "address": "0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "partial",
       "explorerName": "NonfungibleTokenPositionDescriptor",
       "compiler": "v0.7.6+commit.7338295f",
@@ -96,7 +96,7 @@
     {
       "name": "VinuSwapQuoter",
       "address": "0xEed635Fa2343355d9bA726C379F2B5dEa70fE65C",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "partial",
       "explorerName": "VinuSwapQuoter",
       "compiler": "v0.7.6+commit.7338295f",
@@ -106,7 +106,7 @@
     {
       "name": "Legacy-1 SwapRouter",
       "address": "0xdd9fE9159221f02FE24d0D325D865220714E19f9",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,
@@ -116,7 +116,7 @@
     {
       "name": "Legacy-1 NFTDescriptor (library)",
       "address": "0x017866C5d015a3dA4E997940E6B20c32B66F9eD7",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,
@@ -126,7 +126,7 @@
     {
       "name": "Legacy-1 NonfungibleTokenPositionDescriptor",
       "address": "0x749a4ae26eA2B656321fE299c87f94Fa25703741",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,
@@ -136,7 +136,7 @@
     {
       "name": "Legacy-1 NonfungiblePositionManager",
       "address": "0xdF6894C78D729A8cFa09574A41f5F0835629B33c",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,
@@ -146,7 +146,7 @@
     {
       "name": "Legacy-1 VinuSwapQuoter",
       "address": "0x6767A6c094C66Aab096e4f2E0d6ab9592458eC79",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,
@@ -166,7 +166,7 @@
     {
       "name": "Legacy-2 SwapRouter",
       "address": "0xadcc675ed0D1848B0809Ffd30dEb69A7cA758260",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,
@@ -176,7 +176,7 @@
     {
       "name": "Legacy-2 NonfungiblePositionManager",
       "address": "0xa2Bb7D3ccc2E0C8827cf5f5225FB5474d99ADa2A",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,
@@ -186,7 +186,7 @@
     {
       "name": "Legacy-2 VinuSwapQuoter",
       "address": "0x6998580Bf1979Cb4eD881a93678B97717d54cA51",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,
@@ -196,7 +196,7 @@
     {
       "name": "TieredDiscount #1 (legacy pools)",
       "address": "0x58818859dD0179498c530f549270F40fEB48579E",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,
@@ -206,7 +206,7 @@
     {
       "name": "Legacy Controller",
       "address": "0x4bC45A5db58d4535FaF668F392035407d2a14E76",
-      "reproduction": "partial",
+      "reproduction": "exact",
       "explorer": "unverified",
       "explorerName": null,
       "compiler": null,

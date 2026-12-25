@@ -434,3 +434,103 @@ describe('deployment record checks (fixtures)', () => {
         }
     })
 })
+
+// The record's verification note (VinuChain/VinuSwap-Backend#66): it defers to verification.md, and its read date,
+// counts and named contracts agree with the committed explorer snapshot. No doc under docs/ may repeat the retired
+// claim in its known phrasings: "no [live|deployed] contract(s) is/are/has been/have been [source-]verified", read
+// through Markdown emphasis, links and quotes, and through JSON escapes. The pattern is deliberately narrow, so that
+// true statements pass: "no legacy contract is verified", and "no contract is verified with [the] `hardhat verify`".
+describe('Deployment record verification note', () => {
+    const STALE = /\bno (?:live |deployed )?contracts? (?:is|are|has been|have been) (?:source[- ])?verified\b(?! (?:with|by|through|via|using) (?:the )?hardhat verify\b)/i
+    const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8')
+    const SNAPSHOT = 'docs/owner-actions/verification/explorer-status.json'
+    let record: any
+    let note: string
+    let status: any
+
+    // Read here, not in the describe body: a record that does not parse fails these tests, not the whole mocha run.
+    before(() => {
+        record = JSON.parse(read('docs/deployments/vinuchain-207.json'))
+        note = record.provenanceMethod
+        status = JSON.parse(read(SNAPSHOT))
+    })
+
+    it('defers to verification.md, which exists', () => {
+        expect(note).to.match(/source of truth is docs\/owner-actions\/verification\.md\./)
+        expect(fs.existsSync(path.join(ROOT, 'docs/owner-actions/verification.md'))).to.equal(true)
+    })
+
+    it('names the explorer API it read', () => {
+        expect(note).to.contain('explorer API (https://mainnet.vinuexplorer.org/api/v2/smart-contracts/<address>)')
+    })
+
+    it("names the committed snapshot and the snapshot's read date", () => {
+        expect(note).to.contain(`smart-contracts/<address>) on ${status.readAt.slice(0, 10)}, recorded in ${SNAPSHOT},`)
+    })
+
+    it('gives counts and contracts that match the committed explorer snapshot and the record', () => {
+        const m = note.match(/of the (\d+) distinct contracts in this record (\d+) are fully verified \((.*?)\), (\d+) are partially verified \((.*?)\) and (\d+) have no verified source \((.*?) and the other (\d+) legacy contracts\)/)
+        expect(m, 'the counts sentence').to.not.equal(null)
+        const [, total, full, fullNames, partial, partialNames, none, noneNamed, otherNone] = m!
+        const recorded = [...record.contracts, ...record.legacy.flatMap((g: any) => g.contracts)]
+        // The record has two TieredDiscounts and names one "unreferenced": the note must say which is which.
+        const label = (name: string, address: string) => {
+            if (name !== 'TieredDiscount') return ''
+            const unreferenced = recorded.some((c: any) => c.address === address && c.name.includes('unreferenced'))
+            return unreferenced ? 'the unreferenced ' : 'the referenced '
+        }
+        // Each contract as the note writes it: its label, its name without the snapshot's "#2" or "(library)", then its short address.
+        const inState = (state: string) =>
+            status.contracts
+                .filter((c: any) => c.explorer === state)
+                .map((c: any) => ({ address: c.address, name: c.name.replace(/( #\d+)?( \(.*\))?$/, '') }))
+                .map((c: any) => `${label(c.name, c.address)}${c.name} ${c.address.slice(0, 6)}…${c.address.slice(-4)}`)
+        // Every item of the note's list, so that one without an address, or an extra one, fails too.
+        const listed = (text: string) => text.split(', ')
+        expect(listed(fullNames)).to.have.members(inState('full'))
+        expect(listed(partialNames)).to.have.members(inState('partial'))
+        expect(listed(noneNamed)).to.have.length(1)
+        expect(inState('unverified')).to.include.members(listed(noneNamed))
+        expect([full, partial, none, otherNone].map(Number)).to.deep.equal([inState('full').length, inState('partial').length, inState('unverified').length, inState('unverified').length - 1])
+        expect(Number(full) + Number(partial) + Number(none), 'the three counts add up').to.equal(Number(total))
+        expect([...new Set(recorded.map((c: any) => c.address))]).to.have.members(status.contracts.map((c: any) => c.address))
+        expect(Number(total)).to.equal(status.contracts.length)
+    })
+
+    // What a reader sees: link text without its target, and no quote marks, emphasis or line breaks.
+    const plain = (text: string) =>
+        text
+            .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/g, '$1')
+            .replace(/[[\]]/g, '')
+            .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
+            .replace(/[*_`]/g, '')
+            .replace(/\s+/g, ' ')
+    // A JSON doc is read string by string, decoded.
+    const staleClaim = (file: string, text: string): string | undefined =>
+        (file.endsWith('.json') ? jsonStrings(text) : [text]).map((t) => plain(t).match(STALE)?.[0]).find(Boolean)
+
+    it('recognises the retired claim in its known phrasings, and passes true statements', () => {
+        for (const text of [
+            'no contract is **source-verified**',
+            'No live contracts have been verified',
+            'no contract has been `source verified`',
+            'no live contract is\nsource-verified on the explorer',
+            'no contract is [source-verified](verification.md)',
+            '[no contract][status] is verified',
+            'no contract is [source-verified]',
+            'No contract is verified by hardhat or on the explorer',
+            '> no contract is\n> source-verified',
+        ])
+            expect(staleClaim('a.md', text), text).to.not.equal(undefined)
+        expect(staleClaim('a.json', '{"note":"No contract is\\nsource-verified"}')).to.not.equal(undefined)
+        for (const text of ['no legacy contract is verified', 'No contract is verified with `hardhat verify`; use the explorer.', 'No contract is verified with the `hardhat verify` task.'])
+            expect(staleClaim('a.md', text), text).to.equal(undefined)
+    })
+
+    it('finds the retired claim in no doc under docs/', () => {
+        for (const file of files(path.join(ROOT, 'docs'), ['.md', '.json'])) {
+            const hit = staleClaim(file, fs.readFileSync(file, 'utf8'))
+            expect(hit, `${rel(file)} says "${hit}": verification status lives in docs/owner-actions/verification.md; point there or reword`).to.equal(undefined)
+        }
+    })
+})

@@ -147,8 +147,9 @@ VINUSWAP_OWNER_PRIVATE_KEY=
 ```
 
 A template with every variable `hardhat.config.ts` reads is at `.env.example`
-(`cp .env.example .env`). There is no explorer verification key: no verifier is
-configured for chain 207.
+(`cp .env.example .env`). There is no explorer verification key: `hardhat.config.ts`
+has no verifier configured for chain 207. Contracts are verified on the explorer
+directly; see [Verifying a new contract](../owner-actions/verification.md#verifying-a-new-contract).
 
 ## TypeScript SDK Setup
 

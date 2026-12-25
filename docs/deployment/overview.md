@@ -94,7 +94,8 @@ The admin scripts also read `VINUSWAP_CONFIRM`, `VINUSWAP_DEPLOYMENTS_DIR`,
 [rehearsal section of OWNERSHIP.md](../OWNERSHIP.md#rehearsal).
 
 There is no explorer verification key: `hardhat.config.ts` has no verifier
-configured for chain 207.
+configured for chain 207. Contracts are verified on the explorer directly; see
+[Verifying a new contract](../owner-actions/verification.md#verifying-a-new-contract).
 
 ### Deployer Account
 
@@ -150,7 +151,7 @@ npx hardhat run scripts/main_scripts/deploy_next_pool.ts --network vinu
 
 ### Post-Deployment
 
-- [ ] Record every address, deploy tx and block in `docs/deployments/vinuchain-207.json` (no explorer verifier exists for chain 207; compare `eth_getCode` to the artifact instead)
+- [ ] Record every address, deploy tx and block in `docs/deployments/vinuchain-207.json` (compare `eth_getCode` to the artifact: `hardhat.config.ts` has no verifier for chain 207). To verify the source on the explorer, see [Verifying a new contract](../owner-actions/verification.md#verifying-a-new-contract)
 - [ ] Create initial pools (initialised inline by `createPool` / `createStandardPool`)
 - [ ] Set protocol fees
 - [ ] Test swap on each pool

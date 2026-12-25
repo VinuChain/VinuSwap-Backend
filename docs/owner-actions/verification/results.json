@@ -13,7 +13,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [],
       "sizeLive": 8006,
       "sizeBuilt": 8006,
@@ -29,7 +29,7 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": true,
           "differingBytes": 0
@@ -47,7 +47,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [],
       "sizeLive": 24468,
       "sizeBuilt": 24468,
@@ -74,56 +74,84 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "e03ca9b",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "468eca2",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "4f0d554",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "cfba163",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "e03ca9b",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "468eca2",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "4f0d554",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "cfba163",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "e03ca9b",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "468eca2",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "4f0d554",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
@@ -281,7 +309,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e (the value the deployed bytecode embeds; never committed)"
       ],
@@ -360,7 +388,7 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": true,
           "differingBytes": 0
@@ -378,7 +406,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [],
       "sizeLive": 24013,
       "sizeBuilt": 24013,
@@ -394,7 +422,7 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": true,
           "differingBytes": 0
@@ -406,24 +434,24 @@
       "address": "0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5",
       "source": "contracts/periphery/NonfungibleTokenPositionDescriptor.sol",
       "contract": "NonfungibleTokenPositionDescriptor",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5-NonfungibleTokenPositionDescriptor.standard-input.json",
-      "standardInputKeccak": "0xcc51f94664c06b70831bc611545d261243e0c305adc4b5d94932fe6e91f208ee",
+      "standardInputKeccak": "0xdd846b7f97f1aefe2271612253e64f65adf74e67620604a49450912b78847827",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed, library linked after the build",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e (the value the deployed bytecode embeds; never committed)"
       ],
       "sizeLive": 5412,
       "sizeBuilt": 5412,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa26469706673582212205c20da539fcc9cc47405df354468b3e6b9b9c08798260f76ee507a52016f421864736f6c63430007060033",
-      "builtMetadata": "0xa26469706673582212209f63b672aa8994fa7afc5d7e3673543ffd974f38a47a4e19441d689e3f05f35c64736f6c63430007060033",
+      "builtMetadata": "0xa26469706673582212205c20da539fcc9cc47405df354468b3e6b9b9c08798260f76ee507a52016f421864736f6c63430007060033",
       "immutableValues": [
         {
           "astId": "2883",
@@ -466,190 +494,149 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "e03ca9b",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "468eca2",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "4f0d554",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "cfba163",
-          "variant": "sources with LF line endings",
+          "variant": "lockfile node_modules, sources as committed (LF), library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "e03ca9b",
-          "variant": "sources with LF line endings",
+          "variant": "lockfile node_modules, sources as committed (LF), library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "468eca2",
-          "variant": "sources with LF line endings",
+          "variant": "lockfile node_modules, sources as committed (LF), library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "4f0d554",
-          "variant": "sources with LF line endings",
+          "variant": "lockfile node_modules, sources as committed (LF), library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "cfba163",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "e03ca9b",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "468eca2",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "4f0d554",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "cfba163",
-          "variant": "evmVersion berlin",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "e03ca9b",
-          "variant": "evmVersion berlin",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "468eca2",
-          "variant": "evmVersion berlin",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "4f0d554",
-          "variant": "evmVersion berlin",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "cfba163",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
+          "variant": "contracts/ with CRLF line endings, library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "e03ca9b",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
+          "variant": "contracts/ with CRLF line endings, library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "468eca2",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
+          "variant": "contracts/ with CRLF line endings, library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "4f0d554",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
+          "variant": "contracts/ with CRLF line endings, library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "cfba163",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "e03ca9b",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "468eca2",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "4f0d554",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "cfba163",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed, library linked after the build",
           "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "e03ca9b",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "468eca2",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "4f0d554",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
         }
       ]
@@ -665,7 +652,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e (the value the deployed bytecode embeds; never committed)"
       ],
@@ -764,7 +751,7 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": true,
           "differingBytes": 0
@@ -782,7 +769,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [],
       "sizeLive": 2945,
       "sizeBuilt": 2945,
@@ -798,7 +785,7 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": true,
           "differingBytes": 0
@@ -816,7 +803,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [],
       "sizeLive": 157,
       "sizeBuilt": 157,
@@ -832,7 +819,7 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": true,
           "differingBytes": 0
@@ -850,7 +837,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [],
       "sizeLive": 1712,
       "sizeBuilt": 1712,
@@ -866,7 +853,7 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": true,
           "differingBytes": 0
@@ -878,24 +865,24 @@
       "address": "0xEed635Fa2343355d9bA726C379F2B5dEa70fE65C",
       "source": "contracts/periphery/VinuSwapQuoter.sol",
       "contract": "VinuSwapQuoter",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0xEed635Fa2343355d9bA726C379F2B5dEa70fE65C-VinuSwapQuoter.standard-input.json",
-      "standardInputKeccak": "0x06a4d2d83117666651f1614dfc134bf90ea0bd384318f0ced41b93104f7d45dc",
+      "standardInputKeccak": "0x78403bb23dc50a23176bfb954a0d0dc5db55a45b70d225b85767f7f04d5be439",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "cfba163",
       "commitSha": "cfba163336befe47afc17efe852102514cefd031",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e (the value the deployed bytecode embeds; never committed)"
       ],
       "sizeLive": 7551,
       "sizeBuilt": 7551,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa2646970667358221220d3bc6f0e7bdfb529a3f24e8caed1b11d44b512e528246f3d0932c3efaf44f86b64736f6c63430007060033",
-      "builtMetadata": "0xa264697066735822122041116afb22d918e27cc7b82d068bb9e68a561f9728975baacf24af1e9cd9d3f864736f6c63430007060033",
+      "builtMetadata": "0xa2646970667358221220d3bc6f0e7bdfb529a3f24e8caed1b11d44b512e528246f3d0932c3efaf44f86b64736f6c63430007060033",
       "immutableValues": [
         {
           "astId": "2554",
@@ -923,198 +910,65 @@
       "attempts": [
         {
           "commit": "cfba163",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "e03ca9b",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "468eca2",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "4f0d554",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "cfba163",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "e03ca9b",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "468eca2",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "4f0d554",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "cfba163",
-          "variant": "evmVersion petersburg",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
           "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "e03ca9b",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "468eca2",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "4f0d554",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "cfba163",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "e03ca9b",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "468eca2",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "4f0d554",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "cfba163",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "e03ca9b",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "468eca2",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "4f0d554",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "cfba163",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "e03ca9b",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "468eca2",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "4f0d554",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "cfba163",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "e03ca9b",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "468eca2",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "4f0d554",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
         }
       ]
@@ -1124,24 +978,24 @@
       "address": "0xdd9fE9159221f02FE24d0D325D865220714E19f9",
       "source": "contracts/periphery/SwapRouter.sol",
       "contract": "SwapRouter",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0xdd9fE9159221f02FE24d0D325D865220714E19f9-SwapRouter.standard-input.json",
-      "standardInputKeccak": "0xcd15fefa0c4c4e19d32610c34b74926ef1f5e9e2a156ece27439a98240badca4",
+      "standardInputKeccak": "0x5327f484937b9d3f406f9e5591581bc57fda09b7b2db889005994991113bb7a3",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0x21129fe2f5e0814a1bf0c6f700d9bdb92a673e24e7e0ca8d2ac85eb94362052e (the value the deployed bytecode embeds; never committed)"
       ],
       "sizeLive": 10636,
       "sizeBuilt": 10636,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa2646970667358221220c81c6a3baec7c301bcb694cbdaa1873c8699ee53313a31360d144bdac839515064736f6c63430007060033",
-      "builtMetadata": "0xa2646970667358221220714505727e043e9651b728c5e7e55c1011dca87c6fc09af9375259bc3209b98364736f6c63430007060033",
+      "builtMetadata": "0xa2646970667358221220c81c6a3baec7c301bcb694cbdaa1873c8699ee53313a31360d144bdac839515064736f6c63430007060033",
       "immutableValues": [
         {
           "astId": "2079",
@@ -1209,149 +1063,30 @@
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 8964
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 8964
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 8964
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
         }
       ]
@@ -1361,171 +1096,52 @@
       "address": "0x017866C5d015a3dA4E997940E6B20c32B66F9eD7",
       "source": "contracts/periphery/libraries/NFTDescriptor.sol",
       "contract": "NFTDescriptor",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0x017866C5d015a3dA4E997940E6B20c32B66F9eD7-NFTDescriptor.standard-input.json",
-      "standardInputKeccak": "0xb143003bc29c09d1674d4df8b466cd99ab34e00c6f45f51ea02fda2cda5fd7bf",
+      "standardInputKeccak": "0x1dda77d59f7c7cee37cde9626063a3b9ed4385b3041abb892df0b0cd0c498f60",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings",
       "patchesApplied": [],
       "sizeLive": 24013,
       "sizeBuilt": 24013,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa2646970667358221220fee8846a78503fef7608e7403605812c6b2ba7415f6608b886bdfde8319833e564736f6c63430007060033",
-      "builtMetadata": "0xa2646970667358221220e8888fe935687a7994db3893c9388f539f93d73f80cd7b115cb1c051be89d5bc64736f6c63430007060033",
+      "builtMetadata": "0xa2646970667358221220fee8846a78503fef7608e7403605812c6b2ba7415f6608b886bdfde8319833e564736f6c63430007060033",
       "immutableValues": [],
       "creationCodePrefixMatches": true,
       "constructorArgs": "0x",
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
         }
       ]
@@ -1535,24 +1151,24 @@
       "address": "0x749a4ae26eA2B656321fE299c87f94Fa25703741",
       "source": "contracts/periphery/NonfungibleTokenPositionDescriptor.sol",
       "contract": "NonfungibleTokenPositionDescriptor",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0x749a4ae26eA2B656321fE299c87f94Fa25703741-NonfungibleTokenPositionDescriptor.standard-input.json",
-      "standardInputKeccak": "0x03c9d326345ed50363e02cf034fc0d7b999733c017171aa669051810c4a6bb04",
+      "standardInputKeccak": "0xb3a147f1ae9fae29f67eaff86444bdb5a9229368f57f5217f98945d4db1edf6b",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings, library linked after the build",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0x21129fe2f5e0814a1bf0c6f700d9bdb92a673e24e7e0ca8d2ac85eb94362052e (the value the deployed bytecode embeds; never committed)"
       ],
       "sizeLive": 5412,
       "sizeBuilt": 5412,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa264697066735822122015343bd70fe021901b10451089d0e910baf9650c030520fd1dd9f81ffd82551764736f6c63430007060033",
-      "builtMetadata": "0xa26469706673582212200e2f81664f10255393cdc20f29943ff495c5a2b992f381ba2972ed9896ff31b864736f6c63430007060033",
+      "builtMetadata": "0xa264697066735822122015343bd70fe021901b10451089d0e910baf9650c030520fd1dd9f81ffd82551764736f6c63430007060033",
       "immutableValues": [
         {
           "astId": "2883",
@@ -1595,143 +1211,72 @@
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "lockfile node_modules, sources as committed (LF), library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "sources with LF line endings",
+          "variant": "lockfile node_modules, sources as committed (LF), library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
+          "variant": "lockfile node_modules, sources as committed (LF), library linked after the build",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "evmVersion berlin",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
+          "variant": "contracts/ with CRLF line endings, library linked after the build",
           "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
         }
       ]
@@ -1741,24 +1286,24 @@
       "address": "0xdF6894C78D729A8cFa09574A41f5F0835629B33c",
       "source": "contracts/periphery/NonfungiblePositionManager.sol",
       "contract": "NonfungiblePositionManager",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0xdF6894C78D729A8cFa09574A41f5F0835629B33c-NonfungiblePositionManager.standard-input.json",
-      "standardInputKeccak": "0x9de0b2e91dd82b490ac83e2e97ccee955d9e3c9dc213d3c534275c206b49df6d",
+      "standardInputKeccak": "0x76b2b51de4b3e00c51f15cd2cddf92bbba68804c92ce1305c249bc03f04ce169",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0x21129fe2f5e0814a1bf0c6f700d9bdb92a673e24e7e0ca8d2ac85eb94362052e (the value the deployed bytecode embeds; never committed)"
       ],
       "sizeLive": 24306,
       "sizeBuilt": 24306,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa264697066735822122069f5622d65f0f21f3a4cda94d484ead2b1601be6e57bd759522d82d07c33314c64736f6c63430007060033",
-      "builtMetadata": "0xa2646970667358221220bc08a403a0752a2399436b19e74832098611bfb643ca57860fd55a99f9054d4b64736f6c63430007060033",
+      "builtMetadata": "0xa264697066735822122069f5622d65f0f21f3a4cda94d484ead2b1601be6e57bd759522d82d07c33314c64736f6c63430007060033",
       "immutableValues": [
         {
           "astId": "4475",
@@ -1846,138 +1391,31 @@
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "error": "contracts/periphery/base/ERC721Permit.sol:84:9: DeclarationError: Undeclared identifier. Did you mean \"approve\"?\n        _approve(spender, tokenId);\n        ^------^\n"
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "error": "contracts/periphery/base/ERC721Permit.sol:84:9: DeclarationError: Undeclared identifier. Did you mean \"approve\"?\n        _approve(spender, tokenId);\n        ^------^\n"
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "error": "contracts/periphery/base/ERC721Permit.sol:84:9: DeclarationError: Undeclared identifier. Did you mean \"approve\"?\n        _approve(spender, tokenId);\n        ^------^\n"
         }
       ]
     },
@@ -1986,24 +1424,24 @@
       "address": "0x6767A6c094C66Aab096e4f2E0d6ab9592458eC79",
       "source": "contracts/periphery/VinuSwapQuoter.sol",
       "contract": "VinuSwapQuoter",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0x6767A6c094C66Aab096e4f2E0d6ab9592458eC79-VinuSwapQuoter.standard-input.json",
-      "standardInputKeccak": "0x0b6a7ede213ec7c92d6a3c5f518ad36c5296943757e03dd574d916ba60fb7833",
+      "standardInputKeccak": "0xbd281c5c650ca5832710057374557194897c21053911a3cbd72fb3eefc2dfaa2",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0x21129fe2f5e0814a1bf0c6f700d9bdb92a673e24e7e0ca8d2ac85eb94362052e (the value the deployed bytecode embeds; never committed)"
       ],
       "sizeLive": 7551,
       "sizeBuilt": 7551,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa2646970667358221220cf34173372d752f5027f1e32a9a4cd36f89cf911ec8be8749177bf43cd0f349664736f6c63430007060033",
-      "builtMetadata": "0xa264697066735822122010e3b757ca404f7af4099856e28f607033182abc8e1b274ea55de2fa024e4b4c64736f6c63430007060033",
+      "builtMetadata": "0xa2646970667358221220cf34173372d752f5027f1e32a9a4cd36f89cf911ec8be8749177bf43cd0f349664736f6c63430007060033",
       "immutableValues": [
         {
           "astId": "2554",
@@ -2031,149 +1469,30 @@
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
         }
       ]
@@ -2189,7 +1508,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [],
       "sizeLive": 24468,
       "sizeBuilt": 24468,
@@ -2216,42 +1535,63 @@
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "bfeac98",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
@@ -2368,24 +1708,24 @@
       "address": "0xadcc675ed0D1848B0809Ffd30dEb69A7cA758260",
       "source": "contracts/periphery/SwapRouter.sol",
       "contract": "SwapRouter",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0xadcc675ed0D1848B0809Ffd30dEb69A7cA758260-SwapRouter.standard-input.json",
-      "standardInputKeccak": "0x674ea2f92afa8d5283b53771e205b7d47765963249daf5fcdbec2f7400dfbd67",
+      "standardInputKeccak": "0x161f92fe284c637600d54eb22f4e6597116aeae0e2ec96e114e1fb4e98cb53f3",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0x874bcfe44dae21f829cadfec2e5f9ad62e3b7c1f3a8d32f3c244a297fe608164 (the value the deployed bytecode embeds; never committed)"
       ],
       "sizeLive": 10636,
       "sizeBuilt": 10636,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa2646970667358221220b397ec2c6423a7ea7d46b025b9738a4249d771895663b400cf547bcc62f6947864736f6c63430007060033",
-      "builtMetadata": "0xa26469706673582212204ec89847c974e1f7df017882dcfcbff78c11d728e5ffcc2f1a952f43ee613bc564736f6c63430007060033",
+      "builtMetadata": "0xa2646970667358221220b397ec2c6423a7ea7d46b025b9738a4249d771895663b400cf547bcc62f6947864736f6c63430007060033",
       "immutableValues": [
         {
           "astId": "2079",
@@ -2453,149 +1793,30 @@
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 8964
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 8964
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 8964
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
         }
       ]
@@ -2605,24 +1826,24 @@
       "address": "0xa2Bb7D3ccc2E0C8827cf5f5225FB5474d99ADa2A",
       "source": "contracts/periphery/NonfungiblePositionManager.sol",
       "contract": "NonfungiblePositionManager",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0xa2Bb7D3ccc2E0C8827cf5f5225FB5474d99ADa2A-NonfungiblePositionManager.standard-input.json",
-      "standardInputKeccak": "0x99664f95b51626da2edfe967e5e2c985a983e95e94a77c677523254a7103859a",
+      "standardInputKeccak": "0x5f7f85020f04a43a41512bd3864a58e1f7670178c8d48bec0b4aaaf944de994f",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0x874bcfe44dae21f829cadfec2e5f9ad62e3b7c1f3a8d32f3c244a297fe608164 (the value the deployed bytecode embeds; never committed)"
       ],
       "sizeLive": 24306,
       "sizeBuilt": 24306,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa2646970667358221220f712bd28248e9726c0c96af3033772d0ec00401ff3ce9ef75624a7f492339f0964736f6c63430007060033",
-      "builtMetadata": "0xa264697066735822122085f58066038d4ae41b9ffa86b94cc50ef30ecc06991adf0a9cc535b3ae82285564736f6c63430007060033",
+      "builtMetadata": "0xa2646970667358221220f712bd28248e9726c0c96af3033772d0ec00401ff3ce9ef75624a7f492339f0964736f6c63430007060033",
       "immutableValues": [
         {
           "astId": "4475",
@@ -2710,138 +1931,31 @@
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "error": "contracts/periphery/libraries/ChainId.sol:10:24: TypeError: The \"chainid\" instruction is only available for Istanbul-compatible VMs (you are currently compiling for \"petersburg\").\n            chainId := chainid()\n                       ^-----^\n\ncontracts/periphery/libraries/ChainId.sol:10:13: DeclarationError: Variable count does not match number of values (1 vs. 0)\n            chainId := chainid("
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "error": "contracts/periphery/base/ERC721Permit.sol:84:9: DeclarationError: Undeclared identifier. Did you mean \"approve\"?\n        _approve(spender, tokenId);\n        ^------^\n"
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "error": "contracts/periphery/base/ERC721Permit.sol:84:9: DeclarationError: Undeclared identifier. Did you mean \"approve\"?\n        _approve(spender, tokenId);\n        ^------^\n"
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "error": "contracts/periphery/base/ERC721Permit.sol:84:9: DeclarationError: Undeclared identifier. Did you mean \"approve\"?\n        _approve(spender, tokenId);\n        ^------^\n"
         }
       ]
     },
@@ -2850,24 +1964,24 @@
       "address": "0x6998580Bf1979Cb4eD881a93678B97717d54cA51",
       "source": "contracts/periphery/VinuSwapQuoter.sol",
       "contract": "VinuSwapQuoter",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0x6998580Bf1979Cb4eD881a93678B97717d54cA51-VinuSwapQuoter.standard-input.json",
-      "standardInputKeccak": "0x6a71d280d28e6a2bd57f76293aa860f3a0d75747f6ca006396cedab341e98726",
+      "standardInputKeccak": "0x55c6054a27f4d52a0f5df62395f1a6bbad4e4271286e540fcc0086ef52e06db4",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings",
       "patchesApplied": [
         "POOL_INIT_CODE_HASH set to 0x874bcfe44dae21f829cadfec2e5f9ad62e3b7c1f3a8d32f3c244a297fe608164 (the value the deployed bytecode embeds; never committed)"
       ],
       "sizeLive": 7551,
       "sizeBuilt": 7551,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa2646970667358221220f544d74ab94db99db07e492f888c992be67ed4829bf5c141defb6c37877a7ae164736f6c63430007060033",
-      "builtMetadata": "0xa26469706673582212204acfac632aacae7852ef4e83df6f20e71cb5ca4c0e70ff75bc0fa9ffa480fc8964736f6c63430007060033",
+      "builtMetadata": "0xa2646970667358221220f544d74ab94db99db07e492f888c992be67ed4829bf5c141defb6c37877a7ae164736f6c63430007060033",
       "immutableValues": [
         {
           "astId": "2554",
@@ -2895,149 +2009,30 @@
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
         }
       ]
@@ -3047,172 +2042,53 @@
       "address": "0x58818859dD0179498c530f549270F40fEB48579E",
       "source": "contracts/periphery/TieredDiscount.sol",
       "contract": "TieredDiscount",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0x58818859dD0179498c530f549270F40fEB48579E-TieredDiscount.standard-input.json",
-      "standardInputKeccak": "0x6981de5ab4bca824af280a5ccfd4d3f8719acce739d3214917ac23721b2e56a5",
+      "standardInputKeccak": "0x4926708836277ad5564f6b6f317be4afef05550e184e270b75a99e47c7c5d358",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings",
       "patchesApplied": [],
       "sizeLive": 2945,
       "sizeBuilt": 2945,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa26469706673582212209aef6b7ceea487b6acbf4d4e137325e8a0b85d8e3eb958076cba00598a50de5464736f6c63430007060033",
-      "builtMetadata": "0xa2646970667358221220a9e79b492eccae931955c02ce4dbef60002c19e7398a3aef9609cde1e126cf2864736f6c63430007060033",
+      "builtMetadata": "0xa26469706673582212209aef6b7ceea487b6acbf4d4e137325e8a0b85d8e3eb958076cba00598a50de5464736f6c63430007060033",
       "immutableValues": [],
       "creationCodePrefixMatches": true,
       "constructorArgs": "0x00000000000000000000000000c1e515ea9579856304198efb15f525a0bb50f60000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000001431e0fae6d7217caa000000000000000000000000000000000000000000000064f964e68233a76f520000000000000000000000000000000000000000000000c9f2c9cd04674edea40000000000000000000000000000000000000000000003f1bdf10116048a59340000000000000000000000000000000000000000000007e37be2022c0914b2680000000000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000001f400000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000009c400000000000000000000000000000000000000000000000000000000000013880000000000000000000000000000000000000000000000000000000000001d4c",
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 2813
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 2813
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 2813
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 2813
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 2813
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 2813
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 2813
         }
       ]
     },
@@ -3221,171 +2097,52 @@
       "address": "0x4bC45A5db58d4535FaF668F392035407d2a14E76",
       "source": "contracts/periphery/Controller.sol",
       "contract": "Controller",
-      "verdict": "partial (executable identical, metadata hash differs)",
+      "verdict": "exact",
       "standardInput": "cache/owner-actions/verification/0x4bC45A5db58d4535FaF668F392035407d2a14E76-Controller.standard-input.json",
-      "standardInputKeccak": "0xf1c264af5a3b8e633ab8bf31df276ae7ad1cf4d74d8ddc0c3443e4fe148c85cc",
+      "standardInputKeccak": "0x533107150f3790aaea6684a37c3e71df407cc702423f52013ba96c8109144051",
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "contracts/ with CRLF line endings",
       "patchesApplied": [],
       "sizeLive": 6122,
       "sizeBuilt": 6122,
       "executableMatch": true,
-      "metadataMatch": false,
+      "metadataMatch": true,
       "differingBytes": 0,
       "diffRanges": [],
       "liveMetadata": "0xa26469706673582212207828852f5463e8b85e6a2e9e4e27b519869c81bc211aa170d5726ba05105bc1d64736f6c63430007060033",
-      "builtMetadata": "0xa2646970667358221220e0ccedf1a54cfafa06f3f5169b2f9dd6fdc74e8dce4a52031052845c03c8cf0b64736f6c63430007060033",
+      "builtMetadata": "0xa26469706673582212207828852f5463e8b85e6a2e9e4e27b519869c81bc211aa170d5726ba05105bc1d64736f6c63430007060033",
       "immutableValues": [],
       "creationCodePrefixMatches": true,
       "constructorArgs": "0x000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000001000000000000000000000000a529d46d97c9be7b93f44a9a0ca4672c4591b93a000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000003e8",
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": true,
           "metadataMatch": false,
           "differingBytes": 0
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 663
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 663
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion petersburg",
-          "executableMatch": false,
-          "metadataMatch": false,
-          "differingBytes": 663
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "evmVersion berlin",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.2-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.1-solc-0.7-2",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "d6e3f1e",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "bfeac98",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
-          "differingBytes": 0
-        },
-        {
-          "commit": "a3fcb0a",
-          "variant": "@openzeppelin/contracts 3.4.0-solc-0.7",
-          "executableMatch": true,
-          "metadataMatch": false,
+          "metadataMatch": true,
           "differingBytes": 0
         }
       ]
@@ -3401,7 +2158,7 @@
       "compiler": "v0.7.6+commit.7338295f",
       "commit": "d6e3f1e",
       "commitSha": "d6e3f1ed787124a68e76d210396e92f74dec7cb8",
-      "variant": "lockfile node_modules, sources as committed (CRLF)",
+      "variant": "lockfile node_modules, sources as committed (LF)",
       "patchesApplied": [],
       "sizeLive": 24468,
       "sizeBuilt": 24468,
@@ -3428,42 +2185,63 @@
       "attempts": [
         {
           "commit": "d6e3f1e",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "bfeac98",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "a3fcb0a",
-          "variant": "lockfile node_modules, sources as committed (CRLF)",
+          "variant": "lockfile node_modules, sources as committed (LF)",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "d6e3f1e",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "bfeac98",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
         },
         {
           "commit": "a3fcb0a",
-          "variant": "sources with LF line endings",
+          "variant": "contracts/ with CRLF line endings",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "d6e3f1e",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "bfeac98",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
+          "executableMatch": false,
+          "metadataMatch": false,
+          "differingBytes": 32
+        },
+        {
+          "commit": "a3fcb0a",
+          "variant": "IVinuSwapPool.sol with CRLF line endings, the rest as committed",
           "executableMatch": false,
           "metadataMatch": false,
           "differingBytes": 32
