@@ -58,7 +58,7 @@ token1Contract: ethers.Contract // Token1 ERC20 contract
 signerOrProvider: Signer | Provider // Connected signer or provider
 
 // Immutable pool/token data (fetched once in create())
-fee: number             // Pool fee in bips
+fee: number             // Pool fee in hundredths of a bip (3000 = 0.3%)
 tickSpacing: number     // Pool tick spacing
 token0Decimals: number  // Token0 decimals
 token1Decimals: number  // Token1 decimals
@@ -93,7 +93,7 @@ const connected = sdk.connect(signer);
 
 ### price
 
-Gets the current price ratio (token1/token0).
+Gets the current price ratio: raw token1 units per raw token0 unit, not adjusted for token decimals.
 
 ```typescript
 async price(): Promise<string>
@@ -101,7 +101,7 @@ async price(): Promise<string>
 
 ### poolFee
 
-Gets the pool fee in bips (0.01%).
+Gets the pool fee in hundredths of a bip (3000 = 0.3%).
 
 ```typescript
 async poolFee(): Promise<number>
@@ -134,7 +134,7 @@ async balance1(): Promise<BigNumber>
 
 ### protocolShare0 / protocolShare1
 
-Gets the protocol fee share for each token.
+Gets the share of swap fees that goes to the protocol, for each token (0 when protocol fees are off).
 
 ```typescript
 async protocolShare0(): Promise<number>
@@ -143,7 +143,7 @@ async protocolShare1(): Promise<number>
 
 ### availableProtocolFees
 
-Gets collected protocol fees.
+Gets the protocol fees that have accrued and not yet been collected.
 
 ```typescript
 async availableProtocolFees(): Promise<[BigNumber, BigNumber]>
@@ -180,7 +180,8 @@ console.log('Expected output:', amountOut);
 
 ### swapExactInput
 
-Swaps an exact input amount for a minimum output (requires signer).
+Swaps an exact input amount for a minimum output (requires signer). Approve the router
+to spend `amountIn` of `tokenIn` first.
 
 ```typescript
 async swapExactInput(
@@ -223,7 +224,8 @@ Returns the required input amount as a string.
 
 ### swapExactOutput
 
-Swaps up to a maximum input for an exact output amount (requires signer).
+Swaps up to a maximum input for an exact output amount (requires signer). Approve the
+router to spend `amountInMaximum` of `tokenIn` first.
 
 ```typescript
 async swapExactOutput(
@@ -289,7 +291,8 @@ Gets the price range bounds of a position.
 async positionPriceBounds(nftId: BigNumberish): Promise<[string, string]>
 ```
 
-Returns `[lowerPriceBound, upperPriceBound]` as strings.
+Returns `[lowerPriceBound, upperPriceBound]` as strings, in token1 per token0. They are
+adjusted for token decimals, unlike `price()` and the ratios `mint` takes.
 
 ### positionTokensOwed
 
@@ -329,7 +332,7 @@ async positionTokenURI(nftId: BigNumberish): Promise<string>
 
 ### mint
 
-Creates a new liquidity position using price ratios (requires signer).
+Creates a new liquidity position using price ratios (requires signer). Approve the position manager to spend both tokens first.
 
 ```typescript
 async mint(
@@ -347,28 +350,39 @@ async mint(
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `ratioLower` | `number` | Lower price ratio (token1/token0) |
-| `ratioUpper` | `number` | Upper price ratio (token1/token0) |
-| `amount0Desired` | `BigNumberish` | Desired token0 amount |
-| `amount1Desired` | `BigNumberish` | Desired token1 amount |
-| `slippageRatio` | `number` | Slippage tolerance. Must be a finite number in [0, 1] (e.g., 0.005 = 0.5%). Throws `"slippageRatio must be a finite number between 0 and 1"` if out of range or non-finite. |
+| `ratioLower` | `number` | Lower price ratio (raw token1 units per raw token0 unit) |
+| `ratioUpper` | `number` | Upper price ratio (raw token1 units per raw token0 unit) |
+| `amount0Desired` | `BigNumberish` | The most token0 to provide |
+| `amount1Desired` | `BigNumberish` | The most token1 to provide |
+| `slippageRatio` | `number` | Slippage tolerance: the price move the minimum amounts allow for. Must be a finite number in [0, 1] (e.g., 0.005 = 0.5%). Throws `"slippageRatio must be a finite number between 0 and 1"` if out of range or non-finite. |
 | `recipient` | `string` | NFT recipient address |
 | `deadline` | `Date` | Transaction deadline |
 
 **Example:**
 
+Prices and ranges here are illustrative. Read `sdk.price()` before you choose a range: one that excludes the current price takes only one of the two tokens.
+
 ```typescript
-// Create position with price range 1800-2200
+// USDT is token0 (6 decimals) and WVC is token1 (18 decimals), so a price in
+// WVC per USDT becomes a raw ratio by multiplying by 10^(18 - 6).
 const tx = await connected.mint(
-    1800,  // lower price ratio
-    2200,  // upper price ratio
+    1.8e12,  // 1.8 WVC per USDT
+    2.2e12,  // 2.2 WVC per USDT
     ethers.utils.parseUnits('1000', 6),  // 1000 USDT
-    ethers.utils.parseEther('0.5'),       // 0.5 WVC
+    ethers.utils.parseEther('2000'),     // 2000 WVC
     0.005,  // 0.5% slippage
     recipientAddress,
     new Date(Date.now() + 30 * 60 * 1000)
 );
 ```
+
+`mint` reads the price again, works out new minimums, and sends only what the position needs at that price, never more than your two amounts. Passing the amounts from an earlier `quoteMint` caps what is spent, but `mint` does not fail because the price moved after that quote. If you need the quoted amounts, compare them with a fresh `quoteMint` just before you mint, or call `positionManager.mint` with your own minimums.
+
+The mint can revert with `Price slippage check` after a price move smaller than `slippageRatio`. With 0.005, that is about 0.25% when the price is in the middle of the range, and far less when it is close to one end. Use a larger ratio if a mint keeps failing. The ratio is rounded to the nearest 0.01%.
+
+If the price is inside the range and closer to one end than `slippageRatio`, a move past that end does not revert. If it is that close to both ends, the mint never reverts because of the price.
+
+If the range excludes the current price, `mint` sends only one token. If the price then moves into the range before the transaction runs, the mint reverts without a message. Quote again and retry.
 
 ### quoteMint
 
@@ -385,7 +399,7 @@ async quoteMint(
 
 ### increaseLiquidity
 
-Adds liquidity to an existing position (requires signer).
+Adds liquidity to an existing position (requires signer). Approve the position manager to spend both tokens first.
 
 ```typescript
 async increaseLiquidity(
@@ -397,6 +411,10 @@ async increaseLiquidity(
     deadline: Date
 ): Promise<ethers.ContractTransaction>
 ```
+
+Unlike `mint`, this sends your amounts unchanged. Pass the amounts from `quoteIncreaseLiquidity` as the desired amounts, and slightly lower ones as the minimums. If you ask for more of one token than the position needs, a price move toward that token takes the extra and still passes the minimums.
+
+Minimums set a tolerance on the amounts, not on the price. In a narrow range, a tiny price move changes the amounts a lot: with minimums 0.5% below the quote and a range of 5% either side, the call reverts after a price move of about 0.01%. Lower the minimums if it keeps failing.
 
 ### quoteIncreaseLiquidity
 
@@ -425,6 +443,8 @@ async decreaseLiquidity(
 ```
 
 **Note:** Tokens are not transferred directly. Call `collect()` to receive them.
+
+The minimums work as in [`increaseLiquidity`](#increaseliquidity): in a narrow range, a tiny price move can make the call revert.
 
 ### quoteDecreaseLiquidity
 
@@ -455,7 +475,7 @@ async collect(
 Burns a position NFT (requires signer).
 
 ```typescript
-async burn(nftId: BigNumberish): Promise<ethers.Transaction>
+async burn(nftId: BigNumberish): Promise<ethers.ContractTransaction>
 ```
 
 **Note:** Position must have zero liquidity and zero tokens owed.
@@ -521,7 +541,13 @@ console.log('Expected output:', expectedOutput);
 // 4. Calculate slippage (0.5%)
 const minOut = BigNumber.from(expectedOutput).mul(9950).div(10000);
 
-// 5. Execute swap
+// 5. Approve the router to pull the input token (WVC is token1)
+await (await connected.token1Contract.approve(
+    connected.router.address,
+    ethers.utils.parseEther('1')
+)).wait();
+
+// 6. Execute swap
 const deadline = new Date(Date.now() + 30 * 60 * 1000);
 const tx = await connected.swapExactInput(
     WVC_ADDRESS,
@@ -538,6 +564,8 @@ console.log('Swap completed:', receipt.transactionHash);
 
 ### Complete Liquidity Flow
 
+The prices and range are illustrative, as in the [`mint`](#mint) example.
+
 ```typescript
 // 1. Setup
 const sdk = await VinuSwap.create(...);
@@ -545,22 +573,22 @@ const connected = sdk.connect(signer);
 
 // 2. Approve tokens
 const amount0 = ethers.utils.parseUnits('1000', 6);
-const amount1 = ethers.utils.parseEther('0.5');
+const amount1 = ethers.utils.parseEther('2000');
 
-await connected.token0Contract.approve(
+await (await connected.token0Contract.approve(
     connected.positionManager.address,
     amount0
-);
-await connected.token1Contract.approve(
+)).wait();
+await (await connected.token1Contract.approve(
     connected.positionManager.address,
     amount1
-);
+)).wait();
 
 // 3. Mint position with price range
 const deadline = new Date(Date.now() + 30 * 60 * 1000);
 const tx = await connected.mint(
-    1800,   // lower price ratio
-    2200,   // upper price ratio
+    1.8e12, // 1.8 WVC per USDT, as a raw token1/token0 ratio
+    2.2e12, // 2.2 WVC per USDT
     amount0,
     amount1,
     0.005,  // 0.5% slippage
@@ -587,11 +615,12 @@ console.log('Token0 in position:', amount0InPosition.toString());
 console.log('Token1 in position:', amount1InPosition.toString());
 
 // 6. Later: collect fees
+const MAX_UINT128 = BigNumber.from(2).pow(128).sub(1);
 const collectTx = await connected.collect(
     tokenId,
     await signer.getAddress(),
-    ethers.constants.MaxUint128,
-    ethers.constants.MaxUint128
+    MAX_UINT128,
+    MAX_UINT128
 );
 await collectTx.wait();
 ```

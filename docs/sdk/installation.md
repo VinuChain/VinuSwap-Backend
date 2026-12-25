@@ -5,17 +5,29 @@
 Two SDKs exist; know which one you are using.
 
 - **Published package:** the VinuSwap frontend runs `vinuswap-sdk@0.0.21-development`
-  from npm (source: https://github.com/samuelemarro/vinuswap-sdk, ethers v6,
-  typechain ethers-v6). Its bundled ABIs match the deployed contracts (11-value
+  from [npm](https://www.npmjs.com/package/vinuswap-sdk) (its source repository
+  is not public; ethers v6, typechain ethers-v6). Its bundled ABIs match the deployed contracts (11-value
   `positions()`, `tokensOwed`, `quoteTokensOwed`, `lock`, IQuoterV2 quoter, no
-  `flash`).
+  `flash`). It also exposes extra public APIs (`positionInfo`,
+  `positionIdsOwnedBy`, and the exported `PositionInfo` type). It has two bugs that
+  can spend more than you expect:
+  - Its `mint` sends the amounts you pass, not the smaller amounts its slippage
+    minimums are worked out for, so a price move can take the extra and still pass.
+    Call `quoteMint` first and pass its amounts.
+  - Its `quoteIncreaseLiquidity` ignores the token1 limit: it joins that amount to the
+    position's token1 amount as text instead of adding it. The quote can be far above
+    what you asked to add. Don't use it. Call `quoteMint` with the position's own
+    price range instead. It takes raw ratios, so first multiply both
+    `positionPriceBounds` values by 10^(token1 decimals - token0 decimals). Never send
+    more than the amounts you chose.
 - **Reference implementation:** `sdk/` in this repository (ethers v5). It is
   **not** the build source of the npm package, and the two differ in behaviour:
   the published package compares addresses case-sensitively (no normalisation
   in `create()` / `quoteExactInput`), has no `validateSlippageRatio`, and returns
   `protocolShare0/1 = Infinity` when `feeProtocol` is 0 (every current pool)
-  where `sdk/` returns 0; it also exposes extra public APIs (`positionInfo`,
-  `positionIdsOwnedBy`, and the exported `PositionInfo` type).
+  where `sdk/` returns 0. It also rounds `slippageRatio` down to 0.01% instead of to
+  the nearest, and its `connect()` resets `_significantDigits` to 18. The two bugs above
+  are not in `sdk/`.
 
 The rest of this section documents the reference implementation in `sdk/`.
 
@@ -41,8 +53,8 @@ a published SDK.
 Ensure these dependencies are installed:
 
 ```bash
-npm install ethers@^5.7.0
-npm install @uniswap/v3-sdk @uniswap/sdk-core
+npm install ethers@^5.8.0
+npm install @uniswap/v3-sdk@^3.11.0 @uniswap/sdk-core@^7.18.0 bignumber.js@^9.1.1 jsbi@^3.2.5
 ```
 
 ## TypeScript Configuration
@@ -62,19 +74,14 @@ The SDK requires TypeScript with ES2020 target:
 }
 ```
 
-## Contract ABIs
+## Contract Types
 
-The SDK needs contract ABIs. These are generated during compilation:
+`sdk/core.ts` imports the contract types and ABIs from `typechain-types/`, which is
+generated during compilation and not committed:
 
 ```bash
 npx hardhat compile
 ```
-
-ABIs are located in:
-- `artifacts/contracts/core/VinuSwapPool.sol/VinuSwapPool.json`
-- `artifacts/contracts/periphery/SwapRouter.sol/SwapRouter.json`
-- `artifacts/contracts/periphery/NonfungiblePositionManager.sol/NonfungiblePositionManager.json`
-- `artifacts/contracts/periphery/VinuSwapQuoter.sol/VinuSwapQuoter.json`
 
 ## Provider Setup
 
@@ -97,9 +104,13 @@ const provider = new ethers.providers.JsonRpcProvider(
 ```typescript
 // From private key
 const signer = new ethers.Wallet(PRIVATE_KEY, provider);
+```
 
+```typescript
 // From browser wallet
-const signer = provider.getSigner();
+const web3 = new ethers.providers.Web3Provider((globalThis as any).ethereum);
+await web3.send('eth_requestAccounts', []); // asks the user to connect
+const signer = web3.getSigner();
 ```
 
 ## Initialization Example
@@ -126,8 +137,8 @@ async function main() {
 
     // Create SDK instance
     const sdk = await VinuSwap.create(
-        ADDRESSES.token0,
-        ADDRESSES.token1,
+        ADDRESSES.wvc,
+        ADDRESSES.usdt,
         ADDRESSES.pool,
         ADDRESSES.quoter,
         ADDRESSES.router,
@@ -157,17 +168,17 @@ async function verifySetup(sdk: VinuSwap) {
 
     // Check quoter
     const quote = await sdk.quoter.callStatic.quoteExactInputSingle({
-        tokenIn: sdk.token0,
-        tokenOut: sdk.token1,
-        fee: 3000,
-        amountIn: ethers.utils.parseEther('1'),
+        tokenIn: sdk.token0Address,
+        tokenOut: sdk.token1Address,
+        fee: sdk.fee,
+        amountIn: ethers.utils.parseUnits('1', sdk.token0Decimals),
         sqrtPriceLimitX96: 0
     });
     console.log('Quote works:', quote[0].toString());
 
     // Check signer (if connected)
     if (sdk.signerOrProvider instanceof ethers.Signer) {
-        const address = await (sdk.signerOrProvider as ethers.Signer).getAddress();
+        const address = await sdk.signerOrProvider.getAddress();
         console.log('Signer address:', address);
     }
 
