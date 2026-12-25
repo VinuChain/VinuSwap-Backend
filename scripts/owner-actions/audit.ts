@@ -305,6 +305,48 @@ function uiProblems(file: any): string[] {
     return out
 }
 
+/** A stop must switch off exactly the selected pools that are on now, no more and no fewer (moved from auditSafeFiles). */
+export function refuseWrongStop({ pools, liveOverride, actions }: { pools: string[]; liveOverride: Record<string, string>; actions: any[] }, fail: (msg: string) => void) {
+    const need = pools.filter(p => liveOverride[p] === PILOT_DISCOUNT).sort()
+    const have = actions.filter((a: any) => a?.kind === 'off').map((a: any) => a.pool).sort()
+    if (JSON.stringify(need) !== JSON.stringify(have)) fail(`stop batch switches off ${have.join(',') || 'nothing'}, but the selected pools on now are ${need.join(',') || 'none'}: regenerate with PILOT_INTENT=stop`)
+}
+
+/**
+ * The Safe files the live state requires of a start or ownership batch, derived independently of migration.ts (moved
+ * from auditSafeFiles). A stop batch is checked by refuseWrongStop instead.
+ */
+export function requiredSafeFiles({ canaryLive, td2Refs, intent, liveTable, pools, onLive }: { canaryLive: any; td2Refs: string[]; intent: 'start' | 'ownership'; liveTable: string | null; pools: string[]; onLive: Record<string, boolean> }) {
+    const req: string[] = []
+    if (!canaryLive.done && td2Refs.length) req.push('01alt-canary-td2-updateInfo-tiersA-noop')
+    else {
+        if (!canaryLive.done) req.push('01-canary-td2-updateInfo-tiersB', '01alt-canary-td2-updateInfo-tiersA-noop')
+        if (intent === 'start' && canaryLive.done && liveTable === 'A' && !td2Refs.length) req.push('01b-td2-updateInfo-tiersB')
+        if (intent === 'start' && liveTable === 'B') pools.forEach((p, i) => { if (!onLive[p]) req.push(`0${2 + i}-pilot-on-${p.slice(2, 8).toLowerCase()}`) })
+    }
+    const required = req.map(f => `vinusafe/${f}.json`).sort()
+    return required
+}
+
+/** The pilot state after each listed file, from what each file does (moved from auditSafeFiles). */
+export function expectedStateAfter({ intent, liveTable, onLive, batch, actions }: { intent: string; liveTable: string | null; onLive: Record<string, boolean>; batch: any; actions: any[] }) {
+    const expectedAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
+    {
+        let table: string = intent === 'stop' ? 'any' : liveTable ?? 'any'
+        const on = { ...onLive }
+        batch.safeTransactions.forEach((t: any, i: number) => {
+            const a = actions[i]
+            if (!a) return
+            if (a.kind === 'canary' && a.table === 'A') { expectedAfter[t.file] = { table: 'A', on: { ...on } }; return } // 01alt: the alternative, not on the running path
+            if (a.kind === 'canary' || a.kind === 'table') table = a.table
+            if (a.kind === 'on') on[a.pool] = true
+            if (a.kind === 'off') { on[a.pool] = false; table = 'any' }
+            expectedAfter[t.file] = { table, on: { ...on } }
+        })
+    }
+    return expectedAfter
+}
+
 async function auditSafeFiles(head: number) {
     const failuresBefore = failures
     const batch = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8'))
@@ -356,11 +398,7 @@ async function auditSafeFiles(head: number) {
     // migration.ts generates no start/ownership packet without it (every printed gate requires it)
     if (intent !== 'stop' && ofmDefault !== ADDR.noDiscount) fail(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: every gate of this packet would fail and OFF would not restore the undiscounted fee`)
     // a stop must switch off exactly the selected pools that are on now, no more and no fewer
-    if (intent === 'stop') {
-        const need = pools.filter(p => liveOverride[p] === PILOT_DISCOUNT).sort()
-        const have = actions.filter((a: any) => a?.kind === 'off').map((a: any) => a.pool).sort()
-        if (JSON.stringify(need) !== JSON.stringify(have)) fail(`stop batch switches off ${have.join(',') || 'nothing'}, but the selected pools on now are ${need.join(',') || 'none'}: regenerate with PILOT_INTENT=stop`)
-    }
+    if (intent === 'stop') refuseWrongStop({ pools, liveOverride, actions }, fail)
     // fee-economics gates, read live
     const setsB = (a: any) => a && (a.kind === 'canary' || a.kind === 'table') && a.table === 'B'
     // every start/ownership batch: the required file set below depends on what routes through TieredDiscount #2
@@ -432,30 +470,10 @@ async function auditSafeFiles(head: number) {
         // the files this state requires, derived independently of migration.ts: before the canary 01 and
         // 01alt (only 01alt while anything routes through TieredDiscount #2); after a table-A canary, 01b
         // (start, nothing routing through it); with table B live, an ON file per selected pool still off (start)
-        const req: string[] = []
-        if (!canaryLive.done && td2Refs.length) req.push('01alt-canary-td2-updateInfo-tiersA-noop')
-        else {
-            if (!canaryLive.done) req.push('01-canary-td2-updateInfo-tiersB', '01alt-canary-td2-updateInfo-tiersA-noop')
-            if (intent === 'start' && canaryLive.done && liveTable === 'A' && !td2Refs.length) req.push('01b-td2-updateInfo-tiersB')
-            if (intent === 'start' && liveTable === 'B') pools.forEach((p, i) => { if (!onLive[p]) req.push(`0${2 + i}-pilot-on-${p.slice(2, 8).toLowerCase()}`) })
-        }
-        const required = req.map(f => `vinusafe/${f}.json`).sort()
+        const required = requiredSafeFiles({ canaryLive, td2Refs, intent, liveTable, pools, onLive })
         if (!same(required, [...listed].sort())) fail(`the batch lists ${listed.join(', ') || 'no file'}, but this state (${intent}; canary ${canaryLive.done ? 'executed' : 'not executed'}; table ${liveTable ?? 'neither'}; ${td2Refs.length ? 'TieredDiscount #2 referenced' : 'TieredDiscount #2 unreferenced'}) requires ${required.join(', ') || 'no file'}: regenerate with migration.ts`)
     }
-    const expectedAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
-    {
-        let table: string = intent === 'stop' ? 'any' : liveTable ?? 'any'
-        const on = { ...onLive }
-        batch.safeTransactions.forEach((t: any, i: number) => {
-            const a = actions[i]
-            if (!a) return
-            if (a.kind === 'canary' && a.table === 'A') { expectedAfter[t.file] = { table: 'A', on: { ...on } }; return } // 01alt: the alternative, not on the running path
-            if (a.kind === 'canary' || a.kind === 'table') table = a.table
-            if (a.kind === 'on') on[a.pool] = true
-            if (a.kind === 'off') { on[a.pool] = false; table = 'any' }
-            expectedAfter[t.file] = { table, on: { ...on } }
-        })
-    }
+    const expectedAfter = expectedStateAfter({ intent, liveTable, onLive, batch, actions })
     for (const t of batch.safeTransactions) {
         const file = JSON.parse(fs.readFileSync(path.join(DOCS, t.file), 'utf8'))
         if (ethers.utils.keccak256(ethers.utils.toUtf8Bytes(JSON.stringify(file))) !== t.fileKeccak) fail(`${t.file} does not match its fileKeccak in safe-tx-batch.json`)
@@ -564,4 +582,4 @@ async function main() {
     console.log(failures ? `${failures} failure(s)` : 'all checks passed')
     process.exit(failures ? 1 : 0)
 }
-main().catch(e => { console.error(e); process.exit(1) })
+if (require.main === module) main().catch(e => { console.error(e); process.exit(1) })

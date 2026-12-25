@@ -139,16 +139,7 @@ async function stopMain() {
         if (ofmOwner !== SAFE.address) warnings.push(`the OverridableFeeManager is owned by ${ofmOwner}, not the Safe: the Safe cannot execute these OFF files; ${ofmOwner} must send setFeeManagerOverride(pool, 0x0000000000000000000000000000000000000000) itself`)
         if (ofmDefault !== ADDR.noDiscount) warnings.push(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: clearing an override falls back to it, so OFF does not restore the undiscounted fee until setDefaultFeeManager(${ADDR.noDiscount}) runs`)
     }
-    const files: Record<string, any> = {}
-    const stateAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
-    let n = safeLive.nonce
-    PILOT_POOLS.forEach((p, i) => {
-        if (!on[p]) return
-        const k = `9${i}-pilot-off-${p.slice(2, 8).toLowerCase()}`
-        files[k] = safeTxFile(`9${i}_pilot_OFF_${p.slice(0, 8)}`, ADDR.ofm, 'setFeeManagerOverride(address,address)', overrideArgsOf(p, ZERO), setOverrideData(p, ZERO), n++)
-        on[p] = false
-        stateAfter[k] = { table: 'any', on: { ...on } }
-    })
+    const { files, stateAfter } = planStopFiles(on, safeLive)
     const safeTransactions = []
     for (const [file, tx] of Object.entries(files)) {
         const fromSafe = await sim(SAFE.address, tx.to, tx.data, ownerIs(SAFE.address, tx.to))
@@ -179,6 +170,96 @@ async function stopMain() {
     })
     for (const w of warnings) console.log(`WARNING ${w}`)
     console.log(`stop: target ${SAFE.address} ok; ${safeTransactions.length} OFF file(s) from nonce ${safeLive.nonce}; done: ${done.join('; ') || 'nothing'}`)
+}
+
+/**
+ * The OFF files a stop writes, from the live nonce: one per pilot pool that is on (moved from stopMain).
+ * Leaves `onLive` as it is. Reads the module's PILOT_POOLS and SAFE, fixed when the module loads.
+ */
+export function planStopFiles(onLive: Record<string, boolean>, safeLive: { nonce: number }) {
+    const on = { ...onLive }
+    const files: Record<string, any> = {}
+    const stateAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
+    let n = safeLive.nonce
+    PILOT_POOLS.forEach((p, i) => {
+        if (!on[p]) return
+        const k = `9${i}-pilot-off-${p.slice(2, 8).toLowerCase()}`
+        files[k] = safeTxFile(`9${i}_pilot_OFF_${p.slice(0, 8)}`, ADDR.ofm, 'setFeeManagerOverride(address,address)', overrideArgsOf(p, ZERO), setOverrideData(p, ZERO), n++)
+        on[p] = false
+        stateAfter[k] = { table: 'any', on: { ...on } }
+    })
+    return { files, stateAfter }
+}
+
+/**
+ * The Safe files a start or ownership run writes, from the live state main() read: only what is still pending,
+ * from the live nonce (moved from main). `pilotPrerequisite` is the one read, before each ON file. Its warnings
+ * are returned, not added to the module's. Reads the module's PILOT_POOLS and SAFE, fixed when the module loads.
+ * The caller must refuse a start with table A live and TieredDiscount #2 referenced first, as main() does: this
+ * function doesn't check it, and in that state its 01b would change live fees.
+ */
+export async function planStartFiles({ intent, safeLive, tableNow, overrideNow, canary, updates, td2Refs }: { intent: 'start' | 'ownership'; safeLive: { nonce: number }; tableNow: string | null; overrideNow: Record<string, string>; canary: any; updates: any[]; td2Refs: string[] }, pilotPrerequisite: (p: string) => Promise<any>) {
+    const INTENT = intent
+    const warnings: string[] = []
+    const tiersArg = (t: Tier[]) => [
+        { name: '_token', type: 'address', value: ADDR.VINU },
+        { name: '_thresholds', type: 'uint256[]', value: JSON.stringify(t.map(x => x.threshold)) },
+        { name: '_discounts', type: 'uint16[]', value: JSON.stringify(t.map(x => x.discountBps)) },
+    ]
+    const setOverride = setOverrideData
+    const overrideArgs = overrideArgsOf
+    let n = safeLive.nonce
+    const files: Record<string, any> = {}
+    const done: string[] = []
+    // the pilot state after each file, so the packet can print the exact check for that point
+    let table: string = tableNow ?? 'any'
+    const on: Record<string, boolean> = Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT]))
+    const stateAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
+    const snap = (k: string) => (stateAfter[k] = { table, on: { ...on } })
+    const prerequisites: Record<string, any> = {}
+    if (canary.done) done.push(`canary: table ${canary.table} executed by the Safe at nonce ${canary.nonce} (tx ${canary.txHash})`)
+    for (const u of updates.slice(1)) done.push(`table update: table ${u.table} executed by the Safe at nonce ${u.nonce} (tx ${u.txHash})`)
+    {
+        if (!canary.done && td2Refs.length) {
+            // table B would change live fees on whatever already routes through TieredDiscount #2: only the no-op
+            files['01alt-canary-td2-updateInfo-tiersA-noop'] = safeTxFile('01alt_canary_TD2_updateInfo_tiersA_noop', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_A), CANARY.A, n++)
+            snap('01alt-canary-td2-updateInfo-tiersA-noop')
+            warnings.push(`TieredDiscount #2 is already referenced by ${td2Refs.join(', ')}: only the table-A no-op canary is generated, and no ON file (table B would change those fees, and the approved pilot runs under table B)`)
+        } else {
+            if (!canary.done) {
+                files['01-canary-td2-updateInfo-tiersB'] = safeTxFile('01_canary_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n)
+                files['01alt-canary-td2-updateInfo-tiersA-noop'] = safeTxFile('01alt_canary_TD2_updateInfo_tiersA_noop', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_A), CANARY.A, n)
+                stateAfter['01alt-canary-td2-updateInfo-tiersA-noop'] = { table: 'A', on: { ...on } }
+                table = 'B'
+                snap('01-canary-td2-updateInfo-tiersB')
+                n++
+            }
+            // ON files only while table B is live (token VINU checked above). A Safe file runs at a fixed
+            // nonce after whatever takes the earlier nonces: an ON generated behind 01 or 01b would run
+            // under table A if 01alt, or any other transaction, took that nonce. So before the canary a
+            // start carries only 01 and 01alt, after the table-A canary only 01b, and the ON files come
+            // from the regeneration after table B is live.
+            const onAllowed = INTENT === 'start' && tableNow === 'B'
+            // a start with table A live and TieredDiscount #2 referenced is refused before this point, so 01b changes no live fee
+            if (INTENT === 'start' && table === 'A') {
+                files['01b-td2-updateInfo-tiersB'] = safeTxFile('01b_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n++)
+                table = 'B'
+                snap('01b-td2-updateInfo-tiersB')
+            }
+            for (const [i, p] of PILOT_POOLS.entries()) {
+                if (!onAllowed) break
+                if (on[p]) { done.push(`pilot ON for ${p}`); continue }
+                const pre = await pilotPrerequisite(p)
+                if (!pre.ok) throw new Error(`pilot pool ${p}: ${pre.why}; the owner must pick another pool (APPROVED_PILOT_POOLS) before starting`)
+                prerequisites[p] = pre
+                const k = `0${2 + i}-pilot-on-${p.slice(2, 8).toLowerCase()}`
+                files[k] = safeTxFile(`0${2 + i}_pilot_ON_${p.slice(0, 8)}`, ADDR.ofm, 'setFeeManagerOverride(address,address)', overrideArgs(p, PILOT_DISCOUNT), setOverride(p, PILOT_DISCOUNT), n++)
+                on[p] = true
+                snap(k)
+            }
+        }
+    }
+    return { files, done, stateAfter, prerequisites, warnings }
 }
 
 async function main() {
@@ -333,64 +414,8 @@ async function main() {
         drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: no start packet fits this state, because the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwnerNow)}`)
     }
     if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
-    const tiersArg = (t: Tier[]) => [
-        { name: '_token', type: 'address', value: ADDR.VINU },
-        { name: '_thresholds', type: 'uint256[]', value: JSON.stringify(t.map(x => x.threshold)) },
-        { name: '_discounts', type: 'uint16[]', value: JSON.stringify(t.map(x => x.discountBps)) },
-    ]
-    const setOverride = setOverrideData
-    const overrideArgs = overrideArgsOf
-    let n = safeLive.nonce
-    const files: Record<string, any> = {}
-    const done: string[] = []
-    // the pilot state after each file, so the packet can print the exact check for that point
-    let table: string = tableNow ?? 'any'
-    const on: Record<string, boolean> = Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT]))
-    const stateAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
-    const snap = (k: string) => (stateAfter[k] = { table, on: { ...on } })
-    const prerequisites: Record<string, any> = {}
-    if (canary.done) done.push(`canary: table ${canary.table} executed by the Safe at nonce ${canary.nonce} (tx ${canary.txHash})`)
-    for (const u of updates.slice(1)) done.push(`table update: table ${u.table} executed by the Safe at nonce ${u.nonce} (tx ${u.txHash})`)
-    {
-        if (!canary.done && td2Refs.length) {
-            // table B would change live fees on whatever already routes through TieredDiscount #2: only the no-op
-            files['01alt-canary-td2-updateInfo-tiersA-noop'] = safeTxFile('01alt_canary_TD2_updateInfo_tiersA_noop', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_A), CANARY.A, n++)
-            snap('01alt-canary-td2-updateInfo-tiersA-noop')
-            warnings.push(`TieredDiscount #2 is already referenced by ${td2Refs.join(', ')}: only the table-A no-op canary is generated, and no ON file (table B would change those fees, and the approved pilot runs under table B)`)
-        } else {
-            if (!canary.done) {
-                files['01-canary-td2-updateInfo-tiersB'] = safeTxFile('01_canary_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n)
-                files['01alt-canary-td2-updateInfo-tiersA-noop'] = safeTxFile('01alt_canary_TD2_updateInfo_tiersA_noop', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_A), CANARY.A, n)
-                stateAfter['01alt-canary-td2-updateInfo-tiersA-noop'] = { table: 'A', on: { ...on } }
-                table = 'B'
-                snap('01-canary-td2-updateInfo-tiersB')
-                n++
-            }
-            // ON files only while table B is live (token VINU checked above). A Safe file runs at a fixed
-            // nonce after whatever takes the earlier nonces: an ON generated behind 01 or 01b would run
-            // under table A if 01alt, or any other transaction, took that nonce. So before the canary a
-            // start carries only 01 and 01alt, after the table-A canary only 01b, and the ON files come
-            // from the regeneration after table B is live.
-            const onAllowed = INTENT === 'start' && tableNow === 'B'
-            // a start with table A live and TieredDiscount #2 referenced aborted above, so 01b changes no live fee
-            if (INTENT === 'start' && table === 'A') {
-                files['01b-td2-updateInfo-tiersB'] = safeTxFile('01b_TD2_updateInfo_tiersB', PILOT_DISCOUNT, 'updateInfo(address,uint256[],uint16[])', tiersArg(TIERS_B), CANARY.B, n++)
-                table = 'B'
-                snap('01b-td2-updateInfo-tiersB')
-            }
-            for (const [i, p] of PILOT_POOLS.entries()) {
-                if (!onAllowed) break
-                if (on[p]) { done.push(`pilot ON for ${p}`); continue }
-                const pre = await pilotPrerequisite(p)
-                if (!pre.ok) throw new Error(`pilot pool ${p}: ${pre.why}; the owner must pick another pool (APPROVED_PILOT_POOLS) before starting`)
-                prerequisites[p] = pre
-                const k = `0${2 + i}-pilot-on-${p.slice(2, 8).toLowerCase()}`
-                files[k] = safeTxFile(`0${2 + i}_pilot_ON_${p.slice(0, 8)}`, ADDR.ofm, 'setFeeManagerOverride(address,address)', overrideArgs(p, PILOT_DISCOUNT), setOverride(p, PILOT_DISCOUNT), n++)
-                on[p] = true
-                snap(k)
-            }
-        }
-    }
+    const { files, done, stateAfter, prerequisites, warnings: planWarnings } = await planStartFiles({ intent: INTENT as 'start' | 'ownership', safeLive, tableNow, overrideNow, canary, updates, td2Refs }, pilotPrerequisite)
+    warnings.push(...planWarnings)
     // No OFF file here: start prepares only what it switches on, ownership only the canary. OFF
     // comes from stopMain (PILOT_INTENT=stop), built from the live overrides at stop time.
 
@@ -477,4 +502,4 @@ async function main() {
     console.log(`target ${SAFE.address} ok; ${inventory.length} inventory entries; ${eoaSteps.filter(s => s.pending).length}/${eoaSteps.length} EOA steps pending; ${safeTransactions.length} Safe files from nonce ${safeLive.nonce}; done: ${done.join('; ') || 'nothing'}`)
 }
 
-main().catch(e => { console.error(e); process.exit(1) })
+if (require.main === module) main().catch(e => { console.error(e); process.exit(1) })
