@@ -420,6 +420,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     // It claims nothing about the deployment's state, which the problems report, and sends a used one to incident handling.
     expect(STEP2_ABANDON).to.not.match(/paused and empty/)
     expect(STEP2_ABANDON).to.match(/handle it as an incident first: the Deployer EOA pauses it and checks paused\(\) == true, and any order follows spec §9\.4 steps 2-3\.$/)
+    // A deployment that may still be pending is undecided, and one that reverted or was replaced created nothing.
+    expect(STEP2_ABANDON).to.match(/ Check the deployment on an explorer\. If it is still pending or not yet visible, it is undecided: wait until it is mined, or until the Deployer EOA's nonce is used by another transaction\. If it reverted or was replaced, this run created no contract: restart from step 1\. Once it has created the contract, abandon this deployment/)
     // Step 3's receipt: the nomination is sent, its receipt request fails.
     const sender = { sendTransaction: async () => ({ hash: H(6), wait: async () => { throw timeout() } }) } as any
     const nominated: unknown[] = []
@@ -438,6 +440,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(STEP2_NOT_SENT).to.equal('If it was not broadcast, nothing is on chain: restart from step 1.')
     // A sent nomination that is still pending is undecided: wait, never abandon or continue on it yet.
     expect(STEP3_CHECK).to.match(/If it is still pending or not yet visible, it is undecided: wait until it is mined, or until the Deployer EOA's nonce is used by another transaction\./)
+    // A replaced nomination means the Deployer EOA sent something else, so the deployment is paused first if unpaused.
+    expect(STEP3_CHECK).to.match(/if it reverted or was replaced, abandon this deployment \(pause it first if it is unpaused: a replacement means the Deployer EOA sent something else\) and restart from step 1\.$/)
     const nominateSend = (extra: object) => ({ sendTransaction: async () => { throw leaky(extra) } }) as any
     const nHash = await fail(nominate(nominateSend({ transactionHash: H(9) }), AT, (await chain()).r))
     expect(nHash.message).to.equal(`the nomination of ${EXPECTED.vinuSafe} was sent in ${H(9)}, but the send did not complete (SERVER_ERROR: message not shown). ${STEP3_CHECK}`)
