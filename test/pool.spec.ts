@@ -12,6 +12,7 @@ import { time } from "@nomicfoundation/hardhat-network-helpers"
 import { readSourcePoolInitCodeHash } from '../scripts/main_scripts/preflight'
 import { encodePriceSqrt, MaxUint128 } from './core/shared/utilities'
 import getPermitNFTSignature from './periphery/shared/getPermitNFTSignature'
+import { FAR_DEADLINE, noZeroBytes } from './shared/stable-calldata'
 
 chai.use(chaiAsPromised)
 const expect = chai.expect
@@ -99,11 +100,6 @@ const newUsers = async (...tokenInfos : Array<Array<[string, BigNumberish]>>) =>
     return users
 }
 
-// A fixed deadline (2106-02-07), far past any time this spec reaches. Not the chain clock: it starts at the real time,
-// so a deadline taken from it is different calldata in every run, and the gas reporter's figures move by 12 gas
-// whenever one of its bytes is zero (#126). The expired-deadline tests still use the chain clock.
-const farDeadline = async () => 2 ** 32 - 1
-
 const createPool = async (feeManager : string, fee = FEE, tickSpacing = TICK_SPACING) : Promise<any> => {
     const tx = await factoryContract.createPool(TOKEN_0, TOKEN_1, fee, tickSpacing, feeManager)
     return poolContractBlueprint.attach((await tx.wait()).events[0].args.pool)
@@ -144,7 +140,7 @@ const mintFullRange = async (amount0Desired : BigNumberish, amount1Desired : Big
         amount0Min : 0,
         amount1Min : 0,
         recipient : deployer.address,
-        deadline : await farDeadline()
+        deadline : FAR_DEADLINE
     })
 }
 
@@ -154,7 +150,7 @@ const decreaseLiquidity = async (liquidity : BigNumberish) =>
         liquidity,
         amount0Min : 0,
         amount1Min : 0,
-        deadline : await farDeadline()
+        deadline : FAR_DEADLINE
     })
 
 const collect = async (amount0Max : BigNumberish, amount1Max : BigNumberish) =>
@@ -174,7 +170,7 @@ const prepareSwap = async (user : any, amountIn : BigNumberish, amountOutMinimum
         tokenOut : TOKEN_1,
         fee,
         recipient : user.address,
-        deadline : await farDeadline(),
+        deadline : FAR_DEADLINE,
         amountIn,
         amountOutMinimum,
         sqrtPriceLimitX96 : 0
@@ -382,7 +378,7 @@ describe('test VinuSwapPool', function () {
                         tokenOut : TOKEN_1,
                         fee : FEE,
                         recipient : alice.address,
-                        deadline : await farDeadline(),
+                        deadline : FAR_DEADLINE,
                         amountOut : 171,
                         amountInMaximum : 100,
                         sqrtPriceLimitX96 : 0
@@ -394,7 +390,7 @@ describe('test VinuSwapPool', function () {
 
         describe('locking', function () {
             const lock = async (lockedUntil : number, user = deployer) =>
-                positionManagerContract.connect(user).lock(1, lockedUntil, await farDeadline())
+                positionManagerContract.connect(user).lock(1, lockedUntil, FAR_DEADLINE)
 
             const lockedUntil = async () => (await positionManagerContract.positions(1)).lockedUntil
 
@@ -407,7 +403,8 @@ describe('test VinuSwapPool', function () {
 
                 beforeEach(async function () {
                     await mintFullRange(1000, 3000)
-                    unlockTime = await time.latest() + 1000
+                    // Relative to the chain clock, with no zero byte, so the lock's calldata gas repeats (#126).
+                    unlockTime = noZeroBytes(await time.latest() + 1000)
                 })
 
                 it('locks a position', async function () {
@@ -419,13 +416,15 @@ describe('test VinuSwapPool', function () {
 
                     await time.setNextBlockTimestamp(unlockTime)
 
-                    await lock(unlockTime + 60)
-                    expect(await lockedUntil()).to.eq(unlockTime + 60)
+                    const relockTime = noZeroBytes(unlockTime + 60)
+                    await lock(relockTime)
+                    expect(await lockedUntil()).to.eq(relockTime)
                 })
                 it('locks someone else\'s position when approved', async function () {
                     const [alice] = await newUsers([])
 
-                    const permitDeadline = await farDeadline() // fixed: the signature's r and s go into calldata (#126)
+                    // Fixed: the deadline is signed, and the signature's r and s go into calldata (#126).
+                    const permitDeadline = FAR_DEADLINE
                     const { v, r, s } = await getPermitNFTSignature(deployer, positionManagerContract, alice.address, 1, permitDeadline)
                     await positionManagerContract.permit(alice.address, 1, permitDeadline, v, r, s)
                     expect((await positionManagerContract.positions(1)).nonce).to.eq(1)
@@ -473,7 +472,7 @@ describe('test VinuSwapPool', function () {
                         amount1Desired : 100,
                         amount0Min: 0,
                         amount1Min : 0,
-                        deadline: await farDeadline()
+                        deadline: FAR_DEADLINE
                     })
 
                     const afterPosition = await positionManagerContract.positions(1)
@@ -507,7 +506,7 @@ describe('test VinuSwapPool', function () {
             it('collects accrued swap fees while locked', async function () {
                 const [alice] = await newUsers([[TOKEN_0, 100000]])
                 await mintFullRange(1000000, 3000000)
-                await lock(await time.latest() + 1000)
+                await lock(noZeroBytes(await time.latest() + 1000))
 
                 const swap = await prepareSwap(alice, 100000)
                 await swap()

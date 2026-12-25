@@ -2,7 +2,7 @@
 // The chain-207 fork versions live in LimitOrderSettlement.fork.spec.ts; the payout cases (T10) in payout.spec.ts.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { loadFixture, takeSnapshot, time } from '@nomicfoundation/hardhat-network-helpers'
+import { loadFixture, takeSnapshot } from '@nomicfoundation/hardhat-network-helpers'
 import { anyUint } from '@nomicfoundation/hardhat-chai-matchers/withArgs'
 import { BigNumber, Contract, constants, utils } from 'ethers'
 import {
@@ -16,6 +16,7 @@ import {
   errorSelector,
   place,
 } from './shared/fixture'
+import { FAR_DEADLINE } from '../shared/stable-calldata'
 
 async function escrowIntact(s: Stack, token: Contract) {
   const held = await token.balanceOf(s.settlement.address)
@@ -258,7 +259,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
         s.router.connect(s.stranger).exactInput({
           path,
           recipient: s.stranger.address,
-          deadline: 2 ** 32 - 1, // fixed, so the gas reporter's figures repeat (#126)
+          deadline: FAR_DEADLINE,
           amountIn: amount,
           amountOutMinimum: 0,
         })

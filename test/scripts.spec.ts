@@ -9,6 +9,7 @@ import { ethers } from 'hardhat'
 import { BigNumber } from 'ethers'
 import { deployAll } from '../scripts/deploy'
 import { encodePrice } from '../sdk/utils'
+import { FAR_DEADLINE } from './shared/stable-calldata'
 import { Preflight, assertPeripheryInitCodeHash, readSourcePoolInitCodeHash } from '../scripts/main_scripts/preflight'
 import { deployCommonContracts, parseAmount, tieredByDefault } from '../scripts/main_scripts/deploy_core'
 import { deployPool } from '../scripts/main_scripts/deploy_next_pool'
@@ -50,7 +51,7 @@ describe('deploy scripts (hardhat smoke)', function () {
             if (orderDisagrees(a, b)) break
             await deployer.sendTransaction({ to: deployer.address })
         }
-        const d = await deployAll()
+        const d = await deployAll(FAR_DEADLINE) // a fixed deadline, so the gas figures repeat (#126)
         const [token0, token1] = [d.token0Contract.address, d.token1Contract.address]
         expect(orderDisagrees(token0, token1), 'test pair must be one where checksummed and numeric order disagree').to.be.true
         expect(BigNumber.from(token0).lt(BigNumber.from(token1)), 'token0 < token1 numerically').to.be.true
