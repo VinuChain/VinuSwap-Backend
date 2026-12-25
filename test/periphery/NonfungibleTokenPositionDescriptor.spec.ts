@@ -1,5 +1,6 @@
-import { constants, Wallet } from 'ethers'
+import { constants } from 'ethers'
 import { ethers } from 'hardhat'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { expect } from 'chai'
 import completeFixture from './shared/completeFixture'
 import { encodePriceSqrt, FeeAmount, getMaxTick, getMinTick, TICK_SPACINGS } from '../core/shared/utilities'
@@ -7,7 +8,7 @@ import { sortedTokens } from './shared/tokenSort'
 import { extractJSONFromURI } from './shared/extractJSONFromURI'
 
 describe('NonfungibleTokenPositionDescriptor', () => {
-  let wallets: Wallet[]
+  let wallets: SignerWithAddress[]
 
   const nftPositionDescriptorCompleteFixture = async () => {
     const { factory, nft, nftDescriptor } = await completeFixture()
@@ -49,8 +50,8 @@ describe('NonfungibleTokenPositionDescriptor', () => {
     await pool.initialize(initialPrice)
   }
 
-  before('create fixture loader', async () => {
-    wallets = await (ethers as any).getSigners()
+  before('get signers', async () => {
+    wallets = await ethers.getSigners()
     const noDiscountFactory = await ethers.getContractFactory('NoDiscount')
     noDiscount = await noDiscountFactory.deploy()
     poolFactory = await ethers.getContractFactory('VinuSwapPool')
@@ -63,16 +64,16 @@ describe('NonfungibleTokenPositionDescriptor', () => {
   })
 
   describe('#tokenURI', () => {
-    it('displays ETH as token symbol for WETH token', async () => {
-      const [token0, token1] = sortedTokens(weth9, tokens[1])
+    async function mintFullRange(tokenA: any, tokenB: any) {
+      const [token0, token1] = sortedTokens(tokenA, tokenB)
       await createAndInitializePoolIfNecessary(
         token0.address,
         token1.address,
         FeeAmount.MEDIUM,
         encodePriceSqrt(1, 1)
       )
-      await weth9.approve(nft.address, 100)
-      await tokens[1].approve(nft.address, 100)
+      await tokenA.approve(nft.address, 100)
+      await tokenB.approve(nft.address, 100)
       await nft.mint({
         token0: token0.address,
         token1: token1.address,
@@ -86,6 +87,10 @@ describe('NonfungibleTokenPositionDescriptor', () => {
         amount1Min: 0,
         deadline: 1,
       })
+    }
+
+    it('displays ETH as token symbol for WETH token', async () => {
+      await mintFullRange(weth9, tokens[1])
 
       const metadata = extractJSONFromURI(await nft.tokenURI(1))
       expect(metadata.name).to.match(/(\sETH\/TEST|TEST\/ETH)/)
@@ -94,28 +99,7 @@ describe('NonfungibleTokenPositionDescriptor', () => {
     })
 
     it('displays returned token symbols when neither token is WETH ', async () => {
-      const [token0, token1] = sortedTokens(tokens[2], tokens[1])
-      await createAndInitializePoolIfNecessary(
-        token0.address,
-        token1.address,
-        FeeAmount.MEDIUM,
-        encodePriceSqrt(1, 1)
-      )
-      await tokens[1].approve(nft.address, 100)
-      await tokens[2].approve(nft.address, 100)
-      await nft.mint({
-        token0: token0.address,
-        token1: token1.address,
-        fee: FeeAmount.MEDIUM,
-        tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-        tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-        recipient: wallets[0].address,
-        amount0Desired: 100,
-        amount1Desired: 100,
-        amount0Min: 0,
-        amount1Min: 0,
-        deadline: 1,
-      })
+      await mintFullRange(tokens[2], tokens[1])
 
       const metadata = extractJSONFromURI(await nft.tokenURI(1))
       expect(metadata.name).to.match(/TEST\/TEST/)
@@ -123,28 +107,7 @@ describe('NonfungibleTokenPositionDescriptor', () => {
     })
 
     it('can render a different label for native currencies', async () => {
-      const [token0, token1] = sortedTokens(weth9, tokens[1])
-      await createAndInitializePoolIfNecessary(
-        token0.address,
-        token1.address,
-        FeeAmount.MEDIUM,
-        encodePriceSqrt(1, 1)
-      )
-      await weth9.approve(nft.address, 100)
-      await tokens[1].approve(nft.address, 100)
-      await nft.mint({
-        token0: token0.address,
-        token1: token1.address,
-        fee: FeeAmount.MEDIUM,
-        tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-        tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-        recipient: wallets[0].address,
-        amount0Desired: 100,
-        amount1Desired: 100,
-        amount0Min: 0,
-        amount1Min: 0,
-        deadline: 1,
-      })
+      await mintFullRange(weth9, tokens[1])
 
       const nftDescriptorLibraryFactory = await ethers.getContractFactory('NFTDescriptor')
       const nftDescriptorLibrary = await nftDescriptorLibraryFactory.deploy()

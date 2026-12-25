@@ -1,7 +1,8 @@
 import { Decimal } from 'decimal.js'
-import { BigNumber, BigNumberish, ContractTransaction, Wallet } from 'ethers'
+import { BigNumber, BigNumberish, ContractTransaction } from 'ethers'
 import { ethers } from 'hardhat'
 import { loadFixture } from '@nomicfoundation/hardhat-network-helpers'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { expect } from 'chai'
 import { poolFixture } from './shared/fixtures'
 import { formatPrice, formatTokenAmount } from './shared/format'
@@ -437,10 +438,10 @@ const TEST_POOLS: PoolTestCase[] = [
 ]
 
 describe('UniswapV3Pool swap tests', () => {
-  let wallet: Wallet
+  let wallet: SignerWithAddress
 
-  before('create fixture loader', async () => {
-    ;[wallet] = await (ethers as any).getSigners()
+  before('get signers', async () => {
+    ;[wallet] = await ethers.getSigners()
   })
 
   for (const poolCase of TEST_POOLS) {
@@ -489,34 +490,27 @@ describe('UniswapV3Pool swap tests', () => {
 
       for (const testCase of DEFAULT_POOL_SWAP_TESTS) {
         it(swapCaseToDescription(testCase), async () => {
-          const slot0 = await pool.slot0()
-          const tx = executeSwap(testCase, poolFunctions)
-          try {
-            await tx
-          } catch (error) {
-            /*expect({
-              swapError: error.message,
-              poolBalance0: poolBalance0.toString(),
-              poolBalance1: poolBalance1.toString(),
-              poolPriceBefore: formatPrice(slot0.sqrtPriceX96),
-              tickBefore: slot0.tick,
-            }).to.matchSnapshot('swap error')*/
+          const { sqrtPriceX96: priceBefore } = await pool.slot0()
+          const priceLimit = testCase.sqrtPriceLimit ?? (testCase.zeroForOne ? MIN_SQRT_RATIO.add(1) : MAX_SQRT_RATIO.sub(1))
+          // a swap moves the price towards its limit, so a limit at or behind the current price must revert
+          const limitIsAhead = testCase.zeroForOne ? priceLimit.lt(priceBefore) : priceLimit.gt(priceBefore)
+          if (!limitIsAhead) {
+            await expect(executeSwap(testCase, poolFunctions)).to.be.revertedWith('SPL')
             return
           }
+
+          const tx = executeSwap(testCase, poolFunctions)
+          await tx
           const [
             poolBalance0After,
             poolBalance1After,
             slot0After,
             liquidityAfter,
-            feeGrowthGlobal0X128,
-            feeGrowthGlobal1X128,
           ] = await Promise.all([
             token0.balanceOf(pool.address),
             token1.balanceOf(pool.address),
             pool.slot0(),
             pool.liquidity(),
-            pool.feeGrowthGlobal0X128(),
-            pool.feeGrowthGlobal1X128(),
           ])
           const poolBalance0Delta = poolBalance0After.sub(poolBalance0)
           const poolBalance1Delta = poolBalance1After.sub(poolBalance1)
@@ -548,22 +542,6 @@ describe('UniswapV3Pool swap tests', () => {
               liquidityAfter,
               slot0After.tick
             )
-
-          const executionPrice = new Decimal(poolBalance1Delta.toString()).div(poolBalance0Delta.toString()).mul(-1)
-
-          /*expect({
-            amount0Before: poolBalance0.toString(),
-            amount1Before: poolBalance1.toString(),
-            amount0Delta: poolBalance0Delta.toString(),
-            amount1Delta: poolBalance1Delta.toString(),
-            feeGrowthGlobal0X128Delta: feeGrowthGlobal0X128.toString(),
-            feeGrowthGlobal1X128Delta: feeGrowthGlobal1X128.toString(),
-            tickBefore: slot0.tick,
-            poolPriceBefore: formatPrice(slot0.sqrtPriceX96),
-            tickAfter: slot0After.tick,
-            poolPriceAfter: formatPrice(slot0After.sqrtPriceX96),
-            executionPrice: executionPrice.toPrecision(5),
-          }).to.matchSnapshot('balances')*/
         })
       }
     })
