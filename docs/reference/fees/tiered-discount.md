@@ -63,16 +63,11 @@ constructor(
 
 **Example:**
 
-```solidity
-TieredDiscount discount = new TieredDiscount(
+```javascript
+const tieredDiscount = await TieredDiscount.deploy(
     VINU_TOKEN,
-    [
-        1000 * 10**18,      // 1,000 tokens
-        10000 * 10**18,     // 10,000 tokens
-        100000 * 10**18,    // 100,000 tokens
-        1000000 * 10**18    // 1,000,000 tokens
-    ],
-    [100, 200, 300, 400]    // 1%, 2%, 3%, 4% discounts
+    ['1000', '10000', '100000', '1000000'].map((n) => ethers.utils.parseEther(n)),
+    [100, 200, 300, 400]  // 1%, 2%, 3%, 4%
 );
 ```
 
@@ -84,7 +79,7 @@ TieredDiscount discount = new TieredDiscount(
 function computeFee(uint24 fee) external view override returns (uint24)
 ```
 
-Computes the discounted fee based on the caller's token balance.
+Computes the discounted fee based on the token balance of `tx.origin`, the account that sent the transaction.
 
 **Parameters:**
 
@@ -230,31 +225,22 @@ The function iterates through thresholds in ascending order and selects the high
 ### Checking Effective Discount
 
 ```javascript
-// Get user's discount tier
+// Walk the tiers until one is out of reach or the getter reverts past the last tier
 const balance = await discountToken.balanceOf(userAddress);
-const thresholds = await Promise.all([
-    tieredDiscount.thresholds(0),
-    tieredDiscount.thresholds(1),
-    tieredDiscount.thresholds(2),
-    tieredDiscount.thresholds(3)
-]);
-const discounts = await Promise.all([
-    tieredDiscount.discounts(0),
-    tieredDiscount.discounts(1),
-    tieredDiscount.discounts(2),
-    tieredDiscount.discounts(3)
-]);
 
-let userDiscount = 0;
-for (let i = 0; i < thresholds.length; i++) {
-    if (balance.gte(thresholds[i])) {
-        userDiscount = discounts[i];
-    } else {
+let discountBps = 0;
+for (let i = 0; ; i++) {
+    let threshold;
+    try {
+        threshold = await tieredDiscount.thresholds(i);
+    } catch {
         break;
     }
+    if (balance.lt(threshold)) break;
+    discountBps = await tieredDiscount.discounts(i);
 }
 
-console.log(`User discount: ${userDiscount / 100}%`);
+console.log(`User discount: ${discountBps / 100}%`);
 ```
 
 ### Simulating Discounted Fee
@@ -326,26 +312,19 @@ return computeFeeFor(fee, tx.origin);
 **Implications:**
 - Discounts apply to the original transaction sender
 - Contracts calling on behalf of users may not receive expected discounts
-- Flash loan attacks cannot easily exploit discounts
 
 ### Token Balance Manipulation
 
 **Risk:** Users could temporarily acquire tokens to get discounts.
 
-**Mitigations:**
-- Require minimum holding period
-- Use time-weighted average balance
-- Integrate with staking for eligibility
+The balance is read during the swap, so the tokens only have to be in the account at that moment. A contract can even send borrowed tokens to the account before the swap and pull them back through an approval afterwards. TieredDiscount has no minimum holding period, time-weighted balance or staking check.
 
 ### Owner Privileges
 
 The owner can:
 - Change token, thresholds, and discounts at any time via `updateInfo()`
 
-**Recommendations:**
-- Use multisig for ownership
-- Add timelock for configuration changes
-- Consider immutable deployments
+`updateInfo` emits no event. See [OWNERSHIP.md](../../OWNERSHIP.md) for the live owner.
 
 ## Related
 

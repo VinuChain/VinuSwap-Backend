@@ -76,14 +76,7 @@ constructor(
 - No zero addresses
 - All shares must be greater than zero
 
-**Example:**
-
-```solidity
-Controller controller = new Controller(
-    [treasury, devFund, burnAddress],  // Recipients
-    [2, 2, 1]                          // 40%, 40%, 20%
-);
-```
+See [Initial Setup](#initial-setup) for a deployment example.
 
 ## Functions
 
@@ -383,7 +376,7 @@ const controller = await Controller.deploy(
     [
         treasury.address,    // DAO treasury
         devFund.address,     // Development fund
-        burnAddress          // Burn for deflation
+        community.address    // Community fund
     ],
     [2, 2, 1]  // 40%, 40%, 20%
 );
@@ -401,39 +394,44 @@ await controller.setDefaultTickSpacing(factory.address, 500, 10);   // 0.05% fee
 ### Pool Creation
 
 ```javascript
-// Option 1: Create pool with full control (owner only)
-const poolAddress = await controller.createPool(
+// Both calls return a TransactionResponse; the address is in the PoolCreated event
+async function createdPool(tx) {
+    const receipt = await tx.wait();
+    return receipt.events.find((e) => e.event === 'PoolCreated').args.pool;
+}
+
+// Option 1: full control (owner only)
+const poolAddress = await createdPool(await controller.createPool(
     factory.address,
     WVC,
     USDT,
     3000,                    // 0.3% fee
     60,                      // tick spacing
-    tieredDiscount.address,  // fee manager
+    overridable.address,     // fee manager (immutable per pool)
     sqrtPriceX96             // initial price
-);
+));
 
-// Option 2: Create standard pool (anyone, uses defaults)
-const standardPool = await controller.createStandardPool(
+// Option 2: standard pool (anyone, uses the defaults set above)
+const standardPool = await createdPool(await controller.createStandardPool(
     factory.address,
     WVC,
     USDT,
-    3000,        // 0.3% fee (tick spacing from defaults)
+    500,         // 0.05% fee; tick spacing 10 from defaults
     sqrtPriceX96 // initial price
-);
+));
 ```
 
 ### Fee Collection Workflow
 
 ```javascript
+const MAX_UINT128 = ethers.BigNumber.from(2).pow(128).sub(1);
+
 // Any account or owner can collect fees
 const pools = [pool1, pool2, pool3];
 
 for (const pool of pools) {
-    await controller.collectProtocolFees(
-        pool,
-        ethers.constants.MaxUint128,
-        ethers.constants.MaxUint128
-    );
+    const tx = await controller.collectProtocolFees(pool, MAX_UINT128, MAX_UINT128);
+    await tx.wait();
 }
 
 // Each account withdraws their share
@@ -461,28 +459,27 @@ console.log('Treasury pending:', {
 ### Share Proportions
 
 ```
-Accounts: [Treasury, DevFund, Burn]
+Accounts: [Treasury, DevFund, Community]
 Shares:   [2, 2, 1]
 Total:    5
 
 Distribution of 100 USDT:
-- Treasury: 100 * 2/5 = 40 USDT
-- DevFund:  100 * 2/5 = 40 USDT
-- Burn:     100 * 1/5 = 20 USDT
+- Treasury:  100 * 2/5 = 40 USDT
+- DevFund:   100 * 2/5 = 40 USDT
+- Community: 100 * 1/5 = 20 USDT
 ```
 
 ### Rounding
 
-Due to integer division, small amounts may be lost to rounding:
+Each share is rounded down, and the remainder goes to the first account, so nothing is lost:
 
 ```
 Shares: [1, 1, 1], Total: 3
-Amount: 10 tokens
+Amount: 10 units
 
-Each account: 10 / 3 = 3 tokens
-Lost to rounding: 10 - (3 * 3) = 1 token
-
-Note: Rounding dust is given to the first account
+Each account: 10 / 3 = 3 units
+Remainder:    10 - (3 * 3) = 1 unit
+Credited:     [4, 3, 3]
 ```
 
 ## Security Considerations
@@ -496,10 +493,7 @@ The owner can:
 - Set default parameters for standard pools
 - Transfer factory ownership
 
-**Recommendations:**
-- Use multisig for owner address
-- Add timelock for configuration changes
-- Consider governance for major decisions
+See [OWNERSHIP.md](../../OWNERSHIP.md) for who holds this role on VinuChain and the emergency procedures.
 
 ### Fee Collection
 

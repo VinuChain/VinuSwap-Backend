@@ -43,7 +43,7 @@ constructor(address _defaultFeeManager)
 
 ```solidity
 OverridableFeeManager manager = new OverridableFeeManager(
-    tieredDiscount.address  // Default to tiered discounts
+    address(tieredDiscount)  // Default to tiered discounts
 );
 ```
 
@@ -120,7 +120,7 @@ await overridable.setFeeManagerOverride(stablePool.address, ethers.constants.Add
 ### setDefaultFeeManager
 
 ```solidity
-function setDefaultFeeManager(address _defaultFeeManager) external onlyOwner
+function setDefaultFeeManager(address newDefaultFeeManager) external onlyOwner
 ```
 
 Updates the default fee manager.
@@ -131,7 +131,7 @@ Updates the default fee manager.
 
 | Name | Type | Description |
 |------|------|-------------|
-| `_defaultFeeManager` | `address` | New default fee manager |
+| `newDefaultFeeManager` | `address` | New default fee manager |
 
 ## Usage Patterns
 
@@ -139,33 +139,26 @@ Updates the default fee manager.
 
 ```javascript
 // Deploy fee managers
-const tieredDiscount = await TieredDiscount.deploy(...);
+const tieredDiscount = await TieredDiscount.deploy(VINU_TOKEN, thresholds, discounts);
 const noDiscount = await NoDiscount.deploy();
-const volumeDiscount = await VolumeDiscount.deploy(...);
 
 // Deploy OverridableFeeManager with tiered as default
 const overridable = await OverridableFeeManager.deploy(tieredDiscount.address);
 
 // Create pools with the overridable manager. The factory is owned by the
-// Controller, so create through it (owner-only; initialises inline). Read the
-// pool address from the PoolCreated event.
-await controller.createPool(factory.address, WVC, USDT, 3000, 60, overridable.address, sqrtPriceX96);
+// Controller, so create through it (owner-only; initializes inline).
+await (await controller.createPool(factory.address, WVC, USDT, 3000, 60, overridable.address, volatilePriceX96)).wait();
 const volatilePool = await factory.getPool(WVC, USDT, 3000);
 
-await controller.createPool(factory.address, USDT, TOKEN_C, 100, 1, overridable.address, sqrtPriceX96);
-const stablePool = await factory.getPool(USDT, TOKEN_C, 100);
+await (await controller.createPool(factory.address, USDT, TOKEN_C, 500, 10, overridable.address, stablePriceX96)).wait();
+const stablePool = await factory.getPool(USDT, TOKEN_C, 500);
 
-await controller.createPool(factory.address, WVC, TOKEN_D, 500, 10, overridable.address, sqrtPriceX96);
-const whalePool = await factory.getPool(WVC, TOKEN_D, 500);
-
-// Configure overrides
+// Override the stable pool
 await overridable.setFeeManagerOverride(stablePool, noDiscount.address);  // No discount for stables
-await overridable.setFeeManagerOverride(whalePool, volumeDiscount.address);  // Volume-based for whales
 
 // Result:
 // - volatilePool → tieredDiscount (default)
 // - stablePool → noDiscount
-// - whalePool → volumeDiscount
 ```
 
 ### Gradual Rollout
@@ -191,34 +184,6 @@ await overridable.setDefaultFeeManager(noDiscount.address);
 
 // Or disable for specific pool
 await overridable.setFeeManagerOverride(affectedPool, noDiscount.address);
-```
-
-## Configuration Examples
-
-### Stable Pairs No Discount
-
-```
-Default: TieredDiscount
-Overrides:
-  - USDT/STABLE_A → NoDiscount
-  - USDT/STABLE_B → NoDiscount
-```
-
-### Premium Pools
-
-```
-Default: NoDiscount
-Overrides:
-  - WVC/USDT (main) → TieredDiscount
-  - TOKEN_A/WVC (main) → TieredDiscount
-```
-
-### Test vs Production
-
-```
-Default: NoDiscount (conservative)
-Overrides:
-  - TestPool → TieredDiscount (testing new logic)
 ```
 
 ## Querying Configuration
@@ -247,17 +212,7 @@ async function getPoolFeeManager(pool) {
 
 ## Gas Considerations
 
-OverridableFeeManager adds one extra external call:
-
-```
-Without Override:
-  Pool → OverridableFeeManager → DefaultManager.computeFee()
-
-With Override:
-  Pool → OverridableFeeManager → OverrideManager.computeFee()
-```
-
-**Approximate Additional Gas:** ~2,600 (SLOAD for mapping lookup)
+On every swap step OverridableFeeManager adds one external call, the override and default lookups, and the `ReentrancyGuard` storage writes.
 
 ## Security Considerations
 
@@ -267,40 +222,27 @@ The contract inherits from `ReentrancyGuard` and uses the `nonReentrant` modifie
 
 ### Manager Validation
 
-The contract doesn't validate that override addresses implement IFeeManager:
+The contract does not check that a default or override address implements IFeeManager. Before setting one, simulate it and check that the result is at most the input (0 is valid, a 100% discount):
 
-```solidity
-// Owner should verify before setting
-require(
-    IFeeManager(feeManager).computeFee(1000) > 0,
-    "Invalid fee manager"
+```javascript
+const manager = new ethers.Contract(
+    managerAddress,
+    ['function computeFee(uint24 fee) returns (uint24)'],
+    provider
 );
-await overridable.setFeeManagerOverride(pool, feeManager);
+const fee = await manager.callStatic.computeFee(3000);
+if (fee > 3000) throw new Error('Swaps would revert with IFV');
 ```
 
 ### Access Control
 
-Only owner can modify configuration:
-- Consider using multisig
-- Add timelock for production deployments
-- Log all configuration changes
+Only the owner can change the configuration. The setters emit no events, so read `defaultFeeManager()` and `feeManagerOverride(pool)` to see the current state. See [OWNERSHIP.md](../../OWNERSHIP.md) for the live owner.
 
 ### Default Manager Trust
 
 All pools without overrides use the default:
 - Ensure default manager is well-tested
 - Be cautious changing default on live systems
-
-## Inheritance
-
-```solidity
-contract OverridableFeeManager is IFeeManager, Ownable, ReentrancyGuard
-```
-
-The contract inherits:
-- `IFeeManager` - Fee computation interface
-- `Ownable` - Access control for configuration
-- `ReentrancyGuard` - Reentrancy protection
 
 ## Related
 

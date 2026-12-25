@@ -88,90 +88,29 @@ function getAmountsForLiquidity(
 
 Computes token amounts for given liquidity based on current price.
 
-## JavaScript Implementation
+## JavaScript
+
+`@uniswap/v3-sdk` has the same math. `maxLiquidityForAmounts` is the counterpart of `getLiquidityForAmounts`; it takes and returns `JSBI` values, not ethers `BigNumber`. Pass `false` as the last argument to round the way this library does.
 
 ```javascript
-const { BigNumber } = require('ethers');
-const { TickMath, FullMath } = require('@uniswap/v3-sdk');
+const JSBI = require('jsbi');
+const { TickMath, maxLiquidityForAmounts } = require('@uniswap/v3-sdk');
 
-function getLiquidityForAmounts(
-    sqrtPriceX96,
-    sqrtPriceAX96,
-    sqrtPriceBX96,
-    amount0,
-    amount1
-) {
-    // Ensure A < B
-    if (sqrtPriceAX96.gt(sqrtPriceBX96)) {
-        [sqrtPriceAX96, sqrtPriceBX96] = [sqrtPriceBX96, sqrtPriceAX96];
-    }
+const { sqrtPriceX96 } = await pool.slot0();
 
-    if (sqrtPriceX96.lte(sqrtPriceAX96)) {
-        // Price below range - only token0
-        return getLiquidityForAmount0(sqrtPriceAX96, sqrtPriceBX96, amount0);
-    } else if (sqrtPriceX96.lt(sqrtPriceBX96)) {
-        // Price in range
-        const liquidity0 = getLiquidityForAmount0(sqrtPriceX96, sqrtPriceBX96, amount0);
-        const liquidity1 = getLiquidityForAmount1(sqrtPriceAX96, sqrtPriceX96, amount1);
-        return liquidity0.lt(liquidity1) ? liquidity0 : liquidity1;
-    } else {
-        // Price above range - only token1
-        return getLiquidityForAmount1(sqrtPriceAX96, sqrtPriceBX96, amount1);
-    }
-}
-
-function getAmountsForLiquidity(
-    sqrtPriceX96,
-    sqrtPriceAX96,
-    sqrtPriceBX96,
-    liquidity
-) {
-    // Ensure A < B
-    if (sqrtPriceAX96.gt(sqrtPriceBX96)) {
-        [sqrtPriceAX96, sqrtPriceBX96] = [sqrtPriceBX96, sqrtPriceAX96];
-    }
-
-    let amount0 = BigNumber.from(0);
-    let amount1 = BigNumber.from(0);
-
-    if (sqrtPriceX96.lte(sqrtPriceAX96)) {
-        // Price below range
-        amount0 = getAmount0ForLiquidity(sqrtPriceAX96, sqrtPriceBX96, liquidity);
-    } else if (sqrtPriceX96.lt(sqrtPriceBX96)) {
-        // Price in range
-        amount0 = getAmount0ForLiquidity(sqrtPriceX96, sqrtPriceBX96, liquidity);
-        amount1 = getAmount1ForLiquidity(sqrtPriceAX96, sqrtPriceX96, liquidity);
-    } else {
-        // Price above range
-        amount1 = getAmount1ForLiquidity(sqrtPriceAX96, sqrtPriceBX96, liquidity);
-    }
-
-    return { amount0, amount1 };
-}
-```
-
-## Usage Example
-
-```javascript
-// Calculate liquidity for creating a position
-const tickLower = -60000;
-const tickUpper = 60000;
-const sqrtPriceAX96 = TickMath.getSqrtRatioAtTick(tickLower);
-const sqrtPriceBX96 = TickMath.getSqrtRatioAtTick(tickUpper);
-
-const amount0 = ethers.utils.parseUnits('1000', 6);  // 1000 USDT
-const amount1 = ethers.utils.parseEther('0.5');      // 0.5 WVC
-
-const liquidity = getLiquidityForAmounts(
-    currentSqrtPriceX96,
-    sqrtPriceAX96,
-    sqrtPriceBX96,
-    amount0,
-    amount1
+const liquidity = maxLiquidityForAmounts(
+    JSBI.BigInt(sqrtPriceX96.toString()),
+    TickMath.getSqrtRatioAtTick(tickLower),
+    TickMath.getSqrtRatioAtTick(tickUpper),
+    ethers.utils.parseUnits('100', 6).toString(),  // token0: 100 USDT
+    ethers.utils.parseEther('200').toString(),     // token1: 200 WVC
+    false
 );
 
 console.log('Liquidity:', liquidity.toString());
 ```
+
+For the reverse direction, build a `Position` from the same SDK and read `amount0` and `amount1`. See [Working with Uniswap SDK](../../sdk/utilities.md#working-with-uniswap-sdk).
 
 ## Related
 

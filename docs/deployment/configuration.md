@@ -82,33 +82,6 @@ async function configureProtocolFees(
 }
 ```
 
-### Batch Configuration
-
-```typescript
-async function batchConfigurePools(
-    controller: Contract,
-    poolConfigs: Array<{
-        address: string,
-        feeProtocol: number
-    }>
-) {
-    for (const config of poolConfigs) {
-        await controller.setFeeProtocol(
-            config.address,
-            config.feeProtocol,
-            config.feeProtocol
-        );
-    }
-}
-
-// Example
-await batchConfigurePools(controller, [
-    { address: '0x...', feeProtocol: 5 },  // 20%
-    { address: '0x...', feeProtocol: 4 },  // 25%
-    { address: '0x...', feeProtocol: 10 }, // 10%
-]);
-```
-
 ## Oracle Configuration
 
 ### Increase Oracle Cardinality
@@ -124,66 +97,38 @@ async function increaseOracleCapacity(
     const slot0 = await pool.slot0();
     console.log('Current cardinality:', slot0.observationCardinality);
 
-    // Increase (one-time gas cost)
-    await pool.increaseObservationCardinalityNext(newCardinality);
-    console.log(`Cardinality increased to ${newCardinality}`);
+    // Each new slot costs about 22,000 gas once. Grow in steps: all 9,763 slots
+    // below would need over 200M gas, more than one transaction can use.
+    const STEP = 400;
+    let next: number = slot0.observationCardinalityNext;
+    while (next < newCardinality) {
+        next = Math.min(next + STEP, newCardinality);
+        await (await pool.increaseObservationCardinalityNext(next)).wait();
+    }
+    console.log(`Target cardinality set to ${newCardinality}`);
 }
 
-// Increase to support 24-hour TWAP (assuming ~12 sec blocks)
-// 24 hours = 7200 observations
-await increaseOracleCapacity(pool, 7200);
+// A pool writes at most one observation per block. VinuChain blocks averaged
+// about 8.85 s when last measured, so re-measure before relying on this value.
+const SECONDS_PER_BLOCK = 8.85;
+
+// Slots needed for a 24-hour TWAP if every block writes one: 9,763
+await increaseOracleCapacity(pool, Math.ceil((24 * 3600) / SECONDS_PER_BLOCK));
 ```
+
+The block time is fact F13 in
+[Limit order settlement](../limit-orders/limit-order-settlement.md).
 
 ## Ownership Management
 
-### Transfer Ownership
-
-```typescript
-// Transfer Factory ownership
-async function transferFactoryOwnership(
-    factory: Contract,
-    newOwner: string
-) {
-    await factory.setOwner(newOwner);
-    console.log(`Factory ownership transferred to ${newOwner}`);
-}
-
-// Transfer TieredDiscount ownership
-async function transferFeeManagerOwnership(
-    tieredDiscount: Contract,
-    newOwner: string
-) {
-    await tieredDiscount.transferOwnership(newOwner);
-    console.log(`TieredDiscount ownership transferred to ${newOwner}`);
-}
-```
-
-### Multi-Sig Setup
-
 The VinuChain deployment uses **single-key custody** (see
 [OWNERSHIP.md](../OWNERSHIP.md)); there is no multisig or timelock in front of
-the owner roles. If you do move ownership to a multisig, verify the target with
-`owner()` afterwards and never call `renounceOwnership`:
+the owner roles. The Controller owns the factory, so moving the Controller moves
+control of the factory with it.
 
-```typescript
-async function setupMultisig(contracts: {
-    factory?: Contract,
-    controller?: Contract,
-    tieredDiscount?: Contract
-}, multisigAddress: string) {
-    if (contracts.factory) {
-        await contracts.factory.setOwner(multisigAddress);
-    }
-    if (contracts.controller) {
-        await contracts.controller.transferOwnership(multisigAddress);
-    }
-    if (contracts.tieredDiscount) {
-        await contracts.tieredDiscount.transferOwnership(multisigAddress);
-    }
-
-    console.log(`Ownership transferred to multisig: ${multisigAddress}`);
-}
-```
+To move the owner roles to a multisig, follow
+[Ownership migration](../owner-actions/multisig-migration.md). Check `owner()`
+after each transfer and never call `renounceOwnership`.
 
 ## Configuration Verification
 
@@ -213,8 +158,9 @@ async function verifyConfiguration(addresses: {
     // TieredDiscount
     console.log('\nTieredDiscount:');
     console.log('  Discount Token:', await tieredDiscount.token());
-    for (let i = 0; i < 4; i++) {
-        const threshold = await tieredDiscount.thresholds(i);
+    for (let i = 0; ; i++) {
+        let threshold: BigNumber;
+        try { threshold = await tieredDiscount.thresholds(i); } catch { break; }
         const discount = await tieredDiscount.discounts(i);
         console.log(`  Tier ${i + 1}: ${ethers.utils.formatEther(threshold)} tokens → ${discount / 100}%`);
     }

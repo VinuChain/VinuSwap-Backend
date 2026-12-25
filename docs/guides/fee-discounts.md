@@ -45,26 +45,31 @@ Effective Fee = 0.30% * (1 - 0.03) = 0.291%
 
 ## Checking Your Discount
 
-Before reading tiers, resolve the pool's effective manager:
+The examples use the provider, signer and token addresses from the [Executing Swaps setup](swapping.md#prerequisites). Before reading tiers, resolve the pool's effective manager:
 
 ```javascript
+// Checks the bytecode for the function selector. Unlike a failed call, this
+// cannot confuse an RPC error with a missing function.
+async function hasFunction(address, signature) {
+    const selector = ethers.utils.id(signature).slice(2, 10);
+    return (await provider.getCode(address)).includes(selector);
+}
+
+// poolFeeManager is the pool's feeManager()
 async function getEffectiveFeeManager(poolAddress, poolFeeManager) {
+    if (!(await hasFunction(poolFeeManager, 'feeManagerOverride(address)'))) {
+        return poolFeeManager;
+    }
+
     const feeManager = new ethers.Contract(poolFeeManager, [
         'function feeManagerOverride(address) view returns (address)',
         'function defaultFeeManager() view returns (address)'
     ], provider);
+    const override = await feeManager.feeManagerOverride(poolAddress);
 
-    try {
-        const override = await feeManager.feeManagerOverride(poolAddress);
-
-        if (override !== ethers.constants.AddressZero) {
-            return override;
-        }
-
-        return await feeManager.defaultFeeManager();
-    } catch {
-        return poolFeeManager;
-    }
+    return override === ethers.constants.AddressZero
+        ? await feeManager.defaultFeeManager()
+        : override;
 }
 ```
 
@@ -85,7 +90,7 @@ async function readDiscountTiers(discountContract) {
                 discountBps: await discountContract.discounts(i)
             });
         } catch {
-            break;
+            break;  // past the last tier; an RPC error also ends the list
         }
     }
 
@@ -120,8 +125,17 @@ async function getMyDiscount(discountContract, signerAddress) {
     };
 }
 
-// Usage
-const { discountPercent } = await getMyDiscount(tieredDiscount, signer.address);
+// Usage: the pool's effective manager must be a TieredDiscount
+const discountContract = new ethers.Contract(
+    await getEffectiveFeeManager(poolAddress, poolFeeManager),
+    [
+        'function token() view returns (address)',
+        'function thresholds(uint256) view returns (uint256)',
+        'function discounts(uint256) view returns (uint16)'
+    ],
+    provider
+);
+const { discountPercent } = await getMyDiscount(discountContract, signer.address);
 console.log(`Your fee discount: ${discountPercent}%`);
 ```
 
@@ -131,7 +145,7 @@ console.log(`Your fee discount: ${discountPercent}%`);
 function calculateEffectiveFee(baseFee, discountBps) {
     // baseFee in hundredths of bips (3000 = 0.3%)
     // discountBps in basis points (300 = 3%)
-    return baseFee * (10000 - discountBps) / 10000;
+    return Math.floor(baseFee * (10000 - discountBps) / 10000);  // the contract rounds down
 }
 
 // Example
@@ -146,22 +160,7 @@ const effectiveFee = calculateEffectiveFee(baseFee, discount);
 ### Per-Swap Savings
 
 ```javascript
-async function estimateSwapSavings(
-    tokenIn,
-    tokenOut,
-    poolFee,
-    amountIn,
-    discountBps
-) {
-    // Get quote at base fee (IQuoterV2 uses struct parameters)
-    const [amountOut] = await quoter.callStatic.quoteExactInputSingle({
-        tokenIn,
-        tokenOut,
-        amountIn,
-        fee: poolFee,
-        sqrtPriceLimitX96: 0
-    });
-
+function estimateSwapSavings(poolFee, amountIn, discountBps) {
     // Calculate fee amounts
     const baseFeeAmount = amountIn.mul(poolFee).div(1000000);
     const discountedFeeAmount = baseFeeAmount.mul(10000 - discountBps).div(10000);
@@ -202,36 +201,17 @@ function projectAnnualSavings(
 
 // Example: $10,000 swaps, 20x/month, 0.3% fee, 3% discount
 const projection = projectAnnualSavings(10000, 20, 0.3, 3);
-// annualSavings = $21.6 per year
+// annualSavings = $216 per year
 ```
 
 ## Acquiring Discount Tokens
 
 ### Buy on VinuSwap
 
-```javascript
-async function buyDiscountTokens(amountToBuy) {
-    // Get quote (IQuoterV2 uses struct parameters)
-    const [amountIn] = await quoter.callStatic.quoteExactOutputSingle({
-        tokenIn: WVC,
-        tokenOut: DISCOUNT_TOKEN,
-        amount: amountToBuy,
-        fee: 3000,
-        sqrtPriceLimitX96: 0
-    });
+Use `swapExactOutputSingle` from [Executing Swaps](swapping.md#exact-output-single). It quotes the input, caps it with a slippage limit and approves the router:
 
-    // Execute swap
-    await router.exactOutputSingle({
-        tokenIn: WVC,
-        tokenOut: DISCOUNT_TOKEN,
-        fee: 3000,
-        recipient: signer.address,
-        deadline: Math.floor(Date.now() / 1000) + 1800,
-        amountOut: amountToBuy,
-        amountInMaximum: amountIn.mul(105).div(100),  // 5% slippage
-        sqrtPriceLimitX96: 0
-    });
-}
+```javascript
+await swapExactOutputSingle(WVC, DISCOUNT_TOKEN, 3000, amountToBuy);
 ```
 
 ### Calculate Breakeven
@@ -261,42 +241,25 @@ const discountToken = new ethers.Contract(
     provider
 );
 const tokenDecimals = await discountToken.decimals();
+const { annualSavings } = projectAnnualSavings(10000, 20, 0.3, tier.discountBps / 100);
 const breakeven = calculateBreakeven(
-    0.001,      // $0.001 per token
+    0.00000001,  // example token price in USD
     Number(ethers.utils.formatUnits(tier.threshold, tokenDecimals)),
-    21.6        // $21.6 annual savings
+    annualSavings
 );
 console.log(`Break-even: ${breakeven.breakEvenYears.toFixed(1)} years`);
 ```
 
 ## Pool-Specific Discounts
 
-Some pools may have different discount configurations using OverridableFeeManager:
+`OverridableFeeManager` can route each pool to a different manager, so check the pool's effective one:
 
 ```javascript
-async function getPoolFeeManager(pool, overridableFeeManager) {
-    const override = await overridableFeeManager.feeManagerOverride(pool);
-
-    if (override === ethers.constants.AddressZero) {
-        return await overridableFeeManager.defaultFeeManager();
-    }
-    return override;
-}
-
-// Check if pool uses discounts
 async function poolHasDiscounts(pool) {
-    const feeManager = await getPoolFeeManager(pool, overridableFeeManager);
+    const feeManager = await getEffectiveFeeManager(pool.address, await pool.feeManager());
 
-    // Check whether it exposes the TieredDiscount public accessors.
-    try {
-        const tieredDiscount = new ethers.Contract(feeManager, tieredDiscountABI, provider);
-        await tieredDiscount.token();
-        await tieredDiscount.thresholds(0);
-        await tieredDiscount.discounts(0);
-        return true;  // Has discount token, so has discounts
-    } catch {
-        return false;  // NoDiscount or different implementation
-    }
+    // TieredDiscount exposes its tiers; NoDiscount does not
+    return hasFunction(feeManager, 'thresholds(uint256)');
 }
 ```
 
@@ -345,57 +308,14 @@ async function swapWithDiscountInfo(tokenIn, tokenOut, fee, amountIn, discountCo
 }
 ```
 
-### 2. Consider Token Purchase
-
-For frequent traders, buying discount tokens may be worthwhile:
-
-```javascript
-async function shouldBuyDiscountTokens(monthlyVolume, baseFee, discountContract) {
-    const tokenAddress = await discountContract.token();
-    const token = new ethers.Contract(
-        tokenAddress,
-        ['function decimals() view returns (uint8)'],
-        provider
-    );
-    const [tiers, decimals, tokenPrice] = await Promise.all([
-        readDiscountTiers(discountContract),
-        token.decimals(),
-        getTokenPrice(tokenAddress)
-    ]);
-
-    for (const tier of tiers) {
-        const tokenAmount = Number(ethers.utils.formatUnits(tier.threshold, decimals));
-        const discountPercent = tier.discountBps / 100;
-        const cost = tokenAmount * tokenPrice;
-        const annualSavings = monthlyVolume * 12 * (baseFee / 100) * (discountPercent / 100);
-        const roiYears = cost / annualSavings;
-
-        console.log(`
-            Tier: ${discountPercent}% discount
-            Cost: $${cost}
-            Annual Savings: $${annualSavings}
-            ROI: ${roiYears.toFixed(1)} years
-        `);
-    }
-}
-```
-
-### 3. Maintain Balance
+### 2. Maintain Balance
 
 Remember that discounts are checked at swap time:
 
 ```javascript
 // Warning system for low balance
 async function checkDiscountStatus(discountContract) {
-    const discountTokenAddress = await discountContract.token();
-    const discountToken = new ethers.Contract(
-        discountTokenAddress,
-        ['function balanceOf(address) view returns (uint256)'],
-        provider
-    );
-    const balance = await discountToken.balanceOf(signer.address);
-    const { discountBps } = await getMyDiscount(discountContract, signer.address);
-    const tiers = await readDiscountTiers(discountContract);
+    const { balance, discountBps, tiers } = await getMyDiscount(discountContract, signer.address);
 
     console.log(`Current discount: ${discountBps / 100}%`);
 

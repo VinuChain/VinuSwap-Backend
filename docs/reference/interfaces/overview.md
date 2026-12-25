@@ -59,6 +59,7 @@ interface IVinuSwapFactory {
         address indexed token1,
         uint24 indexed fee,
         int24 tickSpacing,
+        address feeManager,
         address pool
     );
 
@@ -82,113 +83,17 @@ interface IVinuSwapFactory {
 }
 ```
 
-### IVinuSwapPoolActions
+### Other Interfaces
 
-```solidity
-interface IVinuSwapPoolActions {
-    function mint(
-        address recipient,
-        int24 tickLower,
-        int24 tickUpper,
-        uint128 amount,
-        bytes calldata data
-    ) external returns (uint256 amount0, uint256 amount1);
+| Interface | Reference |
+|-----------|-----------|
+| `IVinuSwapPoolActions` | [VinuSwapPool](../core/pool.md#functions) |
+| `ISwapRouter` | [SwapRouter](../periphery/swap-router.md#functions) |
+| `INonfungiblePositionManager` | [NonfungiblePositionManager](../periphery/position-manager.md#functions) |
+| `IQuoterV2` | [VinuSwapQuoter](../periphery/quoter.md#functions) |
+| `IFeeManager` | [IFeeManager](../fees/ifee-manager.md) |
 
-    function burn(
-        int24 tickLower,
-        int24 tickUpper,
-        uint128 amount
-    ) external returns (uint256 amount0, uint256 amount1);
-
-    function collect(
-        address recipient,
-        int24 tickLower,
-        int24 tickUpper,
-        uint128 amount0Requested,
-        uint128 amount1Requested
-    ) external returns (uint128 amount0, uint128 amount1);
-
-    function swap(
-        address recipient,
-        bool zeroForOne,
-        int256 amountSpecified,
-        uint160 sqrtPriceLimitX96,
-        bytes calldata data
-    ) external returns (int256 amount0, int256 amount1);
-
-    function increaseObservationCardinalityNext(
-        uint16 observationCardinalityNext
-    ) external;
-}
-```
-
-### ISwapRouter
-
-```solidity
-interface ISwapRouter {
-    struct ExactInputSingleParams {
-        address tokenIn;
-        address tokenOut;
-        uint24 fee;
-        address recipient;
-        uint256 deadline;
-        uint256 amountIn;
-        uint256 amountOutMinimum;
-        uint160 sqrtPriceLimitX96;
-    }
-
-    function exactInputSingle(ExactInputSingleParams calldata params)
-        external payable returns (uint256 amountOut);
-
-    struct ExactInputParams {
-        bytes path;
-        address recipient;
-        uint256 deadline;
-        uint256 amountIn;
-        uint256 amountOutMinimum;
-    }
-
-    function exactInput(ExactInputParams calldata params)
-        external payable returns (uint256 amountOut);
-
-    struct ExactOutputSingleParams {
-        address tokenIn;
-        address tokenOut;
-        uint24 fee;
-        address recipient;
-        uint256 deadline;
-        uint256 amountOut;
-        uint256 amountInMaximum;
-        uint160 sqrtPriceLimitX96;
-    }
-
-    function exactOutputSingle(ExactOutputSingleParams calldata params)
-        external payable returns (uint256 amountIn);
-
-    struct ExactOutputParams {
-        bytes path;
-        address recipient;
-        uint256 deadline;
-        uint256 amountOut;
-        uint256 amountInMaximum;
-    }
-
-    function exactOutput(ExactOutputParams calldata params)
-        external payable returns (uint256 amountIn);
-}
-```
-
-### IFeeManager
-
-```solidity
-interface IFeeManager {
-    function computeFee(uint24 fee) external returns (uint24);
-}
-```
-
-### Callback Interfaces
-
-VinuSwap uses Uniswap V3's callback interfaces for compatibility:
+### Callback Signatures
 
 ```solidity
 interface IUniswapV3SwapCallback {
@@ -213,9 +118,9 @@ interface IUniswapV3MintCallback {
 ### TypeScript
 
 ```typescript
-import { ISwapRouter } from '../typechain-types';
+import { ISwapRouter__factory } from '../typechain-types';
 
-const router: ISwapRouter = ISwapRouter__factory.connect(
+const router = ISwapRouter__factory.connect(
     ROUTER_ADDRESS,
     signer
 );

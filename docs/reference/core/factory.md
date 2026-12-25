@@ -136,71 +136,7 @@ Emitted when ownership is transferred.
 
 ## Pool Address Computation
 
-Pool addresses are deterministic and can be computed off-chain:
-
-```javascript
-const { ethers } = require('ethers');
-
-function computePoolAddress(factory, token0, token1, fee) {
-    // Ensure token0 < token1
-    if (token0 > token1) {
-        [token0, token1] = [token1, token0];
-    }
-
-    // Live VinuChain factory 0xd74dEe1C...: 0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e
-    // Local HEAD build (PoolInitHelper.getInitCodeHash()): 0xabbbd0d15b71abfbaad4b7a124f1070d10b298946137a0f9178c1a8d09b9ea3f
-    // See ../libraries/pool-address.md for the worked example.
-    const POOL_INIT_CODE_HASH = '0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e';
-
-    const salt = ethers.utils.keccak256(
-        ethers.utils.defaultAbiCoder.encode(
-            ['address', 'address', 'uint24'],
-            [token0, token1, fee]
-        )
-    );
-
-    return ethers.utils.getCreate2Address(
-        factory,
-        salt,
-        POOL_INIT_CODE_HASH
-    );
-}
-```
-
-## Interface
-
-```solidity
-interface IVinuSwapFactory {
-    event OwnerChanged(address indexed oldOwner, address indexed newOwner);
-
-    event PoolCreated(
-        address indexed token0,
-        address indexed token1,
-        uint24 indexed fee,
-        int24 tickSpacing,
-        address feeManager,
-        address pool
-    );
-
-    function owner() external view returns (address);
-
-    function getPool(
-        address tokenA,
-        address tokenB,
-        uint24 fee
-    ) external view returns (address pool);
-
-    function createPool(
-        address tokenA,
-        address tokenB,
-        uint24 fee,
-        int24 tickSpacing,
-        address feeManager
-    ) external returns (address pool);
-
-    function setOwner(address _owner) external;
-}
-```
+Pool addresses are deterministic and can be computed off-chain. See [PoolAddress Library](../libraries/pool-address.md#javascript-implementation) for the function, the init code hashes and a worked example.
 
 ## Usage Examples
 
@@ -249,9 +185,12 @@ if (poolAddress === ethers.constants.AddressZero) {
 ### Transferring Ownership
 
 ```javascript
-// Only current owner can call
-await factory.setOwner(newOwnerAddress);
+// New deployment: the deployer hands the factory to the Controller
+await factory.setOwner(controller.address);
 ```
+
+On VinuChain the Controller already owns the factory, so this call reverts from
+any other account.
 
 ## Differences from Uniswap V3
 

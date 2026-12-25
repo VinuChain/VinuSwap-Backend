@@ -29,6 +29,7 @@ These libraries are used within the core pool contract.
 | [LiquidityAmounts](liquidity-amounts.md) | `periphery/libraries/LiquidityAmounts.sol` | Token ↔ liquidity calculations |
 | [OracleLibrary](oracle-library.md) | `periphery/libraries/OracleLibrary.sol` | TWAP helpers |
 | [CallbackValidation](callback-validation.md) | `periphery/libraries/CallbackValidation.sol` | Callback security |
+| `PoolTicksCounter` | `periphery/libraries/PoolTicksCounter.sol` | Count initialized ticks crossed by a swap |
 | `PositionKey` | `periphery/libraries/PositionKey.sol` | Position storage key derivation |
 | `PositionValue` | `periphery/libraries/PositionValue.sol` | Position value calculations |
 | `NFTDescriptor` | `periphery/libraries/NFTDescriptor.sol` | NFT metadata generation |
@@ -44,7 +45,7 @@ These libraries are used within the core pool contract.
 
 | Library | Source | Purpose |
 |---------|--------|---------|
-| `VinuSwapPoolTicksCounter` | `periphery/libraries/VinuSwapPoolTicksCounter.sol` | Enhanced tick counting |
+| `VinuSwapPoolTicksCounter` | `periphery/libraries/VinuSwapPoolTicksCounter.sol` | `PoolTicksCounter` with `IVinuSwapPool` as the pool type; same logic |
 
 ## Usage Examples
 
@@ -125,7 +126,7 @@ TransferHelper.safeTransferFrom(token, from, to, amount);
 TransferHelper.safeApprove(token, spender, amount);
 
 // Safe transfer VC (native currency)
-TransferHelper.safeTransferVC(recipient, amount);
+TransferHelper.safeTransferETH(recipient, amount);
 ```
 
 ## Related

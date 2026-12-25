@@ -4,7 +4,7 @@ This guide walks through setting up a local development environment for VinuSwap
 
 ## Prerequisites
 
-- **Node.js** 16.x or higher
+- **Node.js** 20, 22 or 24 (the versions Hardhat supports; CI uses 20)
 - **npm** or **yarn**
 - **Git**
 
@@ -74,67 +74,19 @@ npx hardhat run scripts/deploy.ts --network localhost
 
 ```
 VinuSwap-Backend/
-├── contracts/
-│   ├── core/               # Core pool contracts
-│   │   ├── VinuSwapFactory.sol
-│   │   ├── VinuSwapPool.sol
-│   │   └── interfaces/
-│   ├── periphery/          # User-facing contracts
-│   │   ├── SwapRouter.sol
-│   │   ├── NonfungiblePositionManager.sol
-│   │   └── ...
-│   └── extra/              # Utilities
-│       ├── WETH9.sol
-│       └── PoolInitHelper.sol
-├── scripts/
-│   ├── deploy.ts           # Full deployment
-│   └── main_scripts/       # Modular scripts
-├── sdk/
-│   ├── core.ts             # TypeScript SDK
-│   └── utils.ts            # Utilities
-├── test/
-│   ├── core/               # Core contract tests
-│   └── periphery/          # Periphery tests
-└── hardhat.config.ts       # Hardhat configuration
+├── contracts/          # core, periphery, limit-orders, and helpers in extra and test
+├── scripts/            # deployment, owner-action and limit-order scripts
+├── sdk/                # TypeScript SDK
+├── test/               # contract, SDK and script tests
+├── docs/
+└── hardhat.config.ts
 ```
+
+`scripts/deploy.ts` is a local rehearsal. For VinuChain, see the [Deployment Guide](../deployment/overview.md).
 
 ## Hardhat Configuration
 
-The `hardhat.config.ts` includes:
-
-```typescript
-const config: HardhatUserConfig = {
-  solidity: {
-    compilers: [
-      {
-        version: "0.7.6",
-        settings: {
-          optimizer: {
-            enabled: true,
-            runs: 200,
-          },
-        },
-      },
-    ],
-    overrides: {
-      // Lower optimization for large contracts
-      "contracts/periphery/NonfungiblePositionManager.sol": {
-        version: "0.7.6",
-        settings: { optimizer: { enabled: true, runs: 1 } },
-      },
-    },
-  },
-  networks: {
-    hardhat: {
-      accounts: { count: 80 },
-    },
-    vinu: {
-      url: process.env.VINUSWAP_RPC_URL || "https://rpc.vinuchain.org",
-      accounts: vinuOwnerPrivateKey ? [vinuOwnerPrivateKey] : [],
-    },
-  },
-};
-```
+See [`hardhat.config.ts`](../../hardhat.config.ts). The `runs: 1` overrides for the factory and `PoolInitHelper` affect the pool init code hash, so do not change them. The `vinu` network pins chain ID 207, so a wrong RPC URL cannot get transactions signed for another chain.
 
 ## Environment Variables
 
