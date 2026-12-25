@@ -425,7 +425,7 @@ describe('test VinuSwapPool', function () {
                 it('locks someone else\'s position when approved', async function () {
                     const [alice] = await newUsers([])
 
-                    const permitDeadline = await time.latest() + 100000
+                    const permitDeadline = await farDeadline() // fixed: the signature's r and s go into calldata (#126)
                     const { v, r, s } = await getPermitNFTSignature(deployer, positionManagerContract, alice.address, 1, permitDeadline)
                     await positionManagerContract.permit(alice.address, 1, permitDeadline, v, r, s)
                     expect((await positionManagerContract.positions(1)).nonce).to.eq(1)
