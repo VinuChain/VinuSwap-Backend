@@ -9,7 +9,7 @@ const os = require('os')
 const path = require('path')
 
 delete process.env.GITHUB_STEP_SUMMARY // keep verify's table out of the CI job summary
-const { SHARD1_EXTRA, assign, weightOf, counts, verify, testScriptProblem, parseShardCount } = require('./test-shards.js')
+const { SHARD1_EXTRA, assign, weightOf, counts, verify, loadedProblems, readTimes, testScriptProblem, parseShardCount } = require('./test-shards.js')
 
 const FILES = [
   'test/a.spec.ts',
@@ -42,10 +42,14 @@ function verifyReports(reports) {
 function goodReports() {
   const all = FILES
   const base = { total: 3, allFiles: all, pending: 0, failing: 0, exitCode: 0 }
+  // `loaded` lists the files Mocha loaded suites from: a helper with no describe isn't there.
   return [
-    { ...base, shard: 1, files: ['test/core/UniswapV3Pool.swaps.spec.ts'], passing: 240 },
-    { ...base, shard: 2, files: ['test/a.spec.ts', 'test/shared/utilities.ts'], passing: 10 },
-    { ...base, shard: 3, files: ['test/b.spec.ts', 'test/c.spec.ts'], passing: 5 },
+    { ...base, shard: 1, files: ['test/core/UniswapV3Pool.swaps.spec.ts'], passing: 240, estimate: 74,
+      loaded: ['test/core/UniswapV3Pool.swaps.spec.ts'], seconds: { 'test/core/UniswapV3Pool.swaps.spec.ts': 70.2 } },
+    { ...base, shard: 2, files: ['test/a.spec.ts', 'test/shared/utilities.ts'], passing: 10, estimate: 15.5,
+      loaded: ['test/a.spec.ts'], seconds: { 'test/a.spec.ts': 12 } },
+    { ...base, shard: 3, files: ['test/b.spec.ts', 'test/c.spec.ts'], passing: 5, estimate: 30,
+      loaded: ['test/b.spec.ts', 'test/c.spec.ts'], seconds: { 'test/b.spec.ts': 20.4, 'test/c.spec.ts': 9.6 } },
   ]
 }
 
@@ -90,7 +94,29 @@ test('counts reads the last mocha summary, ignoring colour codes', () => {
 test('verify accepts a complete, passing set of reports', () => {
   const { code, out } = verifyReports(goodReports())
   assert.equal(code, 0, out)
-  assert.match(out, /\*\*5 of 5 \(4 spec files\)\*\* \| \*\*255\*\*/)
+  assert.match(out, /\*\*5 of 5 \(4 spec files\)\*\* \| \*\*120\*\* \| \*\*112\*\* \| \*\*255\*\*/)
+  assert.match(out, /Spread between shards: 58 s measured, 59 s planned/)
+  // every loaded file's time, longest first, next to its weight
+  assert.match(out, /\| test\/core\/UniswapV3Pool\.swaps\.spec\.ts \| 70\.2 \| 67 \|\n\| test\/b\.spec\.ts \| 20\.4 \| 15 \|/)
+})
+
+test('loadedProblems accepts an empty shard and a helper that defines no suite', () => {
+  assert.deepEqual(loadedProblems({ shard: 4, files: [], loaded: [], seconds: {} }), [])
+  assert.deepEqual(loadedProblems(goodReports()[1]), [])
+})
+
+test('readTimes returns null for a missing or malformed times file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-shards-'))
+  try {
+    const f = path.join(dir, 'times.json')
+    assert.equal(readTimes(f), null)
+    fs.writeFileSync(f, '{"loaded": "x"}')
+    assert.equal(readTimes(f), null)
+    fs.writeFileSync(f, '{"loaded": ["test/a.spec.ts"], "seconds": {"test/a.spec.ts": 1.5}}')
+    assert.deepEqual(readTimes(f), { loaded: ['test/a.spec.ts'], seconds: { 'test/a.spec.ts': 1.5 } })
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('verify accepts a shard whose only tests are pending (fork-only specs)', () => {
@@ -117,6 +143,16 @@ const failures = {
   'shards that disagree on the shard count': [(r) => ((r[1].total = 4), r), /shard 2 reports 4 shards/],
   'a shard given spec files that ran no tests': [(r) => ((r[2].passing = 0), r), /shard 3 was given spec files but ran no tests/],
   'no test passing anywhere': [(r) => (r.forEach((x) => ((x.passing = 0), (x.pending = 1))), r), /no test passed/],
+  'a shard that reported no loaded files': [(r) => ((r[2].loaded = null), r), /shard 3 did not report which files Mocha loaded/],
+  'a shard whose Mocha loaded a file it was not assigned': [
+    (r) => (r[2].loaded.push('test/a.spec.ts'), (r[2].seconds['test/a.spec.ts'] = 1), r),
+    /shard 3 loaded test\/a\.spec\.ts, which it was not assigned/,
+  ],
+  'an assigned spec file Mocha loaded nothing from': [
+    (r) => ((r[2].loaded = ['test/b.spec.ts']), r),
+    /shard 3 was assigned test\/c\.spec\.ts, but Mocha loaded no suite from it/,
+  ],
+  'a loaded file with no time': [(r) => (delete r[2].seconds['test/c.spec.ts'], r), /shard 3 reported no time for test\/c\.spec\.ts/],
 }
 for (const [name, [mutate, problem]] of Object.entries(failures)) {
   test(`verify fails on ${name}`, () => {
@@ -144,4 +180,35 @@ test('testScriptProblem accepts only the single Hardhat test command, with the t
 test('parseShardCount rejects anything but a positive integer', () => {
   assert.equal(parseShardCount('5'), 5)
   for (const bad of ['0', '-1', '2.5', 'abc', '']) assert.throws(() => parseShardCount(bad), /bad shard count/)
+})
+
+// Runs the real reporter under Hardhat's Mocha on two throwaway spec files. Needs node_modules (CI's shard 1 has it).
+test('shard-reporter lists the files Mocha loaded and times each one', async () => {
+  const ROOT = path.resolve(__dirname, '..', '..')
+  const hardhatDir = path.dirname(require.resolve('hardhat/package.json', { paths: [ROOT] }))
+  const Mocha = require(require.resolve('mocha', { paths: [hardhatDir] }))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shard-reporter-'))
+  const times = path.join(dir, 'times.json')
+  const saved = process.env.TEST_SHARD_TIMES
+  try {
+    fs.writeFileSync(path.join(dir, 'slow.spec.js'), "describe('slow', () => { it('waits', (done) => setTimeout(done, 300)) })\n")
+    fs.writeFileSync(path.join(dir, 'skipped.spec.js'), "describe.skip('skipped', () => { it('never runs', () => {}) })\n")
+    fs.writeFileSync(path.join(dir, 'helper.js'), 'module.exports = 1\n')
+    process.env.TEST_SHARD_TIMES = times
+    const mocha = new Mocha({ reporter: require.resolve('./shard-reporter.js') })
+    for (const f of ['slow.spec.js', 'skipped.spec.js', 'helper.js']) mocha.addFile(path.join(dir, f))
+    const baseLog = Mocha.reporters.Base.consoleLog
+    Mocha.reporters.Base.consoleLog = () => {} // the spec reporter's output
+    const failures = await new Promise((resolve) => mocha.run(resolve)).finally(() => (Mocha.reporters.Base.consoleLog = baseLog))
+    assert.equal(failures, 0)
+    const { loaded, seconds } = JSON.parse(fs.readFileSync(times, 'utf8'))
+    const relDir = path.relative(ROOT, dir).split(path.sep).join('/')
+    assert.deepEqual(loaded, [`${relDir}/slow.spec.js`, `${relDir}/skipped.spec.js`])
+    assert.ok(seconds[`${relDir}/slow.spec.js`] >= 0.3, JSON.stringify(seconds))
+    assert.equal(typeof seconds[`${relDir}/skipped.spec.js`], 'number')
+  } finally {
+    if (saved === undefined) delete process.env.TEST_SHARD_TIMES
+    else process.env.TEST_SHARD_TIMES = saved
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
