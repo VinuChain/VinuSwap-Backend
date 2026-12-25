@@ -188,7 +188,7 @@ describe('Gas report evidence guard', () => {
     expect(renderer.problems(fills, payout, partial)).to.deep.equal([`parity: missing case "${gone}"`])
   })
 
-  it('the spec\'s §8.1 constants and the figures it quotes match the committed gas report', () => {
+  it('the spec\'s §8.1 constants and the figures it quotes (§3, §5.9, §8.1) match the committed gas and payout reports', () => {
     const fills = read('gas-report.json')
     const spec = fs.readFileSync(path.join(DOCS, 'limit-order-settlement.md'), 'utf8')
     const num = (x: number) => x.toLocaleString('en-US')
@@ -213,6 +213,19 @@ describe('Gas report evidence guard', () => {
     expect(parse(ui[2]), 'UI example FILL_GAS(2)').to.equal(fill2)
     const vc = (gas: number) => ((2 * gas * Number(ui[1])) / 1e9).toFixed(3)
     expect([ui[3], ui[4]], `UI example at ${num(fill2)} and ${num(fill2 + batch)} gas`).to.deep.equal([vc(fill2), vc(fill2 + batch)])
+    // §3 placement cost: the range of the placeOrder rows' executed gas, and that range in VC at the quoted gas price.
+    const placed = fills.others.filter((o: any) => o.name.startsWith('placeOrder')).map((o: any) => o.x)
+    expect(placed.length, 'placeOrder rows').to.be.gt(0)
+    const pc = once(/Measured by #27 at ([0-9,]+) to ([0-9,]+) executed gas \(the first order on a fresh contract costs most\), about ([0-9.]+) to ([0-9.]+) VC at today's ([0-9.]+) gwei/, 'placement cost')
+    expect([parse(pc[1]), parse(pc[2])], 'placement gas range').to.deep.equal([Math.min(...placed), Math.max(...placed)])
+    const pvc = (gas: number) => ((gas * Number(pc[5])) / 1e9).toFixed(3)
+    expect([pc[3], pc[4]], 'placement VC range').to.deep.equal([pvc(Math.min(...placed)), pvc(Math.max(...placed))])
+    // §5.9 reserve: the smallest spare over the payout report's cases, and the case the spec names for it.
+    const payout = read('gas-report-payout.json')
+    const [lowestCase, lowest] = Object.entries(payout).sort((x: any, y: any) => x[1].settlementSpare - y[1].settlementSpare)[0] as [string, any]
+    const reserve = once(/every §11 payout case at its lowest passing gas leaves at least ([0-9,]+), the smallest being an ERC-20 cancel paying a gas-burning EIP-7702 delegated EOA/, '§5.9 smallest spare')
+    expect(parse(reserve[1]), '§5.9 smallest spare').to.equal(lowest.settlementSpare)
+    expect(lowestCase, 'the case §5.9 names').to.equal('cancel/ERC-20/7702-burner')
   })
 
   it('renders the committed report exactly as committed', () => {
