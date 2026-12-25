@@ -5,7 +5,8 @@ on:
     branches: [main]
   pull_request:
   # Weekly run so new npm advisories (audit residual guard) and toolchain
-  # regressions surface even when nothing is pushed.
+  # regressions surface even when nothing is pushed. It also runs the whole
+  # suite in one process (job full-run, #132).
   schedule:
     - cron: '0 6 * * 1'
 
@@ -144,3 +145,54 @@ jobs:
         run: |
           echo "Test shards (shard 1 includes the static checks): $SHARDS"
           test "$SHARDS" = success
+
+  full-run:
+    # Weekly only, never on pull requests or pushes (#132). Each shard runs only its own files in one process, so a test
+    # that depends on what ran before it (deployer nonces, the chain clock, state left by an earlier spec) can pass in
+    # every shard and still fail when the whole suite runs in one process, or in another split once files move. #131
+    # was one, and every PR check stayed green. Not part of "Compile & test", so it never blocks a merge. On pull
+    # requests and pushes it shows as skipped and takes no runner.
+    # Who notices a failure: GitHub notifies the user who last changed the schedule's cron line (or who re-enabled the
+    # workflow), by email or on the web if their Actions notifications are on, and the Actions tab shows the failed run.
+    name: Full single-process run
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    # Install and compile take ~1 min and the suite ~4 min in one process (#131's proof, run 51839873335).
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install and compile
+        uses: ./.github/actions/setup-hardhat
+
+      - name: Run the whole suite in one process
+        env:
+          NO_COLOR: '1'
+        # To a file, not a pipe: Hardhat can exit before piped output is flushed. The summary and any failures are
+        # printed to the log and the job summary; the whole log is uploaded below.
+        run: |
+          npm test -- --no-compile > full-run.log 2>&1 && status=0 || status=$?
+          summary=$(grep -E '^ +[0-9]+ (passing|pending|failing)' full-run.log || true)
+          echo "$summary"
+          if [ "$status" != 0 ]; then
+            echo "::error title=Full single-process run failed::The suite failed when run in one process (exit $status). A test that passes in its shard but fails here depends on what ran before it. Failures are below and in the full-run-log artifact."
+            sed -n '/^ *[0-9]\+ failing/,$p' full-run.log | head -300
+            tail -40 full-run.log
+          fi
+          {
+            echo "### Full single-process run: $([ "$status" = 0 ] && echo passed || echo FAILED)"
+            echo '```'
+            echo "${summary:-no Mocha summary (see the full-run-log artifact)}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Upload the log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: full-run-log
+          path: full-run.log
+          if-no-files-found: error
+          retention-days: 30
