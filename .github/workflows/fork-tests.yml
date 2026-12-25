@@ -1,0 +1,49 @@
+name: Live-chain fork tests
+
+# The *.fork.spec.ts suites run the limit-order contract against a local copy of the live chain (chain 207). test.yml
+# counts them as pending because they need the public RPC. They run here instead: weekly, by hand, and on pull requests
+# that touch what they test. Not a required check, so an RPC outage can't block a merge.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fork-tests.yml'
+      - 'contracts/limit-orders/**'
+      - 'scripts/limit-orders/**'
+      - 'test/limit-orders/**'
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  fork:
+    name: Fork tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install and compile
+        uses: ./.github/actions/setup-hardhat
+
+      # The proxy only forwards reads, and retries rate limits.
+      - name: Run the fork suites
+        shell: bash
+        env:
+          LO_FORK: '1'
+          VINUSWAP_RPC_URL: http://127.0.0.1:8547
+        run: |
+          node scripts/limit-orders/rpc-proxy.js 8547 &
+          timeout 30 bash -c 'until (echo > /dev/tcp/127.0.0.1/8547) 2>/dev/null; do sleep 1; done'
+          npx hardhat test --no-compile test/limit-orders/*.fork.spec.ts | tee fork-tests.log
+          if grep -E '^ +[0-9]+ pending' fork-tests.log; then echo '::error::some fork tests were skipped'; exit 1; fi
+
+      - name: Check that no report file changed
+        run: git diff --exit-code -- docs
