@@ -97,7 +97,10 @@ describe('LimitOrderSettlement handover artefacts', function () {
           case 'eth_blockNumber': return utils.hexValue(v('blockNumber'))
           case 'eth_getBlockByNumber': return { number: params[0], hash: v('blockHash', Number(params[0])), timestamp: utils.hexValue(1_000_000 + Number(params[0])) }
           case 'eth_getTransactionCount': return utils.hexValue(v('txCount', params[1]))
-          case 'eth_getTransactionByHash': return v('tx')
+          case 'eth_getTransactionByHash': {
+            const t = v('tx')
+            return t && { nonce: '0x7', ...t } // deployed at nonce 7
+          }
           case 'eth_getTransactionReceipt': return v('receipt')
           case 'eth_getCode': seen.blocks.push(params[1]); return v('code')
           case 'eth_call': {
@@ -203,7 +206,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const pre = advice({ ok: false, problems: ['x'] }, false)!
     expect(pre).to.match(/^STOP: a pre-accept check failed\. Do not sign or execute\. Only if every reason is a wrong input, a stale file, a failed request, a node that is behind or a step not yet run, /)
     // An unpaused contract or a placed order is an incident first, as at step 2.
-    expect(pre).to.match(/Otherwise follow §9\.3 step 4: if the reasons show the contract unpaused or an order placed, the Deployer EOA first pauses it and checks paused\(\) == true, and any order follows §9\.4 steps 2-3; then abandon this deployment and restart from step 1\. If nobody on the team can explain an unpause, an order placed or a transaction that replaced one of these, treat the Deployer EOA's key as compromised: /)
+    expect(pre).to.match(/Otherwise follow §9\.3 step 4: if the reasons show the contract unpaused or an order placed, the Deployer EOA first pauses it and checks paused\(\) == true, and any order follows §9\.4 steps 2-3; then abandon this deployment and restart from step 1\. If nobody on the team can explain an unpause, an order placed, or a transaction that replaced the deployment or the nomination, treat the Deployer EOA's key as compromised: /)
     expect(advice({ ok: false, problems: ['x'], file: 'accept.json' }, false)).to.match(/^STOP: a pre-accept check failed\. Do not sign or execute accept\.json\. Only if /)
     const post = advice({ ok: false, problems: ['x'] }, true)!
     expect(post).to.match(/^STOP: a post-acceptance check failed\. Do not publish and do not unpause\. Only if every reason is a wrong input, a failed request or a node that is behind, /)
@@ -213,7 +216,9 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(errorAdvice(true)).to.contain(`a listed paused() != true means pause it now, from ${byOwner}.`)
     // A reason that shows only an untrustworthy RPC leads to another RPC, before anything is abandoned.
     for (const [text, nothing] of [[pre, 'sign nothing'], [errorAdvice(false), 'sign nothing'], [advice({ ok: false, problems: ['x'], file: 'f' }, false)!, 'sign nothing'], [post, 'publish nothing'], [errorAdvice(true), 'publish nothing']]) {
-      expect(text).to.match(new RegExp(`If a reason is an RPC that contradicts itself.*${nothing}, repeat the run on another RPC \\(VINUSWAP_RPC_URL\\), and decide from that run\\. Otherwise follow §9\\.3 step 4`))
+      expect(text).to.match(new RegExp(`If a reason is an RPC that contradicts itself.*${nothing}, repeat the run on another RPC \\(VINUSWAP_RPC_URL\\), and decide from that run\\. If there is no other RPC, ${nothing} and abandon nothing until .* Otherwise follow §9\\.3 step 4`))
+      for (const reason of ['a lookup that returned another transaction or block', 'a deploy transaction and receipt that disagree on the block', 'a deploy block that is not the canonical one', 'a block that changed hash']) expect(text).to.contain(reason)
+      if (nothing === 'sign nothing') for (const reason of ["another transaction's hash", 'one hash for two blocks', 'a latest block that went back']) expect(text).to.contain(reason)
     }
     // An unpause, order or replacement that nobody on the team can explain ends the key's use, in every phase.
     expect(KEY_COMPROMISE).to.match(/do not deploy again until a new Deployer EOA is in the spec and in handover-lib\.ts's EXPECTED\.$/)
@@ -459,7 +464,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(d.message).to.equal(`the deployment of ${utils.getContractAddress({ from: real.address, nonce: 0 })} was sent in ${H(5)}, but waiting for its receipt failed (TIMEOUT: timed out). ${STEP2_NEXT}`)
     // A failed read never means deploying again: a deployment that is on chain is continued from.
     expect(STEP2_NEXT).to.match(/^This run sent no nomination\. Do not start a new deployment yet: send mode without LO_RESUME_DEPLOY_TX deploys another contract\./)
-    expect(STEP2_NEXT).to.contain(` Check the deployment on an explorer. ${UNDECIDED_SENT} If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, run them once more on another RPC; if the problem is still there, abandon the contract`)
+    expect(STEP2_NEXT).to.contain(` Check the deployment on an explorer. ${UNDECIDED_SENT} If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, check the deployment again on another RPC, which sends nothing: set LO_RESUME_DEPLOY_TX and LO_RPC_URL, and leave LO_DEPLOY_SEND unset. If that run finds the problem too, abandon the contract`)
+    expect(STEP2_NEXT).to.contain('If the two disagree, or there is no other RPC, nominate nothing and abandon nothing until')
     // It claims nothing about the deployment's state, which the problems report, and sends a used one to incident handling.
     expect(STEP2_NEXT).to.not.match(/paused and empty/)
     expect(STEP2_NEXT).to.match(/handle it as an incident first: the Deployer EOA pauses it and checks paused\(\) == true, and any order follows spec §9\.4 steps 2-3\. /)
@@ -560,13 +566,14 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(refuseSend({ ...ok, approved: '' })).to.match(/\(unset\): /)
     expect(refuseSend({ ...ok, approved: utils.hexZeroPad('0x01', 32) })).to.match(/^creation bytecode hash /)
     expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 7 } })).to.equal(undefined)
-    expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 8 } })).to.match(/^the Deployer EOA has a transaction that is not mined \(next nonce 7, 8 with pending ones\)\. Look it up on an explorer first\. If it is a deployment, wait until it is mined and continue with LO_RESUME_DEPLOY_TX; do not run this command again/)
+    expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 8 } })).to.match(/^the Deployer EOA has a transaction that is not mined \(next nonce 7, 8 with pending ones\)\. Look it up on an explorer first\. If it is a deployment or a nomination, follow the row for its hash in README step 1's table\. Otherwise wait until it is mined, then run again; a new deployment needs a new dry run$/)
     expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 7 }, deployNonce: '7' })).to.equal(undefined)
     for (const other of ['', '6', '8', '07', '0x7', ' 7']) expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 7 }, deployNonce: other }), other).to.match(/^LO_DEPLOY_NONCE .* is not the Deployer EOA's next nonce 7\. If an earlier run may have sent a deployment, look it up/)
   })
 
   // deploy.ts's whole behaviour against the scripted node, with a signer that records what it is asked to send. The
-  // node shows VinuSafe nominated once a nomination was sent, and counts what was sent from nonce 7 on.
+  // node shows VinuSafe nominated once a nomination was sent, and counts what was sent: from nonce 7 on, or from 8 when the
+  // deployment at nonce 7 is already there.
   async function script(env: Record<string, string>, over: Record<string, any> = {}, sig: { none?: boolean; address?: string; chainId?: number } = {}) {
     const [real] = await ethers.getSigners()
     const sent: { to?: string; data: string; nonce?: number; before: string }[] = []
@@ -580,7 +587,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
         return { hash, nonce: t.nonce, from: EXPECTED.deployer, wait: async () => ({ transactionHash: hash, blockNumber, logs: [] }) }
       },
     })
-    const c = await chain({ pendingOwner: () => (sent.some((x) => x.to) ? EXPECTED.vinuSafe : zero), txCount: () => 7 + sent.length, ...over })
+    const c = await chain({ pendingOwner: () => (sent.some((x) => x.to) ? EXPECTED.vinuSafe : zero), txCount: () => (env.LO_RESUME_DEPLOY_TX === undefined ? 7 : 8) + sent.length, ...over })
     let readers = 0
     const error: Error | undefined = await runDeploy({
       env, networkName: 'vinu', source: () => 'network vinu', log: (line) => lines.push(line),
@@ -590,7 +597,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     return { sent, lines, readers, error: error?.message, requests: c.seen.requests }
   }
   const SEND = () => ({ LO_DEPLOY_SEND: '1', LO_DEPLOY_NONCE: '7', LO_APPROVED_BYTECODE_HASH: APPROVED })
-  const RESUME = () => ({ LO_DEPLOY_SEND: '1', LO_RESUME_DEPLOY_TX: TX, LO_APPROVED_BYTECODE_HASH: APPROVED })
+  // As the runbook says, added to the command that deployed: its LO_DEPLOY_NONCE is still set, and not used.
+  const RESUME = () => ({ LO_DEPLOY_SEND: '1', LO_DEPLOY_NONCE: '7', LO_RESUME_DEPLOY_TX: TX, LO_APPROVED_BYTECODE_HASH: APPROVED })
 
   it('deploy.ts sends nothing when any gate refuses, and a dry run needs no key', async () => {
     const refused: [string, Record<string, string>, Record<string, any>, object, RegExp][] = [
@@ -605,7 +613,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
       ['another signer', SEND(), {}, { address: EXPECTED.router }, /^deployer: /],
       ['no signer', SEND(), {}, { none: true }, /^no signer configured/],
       ['a miswired router', SEND(), { WETH9: EXPECTED.factory }, {}, /^router\.WETH9\(\)/],
-      ['a resume without send mode', { LO_RESUME_DEPLOY_TX: TX }, {}, {}, /^LO_RESUME_DEPLOY_TX is set without LO_DEPLOY_SEND=1/],
+      ['a check without the approved hash', { LO_RESUME_DEPLOY_TX: TX }, {}, {}, /^refusing to check: creation bytecode hash .* \(unset\)/],
+      ['a check on another chain', { LO_RESUME_DEPLOY_TX: TX, LO_APPROVED_BYTECODE_HASH: APPROVED }, { chainId: 1 }, {}, /^refusing to check: chain 1 is not 207$/],
       ['an empty resume hash', { ...SEND(), LO_RESUME_DEPLOY_TX: '' }, {}, {}, /^set LO_RESUME_DEPLOY_TX to the hash/],
     ]
     for (const [label, env, over, sig, re] of refused) {
@@ -664,7 +673,25 @@ describe('LimitOrderSettlement handover artefacts', function () {
     // Continuing sends the nomination only, to the contract the deployment's receipt names.
     const resumed = await script(RESUME())
     expect(resumed.error).to.equal(undefined)
-    expect(resumed.sent.map((x) => x.to)).to.deep.equal([AT])
+    expect(resumed.sent.map((x) => [x.to, x.nonce])).to.deep.equal([[AT, 8]])
+    // Without the deployment's nonce in the environment too.
+    const { LO_DEPLOY_NONCE: _unused, ...bare } = RESUME()
+    expect((await script(bare)).sent.map((x) => x.to)).to.deep.equal([AT])
+    // A node that still counts from before the deployment stops this route as well.
+    const behind = await script(RESUME(), { txCount: 7 })
+    expect(behind.sent).to.deep.equal([])
+    expect(behind.error).to.contain('the node is behind: it gives next nonce 7, and the deployment used 7')
+    // Without LO_DEPLOY_SEND it only checks the deployment: nothing is sent, with or without a key, on a second RPC too.
+    const check = { LO_RESUME_DEPLOY_TX: TX, LO_APPROVED_BYTECODE_HASH: APPROVED, LO_RPC_URL: 'http://second.example' }
+    for (const none of [true, false]) {
+      const checked = await script(check, {}, { none })
+      expect(checked.error).to.equal(undefined)
+      expect(checked.sent).to.deep.equal([])
+      expect(checked.lines[checked.lines.length - 1]).to.equal(`check only: ${AT}, deployed in ${TX} (block 100), passes step 2 on this RPC. Nothing was sent, and VinuSafe is not nominated yet.`)
+      const failing = await script(check, { code: '0x6000' }, { none })
+      expect(failing.sent).to.deep.equal([])
+      expect(failing.error).to.match(/^step 2 checks failed for .*: runtime code differs from the artifact\. This run sent no nomination\./)
+    }
     expect(resumed.lines).to.include(`step 2: continuing from ${AT}, deployed in ${TX} (block 100); nothing is deployed`)
 
     // It sends nothing unless that transaction is the audited, successful creation and the contract is as deployed.
@@ -688,6 +715,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
       const r = await script(RESUME(), over)
       expect(r.error, String(re)).to.match(re)
       expect(r.sent, String(re)).to.deep.equal([])
+      // The check-only run finds the same.
+      expect((await script({ ...check, LO_DEPLOY_NONCE: '7' }, over)).error, String(re)).to.equal(r.error)
     }
     await resumeDeployment((await chain()).r, '0x12').then(() => expect.fail('passed'), (e) => expect(e.message).to.match(/^set LO_RESUME_DEPLOY_TX/))
   })

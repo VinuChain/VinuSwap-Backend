@@ -135,10 +135,10 @@ export async function preDeployComparison(r: StrictReader, deployer: string) {
 export const UNDECIDED_SENT = "If it is still pending or not yet visible, it is undecided: wait until it is mined, or until another transaction from the Deployer EOA uses its nonce (a replacement). If neither has happened after 10 minutes, the Deployer EOA may settle it by sending a zero-value transfer to itself at that same nonce, which the run printed, with a gas price at least 10% higher (nodes usually refuse a smaller increase as underpriced): whichever of the two is mined decides, and a mined self-transfer counts as a different transaction that your team sent."
 /// An unpause, an order or a replacement that the team cannot explain: the key is no longer the team's alone, and a new
 /// deployment from the same key would be open to the same person.
-export const KEY_COMPROMISE = "If nobody on the team can explain an unpause, an order placed or a transaction that replaced one of these, treat the Deployer EOA's key as compromised: after any pause, stop, and do not deploy again until a new Deployer EOA is in the spec and in handover-lib.ts's EXPECTED."
+export const KEY_COMPROMISE = "If nobody on the team can explain an unpause, an order placed, or a transaction that replaced the deployment or the nomination, treat the Deployer EOA's key as compromised: after any pause, stop, and do not deploy again until a new Deployer EOA is in the spec and in handover-lib.ts's EXPECTED."
 /// Once the deployment is sent. A failed read never means deploying again: LO_RESUME_DEPLOY_TX continues from the
 /// deployment that is on chain (README step 1).
-export const STEP2_NEXT = "This run sent no nomination. Do not start a new deployment yet: send mode without LO_RESUME_DEPLOY_TX deploys another contract. Check the deployment on an explorer. " + UNDECIDED_SENT + " If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, run them once more on another RPC; if the problem is still there, abandon the contract, which the Deployer EOA still owns, and restart from step 1. If the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks paused() == true, and any order follows spec §9.4 steps 2-3. " + KEY_COMPROMISE
+export const STEP2_NEXT = "This run sent no nomination. Do not start a new deployment yet: send mode without LO_RESUME_DEPLOY_TX deploys another contract. Check the deployment on an explorer. " + UNDECIDED_SENT + " If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, check the deployment again on another RPC, which sends nothing: set LO_RESUME_DEPLOY_TX and LO_RPC_URL, and leave LO_DEPLOY_SEND unset. If that run finds the problem too, abandon the contract, which the Deployer EOA still owns, and restart from step 1. If the two disagree, or there is no other RPC, nominate nothing and abandon nothing until an explorer or #45's own node shows which is right. If the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks paused() == true, and any order follows spec §9.4 steps 2-3. " + KEY_COMPROMISE
 /// Once the nomination is sent.
 export const STEP3_CHECK = "Do not start a new deployment. Check this nomination on an explorer. " + UNDECIDED_SENT + " If it succeeded, or a replacement with the same input did, continue with safe-acceptance.ts (step 4), whose checks require it. If it reverted, or a different transaction that your team sent replaced it, run send mode with LO_RESUME_DEPLOY_TX set to the deployment's hash: it deploys nothing, checks the deployment again and nominates VinuSafe. " + KEY_COMPROMISE
 
@@ -217,8 +217,8 @@ export async function deploy(deployer: Signer, onSent: OnSent = () => undefined,
   return { address: c.address, txHash: receipt.transactionHash, block: receipt.blockNumber, nonce: c.deployTransaction.nonce }
 }
 
-/// The deployment that `deployTx` made, to continue from without deploying again. Only an audited creation from the
-/// Deployer EOA qualifies (deployTxChecks). Sends nothing.
+/// The deployment that `deployTx` made, with its nonce, to continue from or to check without deploying again. Only an
+/// audited creation from the Deployer EOA qualifies (deployTxChecks). Sends nothing.
 export async function resumeDeployment(r: StrictReader, deployTx: string) {
   if (!isTxHash(deployTx)) throw new Error('set LO_RESUME_DEPLOY_TX to the hash of the mined deployment')
   const failed = (e: any) => {
@@ -227,9 +227,9 @@ export async function resumeDeployment(r: StrictReader, deployTx: string) {
   const receipt = await r.receipt(deployTx).catch(failed)
   if (!receipt) throw new Error(`${deployTx} has no receipt: it is not mined, or the node is behind. Nothing was sent.`)
   if (!receipt.contractAddress) throw new Error(`${deployTx} created no contract. Nothing was sent.`)
-  const { problems } = await deployTxChecks(r, receipt.contractAddress, deployTx).catch(failed)
+  const { problems, nonce } = await deployTxChecks(r, receipt.contractAddress, deployTx).catch(failed)
   if (problems.length) throw new Error(`${deployTx} is not a deployment to continue from: ${problems.join('; ')}. Nothing was sent.`)
-  return { address: receipt.contractAddress, txHash: deployTx, block: receipt.blockNumber }
+  return { address: receipt.contractAddress, txHash: deployTx, block: receipt.blockNumber, nonce }
 }
 
 /// Step 2's reads after the deployment, passed to `show`. A failed read or any problem throws, naming the deployment
@@ -314,8 +314,8 @@ export function isTxHash(h: unknown): h is string {
 /// prove this: custom creation code can install the audited runtime with chosen immutables (DEPLOY_BLOCK among them)
 /// and pre-set storage, such as token approvals, without running the audited constructor. The transaction and receipt
 /// must be the ones asked for and agree on their block. Returns the problems (empty when it is) and, when found, the
-/// transaction's block.
-export async function deployTxChecks(r: StrictReader, settlement: string, deployTx: string, sink: string[] = []): Promise<{ problems: string[]; block?: number }> {
+/// transaction's block and nonce.
+export async function deployTxChecks(r: StrictReader, settlement: string, deployTx: string, sink: string[] = []): Promise<{ problems: string[]; block?: number; nonce?: number }> {
   if (!isTxHash(deployTx)) throw new Error('set LO_DEPLOY_TX to the deployment transaction hash that deploy.ts printed')
   const start = sink.length
   const problem = (p: string) => sink.push(p)
@@ -341,7 +341,7 @@ export async function deployTxChecks(r: StrictReader, settlement: string, deploy
   if (receipt.status !== 1) problem('deploy transaction reverted')
   // Last, the one further read, so a failure here cannot hide what was found above from the caller's list.
   if (!same((await r.block(receipt.blockNumber)).hash, receipt.blockHash)) problem(`the deploy transaction's block ${receipt.blockNumber} is not the canonical block at that height`)
-  return { problems: sink.slice(start), block: receipt.blockNumber }
+  return { problems: sink.slice(start), block: receipt.blockNumber, nonce: tx.nonce }
 }
 
 /// §9.3 step 2 reads, at one block at or after the deployment's block `deployBlock`: each value is read once.

@@ -7,6 +7,9 @@
 //   LO_DEPLOY_SEND=1 LO_RESUME_DEPLOY_TX=0x... LO_APPROVED_BYTECODE_HASH=0x... npx hardhat run ... --network vinu
 //                                                                      # continue from a deployment that is on chain:
 //                                                                      # deploys nothing, checks it, then nominates
+//   LO_RESUME_DEPLOY_TX=0x... LO_APPROVED_BYTECODE_HASH=0x... npx hardhat run ... --network vinu
+//                                                                      # only checks that deployment: sends nothing,
+//                                                                      # needs no key, and accepts LO_RPC_URL
 //
 // Send mode refuses to broadcast unless the chain id is 207 and the local creation bytecode's keccak256 equals
 // LO_APPROVED_BYTECODE_HASH: the hash the audit (#28) will approve, taken from the audit's report and never from this
@@ -14,8 +17,9 @@
 // handover-lib's EXPECTED, with initialOwner the Deployer EOA, which step 1 checks. It also refuses LO_RPC_URL, so its
 // checks read the same network the signer sends to, a signer whose own chain id is not 207, and an account with a
 // transaction still pending. LO_DEPLOY_NONCE is deployerNonce.latest from a dry run: a new deployment is sent at that
-// nonce or not at all, so repeating a command that already deployed cannot make a second contract. LO_RPC_URL is only for a dry run and for repeating safe-acceptance.ts's read-only
-// validation (docs/limit-orders/handover/README.md).
+// nonce or not at all, so repeating a command that already deployed cannot make a second contract. It is not used when
+// continuing from a deployment. LO_RPC_URL is only for the runs that send nothing: a dry run, a check of a deployment,
+// and repeating safe-acceptance.ts's validation (docs/limit-orders/handover/README.md).
 //
 // Step 4 (the Safe's acceptOwnership) is scripts/limit-orders/safe-acceptance.ts. The rehearsal of all four steps on a
 // chain-207 fork is test/limit-orders/handover.fork.spec.ts.
@@ -39,10 +43,10 @@ export function refuseSend(o: { rpcUrl?: string; chainId?: number; signerChainId
     return `creation bytecode hash ${o.bytecodeHash} != LO_APPROVED_BYTECODE_HASH ${o.approved || '(unset)'}: take the approved hash from the audit's report (#28), never from this output`
   }
   if (o.nonces && o.nonces.pending !== o.nonces.latest) {
-    return `the Deployer EOA has a transaction that is not mined (next nonce ${o.nonces.latest}, ${o.nonces.pending} with pending ones). Look it up on an explorer first. If it is a deployment, wait until it is mined and continue with LO_RESUME_DEPLOY_TX; do not run this command again (README step 1)`
+    return `the Deployer EOA has a transaction that is not mined (next nonce ${o.nonces.latest}, ${o.nonces.pending} with pending ones). Look it up on an explorer first. If it is a deployment or a nomination, follow the row for its hash in README step 1's table. Otherwise wait until it is mined, then run again; a new deployment needs a new dry run`
   }
   if (o.nonces && o.deployNonce !== undefined && o.deployNonce !== String(o.nonces.latest)) {
-    return `LO_DEPLOY_NONCE ${o.deployNonce || '(unset)'} is not the Deployer EOA's next nonce ${o.nonces.latest}. If an earlier run may have sent a deployment, look it up on an explorer first and continue with LO_RESUME_DEPLOY_TX. Only for a new deployment, take deployerNonce.latest from a new dry run (README step 1)`
+    return `LO_DEPLOY_NONCE ${o.deployNonce || '(unset)'} is not the Deployer EOA's next nonce ${o.nonces.latest}. If an earlier run may have sent a deployment, look it up on an explorer first and follow the row for a deployment hash in README step 1's table. Only for a new deployment, take deployerNonce.latest from a new dry run (README step 1)`
   }
   return undefined
 }
@@ -50,8 +54,8 @@ export function refuseSend(o: { rpcUrl?: string; chainId?: number; signerChainId
 // The send can hang before any hash is known (handover-lib's sendStep): what to do then.
 export const HANG_BEFORE_HASH = "If this hangs or is interrupted before a hash is printed, it may have been broadcast: do not run send mode again; check the Deployer EOA's latest nonce and transactions on an explorer first (README step 1)."
 
-function stopIf(why: string | undefined) {
-  if (why) throw new Error(`refusing to send: ${why}`)
+function stopIf(why: string | undefined, what = 'send') {
+  if (why) throw new Error(`refusing to ${what}: ${why}`)
 }
 
 export interface DeployRun {
@@ -68,7 +72,6 @@ export async function runDeploy(o: DeployRun): Promise<void> {
   const { env, log } = o
   const send = env.LO_DEPLOY_SEND === '1'
   const resume = env.LO_RESUME_DEPLOY_TX
-  if (resume !== undefined && !send) throw new Error('LO_RESUME_DEPLOY_TX is set without LO_DEPLOY_SEND=1: it only continues a send')
   if (send) stopIf(refuseSend({ rpcUrl: env.LO_RPC_URL }))
   const signer = await signerCall('loading the signer', o.signer)
   if (send && !signer) throw new Error('no signer configured for this network')
@@ -83,6 +86,14 @@ export async function runDeploy(o: DeployRun): Promise<void> {
   log('step 1: comparison')
   log(JSON.stringify({ ...cmp, vinuSafe: EXPECTED.vinuSafe, deployerNonce: before }, null, 2))
 
+  const show = (reads: Record<string, unknown>) => log(JSON.stringify(reads, null, 2))
+  if (!send && resume !== undefined) {
+    stopIf(refuseSend({ chainId, approved: env.LO_APPROVED_BYTECODE_HASH, bytecodeHash: cmp.bytecodeHash }), 'check')
+    const found = await resumeDeployment(reader, resume)
+    await checkDeployment(reader, found, EXPECTED.deployer, show)
+    log(`check only: ${found.address}, deployed in ${found.txHash} (block ${found.block}), passes step 2 on this RPC. Nothing was sent, and VinuSafe is not nominated yet.`)
+    return
+  }
   if (!send || !signer) {
     log("dry run: nothing sent. bytecodeHash is this checkout's own: compare it with the audit's report (#28), and use the report's value as LO_APPROVED_BYTECODE_HASH. For a new deployment, set LO_DEPLOY_SEND=1 and LO_DEPLOY_NONCE to deployerNonce.latest as well.")
     return
@@ -110,7 +121,7 @@ export async function runDeploy(o: DeployRun): Promise<void> {
     log(`step 2: deployed ${d.address} in ${d.txHash} (block ${d.block})`)
   }
   // Any failure from here on names the transaction it follows and what to do next (STEP2_NEXT, STEP3_CHECK).
-  await checkDeployment(reader, d, deployer, (reads) => log(JSON.stringify(reads, null, 2)))
+  await checkDeployment(reader, d, deployer, show)
   let nonce: number
   try {
     const now = await nonces()

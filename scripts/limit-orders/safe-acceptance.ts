@@ -120,8 +120,8 @@ const RERUN = {
 }
 // A reason that shows only that the RPC cannot be trusted decides nothing about the deployment.
 const RPC = {
-  pre: "If a reason is an RPC that contradicts itself or VinuSafe's hash (another transaction's hash, a lookup that returned another transaction or block, a block that changed hash, a latest block that went back), sign nothing, repeat the run on another RPC (VINUSWAP_RPC_URL), and decide from that run.",
-  post: 'If a reason is an RPC that contradicts itself (a lookup that returned another transaction or block, a block that changed hash), publish nothing, repeat the run on another RPC (VINUSWAP_RPC_URL), and decide from that run.',
+  pre: "If a reason is an RPC that contradicts itself or VinuSafe's hash (another transaction's hash, a lookup that returned another transaction or block, a deploy transaction and receipt that disagree on the block, a deploy block that is not the canonical one, a block that changed hash, one hash for two blocks, a latest block that went back), sign nothing, repeat the run on another RPC (VINUSWAP_RPC_URL), and decide from that run. If there is no other RPC, sign nothing and abandon nothing until an explorer or #45's own node shows what is right.",
+  post: "If a reason is an RPC that contradicts itself (a lookup that returned another transaction or block, a deploy transaction and receipt that disagree on the block, a deploy block that is not the canonical one, a block that changed hash), publish nothing, repeat the run on another RPC (VINUSWAP_RPC_URL), and decide from that run. If there is no other RPC, publish nothing and abandon nothing until an explorer or #45's own node shows what is right.",
 }
 const FAILURE = {
   pre: 'Otherwise follow §9.3 step 4: if the reasons show the contract unpaused or an order placed, the Deployer EOA first pauses it and checks paused() == true, and any order follows §9.4 steps 2-3; then abandon this deployment and restart from step 1. ' + KEY_COMPROMISE,

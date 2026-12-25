@@ -236,10 +236,10 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       expect([await n.r.nonce(ADDR, 'latest'), await n.r.nonce(ADDR, 'pending')]).to.deep.equal([7, 8])
       await rejects(fake({ eth_getTransactionCount: null }).r.nonce(ADDR, 'latest'), /^eth_getTransactionCount: null is not a quantity$/)
       // Transactions and receipts: every field in its format; null means not found.
-      const tx = { hash: HASH, from: ADDR, to: null, input: '0x6000', blockNumber: '0x10', blockHash: HASH }
-      expect(await fake({ eth_getTransactionByHash: tx }).r.tx(HASH)).to.deep.equal({ ...tx, from: utils.getAddress(ADDR), blockNumber: 16 })
+      const tx = { hash: HASH, from: ADDR, to: null, input: '0x6000', nonce: '0x7', blockNumber: '0x10', blockHash: HASH }
+      expect(await fake({ eth_getTransactionByHash: tx }).r.tx(HASH)).to.deep.equal({ ...tx, from: utils.getAddress(ADDR), nonce: 7, blockNumber: 16 })
       expect(await fake({ eth_getTransactionByHash: null }).r.tx(HASH)).to.equal(null)
-      for (const bad of [{ from: ADDR.slice(0, 41) }, { input: '0x1' }, { hash: '0x12' }, { blockNumber: 16 }, { to: 'nobody' }]) {
+      for (const bad of [{ from: ADDR.slice(0, 41) }, { input: '0x1' }, { hash: '0x12' }, { blockNumber: 16 }, { to: 'nobody' }, { nonce: 7 }, { nonce: undefined }]) {
         await rejects(fake({ eth_getTransactionByHash: { ...tx, ...bad } }).r.tx(HASH), /is not/, JSON.stringify(bad))
       }
       await rejects(fake({ eth_getTransactionByHash: 'yes' }).r.tx(HASH), /not an object/)

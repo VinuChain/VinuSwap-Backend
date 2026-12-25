@@ -178,6 +178,7 @@ export interface TxRecord {
   from: string
   to: string | null
   input: string
+  nonce: number
   blockNumber: number | null
   blockHash: string | null
 }
@@ -256,7 +257,7 @@ export class StrictReader {
     if (!t || typeof t !== 'object') throw rpcError('eth_getTransactionByHash', 'result is not an object')
     const blockNumber = t.blockNumber === null ? null : quantity('tx.blockNumber', t.blockNumber)
     const blockHash = t.blockHash === null ? null : hash('tx.blockHash', t.blockHash)
-    return { hash: hash('tx.hash', t.hash), from: address('tx.from', t.from), to: t.to === null ? null : address('tx.to', t.to), input: data('tx.input', t.input), blockNumber, blockHash }
+    return { hash: hash('tx.hash', t.hash), from: address('tx.from', t.from), to: t.to === null ? null : address('tx.to', t.to), input: data('tx.input', t.input), nonce: quantity('tx.nonce', t.nonce), blockNumber, blockHash }
   }
 
   async receipt(txHash: string): Promise<ReceiptRecord | null> {
