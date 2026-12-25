@@ -17,13 +17,17 @@ Two SDKs exist; know which one you are using.
   - Its `quoteIncreaseLiquidity` ignores the token1 limit: it joins that amount to the
     position's token1 amount as text instead of adding it. The quote can be far above
     what you asked to add. Don't use it. Call `quoteMint` with the position's own
-    price range instead, and never send more than the amounts you chose.
+    price range instead. It takes raw ratios, so first multiply both
+    `positionPriceBounds` values by 10^(token1 decimals - token0 decimals). Never send
+    more than the amounts you chose.
 - **Reference implementation:** `sdk/` in this repository (ethers v5). It is
   **not** the build source of the npm package, and the two differ in behaviour:
   the published package compares addresses case-sensitively (no normalisation
   in `create()` / `quoteExactInput`), has no `validateSlippageRatio`, and returns
   `protocolShare0/1 = Infinity` when `feeProtocol` is 0 (every current pool)
-  where `sdk/` returns 0. The two bugs above are not in `sdk/`.
+  where `sdk/` returns 0. It also rounds `slippageRatio` down to 0.01% instead of to
+  the nearest, and its `connect()` resets `_significantDigits` to 18. The two bugs above
+  are not in `sdk/`.
 
 The rest of this section documents the reference implementation in `sdk/`.
 

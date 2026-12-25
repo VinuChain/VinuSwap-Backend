@@ -102,7 +102,7 @@ const position = await withCustomTickSpacing(25, 2, () => {
 });
 ```
 
-Calls for the same fee run one at a time. Inside `f`, don't call `withCustomTickSpacing` for that fee, or an SDK method that builds a position (such as `quoteMint`): each call would wait for the other forever.
+Calls for the same fee run one at a time. Inside `f`, don't await `withCustomTickSpacing` for that fee, or these `VinuSwap` methods on a pool with that fee: `mint`, `quoteMint`, `positionAmount0`, `positionAmount1`, `positionPriceBounds`, `quoteIncreaseLiquidity` and `quoteDecreaseLiquidity`. Each call would wait for the other forever.
 
 **Use Case:**
 
