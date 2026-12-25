@@ -9,46 +9,36 @@ on:
   schedule:
     - cron: '0 6 * * 1'
 
+permissions:
+  contents: read
+
+# Concurrency is set per job, not for the workflow: a new push to a PR cancels that PR's older static-checks and shard
+# jobs. The "Compile & test" gate has no group, so the superseded run's gate (if: always()) still runs and fails on its
+# own, without holding the new run back. With a workflow-level group the new run waited for the old run's gate to get
+# a runner and finish (1m46s in a test). Pushes to main and the weekly schedule get groups of their own (run_id), so
+# they are never cancelled, dropped while pending, or queued behind another run.
+
 jobs:
-  test:
-    name: Compile & test
+  checks:
+    name: Static checks
     runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-checks-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 20
-
-      - name: Install dependencies
-        run: npm ci
+      - name: Install and compile
+        uses: ./.github/actions/setup-hardhat
 
       - name: Production audit residual guard
         run: npm run audit:prod-known-residual
 
-      # Hardhat's compiler downloader races on fresh CI caches and can leave
-      # solc binaries without the execute bit (spawn EACCES; observed on 3 of
-      # 4 runs) or die mid-download (HH11). Fix perms + one retry, and cache
-      # the healed compilers so later runs skip the downloader entirely.
-      - name: Cache hardhat compilers
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/hardhat-nodejs/compilers-v2
-          key: hardhat-solc-${{ runner.os }}-${{ hashFiles('hardhat.config.*') }}
-
-      - name: Compile contracts
-        run: |
-          fix_solc_perms() { find ~/.cache/hardhat-nodejs/compilers-v2 -type f -name 'solc-*' -exec chmod +x {} + 2>/dev/null || true; }
-          fix_solc_perms
-          npx hardhat compile && exit 0
-          echo "compile failed — fixing solc perms and retrying"
-          fix_solc_perms
-          npx hardhat compile && exit 0
-          echo "still failing — purging compiler cache and re-downloading"
-          rm -rf ~/.cache/hardhat-nodejs/compilers-v2
-          npx hardhat compile || { fix_solc_perms; npx hardhat compile; }
+      - name: Test the shard script
+        # Unit tests for the split and for the coverage check the "Compile & test" job relies on.
+        run: node --test .github/scripts/test-shards.test.js
 
       - name: Typecheck
         # The tsconfig project (tests, scripts, hardhat.config.ts and what they import). After
@@ -67,5 +57,69 @@ jobs:
         # vendored), so it cannot drift and needs no separate check.
         run: node scripts/check_periphery_purity.js
 
-      - name: Run test suite
-        run: npm test
+  shard:
+    # The suite is split by test file (.github/scripts/test-shards.js). Every file Hardhat finds under test/ runs in
+    # exactly one shard, and the "Compile & test" job below fails unless all shards reported and covered every file.
+    name: Test shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-shard-${{ matrix.shard }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    # The slowest shard takes ~3.5 min (run 51766940790); a hung runner (seen once: shard 1 of run 51741546105) fails here, not at 6 h.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install and compile
+        uses: ./.github/actions/setup-hardhat
+
+      - name: Run test shard
+        run: node .github/scripts/test-shards.js run ${{ matrix.shard }} ${{ strategy.job-total }} test-shard-${{ matrix.shard }}.json
+
+      - name: Upload shard report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-shard-${{ matrix.shard }}
+          path: test-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    # Keeps the historical check name: green only when the static checks passed and every shard passed and reported.
+    name: Compile & test
+    # always(): GitHub reports a skipped job as passing, so this job must run (and fail) even when a shard timed out
+    # or was cancelled. Its steps fail unless every shard reported and every job succeeded. No concurrency group (see
+    # the note at the top), so a superseded run's gate never holds up the next run.
+    if: ${{ always() }}
+    needs: [checks, shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Download shard reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: test-shard-*
+          path: shard-reports
+          merge-multiple: true
+
+      - name: Verify every test file ran in exactly one passing shard
+        run: node .github/scripts/test-shards.js verify shard-reports
+
+      - name: Require every job to pass
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          SHARDS: ${{ needs.shard.result }}
+        run: |
+          echo "Static checks: $CHECKS, test shards: $SHARDS"
+          test "$CHECKS" = success && test "$SHARDS" = success

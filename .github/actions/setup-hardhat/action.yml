@@ -1,0 +1,38 @@
+name: Install and compile
+description: Node.js, npm ci (with the npm download cache) and a Hardhat compile, shared by the jobs of test.yml.
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: 20
+        # Caches ~/.npm (downloaded tarballs) keyed on package-lock.json; npm ci still installs from the lockfile.
+        cache: npm
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+
+    # Hardhat's compiler downloader races on fresh CI caches and can leave
+    # solc binaries without the execute bit (spawn EACCES; observed on 3 of
+    # 4 runs) or die mid-download (HH11). Fix perms + one retry, and cache
+    # the healed compilers so later runs skip the downloader entirely.
+    - name: Cache hardhat compilers
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/hardhat-nodejs/compilers-v2
+        key: hardhat-solc-${{ runner.os }}-${{ hashFiles('hardhat.config.*') }}
+
+    - name: Compile contracts
+      shell: bash
+      run: |
+        fix_solc_perms() { find ~/.cache/hardhat-nodejs/compilers-v2 -type f -name 'solc-*' -exec chmod +x {} + 2>/dev/null || true; }
+        fix_solc_perms
+        npx hardhat compile && exit 0
+        echo "compile failed — fixing solc perms and retrying"
+        fix_solc_perms
+        npx hardhat compile && exit 0
+        echo "still failing — purging compiler cache and re-downloading"
+        rm -rf ~/.cache/hardhat-nodejs/compilers-v2
+        npx hardhat compile || { fix_solc_perms; npx hardhat compile; }
