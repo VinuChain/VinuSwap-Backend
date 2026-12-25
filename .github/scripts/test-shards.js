@@ -112,7 +112,6 @@ async function discover() {
 }
 
 function counts(output) {
-  // eslint-disable-next-line no-control-regex
   const text = output.replace(/\x1b\[[0-9;]*m/g, '')
   const last = (word) => {
     const all = [...text.matchAll(new RegExp(`^\\s*(\\d+) ${word}\\b`, 'gm'))]

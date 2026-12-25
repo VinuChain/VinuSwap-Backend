@@ -9,8 +9,8 @@
 //
 // The periphery is different: those sources ARE vendored into
 // contracts/periphery/. The audit established that the vendored periphery is
-// source-identical to `@uniswap/v3-periphery` except for three intentionally
-// modified files (NFTDescriptor.sol, PoolAddress.sol, PositionValue.sol). This
+// source-identical to `@uniswap/v3-periphery` except for the intentionally
+// modified files in EXPECTED_DIVERGENT. This
 // script re-asserts that invariant: every file listed below must remain
 // source-identical to its upstream counterpart, so any silent drift (a stray
 // edit, a dependency bump that changes upstream) fails loudly in CI.

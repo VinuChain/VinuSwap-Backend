@@ -5,7 +5,6 @@ import { expect } from 'chai'
 import { artifacts } from 'hardhat'
 import { OUT, standardInput } from '../../scripts/limit-orders/verify-input'
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const solc = require('solc')
 
 describe('LimitOrderSettlement verification input', function () {

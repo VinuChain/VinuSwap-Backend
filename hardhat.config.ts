@@ -1,6 +1,5 @@
 const fs = require("fs")
-require("@nomiclabs/hardhat-ethers")
-require('solidity-docgen');
+require("solidity-docgen")
 import { HardhatUserConfig, subtask } from "hardhat/config";
 import { TASK_COMPILE_SOLIDITY_COMPILE_JOBS } from "hardhat/builtin-tasks/task-names";
 import "@nomiclabs/hardhat-ethers"
@@ -33,12 +32,12 @@ subtask(TASK_COMPILE_SOLIDITY_COMPILE_JOBS).setAction(async (args, hre: any, run
     }
 })
 
-function loadLocalEnv(path: string = ".env") {
-    if (!fs.existsSync(path)) {
+function loadLocalEnv() {
+    if (!fs.existsSync(".env")) {
         return
     }
 
-    for (const line of fs.readFileSync(path, "utf8").split(/\r?\n/)) {
+    for (const line of fs.readFileSync(".env", "utf8").split(/\r?\n/)) {
         const trimmed = line.trim()
         if (!trimmed || trimmed.startsWith("#")) {
             continue
@@ -121,78 +120,22 @@ const vinuOwnerPrivateKey = normalizePrivateKey(
     process.env.VINUSWAP_OWNER_PRIVATE_KEY || process.env.PRIVATE_KEY
 )
 
-export default{
-    defaultNetwork: "hardhat",
+const compiler = (version: string, runs: number) => ({
+    version,
+    settings: { optimizer: { enabled: true, runs, details: { yul: false } } },
+})
+
+const config: HardhatUserConfig = {
     solidity: {
-        compilers: [
-            {
-                version: "0.7.6",
-                sourcesDir: '@uniswap/v3-core/contracts',
-                settings: {
-                    optimizer: {
-                    enabled: true,
-                    runs: 200,
-                    details: { yul: false },
-                    },
-                }
-            },
-            {
-                version: "0.4.18",
-                sourcesDir: '@uniswap/v3-core/contracts',
-                settings: {
-                    optimizer: {
-                    enabled: true,
-                    runs: 200,
-                    details: { yul: false },
-                    },
-                }
-            }
-        ],
+        compilers: [compiler("0.7.6", 200), compiler("0.4.18", 200)],
         overrides: {
-            "contracts/periphery/NonfungiblePositionManager.sol": {
-                version: "0.7.6",
-                settings: {
-                    optimizer: {
-                    enabled: true,
-                    runs: 1,
-                    details: { yul: false },
-                    },
-                }
-            },
-            "contracts/core/VinuSwapFactory.sol": {
-                version: "0.7.6",
-                settings: {
-                    optimizer: {
-                    enabled: true,
-                    runs: 1,
-                    details: { yul: false },
-                    },
-                }
-            },
-            "contracts/extra/PoolInitHelper.sol": {
-                version: "0.7.6",
-                settings: {
-                    optimizer: {
-                    enabled: true,
-                    runs: 1,
-                    details: { yul: false },
-                    },
-                }
-            },
+            "contracts/periphery/NonfungiblePositionManager.sol": compiler("0.7.6", 1),
+            "contracts/core/VinuSwapFactory.sol": compiler("0.7.6", 1),
+            "contracts/extra/PoolInitHelper.sol": compiler("0.7.6", 1),
             // Same settings as the factory so the probe hashes the exact pool creation code.
-            "contracts/test/PoolInitCodeHashProbe.sol": {
-                version: "0.7.6",
-                settings: {
-                    optimizer: {
-                    enabled: true,
-                    runs: 1,
-                    details: { yul: false },
-                    },
-                }
-            },
-            ...limitOrderOverrides()
-        }
-        
+            "contracts/test/PoolInitCodeHashProbe.sol": compiler("0.7.6", 1),
+            ...limitOrderOverrides(),
+        },
     },
     mocha: {
         // On CI (GitHub Actions sets CI=true) a describe.only / it.only fails the run instead of silently skipping
@@ -202,10 +145,6 @@ export default{
         // The CI test shards set TEST_SHARD_TIMES: the same spec output, plus a file listing which test files Mocha
         // loaded and how long each took (.github/scripts/shard-reporter.js, read by .github/scripts/test-shards.js).
         ...(process.env.TEST_SHARD_TIMES ? { reporter: require.resolve('./.github/scripts/shard-reporter.js') } : {}),
-    },
-    contractSizer: {
-        // Run with `npx hardhat size-contracts` on demand instead of every compile.
-        runOnCompile: false
     },
     networks: {
         hardhat: {
@@ -217,7 +156,7 @@ export default{
             // significantly; 80 covers the SDK suite's unique signer helper. Set
             // HARDHAT_ACCOUNTS_COUNT to override for stress tests.
             accounts: {
-                count: parseInt(process.env.HARDHAT_ACCOUNTS_COUNT ?? "80", 10)
+                count: parseInt(process.env.HARDHAT_ACCOUNTS_COUNT || "80", 10)
             }
         },
         vinu: {
@@ -229,3 +168,5 @@ export default{
         }
     }
 }
+
+export default config
