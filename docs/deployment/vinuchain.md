@@ -31,14 +31,14 @@ npx hardhat console --network vinu
 
 ## Configure
 
-`deploy_core.ts` reads everything from `deployment_config.json`. Copy
-`deployment_config.example.json` and set:
+`deploy_core.ts` reads its settings from `deployment_config.json`. Copy
+`deployment_config.example.json` to that name and set:
 
 | Key | Meaning |
 |-----|---------|
 | `controllers` | Fee payees and their shares. The Controller fixes them at construction |
-| `discountToken`, `discounts` | The `TieredDiscount` table. The example holds the live values |
-| `tokens` | Token addresses. `wvc` must be the existing Wrapped VC contract |
+| `discountToken`, `discounts` | The `TieredDiscount` table. `discountToken` is a key in `tokens`. `discounts` pairs a minimum balance with a fraction (`0.05` is 5%). The example holds the live values |
+| `tokens` | Token addresses and decimals. `wvc` must be the existing Wrapped VC contract |
 | `defaultTickSpacings` | The fees that `createStandardPool` accepts, with their tick spacing |
 
 New pools charge the full fee by default. Set `VINUSWAP_DEFAULT_DISCOUNT=tiered` to
@@ -49,9 +49,11 @@ make the discount table the default instead.
 Run the commands in [Deploy Commands](overview.md#deploy-commands). `deploy_core.ts`
 deploys the contracts in the order listed in
 [Deployment Order](overview.md#deployment-order), reads each setting back after
-changing it, and saves the addresses to `deployment_config.json`.
+changing it, and saves the addresses to `deployment_config.json`. The
+`NFTDescriptor` address and every transaction hash are only in the run's record,
+`deployments/<network>-<timestamp>.json`.
 
-Two values cannot be changed after deployment:
+Check these two values before you deploy. Neither can be changed afterwards:
 
 - **Native currency label.** It must be `VC`, and the script sets it. The live
   descriptor was deployed with `VinuSwap Position` instead (see

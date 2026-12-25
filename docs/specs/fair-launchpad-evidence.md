@@ -165,7 +165,7 @@ let BLOCK;
 
 ## Output at block 15,720,370 (2026-12-24 13:44:20 UTC)
 
-This is the retained run of the script above, the one the spec cites, with its
+This is the run of the script above that the spec cites, with its
 revert lines decoded for reading. The node returns a call that reverts with a
 reason as a JSON-RPC error (code 3) carrying the `Error(string)` data. ethers
 v5 returns that data as the call's result (`checkError` in

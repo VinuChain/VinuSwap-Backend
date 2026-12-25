@@ -186,9 +186,9 @@ Balance ≥ 100B VINU →  5% discount
 
 **However, it is not routed today:** the live `OverridableFeeManager` default is
 a `NoDiscount` contract (`0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be`), so
-every current-factory pool charges its base fee. Only the six legacy pools
-(which point at TieredDiscount directly) apply discounts. See
-[OWNERSHIP.md](../OWNERSHIP.md).
+every current-factory pool charges its base fee. Only the 15 legacy pools apply
+discounts: six through this TieredDiscount, and nine older ones through three
+earlier TieredDiscount contracts. See [OWNERSHIP.md](../OWNERSHIP.md).
 
 ### How do I check my fee discount?
 
@@ -258,9 +258,16 @@ const twapPrice = Math.pow(1.0001, twapTick);
 The number of price observations stored. Default is 1 (current only). Increase for longer TWAP periods:
 
 ```javascript
-// For a 24-hour TWAP with VinuChain's ~8.85 s blocks (measured; check it again first)
+// For a 24-hour TWAP. VinuChain blocks averaged about 8.85 s when last measured,
+// so re-measure before relying on this value
 const needed = Math.ceil((24 * 3600) / 8.85) + 1; // 9764
-await pool.increaseObservationCardinalityNext(needed);
+
+// Each new slot costs about 22,000 gas, so grow in steps that fit one transaction
+let next = (await pool.slot0()).observationCardinalityNext;
+while (next < needed) {
+    next = Math.min(next + 400, needed);
+    await (await pool.increaseObservationCardinalityNext(next)).wait();
+}
 ```
 
 ### Why is my TWAP query reverting?
@@ -321,7 +328,7 @@ For provenance, use the deployment record
 
 ### "LOK" error
 
-The pool is locked (reentrancy guard). This shouldn't happen in normal usage. Check if you're calling pool functions from within a callback.
+The pool is locked (reentrancy guard) or not initialized yet. Check that the pool has a price, and that you're not calling pool functions from within a callback.
 
 ### "SPL" error
 

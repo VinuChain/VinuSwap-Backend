@@ -226,7 +226,9 @@ input)").
 The factories' 32-byte difference sits in the embedded pool's metadata, and the
 explorer already accepted the current factory as a partial match, so its
 verifier treats nested CBOR as metadata. An exact match for the factories needs the
-deploy-time sources or `build-info`; that is tracked in [#39](https://github.com/VinuChain/VinuSwap-Backend/issues/39).
+deploy-time sources or `build-info`; that is tracked in
+[#39](https://github.com/VinuChain/VinuSwap-Backend/issues/39), and how to verify them
+without those inputs in [#54](https://github.com/VinuChain/VinuSwap-Backend/issues/54).
 
 ## Verifying a new contract
 
