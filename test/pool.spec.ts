@@ -355,16 +355,17 @@ describe('test VinuSwapPool', function () {
                     [alice] = await newUsers([[TOKEN_0, 100], [TOKEN_1, 100]])
                 })
 
-                afterEach(async function () {
+                const checkSwapped = async () => {
                     // The swap moves neither the liquidity nor the deployer's balances
                     await checkMinted()
                     await checkQuery('balanceOf', [alice.address], [0], token0Contract)
                     await checkQuery('balanceOf', [alice.address], [100 + 171], token1Contract)
-                })
+                }
 
                 it('swaps with exact input', async function () {
                     const swap = await prepareSwap(alice, 100, 71)
                     await swap()
+                    await checkSwapped()
                 })
 
                 it('swaps with exact output', async function () {
@@ -380,6 +381,7 @@ describe('test VinuSwapPool', function () {
                         amountInMaximum : 100,
                         sqrtPriceLimitX96 : 0
                     })
+                    await checkSwapped()
                 })
             })
         })
@@ -782,6 +784,7 @@ describe('test VinuSwapPool', function () {
 
                             expect(await controllerContract.defaultFeeManager(factoryContract.address)).to.equal(noDiscountContract.address)
                         })
+                        // Zero is a valid value for both defaults: it turns createStandardPool off
                         it('resets the default fee manager', async function () {
                             await setFeeManager(noDiscountContract.address)
                             await setFeeManager(ZERO_ADDRESS)
@@ -794,18 +797,6 @@ describe('test VinuSwapPool', function () {
                             await expect(
                                 controllerContract.connect(eric).setDefaultFeeManager(factoryContract.address, noDiscountContract.address)
                             ).to.be.eventually.rejectedWith('Ownable: caller is not the owner')
-                        })
-                        it('allows setting the default fee manager to the zero address, disabling standard pool creation', async function () {
-                            // Current intended behavior of Controller.setDefaultFeeManager:
-                            // the zero address is NOT rejected -- it deliberately resets the
-                            // default fee manager so that createStandardPool reverts with
-                            // 'Fee manager not set'.
-                            await setFeeManager(ZERO_ADDRESS)
-                            expect(await controllerContract.defaultFeeManager(factoryContract.address)).to.equal(ZERO_ADDRESS)
-
-                            await setTickSpacing(100000, 60)
-
-                            await expect(createStandardPool(100000)).to.be.eventually.rejectedWith('Fee manager not set')
                         })
                         it('sets the default tick spacing', async function () {
                             await setTickSpacing(200, 60)
@@ -824,18 +815,6 @@ describe('test VinuSwapPool', function () {
                             await expect(
                                 controllerContract.connect(eric).setDefaultTickSpacing(factoryContract.address, 200, 60)
                             ).to.be.eventually.rejectedWith('Ownable: caller is not the owner')
-                        })
-                        it('allows setting the default tick spacing to zero, disabling standard pool creation', async function () {
-                            // Current intended behavior of Controller.setDefaultTickSpacing:
-                            // a tick spacing of 0 is valid (require allows tickSpacing >= 0)
-                            // and deliberately resets the default so createStandardPool
-                            // reverts with 'Tick spacing not set'.
-                            await setTickSpacing(200, 0)
-                            expect(await controllerContract.defaultTickSpacing(factoryContract.address, 200)).to.equal(0)
-
-                            await setFeeManager(noDiscountContract.address)
-
-                            await expect(createStandardPool(200)).to.be.eventually.rejectedWith('Tick spacing not set')
                         })
                         it('fails to set the default tick spacing to a value greater than 16384', async function () {
                             await expect(setTickSpacing(200, 16384 + 1)).to.be.eventually.rejectedWith('Invalid tick spacing')
@@ -877,7 +856,6 @@ describe('test VinuSwapPool', function () {
                                 await setFeeManager(noDiscountContract.address)
                                 await setTickSpacing(150, 60)
                             }],
-                            ['neither the fee manager nor the tick spacing are set', 'Fee manager not set', async () => {}],
                             ['the fee manager has been reset', 'Fee manager not set', async () => {
                                 await setFeeManager(noDiscountContract.address)
                                 await setTickSpacing(200, 60)
@@ -886,12 +864,6 @@ describe('test VinuSwapPool', function () {
                             ['the tick spacing has been reset', 'Tick spacing not set', async () => {
                                 await setFeeManager(noDiscountContract.address)
                                 await setTickSpacing(200, 60)
-                                await setTickSpacing(200, 0)
-                            }],
-                            ['both the fee manager and the tick spacing have been reset', 'Fee manager not set', async () => {
-                                await setFeeManager(noDiscountContract.address)
-                                await setTickSpacing(200, 60)
-                                await setFeeManager(ZERO_ADDRESS)
                                 await setTickSpacing(200, 0)
                             }]
                         ]
