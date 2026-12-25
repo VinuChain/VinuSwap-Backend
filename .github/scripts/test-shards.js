@@ -68,7 +68,6 @@ const WEIGHTS = {
   'test/limit-orders/gas-report.fork.spec.ts': 0.5,
   'test/limit-orders/handover.fork.spec.ts': 0.5,
   'test/limit-orders/strict-rpc.spec.ts': 0.5,
-  'test/periphery/shared/formatSqrtRatioX96.spec.ts': 0.5,
 }
 const DEFAULT_SPEC_WEIGHT = 15 // an unknown file that looks like a test file
 const DEFAULT_OTHER_WEIGHT = 0.1 // helpers under test/ that Hardhat also loads (shared/, fixtures)
