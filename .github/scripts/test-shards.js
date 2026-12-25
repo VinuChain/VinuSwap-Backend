@@ -5,7 +5,7 @@
 //   node .github/scripts/test-shards.js run <shard> <total> <report.json>
 //     Asks Hardhat for the files `npm test` would run (its own test-file discovery, so a new test file is picked up
 //     with no change here), assigns them to <total> shards, runs this shard's files with
-//     `npm test -- <files>` (the unsharded command, which turns hardhat-tracer off; see testScriptProblem) and writes
+//     `npm test -- <files>` (the unsharded command, which runs without hardhat-tracer; see testScriptProblem) and writes
 //     <report.json>. Mocha runs with .github/scripts/shard-reporter.js (same output as the spec reporter), so the
 //     report also lists the files Mocha actually loaded and each file's time. Exits with the test run's exit code,
 //     or 1 if the run exited 0 without printing Mocha's summary or without writing the reporter's file.
@@ -34,6 +34,7 @@ const fs = require('fs')
 const path = require('path')
 const { spawn } = require('child_process')
 const os = require('os')
+const { TRACER_FLAGS } = require('../../scripts/tracer-request')
 
 const WEIGHTS = {
   // Median seconds per file over five green sharded runs: 51766940790, 51767970562, 51773985745 and 51778149901 on
@@ -127,15 +128,17 @@ function counts(output) {
 // arguments of its own and no shell operators.
 const TEST_SCRIPT_RE = /^node scripts\/run_hardhat_with_ts_node_files\.js test(?:\s+--?[A-Za-z][\w-]*)*$/
 
-// It must also pass --disabletracer. With no flag, hardhat-tracer 3.4 is enabled at verbosity 0, which records and
-// prints nothing; but --disabletracer also overrides --trace and the -v flags, so a shard can't start tracing if one
-// of them is added to the script. A shard that traced every transaction ran several times slower, and its runner died
-// while tracing (shard 1 of run 51741546105, while sharding: #88 and #90).
+// It must also pass no flag that loads hardhat-tracer (scripts/tracer-request.js): hardhat.config.ts loads the plugin
+// only for those, and loaded, even switched off with --disabletracer, its hooks slow every test 2.6-2.9x (#121). A
+// shard that traced every transaction ran several times slower still, and its runner died while tracing (shard 1 of
+// run 51741546105, while sharding: #88 and #90). The shard reporter also checks, inside the test process, that the
+// plugin wasn't loaded, so verify catches it however it got loaded.
 function testScriptProblem(script) {
   if (typeof script === 'string' && TEST_SCRIPT_RE.test(script.trim())) {
-    if (script.trim().split(/\s+/).includes('--disabletracer')) return null
-    return `package.json "test" is ${JSON.stringify(script)}; the test shards need it to pass --disabletracer, so ` +
-      'hardhat-tracer stays off (see the note above testScriptProblem).'
+    const flags = script.trim().split(/\s+/).filter((a) => TRACER_FLAGS.includes(a.split('=')[0]))
+    if (flags.length === 0) return null
+    return `package.json "test" is ${JSON.stringify(script)}; ${flags.join(' ')} would load hardhat-tracer, and the ` +
+      'test shards must run without it (see the note above testScriptProblem).'
   }
   return `package.json "test" is ${JSON.stringify(script)}; the test shards need it to be the single Hardhat command ` +
     `(node scripts/run_hardhat_with_ts_node_files.js test [--flags]). Update TEST_SCRIPT_RE in ${rel(__filename)} ` +
@@ -216,7 +219,8 @@ async function run(shardArg, totalArg, reportFile) {
 function readTimes(file) {
   try {
     const t = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return Array.isArray(t.loaded) && t.seconds && typeof t.seconds === 'object' ? { loaded: t.loaded, seconds: t.seconds } : null
+    if (!Array.isArray(t.loaded) || !t.seconds || typeof t.seconds !== 'object') return null
+    return { loaded: t.loaded, seconds: t.seconds, tracerLoaded: t.tracerLoaded }
   } catch {
     return null
   }
@@ -231,6 +235,12 @@ function loadedProblems(r) {
     if (SPEC_RE.test(f) && !r.loaded.includes(f)) {
       problems.push(`shard ${r.shard} was assigned ${f}, but Mocha loaded no tests from it (no top-level describe or it)`)
     }
+  }
+  // #121: hardhat-tracer must not be loaded in a shard's test process (see scripts/tracer-request.js).
+  if (r.loaded.length > 0 && r.tracerLoaded !== false) {
+    problems.push(r.tracerLoaded
+      ? `shard ${r.shard} ran with hardhat-tracer loaded; the test shards must run without it (scripts/tracer-request.js)`
+      : `shard ${r.shard} did not report whether hardhat-tracer was loaded`)
   }
   for (const f of r.loaded) {
     if (typeof r.seconds?.[f] !== 'number') problems.push(`shard ${r.shard} reported no time for ${f} (none of its tests started)`)

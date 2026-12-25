@@ -41,7 +41,7 @@ function verifyReports(reports) {
 // A correct set of reports for FILES split over 3 shards.
 function goodReports() {
   const all = FILES
-  const base = { total: 3, allFiles: all, pending: 0, failing: 0, exitCode: 0 }
+  const base = { total: 3, allFiles: all, pending: 0, failing: 0, exitCode: 0, tracerLoaded: false }
   // `loaded` lists the files Mocha loaded suites from: a helper with no describe isn't there.
   return [
     { ...base, shard: 1, files: ['test/core/UniswapV3Pool.swaps.spec.ts'], passing: 240, estimate: 74,
@@ -121,7 +121,9 @@ test('readTimes returns null for a missing or malformed times file', () => {
     fs.writeFileSync(f, '{"loaded": "x"}')
     assert.equal(readTimes(f), null)
     fs.writeFileSync(f, '{"loaded": ["test/a.spec.ts"], "seconds": {"test/a.spec.ts": 1.5}}')
-    assert.deepEqual(readTimes(f), { loaded: ['test/a.spec.ts'], seconds: { 'test/a.spec.ts': 1.5 } })
+    assert.deepEqual(readTimes(f), { loaded: ['test/a.spec.ts'], seconds: { 'test/a.spec.ts': 1.5 }, tracerLoaded: undefined })
+    fs.writeFileSync(f, '{"loaded": [], "seconds": {}, "tracerLoaded": false}')
+    assert.deepEqual(readTimes(f), { loaded: [], seconds: {}, tracerLoaded: false })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -160,6 +162,11 @@ const failures = {
     (r) => ((r[2].loaded = ['test/b.spec.ts']), r),
     /shard 3 was assigned test\/c\.spec\.ts, but Mocha loaded no tests from it/,
   ],
+  'a shard that ran with hardhat-tracer loaded': [(r) => ((r[1].tracerLoaded = true), r), /shard 2 ran with hardhat-tracer loaded/],
+  'a shard that did not say whether hardhat-tracer was loaded': [
+    (r) => (delete r[1].tracerLoaded, r),
+    /shard 2 did not report whether hardhat-tracer was loaded/,
+  ],
   'a loaded file with no time': [(r) => (delete r[2].seconds['test/c.spec.ts'], r), /shard 3 reported no time for test\/c\.spec\.ts/],
 }
 for (const [name, [mutate, problem]] of Object.entries(failures)) {
@@ -170,19 +177,46 @@ for (const [name, [mutate, problem]] of Object.entries(failures)) {
   })
 }
 
-test('testScriptProblem accepts only the single Hardhat test command, with the tracer off', () => {
-  const cmd = 'node scripts/run_hardhat_with_ts_node_files.js test --disabletracer'
+test('testScriptProblem accepts only the single Hardhat test command, with no flag that loads hardhat-tracer', () => {
+  const cmd = 'node scripts/run_hardhat_with_ts_node_files.js test'
   assert.equal(testScriptProblem(cmd), null)
   assert.equal(testScriptProblem(`${cmd} --bail`), null)
   for (const bad of [`${cmd} && node other.js`, `${cmd} test/a.spec.ts`, `${cmd}; true`, `${cmd} | tee log`, 'hardhat test', undefined]) {
     assert.notEqual(testScriptProblem(bad), null, String(bad))
   }
-  // --disabletracer is required: it overrides --trace and the -v flags, so a shard can't trace even if one is added
-  const bare = 'node scripts/run_hardhat_with_ts_node_files.js test'
-  for (const traced of [bare, `${bare} --trace`, `${bare} --trace-error`]) {
-    assert.match(testScriptProblem(traced), /--disabletracer/, traced)
+  // every tracer flag, --disabletracer included, loads the plugin (#121)
+  for (const flag of ['--trace', '--trace-error', '--fulltrace', '--vvvv', '--disabletracer', '--gascost']) {
+    assert.match(testScriptProblem(`${cmd} --bail ${flag}`), /would load hardhat-tracer/, flag)
   }
-  assert.equal(testScriptProblem(`${cmd} --trace`), null) // tracing stays off: --disabletracer wins
+})
+
+test('tracerRequested loads hardhat-tracer only for its flags and tasks, never for a near miss', () => {
+  const { TRACER_FLAGS, TRACER_TASKS, tracerRequested } = require('../../scripts/tracer-request')
+  for (const flag of TRACER_FLAGS) assert.equal(tracerRequested(['test', 'test/a.spec.ts', flag]), true, flag)
+  assert.equal(tracerRequested(['test', '--opcodes', 'SSTORE']), true)
+  assert.equal(tracerRequested(['test', '--print=json']), true)
+  for (const task of TRACER_TASKS) assert.equal(tracerRequested([task, '--hash', '0x01']), true, task)
+  for (const argv of [
+    [],
+    ['test'],
+    ['test', '--no-compile', '--bail', 'test/trace.spec.ts'],
+    ['test', '--grep', 'VC payouts'],
+    ['compile'],
+    ['run', 'scripts/limit-orders/deploy.ts', '--network', 'vinu'],
+    ['verify', '--network', 'vinu', '0x01'],
+    ['node'],
+    // misspellings and lookalikes load nothing (Hardhat then rejects the unknown flag)
+    ['test', '--traces'],
+    ['test', '--tracer'],
+    ['test', '-trace'],
+    ['test', '--traceError'],
+    ['test', '--TRACE'],
+    ['test', '--disable-tracer'],
+    ['test', '--vvvvv'],
+    ['test', 'trace.spec.ts'],
+  ]) {
+    assert.equal(tracerRequested(argv), false, argv.join(' '))
+  }
 })
 
 test('parseShardCount rejects anything but a positive integer', () => {
@@ -246,6 +280,13 @@ const SPECS = {
     describe('failing test', () => { it('throws', () => { throw new Error('boom') }) })
     describe('failing hook', () => { before(() => { throw new Error('hook boom') }); it('never runs', () => {}) })`,
   'helper.js': 'module.exports = 1',
+  // #121: the shards must run without hardhat-tracer; the reporter reports it if the plugin's module was loaded or
+  // hre.tracer is set. (The real plugin can't load outside Hardhat, so these stand in for it.)
+  'tracer-hre.spec.js': "global.hre = { tracer: {} }; it('sets hre.tracer', () => {})",
+  'tracer-module.spec.js': `
+    const path = require('path')
+    require.cache[path.join(process.cwd(), 'node_modules', 'hardhat-tracer', 'dist', 'src', 'index.js')] = {}
+    it('puts hardhat-tracer in require.cache', () => {})`,
 }
 
 test('shard-reporter lists the files Mocha loaded and times each one that started', () => {
@@ -260,6 +301,7 @@ test('shard-reporter lists the files Mocha loaded and times each one that starte
     assert.equal(failures, 0)
     assert.ok(times, 'the reporter wrote no file')
     const { loaded, seconds } = times
+    assert.equal(times.tracerLoaded, false)
     // helper.js defines no tests, so it is not loaded; empty.spec.js is loaded but none of its tests started.
     const specs = ['timed.spec.js', 'bare.spec.js', 'bare-skipped.spec.js', 'skipped.spec.js', 'empty.spec.js', 'env.spec.js']
     assert.deepEqual([...loaded].sort(), specs.map(at).sort())
@@ -281,6 +323,12 @@ test('shard-reporter lists the files Mocha loaded and times each one that starte
     assert.equal(shard.failures, plain.failures)
     assert.deepEqual([...shard.times.loaded].sort(), failing.map(at).sort())
     assert.deepEqual(Object.keys(shard.times.seconds).sort(), failing.map(at).sort())
+
+    for (const f of ['tracer-hre.spec.js', 'tracer-module.spec.js']) {
+      const traced = runReporter(dir, [f])
+      assert.equal(traced.failures, 0)
+      assert.equal(traced.times.tracerLoaded, true, f)
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

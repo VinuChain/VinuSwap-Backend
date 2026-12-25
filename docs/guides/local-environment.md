@@ -43,13 +43,15 @@ This generates:
 npm run test
 ```
 
-`npm test` keeps call traces off (`--disabletracer`), even with `-- --trace`. To trace, run the spec directly as below.
+`npm test` runs without [hardhat-tracer](https://github.com/zemse/hardhat-tracer): `hardhat.config.ts` loads the plugin only when the command asks for tracing, because once loaded its hooks slow every test about 2.6-2.9x, even switched off (#121). The flags that load it are `--trace`, `--fulltrace` (or `--full-trace`), `--trace-error`, `--fulltrace-error` (or `--full-trace-error`), `--v` to `--vvvv`, `--gascost`, `--opcodes`, `--print` and `--disabletracer`, plus the plugin's own tasks (`trace`, `tracecall`, `decode`, `decodelog`, `tracedecode`). The list is in `scripts/tracer-request.js`. A misspelled flag loads nothing, and Hardhat rejects it.
 
-Or run specific tests:
+Run specific tests, with call traces:
 
 ```bash
 node scripts/run_hardhat_with_ts_node_files.js test test/core/UniswapV3Factory.spec.ts --trace
 ```
+
+`npm test -- test/core/UniswapV3Factory.spec.ts --trace` does the same: npm passes the flag on, so the plugin loads and the run is traced. Without a trace flag, `npm test` and the CI shards run without the plugin; the shards check that it wasn't loaded. `npx hardhat node` also starts without it; add `--trace` (or another flag above) for traced RPC calls and the plugin's `tracer_*` methods. To switch tracing on from inside a spec (`hre.tracer.enabled = true`), pass `--disabletracer` so the plugin is loaded but starts off.
 
 ## Start Local Network
 
