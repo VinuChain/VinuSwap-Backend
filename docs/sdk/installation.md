@@ -14,7 +14,9 @@ Two SDKs exist; know which one you are using.
   the published package compares addresses case-sensitively (no normalisation
   in `create()` / `quoteExactInput`), has no `validateSlippageRatio`, and returns
   `protocolShare0/1 = Infinity` when `feeProtocol` is 0 (every current pool)
-  where `sdk/` returns 0; it also exposes extra public APIs (`positionInfo`,
+  where `sdk/` returns 0. Its `mint` also sends the amounts you pass, not the smaller
+  amounts its slippage minimums are worked out for, so a price move can take the extra
+  and still pass. Call `quoteMint` first and pass its amounts. It also exposes extra public APIs (`positionInfo`,
   `positionIdsOwnedBy`, and the exported `PositionInfo` type).
 
 The rest of this section documents the reference implementation in `sdk/`.

@@ -374,7 +374,7 @@ const tx = await connected.mint(
 );
 ```
 
-`mint` reads the price again and sends only what the position needs at that price, never more than your two amounts. To hold it to an earlier quote, pass the amounts from `quoteMint` as the desired amounts.
+`mint` reads the price again, works out new minimums, and sends only what the position needs at that price, never more than your two amounts. Passing the amounts from an earlier `quoteMint` caps what is spent, but `mint` does not fail because the price moved after that quote. If you need the quoted price, compare it with a fresh quote just before you mint, or call `positionManager.mint` with your own minimums.
 
 The mint can revert with `Price slippage check` after a price move smaller than `slippageRatio`. With 0.005, that is about 0.25% when the price is in the middle of the range, and far less when it is close to one end. Use a larger ratio if a mint keeps failing.
 
@@ -408,6 +408,8 @@ async increaseLiquidity(
 
 Unlike `mint`, this sends your amounts unchanged. Pass the amounts from `quoteIncreaseLiquidity` as the desired amounts, and slightly lower ones as the minimums. If you ask for more of one token than the position needs, a price move toward that token takes the extra and still passes the minimums.
 
+Minimums set a tolerance on the amounts, not on the price. In a narrow range, a tiny price move changes the amounts a lot: with minimums 0.5% below the quote and a range of 5% either side, the call reverts after a price move of about 0.01%. Lower the minimums if it keeps failing.
+
 ### quoteIncreaseLiquidity
 
 Quotes the amounts that will be added.
@@ -435,6 +437,8 @@ async decreaseLiquidity(
 ```
 
 **Note:** Tokens are not transferred directly. Call `collect()` to receive them.
+
+The minimums work as in [`increaseLiquidity`](#increaseliquidity): in a narrow range, a tiny price move can make the call revert.
 
 ### quoteDecreaseLiquidity
 

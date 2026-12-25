@@ -207,7 +207,8 @@ async function addLiquidity(tokenId: ethers.BigNumber) {
     await (await sdk.token1Contract.approve(config.positionManager, additionalAmount1)).wait();
 
     // Add the amounts quoted at the current price, accepting 0.5% less. Sending
-    // more than the quote would let a price move take the extra tokens.
+    // more than the quote would let a price move take the extra tokens. In a narrow
+    // range a tiny price move changes the amounts by 0.5%: accept less if this reverts.
     const [quote0, quote1] = await sdk.quoteIncreaseLiquidity(
         tokenId,
         additionalAmount0,
@@ -256,7 +257,8 @@ async function closePosition(tokenId: ethers.BigNumber) {
 
     const liquidity = await sdk.positionLiquidity(tokenId);
 
-    // 1. Remove all liquidity, accepting 0.5% less than quoted
+    // 1. Remove all liquidity, accepting 0.5% less than quoted. In a narrow range a
+    // tiny price move changes the amounts that much: accept less if this reverts.
     if (liquidity.gt(0)) {
         const [quote0, quote1] = await sdk.quoteDecreaseLiquidity(tokenId, liquidity);
         const decreaseTx = await sdk.decreaseLiquidity(
