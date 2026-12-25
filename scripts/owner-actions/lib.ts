@@ -229,6 +229,7 @@ export const PILOT_INTENTS = ['start', 'ownership', 'stop']
 export const STRANGER = '0x000000000000000000000000000000000000dEaD'
 /** A synthetic comparison address, expected to hold no VINU; check.ts follows its live balance. */
 export const NON_HOLDER = '0x1111111111111111111111111111111111111111'
+export const ZERO = ethers.constants.AddressZero
 
 export const ADDR = {
     deployer: '0x12BD0b15D5010De455DCe7944265Fe1D35a84023',

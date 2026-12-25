@@ -2,8 +2,8 @@
 // and check.ts and audit.ts (which verify generated files against them, never against
 // what migration.ts happened to write).
 import { ethers } from 'ethers'
-import { ABI, ADDR, call, codeHash, getLogs, mapLimit, must, pad32, provider, RawLog } from './lib'
-import { APPROVED_PILOT_POOLS, holderPin, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, ZERO } from './pilot-constants'
+import { ABI, ADDR, call, codeHash, getLogs, mapLimit, must, pad32, provider, RawLog, ZERO } from './lib'
+import { APPROVED_PILOT_POOLS, holderPin, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier } from './pilot-constants'
 import { APPROVED_SAFE, safeTxHashLocal, targetSafe } from './safe-constants'
 
 /**

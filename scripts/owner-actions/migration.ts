@@ -36,10 +36,10 @@
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
-import { ABI, ADDR, assertChain, call, CHAIN_ID, codeHash, getLogs, iface, mapLimit, must, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson } from './lib'
-import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
+import { ABI, ADDR, assertChain, call, CHAIN_ID, codeHash, getLogs, iface, mapLimit, must, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson, ZERO } from './lib'
+import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable } from './pilot-constants'
 import { CANARY, eoaOwnedOutsidePlan, evidenceHolderRecord, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates } from './plan-constants'
-import { APPROVED_SAFE, simulateSafeExec, slotAddr, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
+import { APPROVED_SAFE, EXECUTION_SUCCESS, executionOf, safeCreatedBlock, simulateSafeExec, slotAddr, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 const SAFE = targetSafe()
 const INTENT = process.env.PILOT_INTENT || 'start'
@@ -141,7 +141,7 @@ async function stopMain() {
         else if (!on[p]) done.push(`pilot already OFF for ${p}`)
     }
     if (PILOT_POOLS.some(p => on[p])) {
-        if (ofmOwner !== SAFE.address) warnings.push(`the OverridableFeeManager is owned by ${ofmOwner}, not the Safe: the Safe cannot execute these OFF files; ${ofmOwner} must send setFeeManagerOverride(pool, 0x0000000000000000000000000000000000000000) itself`)
+        if (ofmOwner !== SAFE.address) warnings.push(`the OverridableFeeManager is owned by ${ofmOwner}, not the Safe: the Safe cannot execute these OFF files; ${ofmOwner} must send setFeeManagerOverride(pool, ${ZERO}) itself`)
         if (ofmDefault !== ADDR.noDiscount) warnings.push(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: clearing an override falls back to it, so OFF does not restore the undiscounted fee until setDefaultFeeManager(${ADDR.noDiscount}) runs`)
     }
     const { files, stateAfter } = planStopFiles(on, safeLive)
@@ -425,10 +425,10 @@ async function main() {
         liquidityNow[p] = (await must(p, ABI.pool, 'liquidity')).toString()
     }
     // One scan of the Safe's history: executions (canary and table updates) and approvals (gas history).
-    const safeCreated = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE.address)?.createdBlock ?? 0
-    const safeEvents = { approveHash: ethers.utils.id('ApproveHash(bytes32,address)'), executionSuccess: ethers.utils.id('ExecutionSuccess(bytes32,uint256)') }
+    const safeCreated = safeCreatedBlock(snapshot, SAFE.address)
+    const safeEvents = { approveHash: ethers.utils.id('ApproveHash(bytes32,address)'), executionSuccess: EXECUTION_SUCCESS }
     const safeLogs = await getLogs({ address: SAFE.address, topics: [[safeEvents.approveHash, safeEvents.executionSuccess]] }, safeCreated, head)
-    const executed = safeLogs.filter(l => l.topics[0] === safeEvents.executionSuccess).map(l => ({ safeTxHash: l.topics[1].toLowerCase(), txHash: l.transactionHash, block: parseInt(l.blockNumber, 16) }))
+    const executed = safeLogs.filter(l => l.topics[0] === safeEvents.executionSuccess).map(executionOf)
     const updates = await tableUpdates(SAFE.address, safeLive.nonce, executed)
     const canary: any = updates.length ? { done: true, ...updates[0] } : { done: false }
     // OFF clears an override back to the OFM default, so the pilot works only while the default is NoDiscount.

@@ -5,9 +5,9 @@
 //
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, CHAIN_ID, codeHash, getLogs, mapLimit, must, NON_HOLDER, ownerOverride, pinReadsAt, provider, refusedNotOwner, simulate, tieredTable, writeJson } from './lib'
+import { ABI, ADDR, assertChain, CHAIN_ID, codeHash, getLogs, mapLimit, must, NON_HOLDER, ownerOverride, pinReadsAt, provider, refusedNotOwner, simulate, tieredTable, writeJson, ZERO } from './lib'
 import { encUpdate, poolCreatedByFactory, poolOfLog } from './plan-constants'
-import { discountFor, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, withTransferScan, word, ZERO } from './pilot-constants'
+import { discountFor, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, withTransferScan, word } from './pilot-constants'
 import { targetSafe } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')

@@ -47,10 +47,10 @@
 // discount to show, the fixed comparison address 0x000000000000000000000000000000000000F00D),
 // PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD trio of safe-constants.ts.
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, must, NON_HOLDER, pinReadsAt, provider, simulate, tieredTable } from './lib'
-import { discountFor, expectedFee, Holder, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, withTransferScan, ZERO } from './pilot-constants'
+import { ABI, ADDR, assertChain, must, NON_HOLDER, pinReadsAt, provider, simulate, tieredTable, ZERO } from './lib'
+import { discountFor, expectedFee, Holder, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, withTransferScan } from './pilot-constants'
 import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, KNOWN_POOLS, MIGRATION_ORDER, poolGate, tableUpdates } from './plan-constants'
-import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
+import { executedSafeTxHashes, safeCreatedBlock, targetSafe, verifySafe } from './safe-constants'
 
 const SAFE = targetSafe()
 let failed = false
@@ -233,8 +233,7 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
 async function canary() {
     const nonce = Number(await must(SAFE.address, ABI.safe, 'nonce'))
     const snapshot = require('../../docs/owner-actions/state-snapshot.json')
-    const created = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE.address)?.createdBlock ?? 0
-    const executed = await executedSafeTxHashes(SAFE.address, created, await provider.getBlockNumber())
+    const executed = await executedSafeTxHashes(SAFE.address, safeCreatedBlock(snapshot, SAFE.address), await provider.getBlockNumber())
     const updates = await tableUpdates(SAFE.address, nonce, executed) // shared with migration.ts
     const hit = updates[0]
     check(!!hit, hit ? `the Safe executed the table-${hit.table} canary at nonce ${hit.nonce} (tx ${hit.txHash}, block ${hit.block})` : `no ExecutionSuccess for the canary on ${SAFE.address} at any nonce below ${nonce}`)

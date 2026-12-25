@@ -2,7 +2,7 @@
 // The tier tables are pinned literals, not derived from live state: regenerating
 // after a table change must never turn the new table into the new baseline.
 import { ethers } from 'ethers'
-import { ABI, ADDR, codeHash, getLogs, mapLimit, must, NON_HOLDER, pinnedHead, provider, simulate } from './lib'
+import { ABI, ADDR, codeHash, getLogs, mapLimit, must, NON_HOLDER, pinnedHead, provider, simulate, ZERO } from './lib'
 
 // Chosen from the 90-day survey (discount-pilot.md, "Pilot pools"). VINU/VIR 0.3%
 // (0xd93f…7a2A) was the first choice until its only position was withdrawn at block
@@ -25,7 +25,6 @@ function parsePilotPools(env: string | undefined): string[] {
 }
 export const PILOT_POOLS = parsePilotPools(process.env.PILOT_POOLS)
 export const PILOT_DISCOUNT = ADDR.tieredUnreferenced
-export const ZERO = ethers.constants.AddressZero
 
 export type Tier = { threshold: string; discountBps: number }
 const vinu = (n: string) => ethers.utils.parseUnits(n, 18).toString()
@@ -143,7 +142,7 @@ async function vinuHolderScan(): Promise<string[]> {
     if (transfers.to < head) { await scanTransfers(transfers.to + 1, head, transfers.first); transfers.to = head }
     // a prefetch past the pin cannot happen (it runs before pinning), but the filter keeps the set exactly "up to head"
     const all = [...transfers.first].filter(([, b]) => b <= head).map(([a]) => a)
-    const eoa = await mapLimit(all, 8, async a => ((await codeHash(a)).size === 0 && a !== ethers.constants.AddressZero ? a : null))
+    const eoa = await mapLimit(all, 8, async a => ((await codeHash(a)).size === 0 && a !== ZERO ? a : null))
     return eoa.filter((a): a is string => a !== null)
 }
 
@@ -185,25 +184,27 @@ export async function pickHolder(traders: string[], tiers: Tier[] | null, need: 
         const vinu = BigInt(tiers![Math.min(2, tiers!.length - 1)].threshold)
         return { address: FALLBACK_HOLDER, vinu, source: 'fork-funded', qualifies: true, funding: await fundVinu(FALLBACK_HOLDER, vinu), ...(requested ? { requested } : {}), note }
     }
-    const own = [...new Set(traders.map(a => ethers.utils.getAddress(a)))]
+    const survey = () => [...new Set(traders.map(a => ethers.utils.getAddress(a)))] // read only when a trader is needed
     const live = async () => {
-        const best = await largest([...new Set([...own, ...(await vinuHolderScan())])])
+        const best = await largest([...new Set([...survey(), ...(await vinuHolderScan())])])
         return reaches(best.vinu) ? best : null
     }
     const env = holderPin()
     if (env) {
         const address = ethers.utils.getAddress(env)
-        if (address === ethers.constants.AddressZero) throw new Error('PILOT_HOLDER is the zero address')
+        if (address === ZERO) throw new Error('PILOT_HOLDER is the zero address')
         if ((await codeHash(address)).size > 0) throw new Error(`PILOT_HOLDER ${address} is a contract: the discount keys on tx.origin, so the holder must be an EOA`)
         const vinu = await vinuOf(address)
         if (!need || !tiers || reaches(vinu)) return { address, vinu, source: 'PILOT_HOLDER', qualifies: reaches(vinu), funding: null }
         // a qualifying survey trader is enough to name a better live address: no Transfer scan
+        const own = survey()
         const trader = own.length ? await largest(own) : null
         if (trader && reaches(trader.vinu)) return { address, vinu, source: 'PILOT_HOLDER', qualifies: false, funding: null, betterLive: trader.address }
         const other = await live()
         if (other) return { address, vinu, source: 'PILOT_HOLDER', qualifies: false, funding: null, betterLive: other.address }
         return fallback(`PILOT_HOLDER ${address} reaches no tier and no live address does`, address)
     }
+    const own = survey()
     const best = own.length ? await largest(own) : null
     if (best && (!need || !tiers || reaches(best.vinu))) return { ...best, source: 'trader', qualifies: reaches(best.vinu), funding: null }
     if (!need || !tiers) {

@@ -3,6 +3,7 @@
 // audit.ts requires of them from its own derivation, what check.ts ownership and check.ts pools conclude, and what a
 // start refuses. Every expectation is written by hand. Inputs are synthetic; where a decision reads the chain, the
 // fake chain (fake-chain.ts) serves it. No network. The packet's printed gates are tested in holder.spec.ts.
+import fs from 'fs' // the default import is the real module, so a test can replace readFileSync
 import * as path from 'path'
 import { expect } from 'chai'
 import { FakeChain, FakeState, install } from './fake-chain'
@@ -280,6 +281,41 @@ describe('owner-actions packet per chain state (offline)', function () {
             })
             expect(out).to.deep.equal(['ok   first part', 'FAIL a problem in the second part', 'ok   third part'])
             expect(results).to.deep.equal([true, false, true, false])
+        })
+
+        /** Runs `fn` while files read from docs/owner-actions go through `edit`. */
+        async function withDocs<T>(edit: (file: string, text: string) => string, fn: () => Promise<T>) {
+            const docs = path.resolve(__dirname, '..', '..', 'docs', 'owner-actions')
+            const real = fs.readFileSync
+            ;(fs as any).readFileSync = (p: any, ...a: [any]) => {
+                const text = real(p, ...a)
+                return typeof p === 'string' && p.startsWith(docs + path.sep) ? edit(path.relative(docs, p), String(text)) : text
+            }
+            try { return await fn() } finally { fs.readFileSync = real }
+        }
+
+        it('prints ok for a payload only if every check of that payload passed', async () => {
+            const uninstall = install(new FakeChain(chain({ pools: { ...chain().pools, [P2]: { ...chain().pools[P2], liquidity: '0' } } })))
+            try {
+                const { auditCalldata } = load('audit.ts')
+                const { ABI } = require(path.join(OA, 'lib'))
+                const batch = { safeTransactions: [P1, P2].map(p => ({ to: ADDR.ofm, data: ABI.ofm.encodeFunctionData('setFeeManagerOverride', [p, TD2]) })) }
+                const out = await printed(() => withDocs(f => (f === 'safe-tx-batch.json' ? JSON.stringify(batch) : '{}'), auditCalldata))
+                expect(out.length).to.equal(2)
+                expect(out[0]).to.match(/^ok   setFeeManagerOverride/) // the live pool
+                expect(out[1]).to.match(new RegExp(`^FAIL .*pilot ON file for pool ${P2}: no liquidity`)) // the dry pool, and no ok after it
+            } finally { uninstall() }
+        })
+
+        it('prints ok for the links only if every link resolves', async () => {
+            const { auditLinks } = load('audit.ts')
+            const run = (added: string) => printed(() => withDocs((f, text) => (f === 'README.md' ? text + added : text), async () => auditLinks()))
+            const clean = await run('')
+            expect(clean.length).to.equal(1)
+            expect(clean[0]).to.match(/^ok   \d+ Markdown links checked, none broken$/)
+            const broken = await run('\n[x](no-such-file.md)\n')
+            expect(broken.length).to.equal(1)
+            expect(broken[0]).to.match(/^FAIL README\.md:\d+: link no-such-file\.md does not resolve$/)
         })
     })
 

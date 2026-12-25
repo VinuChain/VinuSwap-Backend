@@ -29,11 +29,11 @@
 //    file does exactly what its name says (plan-constants expectedSafeAction: target,
 //    calldata, UI name, the table or pool state it leaves), for the batch's pool selection,
 //    which must be this run's, and only actions its PILOT_INTENT allows (start: canary, table B
-//    and ON, never OFF; stop: OFF for a pool that is on; ownership: the canary); each file's functionName and inputInfo (count,
-//    names, types, values) match its calldata; safeTxHash read from the Safe and recomputed
-//    off chain; the signing path simulated, including a VinuSafe UI executor. What PACKET.md
-//    shows and prints is reconciled with this run: the Safe (threshold, owners, nonce, verified
-//    live), the command environment (plan-constants runEnv), each file's recorded signing path
+//    and ON, never OFF; stop: OFF for a pool that is on; ownership: the canary); each file's
+//    functionName and inputInfo (count, names, types, values) match its calldata; safeTxHash
+//    read from the Safe and recomputed off chain; the signing path simulated, including a
+//    VinuSafe UI executor. What PACKET.md shows and prints is reconciled with this run: the
+//    Safe (threshold, owners, nonce, verified live), the command environment (plan-constants runEnv), each file's recorded signing path
 //    and gas, and for start/ownership the canary, the ownership counts and the evidence holder.
 // 2. Addresses: every full address in the Markdown docs is checksum-checked and
 //    classified live (contract / EOA / VINU-only holder); one with no code, nonce, native or
@@ -68,10 +68,10 @@
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
-import { ABI, ADDR, assertChain, call, CHAIN_ID, mapLimit, must, NOT_OWNER, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson } from './lib'
-import { APPROVED_PILOT_POOLS, FALLBACK_HOLDER, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable, ZERO } from './pilot-constants'
+import { ABI, ADDR, assertChain, call, CHAIN_ID, mapLimit, must, NOT_OWNER, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson, ZERO } from './lib'
+import { APPROVED_PILOT_POOLS, FALLBACK_HOLDER, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable } from './pilot-constants'
 import { expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, factoryPoolList, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates } from './plan-constants'
-import { executedSafeTxHashes, simulateSafeExec, targetSafe, verifySafe } from './safe-constants'
+import { executedSafeTxHashes, safeCreatedBlock, simulateSafeExec, targetSafe, verifySafe } from './safe-constants'
 import { render as renderPacket } from './packet'
 
 const DOCS = path.join(__dirname, '../../docs/owner-actions')
@@ -168,7 +168,7 @@ async function sim(from: string, to: string, data: string, override?: string) {
 }
 
 
-async function auditCalldata() {
+export async function auditCalldata() {
     const payloads = collect()
     const out: any[] = []
     for (const p of payloads) {
@@ -180,7 +180,7 @@ async function auditCalldata() {
         const why = intent(p.to, d.signature, d.args)
         if (why) fail(`${label}: ${why}`)
         const owner: string | null = await call(p.to, ABI.ownable, 'owner')
-        if (!owner) { fail(`${label}: target has no owner()`); continue }
+        if (!owner) { fail(`${label}: target has no owner()`); out.push({ ...p, decoded: d, currentOwner: null }); continue }
         const fromOwner = await sim(owner, p.to, p.data)
         if (!fromOwner.ok) fail(`${label}: reverts from current owner ${owner}: ${fromOwner.error}`)
         let fromSafe: any = null
@@ -465,8 +465,7 @@ async function auditSafeFiles(head: number) {
         if (foreignLive.length) fail(`pilot pools ${foreignLive.map(p => `${p} (override ${liveOverride[p]})`).join(', ')} carry a foreign override (neither 0x0 nor TieredDiscount #2): a ${intent} batch assumes none; investigate, or regenerate with PILOT_INTENT=stop`)
         // the canary the packet reports (and whose check.ts canary gate it prints), from the Safe's own ExecutionSuccess logs
         const snapshot = JSON.parse(fs.readFileSync(path.join(DOCS, 'state-snapshot.json'), 'utf8'))
-        const created = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE)?.createdBlock ?? 0
-        const updates = await tableUpdates(SAFE, nonce, await executedSafeTxHashes(SAFE, created, head))
+        const updates = await tableUpdates(SAFE, nonce, await executedSafeTxHashes(SAFE, safeCreatedBlock(snapshot, SAFE), head))
         const canaryLive = updates.length ? { done: true, ...updates[0] } : { done: false }
         if (!same(batch.state.canary, canaryLive)) fail(`safe-tx-batch.json records the canary as ${JSON.stringify(batch.state.canary)}, live ${JSON.stringify(canaryLive)}: regenerate with migration.ts`)
         // migration.ts's drift rule: TieredDiscount #2 must hold the table the Safe's last update set (table A before any)
@@ -495,7 +494,7 @@ async function auditSafeFiles(head: number) {
             if (!allowed.includes(want.kind)) fail(`${t.file}: a ${want.kind} file in a PILOT_INTENT=${intent} batch`)
             if (want.kind === 'on' && liveOverride[want.pool!] !== ZERO) fail(`${t.file}: ON for ${want.pool}, which is not off now (override ${liveOverride[want.pool!]})`)
             if (want.kind === 'off' && intent === 'stop' && liveOverride[want.pool!] !== PILOT_DISCOUNT) fail(`${t.file}: stop OFF for ${want.pool}, which is not on now (override ${liveOverride[want.pool!]})`)
-            if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, 0x0000000000000000000000000000000000000000)`)
+            if (want.kind === 'off' && intent === 'stop' && ofmOwner !== SAFE) fail(`${t.file}: the OverridableFeeManager is owned by ${ofmOwner}, not the Safe, so the Safe cannot execute this OFF; ${ofmOwner} must send setFeeManagerOverride(${want.pool}, ${ZERO})`)
             // start and ownership batches fail once on the default above; a stop checks it per OFF file
             if (want.kind === 'off' && intent === 'stop' && ofmDefault !== ADDR.noDiscount) fail(`${t.file}: OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount: an override cleared by OFF falls back to it, so the pilot cannot be switched off (setDefaultFeeManager(${ADDR.noDiscount}) first)`)
             if (!same(t.stateAfter, expectedAfter[t.file])) fail(`${t.file}: records stateAfter ${JSON.stringify(t.stateAfter)}, but the state after it is ${JSON.stringify(expectedAfter[t.file])} (derived from live state): its "Check after it executes" would assert the wrong state`)
@@ -537,7 +536,7 @@ async function auditSafeFiles(head: number) {
     return { files: out, ignored: IGNORED_FILES, poolScanBlock }
 }
 
-function auditLinks() {
+export function auditLinks() {
     const okIfClean = startPart()
     const links: any[] = []
     for (const f of MD_FILES) {
