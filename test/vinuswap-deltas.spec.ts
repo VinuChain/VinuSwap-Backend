@@ -11,6 +11,7 @@ import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { encodePath } from './periphery/shared/path'
 import { encodePriceSqrt, MaxUint128 } from './core/shared/utilities'
 import { extractJSONFromURI } from './periphery/shared/extractJSONFromURI'
+import { KNOWN_FACTORY_INIT_CODE_HASHES } from '../scripts/main_scripts/preflight'
 
 chai.use(chaiAsPromised)
 const expect = chai.expect
@@ -25,7 +26,6 @@ const EIP170_LIMIT = 24576
 // VinuChain mainnet (chainId 207) truth, verified by read-only eth_call in the audit.
 const LIVE = {
     factory: '0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe',
-    initCodeHash: '0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e',
     usdt: '0xc0264277fcca5fcfabd41a8bc01c1fcaf8383e41',
     wvc: '0xed8c5530a0a086a12f57275728128a60dff04230',
     wvcUsdtPool: '0x2f50d5E141A5B9F148187008DE4795A4Be407112',
@@ -301,8 +301,7 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             const artifact = await hre.artifacts.readArtifact('VinuSwapPool')
             expect(artifact.abi.some((item) => item.name === 'flash')).to.be.false
             const selector = ethers.utils.id('flash(address,uint256,uint256,bytes)').slice(2, 10)
-            expect(artifact.deployedBytecode.toLowerCase()).to.not.include('63' + selector) // PUSH4 <selector>
-            expect(artifact.deployedBytecode.toLowerCase()).to.not.include(selector)
+            expect(artifact.deployedBytecode.toLowerCase()).to.not.include(selector) // a dispatcher would hold PUSH4 <selector>
         })
 
         it('every deployable non-test artifact fits EIP-170 (24576 bytes)', function () {
@@ -323,7 +322,7 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
         it('derives the live WVC/USDT pool from the live factory + init code hash (pure CREATE2, no RPC)', function () {
             const [token0, token1] = LIVE.usdt < LIVE.wvc ? [LIVE.usdt, LIVE.wvc] : [LIVE.wvc, LIVE.usdt]
             const salt = ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'address', 'uint24'], [token0, token1, 3000]))
-            expect(ethers.utils.getCreate2Address(LIVE.factory, salt, LIVE.initCodeHash)).to.equal(LIVE.wvcUsdtPool)
+            expect(ethers.utils.getCreate2Address(LIVE.factory, salt, KNOWN_FACTORY_INIT_CODE_HASHES[LIVE.factory])).to.equal(LIVE.wvcUsdtPool)
 
             // The local build's hash is a different value and must NOT reproduce the live pool.
             const source = fs.readFileSync(path.resolve(__dirname, '../contracts/periphery/libraries/PoolAddress.sol'), 'utf8')

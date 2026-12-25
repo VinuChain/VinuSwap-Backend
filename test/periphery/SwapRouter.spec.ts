@@ -1,5 +1,6 @@
-import { BigNumber, constants, Contract, ContractTransaction, Wallet } from 'ethers'
+import { BigNumber, constants, Contract, ContractTransaction } from 'ethers'
 import { ethers } from 'hardhat'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { expect } from 'chai'
 import completeFixture from './shared/completeFixture'
 import {
@@ -12,10 +13,9 @@ import {
 } from '../core/shared/utilities'
 import { encodePath } from './shared/path'
 
-describe('SwapRouter', function () {
-  this.timeout(40000)
-  let wallet: Wallet
-  let trader: Wallet
+describe('SwapRouter', () => {
+  let wallet: SignerWithAddress
+  let trader: SignerWithAddress
 
   const swapRouterFixture = async () => {
     const { weth9, factory, router, tokens, nft } = await completeFixture()
@@ -54,8 +54,8 @@ describe('SwapRouter', function () {
   }>
 
 
-  before('create fixture loader', async () => {
-    ;[wallet, trader] = await (ethers as any).getSigners()
+  before('get signers and deploy the fee manager', async () => {
+    ;[wallet, trader] = await ethers.getSigners()
     const noDiscountFactory = await ethers.getContractFactory('NoDiscount')
     noDiscount = await noDiscountFactory.deploy()
     poolFactory = await ethers.getContractFactory('VinuSwapPool')
@@ -94,12 +94,13 @@ describe('SwapRouter', function () {
     }
   })
 
-  // ensure the swap router never ends up with a balance
-  afterEach('load fixture', async () => {
+  afterEach('check the router holds no balance', async () => {
     const balances = await getBalances(router.address)
-    expect(Object.values(balances).every((b) => b.eq(0))).to.be.eq(true)
+    for (const [token, tokenBalance] of Object.entries(balances)) {
+      expect(tokenBalance, token).to.be.eq(0)
+    }
     const balance = await ethers.provider.getBalance(router.address)
-    expect(balance.eq(0)).to.be.eq(true)
+    expect(balance).to.be.eq(0)
   })
 
   describe('swaps', () => {
@@ -171,7 +172,6 @@ describe('SwapRouter', function () {
         await expect(router.connect(trader).exactInput(params, { value })).to.be.revertedWith('Too little received')
         params.amountOutMinimum -= 1
 
-        // optimized for the gas test
         return data.length === 1
           ? router.connect(trader).exactInput(params, { value })
           : router.connect(trader).multicall(data, { value })
@@ -181,13 +181,11 @@ describe('SwapRouter', function () {
         it('0 -> 1', async () => {
           const pool = await factory.getPool(tokens[0].address, tokens[1].address, FeeAmount.MEDIUM)
 
-          // get balances before
           const poolBefore = await getBalances(pool)
           const traderBefore = await getBalances(trader.address)
 
           await exactInput(tokens.slice(0, 2).map((token) => token.address))
 
-          // get balances after
           const poolAfter = await getBalances(pool)
           const traderAfter = await getBalances(trader.address)
 
@@ -200,7 +198,6 @@ describe('SwapRouter', function () {
         it('1 -> 0', async () => {
           const pool = await factory.getPool(tokens[1].address, tokens[0].address, FeeAmount.MEDIUM)
 
-          // get balances before
           const poolBefore = await getBalances(pool)
           const traderBefore = await getBalances(trader.address)
 
@@ -211,7 +208,6 @@ describe('SwapRouter', function () {
               .map((token) => token.address)
           )
 
-          // get balances after
           const poolAfter = await getBalances(pool)
           const traderAfter = await getBalances(trader.address)
 
@@ -259,7 +255,6 @@ describe('SwapRouter', function () {
           )
             .to.emit(tokens[0], 'Transfer')
             .to.emit(tokens[1], 'Transfer')
-            .to.emit(tokens[1], 'Transfer')
             .to.emit(tokens[2], 'Transfer')
         })
       })
@@ -273,7 +268,6 @@ describe('SwapRouter', function () {
           it('WETH9 -> 0', async () => {
             const pool = await factory.getPool(weth9.address, tokens[0].address, FeeAmount.MEDIUM)
 
-            // get balances before
             const poolBefore = await getBalances(pool)
             const traderBefore = await getBalances(trader.address)
 
@@ -281,7 +275,6 @@ describe('SwapRouter', function () {
               .to.emit(weth9, 'Deposit')
               .withArgs(router.address, 3)
 
-            // get balances after
             const poolAfter = await getBalances(pool)
             const traderAfter = await getBalances(trader.address)
 
@@ -314,7 +307,6 @@ describe('SwapRouter', function () {
           it('0 -> WETH9', async () => {
             const pool = await factory.getPool(tokens[0].address, weth9.address, FeeAmount.MEDIUM)
 
-            // get balances before
             const poolBefore = await getBalances(pool)
             const traderBefore = await getBalances(trader.address)
 
@@ -322,7 +314,6 @@ describe('SwapRouter', function () {
               .to.emit(weth9, 'Withdrawal')
               .withArgs(router.address, 1)
 
-            // get balances after
             const poolAfter = await getBalances(pool)
             const traderAfter = await getBalances(trader.address)
 
@@ -332,14 +323,12 @@ describe('SwapRouter', function () {
           })
 
           it('0 -> 1 -> WETH9', async () => {
-            // get balances before
             const traderBefore = await getBalances(trader.address)
 
             await expect(exactInput([tokens[0].address, tokens[1].address, weth9.address], 5))
               .to.emit(weth9, 'Withdrawal')
               .withArgs(router.address, 1)
 
-            // get balances after
             const traderAfter = await getBalances(trader.address)
 
             expect(traderAfter.token0).to.be.eq(traderBefore.token0.sub(5))
@@ -353,8 +342,7 @@ describe('SwapRouter', function () {
         tokenIn: string,
         tokenOut: string,
         amountIn: number = 3,
-        amountOutMinimum: number = 1,
-        sqrtPriceLimitX96?: BigNumber
+        amountOutMinimum: number = 1
       ): Promise<ContractTransaction> {
         const inputIsWETH = weth9.address === tokenIn
         const outputIsWETH9 = tokenOut === weth9.address
@@ -366,7 +354,7 @@ describe('SwapRouter', function () {
           tokenOut,
           fee: FeeAmount.MEDIUM,
           sqrtPriceLimitX96:
-            sqrtPriceLimitX96 ?? tokenIn.toLowerCase() < tokenOut.toLowerCase()
+            tokenIn.toLowerCase() < tokenOut.toLowerCase()
               ? BigNumber.from('4295128740')
               : BigNumber.from('1461446703485210103287273052203988822378723970341'),
           recipient: outputIsWETH9 ? constants.AddressZero : trader.address,
@@ -386,7 +374,6 @@ describe('SwapRouter', function () {
         )
         params.amountOutMinimum -= 1
 
-        // optimized for the gas test
         return data.length === 1
           ? router.connect(trader).exactInputSingle(params, { value })
           : router.connect(trader).multicall(data, { value })
@@ -395,13 +382,11 @@ describe('SwapRouter', function () {
       it('0 -> 1', async () => {
         const pool = await factory.getPool(tokens[0].address, tokens[1].address, FeeAmount.MEDIUM)
 
-        // get balances before
         const poolBefore = await getBalances(pool)
         const traderBefore = await getBalances(trader.address)
 
         await exactInputSingle(tokens[0].address, tokens[1].address)
 
-        // get balances after
         const poolAfter = await getBalances(pool)
         const traderAfter = await getBalances(trader.address)
 
@@ -414,13 +399,11 @@ describe('SwapRouter', function () {
       it('1 -> 0', async () => {
         const pool = await factory.getPool(tokens[1].address, tokens[0].address, FeeAmount.MEDIUM)
 
-        // get balances before
         const poolBefore = await getBalances(pool)
         const traderBefore = await getBalances(trader.address)
 
         await exactInputSingle(tokens[1].address, tokens[0].address)
 
-        // get balances after
         const poolAfter = await getBalances(pool)
         const traderAfter = await getBalances(trader.address)
 
@@ -439,7 +422,6 @@ describe('SwapRouter', function () {
           it('WETH9 -> 0', async () => {
             const pool = await factory.getPool(weth9.address, tokens[0].address, FeeAmount.MEDIUM)
 
-            // get balances before
             const poolBefore = await getBalances(pool)
             const traderBefore = await getBalances(trader.address)
 
@@ -447,7 +429,6 @@ describe('SwapRouter', function () {
               .to.emit(weth9, 'Deposit')
               .withArgs(router.address, 3)
 
-            // get balances after
             const poolAfter = await getBalances(pool)
             const traderAfter = await getBalances(trader.address)
 
@@ -468,7 +449,6 @@ describe('SwapRouter', function () {
           it('0 -> WETH9', async () => {
             const pool = await factory.getPool(tokens[0].address, weth9.address, FeeAmount.MEDIUM)
 
-            // get balances before
             const poolBefore = await getBalances(pool)
             const traderBefore = await getBalances(trader.address)
 
@@ -476,7 +456,6 @@ describe('SwapRouter', function () {
               .to.emit(weth9, 'Withdrawal')
               .withArgs(router.address, 1)
 
-            // get balances after
             const poolAfter = await getBalances(pool)
             const traderAfter = await getBalances(trader.address)
 
@@ -523,13 +502,11 @@ describe('SwapRouter', function () {
         it('0 -> 1', async () => {
           const pool = await factory.getPool(tokens[0].address, tokens[1].address, FeeAmount.MEDIUM)
 
-          // get balances before
           const poolBefore = await getBalances(pool)
           const traderBefore = await getBalances(trader.address)
 
           await exactOutput(tokens.slice(0, 2).map((token) => token.address))
 
-          // get balances after
           const poolAfter = await getBalances(pool)
           const traderAfter = await getBalances(trader.address)
 
@@ -542,7 +519,6 @@ describe('SwapRouter', function () {
         it('1 -> 0', async () => {
           const pool = await factory.getPool(tokens[1].address, tokens[0].address, FeeAmount.MEDIUM)
 
-          // get balances before
           const poolBefore = await getBalances(pool)
           const traderBefore = await getBalances(trader.address)
 
@@ -553,7 +529,6 @@ describe('SwapRouter', function () {
               .map((token) => token.address)
           )
 
-          // get balances after
           const poolAfter = await getBalances(pool)
           const traderAfter = await getBalances(trader.address)
 
@@ -614,7 +589,6 @@ describe('SwapRouter', function () {
           it('WETH9 -> 0', async () => {
             const pool = await factory.getPool(weth9.address, tokens[0].address, FeeAmount.MEDIUM)
 
-            // get balances before
             const poolBefore = await getBalances(pool)
             const traderBefore = await getBalances(trader.address)
 
@@ -622,7 +596,6 @@ describe('SwapRouter', function () {
               .to.emit(weth9, 'Deposit')
               .withArgs(router.address, 3)
 
-            // get balances after
             const poolAfter = await getBalances(pool)
             const traderAfter = await getBalances(trader.address)
 
@@ -655,7 +628,6 @@ describe('SwapRouter', function () {
           it('0 -> WETH9', async () => {
             const pool = await factory.getPool(tokens[0].address, weth9.address, FeeAmount.MEDIUM)
 
-            // get balances before
             const poolBefore = await getBalances(pool)
             const traderBefore = await getBalances(trader.address)
 
@@ -663,7 +635,6 @@ describe('SwapRouter', function () {
               .to.emit(weth9, 'Withdrawal')
               .withArgs(router.address, 1)
 
-            // get balances after
             const poolAfter = await getBalances(pool)
             const traderAfter = await getBalances(trader.address)
 
@@ -673,14 +644,12 @@ describe('SwapRouter', function () {
           })
 
           it('0 -> 1 -> WETH9', async () => {
-            // get balances before
             const traderBefore = await getBalances(trader.address)
 
             await expect(exactOutput([tokens[0].address, tokens[1].address, weth9.address], 1, 5))
               .to.emit(weth9, 'Withdrawal')
               .withArgs(router.address, 1)
 
-            // get balances after
             const traderAfter = await getBalances(trader.address)
 
             expect(traderAfter.token0).to.be.eq(traderBefore.token0.sub(5))
@@ -694,8 +663,7 @@ describe('SwapRouter', function () {
         tokenIn: string,
         tokenOut: string,
         amountOut: number = 1,
-        amountInMaximum: number = 3,
-        sqrtPriceLimitX96?: BigNumber
+        amountInMaximum: number = 3
       ): Promise<ContractTransaction> {
         const inputIsWETH9 = tokenIn === weth9.address
         const outputIsWETH9 = tokenOut === weth9.address
@@ -711,7 +679,7 @@ describe('SwapRouter', function () {
           amountOut,
           amountInMaximum,
           sqrtPriceLimitX96:
-            sqrtPriceLimitX96 ?? tokenIn.toLowerCase() < tokenOut.toLowerCase()
+            tokenIn.toLowerCase() < tokenOut.toLowerCase()
               ? BigNumber.from('4295128740')
               : BigNumber.from('1461446703485210103287273052203988822378723970341'),
         }
@@ -733,13 +701,11 @@ describe('SwapRouter', function () {
       it('0 -> 1', async () => {
         const pool = await factory.getPool(tokens[0].address, tokens[1].address, FeeAmount.MEDIUM)
 
-        // get balances before
         const poolBefore = await getBalances(pool)
         const traderBefore = await getBalances(trader.address)
 
         await exactOutputSingle(tokens[0].address, tokens[1].address)
 
-        // get balances after
         const poolAfter = await getBalances(pool)
         const traderAfter = await getBalances(trader.address)
 
@@ -752,13 +718,11 @@ describe('SwapRouter', function () {
       it('1 -> 0', async () => {
         const pool = await factory.getPool(tokens[1].address, tokens[0].address, FeeAmount.MEDIUM)
 
-        // get balances before
         const poolBefore = await getBalances(pool)
         const traderBefore = await getBalances(trader.address)
 
         await exactOutputSingle(tokens[1].address, tokens[0].address)
 
-        // get balances after
         const poolAfter = await getBalances(pool)
         const traderAfter = await getBalances(trader.address)
 
@@ -777,7 +741,6 @@ describe('SwapRouter', function () {
           it('WETH9 -> 0', async () => {
             const pool = await factory.getPool(weth9.address, tokens[0].address, FeeAmount.MEDIUM)
 
-            // get balances before
             const poolBefore = await getBalances(pool)
             const traderBefore = await getBalances(trader.address)
 
@@ -785,7 +748,6 @@ describe('SwapRouter', function () {
               .to.emit(weth9, 'Deposit')
               .withArgs(router.address, 3)
 
-            // get balances after
             const poolAfter = await getBalances(pool)
             const traderAfter = await getBalances(trader.address)
 
@@ -806,7 +768,6 @@ describe('SwapRouter', function () {
           it('0 -> WETH9', async () => {
             const pool = await factory.getPool(tokens[0].address, weth9.address, FeeAmount.MEDIUM)
 
-            // get balances before
             const poolBefore = await getBalances(pool)
             const traderBefore = await getBalances(trader.address)
 
@@ -814,7 +775,6 @@ describe('SwapRouter', function () {
               .to.emit(weth9, 'Withdrawal')
               .withArgs(router.address, 1)
 
-            // get balances after
             const poolAfter = await getBalances(pool)
             const traderAfter = await getBalances(trader.address)
 
@@ -853,7 +813,7 @@ describe('SwapRouter', function () {
         await router.connect(trader).multicall(data)
 
         const balance = await tokens[1].balanceOf(feeRecipient)
-        expect(balance.eq(1)).to.be.eq(true)
+        expect(balance).to.be.eq(1)
       })
 
       it('#unwrapWETH9WithFee', async () => {
@@ -881,7 +841,7 @@ describe('SwapRouter', function () {
 
         await router.connect(trader).multicall(data)
         const endBalance = await ethers.provider.getBalance(feeRecipient)
-        expect(endBalance.sub(startBalance).eq(1)).to.be.eq(true)
+        expect(endBalance.sub(startBalance)).to.be.eq(1)
       })
     })
   })
