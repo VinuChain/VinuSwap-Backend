@@ -6,7 +6,6 @@ import chaiAsPromised from "chai-as-promised"
 
 
 import hre from 'hardhat'
-hre.tracer.enabled = false
 
 import { ethers } from "hardhat"
 import type { ContractFactory } from "ethers"
@@ -109,13 +108,27 @@ describe('test SDK', function () {
 
         erc20Blueprint = await hre.ethers.getContractFactory('MockERC20')
 
+        // Park the deployer on a nonce whose next two CREATE addresses sort differently as checksummed strings
+        // than numerically (as test/scripts.spec.ts does), so the token sort below is exercised on every run
+        // instead of depending on how many contracts earlier files in this Mocha run deployed.
+        const orderDisagrees = (x: string, y: string) => (x > y) !== (BigInt(x) > BigInt(y))
+        for (let i = 0; ; i++) {
+            const nonce = await deployer.getTransactionCount()
+            const [x, y] = [nonce, nonce + 1].map((n) => ethers.utils.getContractAddress({ from: deployer.address, nonce: n }))
+            if (orderDisagrees(x, y)) break
+            if (i === 1000) throw new Error('no nonce within 1000 where checksummed and numeric address order disagree')
+            await deployer.sendTransaction({ to: deployer.address })
+        }
+
         token0Contract = await erc20Blueprint.deploy()
         token1Contract = await erc20Blueprint.deploy()
 
-        // token1Contract.address is always greater than token0Contract.address
-        if (token0Contract.address > token1Contract.address) {
+        // token1Contract.address is always greater than token0Contract.address. Compare as numbers: checksummed
+        // addresses are mixed-case, so string order differs from the pool's order for some deploy nonces.
+        if (BigInt(token0Contract.address) > BigInt(token1Contract.address)) {
             [token0Contract, token1Contract] = [token1Contract, token0Contract]
         }
+        if (!orderDisagrees(token0Contract.address, token1Contract.address)) throw new Error('token pair does not exercise the sort')
 
         TOKEN_0 = token0Contract.address
         TOKEN_1 = token1Contract.address

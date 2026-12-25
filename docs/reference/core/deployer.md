@@ -12,11 +12,11 @@ The deployer is responsible for:
 
 ## How It Works
 
-The deployer uses a transient storage pattern to pass parameters to newly created pools:
+The deployer passes parameters to a new pool through its own storage:
 
 ```
 1. Factory calls deploy() with parameters
-2. Deployer stores parameters in transient storage
+2. Deployer writes the parameters to its storage variables
 3. Deployer creates pool using CREATE2 with salt
 4. Pool constructor calls back to deployer.parameters()
 5. Pool retrieves its configuration from deployer
@@ -105,44 +105,13 @@ bytes32 salt = keccak256(abi.encode(token0, token1, fee));
 
 ### Off-Chain Address Computation
 
-```javascript
-const { ethers } = require('ethers');
-
-function computePoolAddress(factory, token0, token1, fee) {
-    // Token addresses must be sorted
-    if (token0.toLowerCase() > token1.toLowerCase()) {
-        [token0, token1] = [token1, token0];
-    }
-
-    const POOL_INIT_CODE_HASH = '0x...'; // From PoolInitHelper
-
-    const salt = ethers.utils.keccak256(
-        ethers.utils.defaultAbiCoder.encode(
-            ['address', 'address', 'uint24'],
-            [token0, token1, fee]
-        )
-    );
-
-    return ethers.utils.getCreate2Address(
-        factory,
-        salt,
-        POOL_INIT_CODE_HASH
-    );
-}
-```
+See [PoolAddress Library](../libraries/pool-address.md#javascript-implementation) for the JavaScript function, the init code hashes and a worked example.
 
 ## PoolInitHelper
 
-The `PoolInitHelper` contract provides the init code hash needed for address computation:
+The `PoolInitHelper` contract returns the init code hash of the `VinuSwapPool` it was compiled with. For the live factory, use the [published hash](../libraries/pool-address.md#init-code-hashes).
 
 **Source:** `contracts/extra/PoolInitHelper.sol`
-
-```solidity
-contract PoolInitHelper {
-    bytes32 public constant POOL_INIT_CODE_HASH =
-        keccak256(type(VinuSwapPool).creationCode);
-}
-```
 
 ### Getting the Init Code Hash
 
@@ -156,29 +125,11 @@ const poolInitHelper = new ethers.Contract(
 const initCodeHash = await poolInitHelper.getInitCodeHash();
 ```
 
-## Interface
-
-```solidity
-interface IVinuSwapPoolDeployer {
-    function parameters()
-        external
-        view
-        returns (
-            address factory,
-            address token0,
-            address token1,
-            uint24 fee,
-            int24 tickSpacing,
-            address feeManager
-        );
-}
-```
-
 ## Security Considerations
 
 1. **Inheritance**: The deployer is inherited by the factory, not a standalone contract.
 
-2. **Parameter Storage**: Parameters are stored in internal variables and overwritten on each deployment. Since `deploy()` is internal and only callable by the factory, the parameters cannot be manipulated externally.
+2. **Parameter Storage**: Parameters are stored in internal variables, overwritten on each deployment and never cleared. Since `deploy()` is internal and only callable by the factory, the parameters cannot be manipulated externally.
 
 3. **Deterministic Addresses**: The CREATE2 pattern ensures pool addresses can be computed without querying the chain.
 

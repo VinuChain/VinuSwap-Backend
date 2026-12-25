@@ -26,6 +26,8 @@ SwapRouter
 
 ## Functions
 
+The swap functions are state-changing, so ethers returns a TransactionResponse, not the amount. Use `callStatic` to preview the amount (it needs the same approval as the swap). The executed amounts are in the pool's `Swap` event.
+
 ### exactInputSingle
 
 ```solidity
@@ -85,7 +87,9 @@ const params = {
     sqrtPriceLimitX96: 0
 };
 
-const amountOut = await router.exactInputSingle(params);
+const expectedOut = await router.callStatic.exactInputSingle(params);
+const tx = await router.exactInputSingle(params);
+await tx.wait();
 ```
 
 ---
@@ -137,15 +141,19 @@ const path = ethers.utils.solidityPack(
 
 ```javascript
 const params = {
-    path: encodePath([WVC, USDT, TOKEN_C], [3000, 500]),
+    path,  // from above
     recipient: userAddress,
     deadline: Math.floor(Date.now() / 1000) + 1800,
     amountIn: ethers.utils.parseEther('1'),
     amountOutMinimum: ethers.utils.parseUnits('100', 18)
 };
 
-const amountOut = await router.exactInput(params);
+const expectedOut = await router.callStatic.exactInput(params);
+const tx = await router.exactInput(params);
+await tx.wait();
 ```
+
+**Warning:** if a pool after the first runs out of liquidity, the tokens it could not take stay in the router, where anyone can withdraw them. Check the quote for this before you send the swap. See [Partial Quotes](quoter.md#partial-quotes).
 
 ---
 
@@ -208,7 +216,9 @@ const params = {
     sqrtPriceLimitX96: 0
 };
 
-const amountIn = await router.exactOutputSingle(params);
+const expectedIn = await router.callStatic.exactOutputSingle(params);
+const tx = await router.exactOutputSingle(params);
+await tx.wait();
 ```
 
 ---
@@ -318,7 +328,8 @@ Executes multiple router calls in a single transaction.
 **Example:**
 
 ```javascript
-// Swap and unwrap in one transaction
+// Swap and unwrap in one transaction. swapParams.recipient must be the zero
+// address, so that the WVC stays in the router for unwrapWETH9.
 const calls = [
     router.interface.encodeFunctionData('exactInputSingle', [swapParams]),
     router.interface.encodeFunctionData('unwrapWETH9', [minAmount, recipient])
@@ -364,7 +375,7 @@ Calls permit only if current allowance is insufficient.
 ### Swap VC for Tokens
 
 ```javascript
-// Send VC with the transaction (will be wrapped automatically)
+// VC sent with the call is wrapped automatically
 const params = {
     tokenIn: WVC,
     tokenOut: USDT,
@@ -372,25 +383,35 @@ const params = {
     recipient: userAddress,
     deadline: deadline,
     amountIn: ethers.utils.parseEther('1'),
-    amountOutMinimum: 0,
+    amountOutMinimum: minOut,  // from a quote, less your slippage tolerance
     sqrtPriceLimitX96: 0
 };
 
-await router.exactInputSingle(params, { value: params.amountIn });
+// refundETH in the same multicall returns any VC the swap did not use;
+// otherwise anyone could take it from the router
+const calls = [
+    router.interface.encodeFunctionData('exactInputSingle', [params]),
+    router.interface.encodeFunctionData('refundETH')
+];
+
+await router.multicall(calls, { value: params.amountIn });
 ```
+
+See [Calculate Slippage](quoter.md#calculate-slippage) for `minOut`.
 
 ### Swap Tokens for VC
 
 ```javascript
-// Use ADDRESS_ZERO as recipient to trigger unwrap
+// The zero recipient keeps the WVC in the router until unwrapWETH9 sends it as VC.
+// Always unwrap in the same multicall: anyone can take WVC left in the router.
 const params = {
     tokenIn: USDT,
     tokenOut: WVC,
     fee: 3000,
-    recipient: ethers.constants.AddressZero,  // ADDRESS_ZERO
+    recipient: ethers.constants.AddressZero,
     deadline: deadline,
     amountIn: ethers.utils.parseUnits('100', 6),
-    amountOutMinimum: 0,
+    amountOutMinimum: minOut,  // from a quote, less your slippage tolerance
     sqrtPriceLimitX96: 0
 };
 
@@ -398,8 +419,8 @@ const params = {
 const calls = [
     router.interface.encodeFunctionData('exactInputSingle', [params]),
     router.interface.encodeFunctionData('unwrapWETH9', [
-        ethers.utils.parseEther('100'),  // Minimum VC
-        userAddress                       // Actual recipient
+        minOut,      // Minimum VC
+        userAddress  // Actual recipient
     ])
 ];
 
@@ -414,7 +435,7 @@ const permit = await signPermit(token, router.address, amount, deadline);
 
 // Multicall permit + swap
 const calls = [
-    router.interface.encodeFunctionData('selfPermit', [
+    router.interface.encodeFunctionData('selfPermitIfNecessary', [
         token.address,
         amount,
         deadline,
@@ -435,63 +456,10 @@ await router.multicall(calls);
 | `Transaction too old` | Deadline exceeded |
 | `Too little received` | Output below minimum |
 | `Too much requested` | Input above maximum |
-| `Invalid callback` | Callback from non-pool address |
+| `Insufficient WETH9` | `unwrapWETH9` found less WVC than `amountMinimum` |
+| `Insufficient token` | `sweepToken` found less than `amountMinimum` |
 
-## Interface
-
-```solidity
-interface ISwapRouter {
-    struct ExactInputSingleParams {
-        address tokenIn;
-        address tokenOut;
-        uint24 fee;
-        address recipient;
-        uint256 deadline;
-        uint256 amountIn;
-        uint256 amountOutMinimum;
-        uint160 sqrtPriceLimitX96;
-    }
-
-    struct ExactInputParams {
-        bytes path;
-        address recipient;
-        uint256 deadline;
-        uint256 amountIn;
-        uint256 amountOutMinimum;
-    }
-
-    struct ExactOutputSingleParams {
-        address tokenIn;
-        address tokenOut;
-        uint24 fee;
-        address recipient;
-        uint256 deadline;
-        uint256 amountOut;
-        uint256 amountInMaximum;
-        uint160 sqrtPriceLimitX96;
-    }
-
-    struct ExactOutputParams {
-        bytes path;
-        address recipient;
-        uint256 deadline;
-        uint256 amountOut;
-        uint256 amountInMaximum;
-    }
-
-    function exactInputSingle(ExactInputSingleParams calldata params)
-        external payable returns (uint256 amountOut);
-
-    function exactInput(ExactInputParams calldata params)
-        external payable returns (uint256 amountOut);
-
-    function exactOutputSingle(ExactOutputSingleParams calldata params)
-        external payable returns (uint256 amountIn);
-
-    function exactOutput(ExactOutputParams calldata params)
-        external payable returns (uint256 amountIn);
-}
-```
+A callback from an address that is not a VinuSwap pool reverts without a message.
 
 ## Related
 

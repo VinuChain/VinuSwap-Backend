@@ -33,6 +33,8 @@
 * [VinuSwapQuoter](reference/periphery/quoter.md)
 * [NonfungibleTokenPositionDescriptor](reference/periphery/position-descriptor.md)
 * [Limit-Order Settlement (spec)](limit-orders/limit-order-settlement.md)
+  * [Gas Report](limit-orders/gas-report.md)
+  * [Coverage Report](limit-orders/coverage-report.md)
 
 ## Fee Management
 
@@ -72,6 +74,7 @@
 * [Configuration](deployment/configuration.md)
 * [Ownership & Governance](OWNERSHIP.md)
 * [Mainnet Deployment Record](deployments/vinuchain-207.json)
+* [Source Verification](owner-actions/verification.md)
 
 ## Resources
 

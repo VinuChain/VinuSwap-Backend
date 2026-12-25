@@ -16,15 +16,16 @@ documented emergency procedures below, not additional smart-contract machinery.
 
 ## Ownership chain
 
-Privilege flows top-down from a single owner key through the Controller:
+One owner key holds the current Controller and its fee managers directly, and the
+pools through the Controller. It also owns a second `TieredDiscount`, the old
+Controller and contracts from abandoned generations: the
+[ownership migration plan](owner-actions/multisig-migration.md) lists all of them.
 
 ```
 Owner key (EOA)
-   │  owns
-   ▼
-Controller ──(owns via factory.setOwner)──► VinuSwapFactory ──► every pool
-   │
-   └── also owns: OverridableFeeManager ──► TieredDiscount (fee policy)
+   ├── owns Controller ──(owns via factory.setOwner)──► VinuSwapFactory ──► every pool
+   ├── owns OverridableFeeManager   (fee routing)
+   └── owns TieredDiscount          (discount table)
 ```
 
 - The **Controller** is the hub. It owns the **VinuSwapFactory**, and the factory
@@ -55,7 +56,11 @@ hashes and the legacy sets are recorded in
 ## Live state (VinuChain 207, block 14680456, 2026-08-27)
 
 Read-only `eth_call` snapshot. Re-read before acting; nothing below is enforced
-by the contracts.
+by the contracts. A later survey (block 15710768) gives the fee manager and
+override of 46 current-factory pools and six legacy pools:
+[`state-snapshot.json`](owner-actions/state-snapshot.json).
+[`discount-pilot.json`](owner-actions/discount-pilot.json) lists all 47
+current-factory pools at block 15722138.
 
 | Item | Live value |
 |------|-----------|
@@ -76,12 +81,9 @@ Running `scripts/main_scripts/set_default_discount_fee_manager.ts` against this
 state would flip every current pool from NoDiscount to the 5–75% tier table
 above. It changes live economics and requires explicit confirmation.
 
-**Owner decision item.** A second, unreferenced `TieredDiscount` exists at
-`0xE86FA507cb7E4E16DA7377baf70845D0016F65E3` (deployer nonce 258, deployed with
-the current generation; `token()` = VINU, owned by the same EOA, first tier
-1e29 wei → 5%). No script, doc or fee manager points at it. Decide whether it
-is the intended policy contract for the current generation or dead weight, and
-record the decision here; until then, `set_default_discount_fee_manager.ts`
+A second `TieredDiscount`, `0xE86FA507cb7E4E16DA7377baf70845D0016F65E3`, is the one
+the [discount pilot](owner-actions/discount-pilot.md) will use. No pool routes
+through it until the pilot is on. `set_default_discount_fee_manager.ts` still
 defaults to `0x5881…579E`.
 
 ## What each owner can do
@@ -101,6 +103,10 @@ defaults to `0x5881…579E`.
 - `transferFactoryOwnership` — reassign the factory's owner. This can **detach the
   factory from the Controller entirely**; treat it as a high-consequence action.
   Read `owner()` of the target and confirm it is a known key **before** calling.
+- `transferOwnership` (inherited from OpenZeppelin `Ownable` on Controller,
+  OverridableFeeManager and TieredDiscount) — give that contract to a new owner
+  in one step. The new owner does not have to accept, so a wrong address loses the
+  contract for good. Check the address before calling, and `owner()` after.
 - `renounceOwnership` (inherited from OpenZeppelin `Ownable` on Controller,
   OverridableFeeManager and TieredDiscount) — **never call it**. Renouncing the
   Controller leaves the factory owned by an ownerless contract: no more
@@ -202,6 +208,8 @@ from `.env.example`):
 | `VINUSWAP_ALLOW_BYTECODE_MISMATCH=<addr[,addr]>` | Proceed against a target whose live bytecode differs from the named HEAD artifact. Set it only after establishing which source revision the live contract was built from. |
 | `VINUSWAP_POOL_FEE_MANAGER` | `deploy_next_pool.ts`: fee manager for the new pool instead of `Controller.defaultFeeManager(factory)`. The zero address is refused either way. |
 | `VINUSWAP_DEFAULT_DISCOUNT=tiered` | `deploy_core.ts`: route the fresh `OverridableFeeManager` at `TieredDiscount` instead of `NoDiscount`. |
+| `VINUSWAP_CONTROLLER_ADDRESS`, `VINUSWAP_FACTORY_ADDRESS`, `VINUSWAP_OVERRIDABLE_FEE_MANAGER_ADDRESS`, `VINUSWAP_TIERED_DISCOUNT_ADDRESS` | `set_default_discount_fee_manager.ts`: the contracts to use instead of the live ones. |
+| `VINUSWAP_SET_CONTROLLER_DEFAULT=false` | `set_default_discount_fee_manager.ts`: leave `Controller.defaultFeeManager` as it is. |
 | `COINGECKO_DEMO_API_KEY` | `deploy_next_pool.ts`: required for the initial-price lookup; export it, never commit it. |
 
 Every run writes `deployments/<network>-<timestamp>.json` with the chain ID,
@@ -240,11 +248,13 @@ Per-contract detail: [`docs/deployments/vinuchain-207.json`](deployments/vinucha
 The live `NonfungibleTokenPositionDescriptor`
 (`0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5`) was deployed with
 `nativeCurrencyLabel() == "VinuSwap Position"` instead of `VC`, its `tokenURI`
-names carry `Uniswap` branding, and `tokenURI` **reverts** for USDT/WVC
-positions (tokenIds 1 and 3). Root cause: the upstream
-`NFTDescriptor.fixedPointToDecimalString` reverts when rendering the price of
-a non-`MIN_TICK` lower tick for a 6/18-decimal pair; full-range (`MIN`/`MAX`)
-positions render. The defect is in the deployed generation's code, so the fix
+names carry `Uniswap` branding, and `tokenURI` **reverts** for some very wide
+positions (tokenIds 1, 3, 4 and 20). Root cause: for an 18-decimal base and a
+6-decimal quote token, the upstream `NFTDescriptor.adjustForDecimalPrecision`
+multiplies the square-root price by 10^6, and squaring the result in
+`fixedPointToDecimalString` overflows beyond about tick ±611,000. Exact full-range
+ends are printed as `MIN`/`MAX` without that calculation, so they render, and so do
+ordinary ranges. The defect is in the deployed generation's code, so the fix
 is a future-generation one: the NFPM's descriptor pointer is immutable and this
 can only be fixed with a new descriptor **and** a new NFPM. No on-chain funds
 are affected.

@@ -1,24 +1,29 @@
-import { BigNumberish, constants, Contract, Wallet } from 'ethers'
+import { BigNumberish, constants, Contract } from 'ethers'
 import { ethers } from 'hardhat'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { expect } from 'chai'
 
 import completeFixture from './shared/completeFixture'
-import { FeeAmount, MaxUint128, TICK_SPACINGS } from './shared/constants'
-import { encodePriceSqrt } from './shared/encodePriceSqrt'
-import { expandTo18Decimals } from './shared/expandTo18Decimals'
+import {
+  encodePriceSqrt,
+  expandTo18Decimals,
+  FeeAmount,
+  getMaxTick,
+  getMinTick,
+  MaxUint128,
+  TICK_SPACINGS,
+} from '../core/shared/utilities'
 import { extractJSONFromURI } from './shared/extractJSONFromURI'
 import getPermitNFTSignature from './shared/getPermitNFTSignature'
 import { encodePath } from './shared/path'
-import { getMaxTick, getMinTick } from './shared/ticks'
 import { sortedTokens } from './shared/tokenSort'
 
 
 describe('NonfungiblePositionManager', () => {
-  let wallets: Wallet[]
-  let wallet: Wallet, other: Wallet
+  let wallet: SignerWithAddress, other: SignerWithAddress
 
-  const nftFixture = async (wallets) => {
-    const { weth9, factory, tokens, nft, router } = await completeFixture(wallets)
+  const nftFixture = async () => {
+    const { weth9, factory, tokens, nft, router } = await completeFixture()
 
     // approve & fund wallets
     for (const token of tokens) {
@@ -60,9 +65,8 @@ describe('NonfungiblePositionManager', () => {
     return pool
   }
 
-  before('create fixture loader', async () => {
-    wallets = await (ethers as any).getSigners()
-    ;[wallet, other] = wallets
+  before('get signers and deploy the fee manager', async () => {
+    ;[wallet, other] = await ethers.getSigners()
 
     const noDiscountFactory = await ethers.getContractFactory('NoDiscount')
     noDiscount = await noDiscountFactory.deploy()
@@ -70,7 +74,7 @@ describe('NonfungiblePositionManager', () => {
   })
 
   beforeEach('load fixture', async () => {
-    ;({ nft, factory, tokens, weth9, router } = await nftFixture(wallets))
+    ;({ nft, factory, tokens, weth9, router } = await nftFixture())
   })
 
   describe('#mint', () => {
@@ -206,30 +210,7 @@ describe('NonfungiblePositionManager', () => {
       expect(balanceBefore).to.eq(balanceAfter.add(receipt.gasUsed.mul(tx.gasPrice)).add(100))
     })
 
-    it('gas first mint for pool', async () => {
-      await createAndInitializePoolIfNecessary(
-        tokens[0].address,
-        tokens[1].address,
-        FeeAmount.MEDIUM,
-        encodePriceSqrt(1, 1)
-      )
-
-      await nft.mint({
-        token0: tokens[0].address,
-        token1: tokens[1].address,
-        tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-        tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-        fee: FeeAmount.MEDIUM,
-        recipient: wallet.address,
-        amount0Desired: 100,
-        amount1Desired: 100,
-        amount0Min: 0,
-        amount1Min: 0,
-        deadline: 10,
-      })
-    })
-
-    it('gas first mint for pool using eth with zero refund', async () => {
+    it('refunds nothing when the eth value is exact', async () => {
       const [token0, token1] = sortedTokens(weth9, tokens[0])
       await createAndInitializePoolIfNecessary(
         token0.address,
@@ -238,7 +219,8 @@ describe('NonfungiblePositionManager', () => {
         encodePriceSqrt(1, 1)
       )
 
-      await nft.multicall(
+      const balanceBefore = await wallet.getBalance()
+      const tx = await nft.multicall(
         [
           nft.interface.encodeFunctionData('mint', [
             {
@@ -259,43 +241,13 @@ describe('NonfungiblePositionManager', () => {
         ],
         { value: 100 }
       )
-      
+      const receipt = await tx.wait()
+      const balanceAfter = await wallet.getBalance()
+      expect(balanceBefore).to.eq(balanceAfter.add(receipt.gasUsed.mul(tx.gasPrice)).add(100))
     })
 
-    it('gas first mint for pool using eth with non-zero refund', async () => {
-      const [token0, token1] = sortedTokens(weth9, tokens[0])
-      await createAndInitializePoolIfNecessary(
-        token0.address,
-        token1.address,
-        FeeAmount.MEDIUM,
-        encodePriceSqrt(1, 1)
-      )
-
-      await nft.multicall(
-          [
-            nft.interface.encodeFunctionData('mint', [
-              {
-                token0: token0.address,
-                token1: token1.address,
-                tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-                tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-                fee: FeeAmount.MEDIUM,
-                recipient: wallet.address,
-                amount0Desired: 100,
-                amount1Desired: 100,
-                amount0Min: 0,
-                amount1Min: 0,
-                deadline: 10,
-              },
-            ]),
-            nft.interface.encodeFunctionData('refundETH'),
-          ],
-          { value: 1000 }
-        )
-    })
-
-    it('gas mint on same ticks', async () => {
-      await createAndInitializePoolIfNecessary(
+    it('adds liquidity to the pool on a second mint with the same ticks', async () => {
+      const pool = await createAndInitializePoolIfNecessary(
         tokens[0].address,
         tokens[1].address,
         FeeAmount.MEDIUM,
@@ -317,22 +269,24 @@ describe('NonfungiblePositionManager', () => {
       })
 
       await nft.mint({
-          token0: tokens[0].address,
-          token1: tokens[1].address,
-          tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-          tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
-          fee: FeeAmount.MEDIUM,
-          recipient: wallet.address,
-          amount0Desired: 100,
-          amount1Desired: 100,
-          amount0Min: 0,
-          amount1Min: 0,
-          deadline: 10,
-        })
+        token0: tokens[0].address,
+        token1: tokens[1].address,
+        tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
+        tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
+        fee: FeeAmount.MEDIUM,
+        recipient: wallet.address,
+        amount0Desired: 100,
+        amount1Desired: 100,
+        amount0Min: 0,
+        amount1Min: 0,
+        deadline: 10,
+      })
+      expect((await nft.positions(2)).liquidity).to.eq(100)
+      expect(await pool.liquidity()).to.eq(200)
     })
 
-    it('gas mint for same pool, different ticks', async () => {
-      await createAndInitializePoolIfNecessary(
+    it('adds liquidity to the pool on a second mint with different ticks', async () => {
+      const pool = await createAndInitializePoolIfNecessary(
         tokens[0].address,
         tokens[1].address,
         FeeAmount.MEDIUM,
@@ -354,18 +308,23 @@ describe('NonfungiblePositionManager', () => {
       })
 
       await nft.mint({
-          token0: tokens[0].address,
-          token1: tokens[1].address,
-          tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]) + TICK_SPACINGS[FeeAmount.MEDIUM],
-          tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]) - TICK_SPACINGS[FeeAmount.MEDIUM],
-          fee: FeeAmount.MEDIUM,
-          recipient: wallet.address,
-          amount0Desired: 100,
-          amount1Desired: 100,
-          amount0Min: 0,
-          amount1Min: 0,
-          deadline: 10,
-        })
+        token0: tokens[0].address,
+        token1: tokens[1].address,
+        tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]) + TICK_SPACINGS[FeeAmount.MEDIUM],
+        tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]) - TICK_SPACINGS[FeeAmount.MEDIUM],
+        fee: FeeAmount.MEDIUM,
+        recipient: wallet.address,
+        amount0Desired: 100,
+        amount1Desired: 100,
+        amount0Min: 0,
+        amount1Min: 0,
+        deadline: 10,
+      })
+      const { tickLower, tickUpper, liquidity } = await nft.positions(2)
+      expect(tickLower).to.eq(getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]) + TICK_SPACINGS[FeeAmount.MEDIUM])
+      expect(tickUpper).to.eq(getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]) - TICK_SPACINGS[FeeAmount.MEDIUM])
+      expect(liquidity).to.eq(100)
+      expect(await pool.liquidity()).to.eq(200)
     })
   })
 
@@ -410,7 +369,8 @@ describe('NonfungiblePositionManager', () => {
     it('can be paid with ETH', async () => {
       const [token0, token1] = sortedTokens(tokens[0], weth9)
 
-      const tokenId = 1
+      // id 1 is the position minted in beforeEach
+      const wethTokenId = 2
 
       await createAndInitializePoolIfNecessary(
         token0.address,
@@ -434,12 +394,12 @@ describe('NonfungiblePositionManager', () => {
           deadline: 1,
         },
       ])
-      const refundETHData = nft.interface.encodeFunctionData('unwrapWETH9', [0, other.address])
+      const refundETHData = nft.interface.encodeFunctionData('refundETH')
       await nft.multicall([mintData, refundETHData], { value: expandTo18Decimals(1) })
 
       const increaseLiquidityData = nft.interface.encodeFunctionData('increaseLiquidity', [
         {
-          tokenId: tokenId,
+          tokenId: wethTokenId,
           amount0Desired: 100,
           amount1Desired: 100,
           amount0Min: 0,
@@ -447,18 +407,11 @@ describe('NonfungiblePositionManager', () => {
           deadline: 1,
         },
       ])
-      await nft.multicall([increaseLiquidityData, refundETHData], { value: expandTo18Decimals(1) })
-    })
-
-    it('gas', async () => {
-      await nft.increaseLiquidity({
-          tokenId: tokenId,
-          amount0Desired: 100,
-          amount1Desired: 100,
-          amount0Min: 0,
-          amount1Min: 0,
-          deadline: 1,
-        })
+      await expect(nft.multicall([increaseLiquidityData, refundETHData], { value: expandTo18Decimals(1) }))
+        .to.emit(weth9, 'Deposit')
+        .withArgs(nft.address, 100)
+      expect((await nft.positions(wethTokenId)).liquidity).to.eq(200)
+      expect(await ethers.provider.getBalance(nft.address), 'unspent VC is refunded').to.eq(0)
     })
   })
 
@@ -549,14 +502,6 @@ describe('NonfungiblePositionManager', () => {
         nft.connect(other).decreaseLiquidity({ tokenId, liquidity: 101, amount0Min: 0, amount1Min: 0, deadline: 1 })
       ).to.be.reverted
     })
-
-    it('gas partial decrease', async () => {
-      await nft.connect(other).decreaseLiquidity({ tokenId, liquidity: 50, amount0Min: 0, amount1Min: 0, deadline: 1 })
-    })
-
-    it('gas complete decrease', async () => {
-      await nft.connect(other).decreaseLiquidity({ tokenId, liquidity: 100, amount0Min: 0, amount1Min: 0, deadline: 1 })
-    })
   })
 
   describe('#collect', () => {
@@ -633,34 +578,32 @@ describe('NonfungiblePositionManager', () => {
         .to.emit(tokens[1], 'Transfer')
     })
 
-    it('gas transfers both', async () => {
+    it('transfers token0 only', async () => {
       await nft.connect(other).decreaseLiquidity({ tokenId, liquidity: 50, amount0Min: 0, amount1Min: 0, deadline: 1 })
-      await nft.connect(other).collect({
-          tokenId,
-          recipient: wallet.address,
-          amount0Max: MaxUint128,
-          amount1Max: MaxUint128,
-        })
-    })
-
-    it('gas transfers token0 only', async () => {
-      await nft.connect(other).decreaseLiquidity({ tokenId, liquidity: 50, amount0Min: 0, amount1Min: 0, deadline: 1 })
-      await nft.connect(other).collect({
+      await expect(
+        nft.connect(other).collect({
           tokenId,
           recipient: wallet.address,
           amount0Max: MaxUint128,
           amount1Max: 0,
         })
+      )
+        .to.emit(tokens[0], 'Transfer')
+        .to.not.emit(tokens[1], 'Transfer')
     })
 
-    it('gas transfers token1 only', async () => {
+    it('transfers token1 only', async () => {
       await nft.connect(other).decreaseLiquidity({ tokenId, liquidity: 50, amount0Min: 0, amount1Min: 0, deadline: 1 })
-      await nft.connect(other).collect({
+      await expect(
+        nft.connect(other).collect({
           tokenId,
           recipient: wallet.address,
           amount0Max: 0,
           amount1Max: MaxUint128,
         })
+      )
+        .to.emit(tokens[1], 'Transfer')
+        .to.not.emit(tokens[0], 'Transfer')
     })
   })
 
@@ -718,17 +661,6 @@ describe('NonfungiblePositionManager', () => {
       await nft.connect(other).burn(tokenId)
       await expect(nft.positions(tokenId)).to.be.revertedWith('Invalid token ID')
     })
-
-    it('gas', async () => {
-      await nft.connect(other).decreaseLiquidity({ tokenId, liquidity: 100, amount0Min: 0, amount1Min: 0, deadline: 1 })
-      await nft.connect(other).collect({
-        tokenId,
-        recipient: wallet.address,
-        amount0Max: MaxUint128,
-        amount1Max: MaxUint128,
-      })
-      await nft.connect(other).burn(tokenId)
-    })
   })
 
   describe('#transferFrom', () => {
@@ -772,15 +704,6 @@ describe('NonfungiblePositionManager', () => {
       expect(await nft.getApproved(tokenId)).to.eq(wallet.address)
       await nft.transferFrom(other.address, wallet.address, tokenId)
       expect(await nft.getApproved(tokenId)).to.eq(constants.AddressZero)
-    })
-
-    it('gas', async () => {
-      await nft.connect(other).transferFrom(other.address, wallet.address, tokenId)
-    })
-
-    it('gas comes from approved', async () => {
-      await nft.connect(other).approve(wallet.address, tokenId)
-      await nft.transferFrom(other.address, wallet.address, tokenId)
     })
   })
 
@@ -837,11 +760,6 @@ describe('NonfungiblePositionManager', () => {
         await nft.setTime(2)
         const { v, r, s } = await getPermitNFTSignature(other, nft, wallet.address, tokenId, 1)
         await expect(nft.permit(wallet.address, tokenId, 1, v, r, s)).to.be.revertedWith('Permit expired')
-      })
-
-      it('gas', async () => {
-        const { v, r, s } = await getPermitNFTSignature(other, nft, wallet.address, tokenId, 1)
-        await nft.permit(wallet.address, tokenId, 1, v, r, s)
       })
     })
     describe('owned by verifying contract', () => {
@@ -900,12 +818,6 @@ describe('NonfungiblePositionManager', () => {
         const { v, r, s } = await getPermitNFTSignature(other, nft, wallet.address, tokenId, 1)
         await testPositionNFTOwner.setOwner(other.address)
         await expect(nft.permit(wallet.address, tokenId, 1, v, r, s)).to.be.revertedWith('Permit expired')
-      })
-
-      it('gas', async () => {
-        const { v, r, s } = await getPermitNFTSignature(other, nft, wallet.address, tokenId, 1)
-        await testPositionNFTOwner.setOwner(other.address)
-        await nft.permit(wallet.address, tokenId, 1, v, r, s)
       })
     })
   })
@@ -981,20 +893,9 @@ describe('NonfungiblePositionManager', () => {
         .to.emit(pool, 'Burn')
         .to.emit(pool, 'Collect')
     })
-
-    it('gas', async () => {
-      await exit({
-          nft: nft.connect(other),
-          tokenId,
-          liquidity: 100,
-          amount0Min: 0,
-          amount1Min: 0,
-          recipient: wallet.address,
-        })
-    })
   })
 
-  describe('#tokenURI', async () => {
+  describe('#tokenURI', () => {
     const tokenId = 1
     beforeEach('create a position', async () => {
       await createAndInitializePoolIfNecessary(
@@ -1048,8 +949,8 @@ describe('NonfungiblePositionManager', () => {
         token0: tokens[0].address,
         token1: tokens[1].address,
         fee: FeeAmount.MEDIUM,
-        tickLower: getMinTick(FeeAmount.MEDIUM),
-        tickUpper: getMaxTick(FeeAmount.MEDIUM),
+        tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
+        tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
         amount0Desired: 100,
         amount1Desired: 100,
         amount0Min: 0,
@@ -1062,8 +963,8 @@ describe('NonfungiblePositionManager', () => {
         token0: tokens[0].address,
         token1: tokens[1].address,
         fee: FeeAmount.MEDIUM,
-        tickLower: getMinTick(FeeAmount.MEDIUM),
-        tickUpper: getMaxTick(FeeAmount.MEDIUM),
+        tickLower: getMinTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
+        tickUpper: getMaxTick(TICK_SPACINGS[FeeAmount.MEDIUM]),
 
         amount0Desired: 300,
         amount1Desired: 300,

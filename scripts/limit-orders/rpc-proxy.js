@@ -5,8 +5,9 @@
 //   node scripts/limit-orders/rpc-proxy.js [port=8547]   (port 0 picks a free one; the start line names it)
 //   VINUSWAP_RPC_URL=http://127.0.0.1:8547 LO_FORK=1 npx hardhat test test/limit-orders/<suite>.fork.spec.ts
 //
-// Read-only by construction: it forwards only the read methods in ALLOWED and refuses every other method, so what it
-// forwards never depends on what the upstream exposes. The upstream defaults to
+// Read-only by construction: it forwards only the read methods in ALLOWED and refuses every other method, and what it
+// forwards is a new request built from the checked method, the id and the params, never the caller's object. A node that
+// matches keys case-insensitively would otherwise act on a second key such as "Method". The upstream defaults to
 // https://rpc.vinuchain.org (override with LO_UPSTREAM_RPC, http or https). A fork fetches storage in parallel bursts and the public
 // RPC limits the request rate, so at most LO_UPSTREAM_CONCURRENCY (default 2) requests are in flight upstream at once.
 const http = require('http')
@@ -93,18 +94,20 @@ function postNow(body) {
 }
 
 async function forward(single) {
-  const body = JSON.stringify(single)
+  const body = JSON.stringify({ jsonrpc: '2.0', id: single.id, method: single.method, params: single.params })
   for (let attempt = 1; ; attempt++) {
     let res
     try {
       res = await post(body)
     } catch (e) {
-      res = { status: 0, data: String(e && e.message), retryAfter: 0 }
+      res = { status: 0, data: '', retryAfter: 0 }
     }
     if (res.status === 200) return res.data
     if (attempt >= MAX_TRIES || !(res.status === 0 || res.status === 429 || res.status >= 500)) {
       stats.failures++
-      return JSON.stringify({ jsonrpc: '2.0', id: single.id, error: { code: -32603, message: `upstream ${res.status}: ${res.data.slice(0, 200)}` } })
+      // Never the body or Node's own message: an error page can repeat the upstream URL, whose path or query can hold a key.
+      const why = res.status === 0 ? 'upstream request failed' : `upstream HTTP ${res.status} (${Buffer.byteLength(res.data)}-byte body not shown)`
+      return JSON.stringify({ jsonrpc: '2.0', id: single.id, error: { code: -32603, message: why } })
     }
     stats.retries++
     const delay = res.retryAfter > 0 ? res.retryAfter * 1000 : 250 * 2 ** (attempt - 1)
@@ -112,9 +115,12 @@ async function forward(single) {
   }
 }
 
-async function handle(single) {
+async function handle(received) {
   stats.requests++
-  if (!ALLOWED.has(single.method)) {
+  // Only these fields are read, once, and only they are used from here on.
+  const { id, method, params } = received
+  const single = { id, method, params }
+  if (typeof method !== 'string' || !ALLOWED.has(method)) {
     stats.refused++
     stats.refusedMethods[single.method] = (stats.refusedMethods[single.method] || 0) + 1
     return { jsonrpc: '2.0', id: single.id, error: { code: -32601, message: `${single.method} refused by the read-only fork proxy` } }
@@ -170,4 +176,12 @@ http
     console.log(`fork RPC proxy on http://127.0.0.1:${this.address().port} -> ${UPSTREAM.protocol}//${UPSTREAM.host} (retry delay cap ${MAX_DELAY_MS} ms)`)
   })
 
-setInterval(() => console.log(`[proxy] ${new Date().toISOString()} ${JSON.stringify({ ...stats, cached: cache.size })}`), 30_000).unref()
+const counters = (label) => console.log(`[proxy] ${label}${new Date().toISOString()} ${JSON.stringify({ ...stats, cached: cache.size })}`)
+setInterval(() => counters(''), 30_000).unref()
+// The totals, printed once when the proxy is stopped.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    counters('final ')
+    process.exit(0)
+  })
+}

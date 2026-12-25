@@ -4,7 +4,7 @@ This guide walks through setting up a local development environment for VinuSwap
 
 ## Prerequisites
 
-- **Node.js** 16.x or higher
+- **Node.js** 20, 22 or 24 (the versions Hardhat supports; CI uses 20)
 - **npm** or **yarn**
 - **Git**
 
@@ -43,11 +43,15 @@ This generates:
 npm run test
 ```
 
-Or run specific tests:
+`npm test` runs without [hardhat-tracer](https://github.com/zemse/hardhat-tracer): `hardhat.config.ts` loads the plugin only when the command asks for tracing, because once loaded its hooks make the full suite take 2.6-2.9x as long, even switched off (#121). The flags that load it are `--trace`, `--fulltrace` (or `--full-trace`), `--trace-error`, `--fulltrace-error` (or `--full-trace-error`), `--v` to `--vvvv`, `--gascost`, `--opcodes`, `--print` and `--disabletracer`, plus the plugin's own tasks (`trace`, `tracecall`, `decode`, `decodelog`, `tracedecode`). The list is in `scripts/tracer-request.js`. A misspelled flag loads nothing, and Hardhat rejects it.
+
+Run specific tests, with call traces:
 
 ```bash
 node scripts/run_hardhat_with_ts_node_files.js test test/core/UniswapV3Factory.spec.ts --trace
 ```
+
+`npm test -- test/core/UniswapV3Factory.spec.ts --trace` does the same: npm passes the flag on, so the plugin loads and the run is traced. Without a trace flag, `npm test` and the CI shards run without the plugin; the shards check that it wasn't loaded. `npx hardhat node` also starts without it; add `--trace` or `--fulltrace` (or `--vvv`, `--vvvv`) to trace every transaction, `eth_call` and gas estimate, or `--trace-error` (or `--v`, `--vv`) to trace only the ones that fail. Any flag above loads the plugin, but `--gascost`, `--opcodes`, `--print` and `--disabletracer` alone set no verbosity, so they print nothing. To switch tracing on from inside a spec (`hre.tracer.enabled = true`), pass `--trace --disabletracer`: the plugin loads with verbosity 3 but starts off. `--disabletracer` alone leaves verbosity at 0, and the spec's traces never print.
 
 ## Start Local Network
 
@@ -72,67 +76,19 @@ npx hardhat run scripts/deploy.ts --network localhost
 
 ```
 VinuSwap-Backend/
-├── contracts/
-│   ├── core/               # Core pool contracts
-│   │   ├── VinuSwapFactory.sol
-│   │   ├── VinuSwapPool.sol
-│   │   └── interfaces/
-│   ├── periphery/          # User-facing contracts
-│   │   ├── SwapRouter.sol
-│   │   ├── NonfungiblePositionManager.sol
-│   │   └── ...
-│   └── extra/              # Utilities
-│       ├── WETH9.sol
-│       └── PoolInitHelper.sol
-├── scripts/
-│   ├── deploy.ts           # Full deployment
-│   └── main_scripts/       # Modular scripts
-├── sdk/
-│   ├── core.ts             # TypeScript SDK
-│   └── utils.ts            # Utilities
-├── test/
-│   ├── core/               # Core contract tests
-│   └── periphery/          # Periphery tests
-└── hardhat.config.ts       # Hardhat configuration
+├── contracts/          # core, periphery, limit-orders, and helpers in extra and test
+├── scripts/            # deployment, owner-action and limit-order scripts
+├── sdk/                # TypeScript SDK
+├── test/               # contract, SDK and script tests
+├── docs/
+└── hardhat.config.ts
 ```
+
+`scripts/deploy.ts` is a local rehearsal. For VinuChain, see the [Deployment Guide](../deployment/overview.md).
 
 ## Hardhat Configuration
 
-The `hardhat.config.ts` includes:
-
-```typescript
-const config: HardhatUserConfig = {
-  solidity: {
-    compilers: [
-      {
-        version: "0.7.6",
-        settings: {
-          optimizer: {
-            enabled: true,
-            runs: 200,
-          },
-        },
-      },
-    ],
-    overrides: {
-      // Lower optimization for large contracts
-      "contracts/periphery/NonfungiblePositionManager.sol": {
-        version: "0.7.6",
-        settings: { optimizer: { enabled: true, runs: 1 } },
-      },
-    },
-  },
-  networks: {
-    hardhat: {
-      accounts: { count: 80 },
-    },
-    vinu: {
-      url: process.env.VINUSWAP_RPC_URL || "https://rpc.vinuchain.org",
-      accounts: vinuOwnerPrivateKey ? [vinuOwnerPrivateKey] : [],
-    },
-  },
-};
-```
+See [`hardhat.config.ts`](../../hardhat.config.ts). The `runs: 1` overrides for the factory and `PoolInitHelper` affect the pool init code hash, so do not change them. The `vinu` network pins chain ID 207, so a wrong RPC URL cannot get transactions signed for another chain.
 
 ## Environment Variables
 
@@ -147,8 +103,9 @@ VINUSWAP_OWNER_PRIVATE_KEY=
 ```
 
 A template with every variable `hardhat.config.ts` reads is at `.env.example`
-(`cp .env.example .env`). There is no explorer verification key: no verifier is
-configured for chain 207.
+(`cp .env.example .env`). There is no explorer verification key: `hardhat.config.ts`
+has no verifier configured for chain 207. Contracts are verified on the explorer
+directly; see [Verifying a new contract](../owner-actions/verification.md#verifying-a-new-contract).
 
 ## TypeScript SDK Setup
 
@@ -240,26 +197,6 @@ Regenerate types:
 ```bash
 npx hardhat clean
 npx hardhat compile
-```
-
-## IDE Setup
-
-### VS Code
-
-Recommended extensions:
-- Solidity (Juan Blanco)
-- Hardhat Solidity
-- ESLint
-- Prettier
-
-Settings (`.vscode/settings.json`):
-
-```json
-{
-  "solidity.packageDefaultDependenciesContractsDirectory": "contracts",
-  "solidity.packageDefaultDependenciesDirectory": "node_modules",
-  "editor.formatOnSave": true
-}
 ```
 
 ## Next Steps

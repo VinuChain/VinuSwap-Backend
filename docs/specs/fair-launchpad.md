@@ -118,15 +118,12 @@ The chain-ID read takes no block, and `vc_getRules` returns the current
 epoch's rules and isn't pinned to a block: it was read in the same run.
 The script and its output are in
 [`fair-launchpad-evidence.md`](fair-launchpad-evidence.md).
-`rpc.vinuchain.org` isn't an archive node: replaying a call at the first
-run's block, 15,716,285, returned `missing trie node`. The values this spec relies on
+`rpc.vinuchain.org` isn't an archive node: replaying a call at block
+15,716,285 later returned `missing trie node`. The values this spec relies on
 are configuration that only an owner transaction can change, so re-run the
 script at `latest`. The script marks sampled ordinary state, such as the
 Safe's nonce, a position and NPM's NFT supply, `[mutable]`: user activity
-or Safe transactions change it, and it only shows that the read works. Earlier
-runs at blocks 15,716,285, 15,716,879, 15,717,147 and 15,720,162 read the
-same configuration values; the evidence file keeps only the run at block
-15,720,370.
+or Safe transactions change it, and it only shows that the read works.
 
 | Fact | Live value | Source |
 |---|---|---|
@@ -1782,7 +1779,7 @@ quote appears on its page.
   - Whether the LP is locked depends on the strategy and the recipient. The
     default `positionRecipient` can withdraw at once.
 - **VinuSwap, read live:** the read-only RPC script and its output
-  (the retained run, at block 15,720,370) are in
+  (the run at block 15,720,370) are in
   [`fair-launchpad-evidence.md`](fair-launchpad-evidence.md), and section 3
   lists every value. `rpc.vinuchain.org` prunes history, so a replay at the
   original block needs an archive node. Source

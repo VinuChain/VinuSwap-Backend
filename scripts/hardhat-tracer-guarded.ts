@@ -38,7 +38,6 @@ extendEnvironment((hre) => {
   }
 })
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 require('hardhat-tracer')
 
 extendEnvironment((hre) => {

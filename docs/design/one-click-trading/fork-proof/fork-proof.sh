@@ -37,7 +37,7 @@ BIN="${FOUNDRY_BIN:+$FOUNDRY_BIN/}"
 ANVIL="${BIN}anvil"; CAST="${BIN}cast"; FORGE="${BIN}forge"
 WORK="$(mktemp -d)"
 
-# Chain 207 contracts (docs/deployments/vinuchain-207.json; docs/owner-actions/discount-pilot.md on PR #65).
+# Chain 207 contracts (docs/deployments/vinuchain-207.json; docs/owner-actions/discount-pilot.md).
 VINU=0x00c1E515EA9579856304198EFb15f525A0bb50f6
 WVC=0xEd8c5530a0A086a12f57275728128a60DFf04230
 ROUTER=0x48f450475a8b501A7480C1Fd02935a7327F713Ad

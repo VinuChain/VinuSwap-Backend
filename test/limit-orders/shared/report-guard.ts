@@ -6,7 +6,6 @@ import path from 'path'
 
 const DOCS = path.resolve(__dirname, '../../../docs')
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 export const reportCheck: {
   caseProblems(kind: string, actual: string[], expected: string[]): string[]
   payoutProblems(payout: unknown): string[]

@@ -4,16 +4,16 @@ import { expect } from 'chai'
 
 async function factoryFixture(): Promise<any> {
   const factoryFactory = await ethers.getContractFactory('VinuSwapFactory')
-  const factory = (await factoryFactory.deploy())
+  const factory = await factoryFactory.deploy()
   return { factory }
 }
 
 
 async function tokensFixture(): Promise<any> {
   const tokenFactory = await ethers.getContractFactory('TestERC20')
-  const tokenA = (await tokenFactory.deploy(BigNumber.from(2).pow(255)))
-  const tokenB = (await tokenFactory.deploy(BigNumber.from(2).pow(255)))
-  const tokenC = (await tokenFactory.deploy(BigNumber.from(2).pow(255)))
+  const tokenA = await tokenFactory.deploy(BigNumber.from(2).pow(255))
+  const tokenB = await tokenFactory.deploy(BigNumber.from(2).pow(255))
+  const tokenC = await tokenFactory.deploy(BigNumber.from(2).pow(255))
 
   const [token0, token1, token2] = [tokenA, tokenB, tokenC].sort((tokenA, tokenB) =>
     tokenA.address.toLowerCase() < tokenB.address.toLowerCase() ? -1 : 1
@@ -38,8 +38,8 @@ export const poolFixture: any = async function (): Promise<any> {
   const calleeContractFactory = await ethers.getContractFactory('TestUniswapV3Callee')
   const routerContractFactory = await ethers.getContractFactory('TestUniswapV3Router')
 
-  const swapTargetCallee = (await calleeContractFactory.deploy())
-  const swapTargetRouter = (await routerContractFactory.deploy())
+  const swapTargetCallee = await calleeContractFactory.deploy()
+  const swapTargetRouter = await routerContractFactory.deploy()
 
   return {
     token0,
@@ -49,7 +49,7 @@ export const poolFixture: any = async function (): Promise<any> {
     swapTargetCallee,
     swapTargetRouter,
     createPool: async (fee, tickSpacing, firstToken = token0, secondToken = token1) => {
-      const mockTimePoolDeployer = (await MockTimeUniswapV3PoolDeployerFactory.deploy())
+      const mockTimePoolDeployer = await MockTimeUniswapV3PoolDeployerFactory.deploy()
       const tx = await mockTimePoolDeployer.deploy(
         factory.address,
         firstToken.address,

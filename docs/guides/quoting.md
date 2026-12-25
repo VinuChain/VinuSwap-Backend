@@ -10,6 +10,10 @@ The quoter helps you:
 - Estimate gas costs
 - Compare routes
 
+## Prerequisites
+
+The examples use the provider, `quoter` and token addresses from the [Executing Swaps setup](swapping.md#prerequisites).
+
 ## Basic Quoting
 
 ### Quote Exact Input (Single Hop)
@@ -29,7 +33,7 @@ async function quoteExactInputSingle(tokenIn, tokenOut, fee, amountIn) {
 
     return {
         amountOut,
-        priceImpact: calculatePriceImpact(amountIn, amountOut, sqrtPriceX96After),
+        sqrtPriceX96After,
         ticksCrossed,
         gasEstimate
     };
@@ -83,17 +87,9 @@ console.log('Required input:', ethers.utils.formatEther(quote.amountIn), 'WVC');
 
 ### Path Encoding
 
-```javascript
-function encodePath(tokens, fees) {
-    let path = '0x';
-    for (let i = 0; i < fees.length; i++) {
-        path += tokens[i].slice(2).toLowerCase();
-        path += fees[i].toString(16).padStart(6, '0');
-    }
-    path += tokens[tokens.length - 1].slice(2).toLowerCase();
-    return path;
-}
+Use `encodePath` from the [Path library page](../reference/libraries/path.md#javascript-implementation):
 
+```javascript
 // WVC → USDT → TOKEN_C
 const path = encodePath([WVC, USDT, TOKEN_C], [3000, 500]);
 ```
@@ -140,10 +136,13 @@ async function quoteExactOutput(tokenPath, fees, amountOut) {
 ### Find Best Route
 
 ```javascript
+// MIN_SQRT_RATIO + 1 and MAX_SQRT_RATIO - 1: a pool stops here when it runs out of liquidity
+const PRICE_ENDS = ['4295128740', '1461446703485210103287273052203988822378723970341'];
+const ranOut = (prices) => prices.some((price) => PRICE_ENDS.includes(price.toString()));
+
 async function findBestRoute(tokenIn, tokenOut, amountIn) {
     const routes = [
         // Direct routes with different fee tiers
-        { path: [tokenIn, tokenOut], fees: [100] },   // 0.01%
         { path: [tokenIn, tokenOut], fees: [500] },   // 0.05%
         { path: [tokenIn, tokenOut], fees: [3000] },  // 0.3%
         { path: [tokenIn, tokenOut], fees: [10000] }, // 1%
@@ -155,25 +154,31 @@ async function findBestRoute(tokenIn, tokenOut, amountIn) {
     ];
 
     const results = [];
+    let lastError;
 
     for (const route of routes) {
         try {
-            let amountOut, gasEstimate;
+            let amountOut, prices, gasEstimate;
 
             if (route.path.length === 2) {
-                [amountOut, , , gasEstimate] = await quoter.callStatic.quoteExactInputSingle({
+                let price;
+                [amountOut, price, , gasEstimate] = await quoter.callStatic.quoteExactInputSingle({
                     tokenIn: route.path[0],
                     tokenOut: route.path[1],
                     amountIn,
                     fee: route.fees[0],
                     sqrtPriceLimitX96: 0
                 });
+                prices = [price];
             } else {
                 const path = encodePath(route.path, route.fees);
-                [amountOut, , , gasEstimate] = await quoter.callStatic.quoteExactInput(
+                [amountOut, prices, , gasEstimate] = await quoter.callStatic.quoteExactInput(
                     path, amountIn
                 );
             }
+
+            // Skip a route that cannot take all of amountIn
+            if (ranOut(prices)) continue;
 
             results.push({
                 route,
@@ -181,9 +186,13 @@ async function findBestRoute(tokenIn, tokenOut, amountIn) {
                 gasEstimate
             });
         } catch (e) {
-            // Route doesn't exist or insufficient liquidity
-            continue;
+            // No such pool, no liquidity, or an RPC failure
+            lastError = e;
         }
+    }
+
+    if (results.length === 0) {
+        throw new Error('No route found', { cause: lastError });
     }
 
     // Sort by output amount (descending)
@@ -192,6 +201,8 @@ async function findBestRoute(tokenIn, tokenOut, amountIn) {
     return results;
 }
 ```
+
+A pool that runs out of liquidity partway does not make an exact-input quote fail. Without the `ranOut` check, this function could return a route that [cannot take the full amount](../reference/periphery/quoter.md#partial-quotes).
 
 ### Compare Gas Costs
 
@@ -214,24 +225,26 @@ async function compareRoutesWithGas(tokenIn, tokenOut, amountIn) {
 
 ### Calculate Price Impact
 
+Compare the pool price before the swap with `sqrtPriceX96After` from the quote. The result is how far the swap moves the pool price, in percent.
+
 ```javascript
-function calculatePriceImpact(amountIn, amountOut, sqrtPriceX96After) {
-    // Get price before (from pool)
-    const priceBefore = getCurrentPrice();
+const factory = new ethers.Contract(
+    '0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe',
+    ['function getPool(address, address, uint24) view returns (address)'],
+    provider
+);
 
-    // Get price after from quote
-    const priceAfter = sqrtPriceX96ToPrice(sqrtPriceX96After);
+async function getPriceImpact(tokenIn, tokenOut, fee, sqrtPriceX96After) {
+    const pool = new ethers.Contract(
+        await factory.getPool(tokenIn, tokenOut, fee),
+        ['function slot0() view returns (uint160 sqrtPriceX96, int24, uint16, uint16, uint16, uint8, bool)'],
+        provider
+    );
+    const { sqrtPriceX96 } = await pool.slot0();
 
-    // Calculate impact
-    const impact = Math.abs(priceAfter - priceBefore) / priceBefore * 100;
-
-    return impact;
-}
-
-function sqrtPriceX96ToPrice(sqrtPriceX96) {
-    const Q96 = BigNumber.from(2).pow(96);
-    const sqrtPrice = sqrtPriceX96.mul(sqrtPriceX96).div(Q96);
-    return sqrtPrice.div(Q96).toNumber();
+    // price = (sqrtPriceX96 / 2^96)^2, so 2^96 cancels out of the ratio
+    const sqrtRatio = Number(sqrtPriceX96After) / Number(sqrtPriceX96);
+    return Math.abs(sqrtRatio ** 2 - 1) * 100;
 }
 ```
 
@@ -258,16 +271,10 @@ async function getFullQuote(
     slippagePercent = 0.5
 ) {
     // Find best route
-    const routes = await findBestRoute(tokenIn, tokenOut, amountIn);
-
-    if (routes.length === 0) {
-        throw new Error('No route found');
-    }
-
-    const best = routes[0];
+    const [best] = await findBestRoute(tokenIn, tokenOut, amountIn);
 
     // Calculate slippage
-    const slippageBps = slippagePercent * 100;
+    const slippageBps = Math.round(slippagePercent * 100);
     const minAmountOut = best.amountOut.mul(10000 - slippageBps).div(10000);
 
     // Get gas cost
@@ -282,7 +289,7 @@ async function getFullQuote(
         slippage: slippagePercent,
         gasEstimate: best.gasEstimate,
         gasCostWei,
-        gasCostETH: ethers.utils.formatEther(gasCostWei)
+        gasCostVC: ethers.utils.formatEther(gasCostWei)
     };
 }
 ```
@@ -338,13 +345,6 @@ async function safeQuote(tokenIn, tokenOut, fee, amountIn) {
         });
         return { success: true, ...result };
     } catch (error) {
-        // Parse common errors
-        if (error.message.includes('Pool does not exist')) {
-            return { success: false, error: 'No pool for this pair/fee' };
-        }
-        if (error.message.includes('not enough liquidity')) {
-            return { success: false, error: 'Insufficient liquidity' };
-        }
         return { success: false, error: error.message };
     }
 }
@@ -390,7 +390,7 @@ class QuoteCache {
 
 ## Best Practices
 
-1. **Always use `callStatic`** - Quoter functions revert with data
+1. **Always use `callStatic`** - Quoter functions are not `view`, so a plain call sends a real transaction
 2. **Cache quotes** - Reduce RPC calls for repeated queries
 3. **Handle failures gracefully** - Routes may not exist
 4. **Consider gas costs** - For small trades, multi-hop may not be worth it

@@ -91,11 +91,14 @@ async function getTWAP(poolAddress, secondsAgo) {
     // Get tick cumulatives
     const [tickCumulatives] = await pool.observe([secondsAgo, 0]);
 
-    // Calculate average tick
+    // Average tick, rounded down like OracleLibrary.consult. div() rounds toward zero
     const tickCumulativesDelta = tickCumulatives[1].sub(tickCumulatives[0]);
-    const arithmeticMeanTick = tickCumulativesDelta.div(secondsAgo);
+    let arithmeticMeanTick = tickCumulativesDelta.div(secondsAgo);
+    if (tickCumulativesDelta.lt(0) && !tickCumulativesDelta.mod(secondsAgo).isZero()) {
+        arithmeticMeanTick = arithmeticMeanTick.sub(1);
+    }
 
-    // Convert tick to price
+    // Convert tick to the raw price (token1 per token0, not adjusted for decimals)
     const price = Math.pow(1.0001, arithmeticMeanTick.toNumber());
 
     return price;
@@ -114,14 +117,17 @@ import './libraries/OracleLibrary.sol';
 contract TWAPOracle {
     function getTWAPPrice(
         address pool,
+        address baseToken,
+        address quoteToken,
+        uint128 baseAmount,  // one whole base token, e.g. 1e18 for WVC
         uint32 secondsAgo
-    ) external view returns (uint256 price) {
+    ) external view returns (uint256 quoteAmount) {
         (int24 arithmeticMeanTick, ) = OracleLibrary.consult(pool, secondsAgo);
         return OracleLibrary.getQuoteAtTick(
             arithmeticMeanTick,
-            1e18,      // Base amount
-            token0,    // Base token
-            token1     // Quote token
+            baseAmount,
+            baseToken,
+            quoteToken
         );
     }
 }
@@ -129,21 +135,33 @@ contract TWAPOracle {
 
 ### Check Oracle Availability
 
+A pool writes at most one observation per block, so the slots needed depend on the block time. VinuChain blocks averaged about 8.85 s when last measured (fact F13 in [Limit order settlement](../../limit-orders/limit-order-settlement.md)); re-measure before relying on it.
+
 ```javascript
+const SECONDS_PER_BLOCK = 8.85;
+
 async function checkOracleCapacity(poolAddress) {
     const pool = new ethers.Contract(poolAddress, poolABI, provider);
 
-    const slot0 = await pool.slot0();
-    const cardinality = slot0.observationCardinality;
+    const { observationIndex, observationCardinality } = await pool.slot0();
 
-    // Estimate maximum TWAP period (assuming 12s blocks)
-    const maxSeconds = cardinality * 12;
-    const maxHours = maxSeconds / 3600;
+    // The oldest observation is in the next slot, or in slot 0 while new slots are still empty
+    let oldest = await pool.observations((observationIndex + 1) % observationCardinality);
+    if (!oldest.initialized) oldest = await pool.observations(0);
+    const { timestamp } = await provider.getBlock('latest');
+    const oldestAge = timestamp - oldest.blockTimestamp;
 
-    console.log('Oracle capacity:', cardinality, 'observations');
-    console.log('Max TWAP period:', maxHours.toFixed(1), 'hours');
+    // Once every slot is filled, N observations span N - 1 blocks if every block writes one
+    const capacity = Math.floor((observationCardinality - 1) * SECONDS_PER_BLOCK);
 
-    return { cardinality, maxSeconds };
+    // observe() reverts with OLD for a period longer than oldestAge. A period longer
+    // than capacity can work now and fail later, when trading is busier
+    const maxSeconds = Math.min(oldestAge, capacity);
+
+    console.log('Oracle slots:', observationCardinality);
+    console.log('Longest safe TWAP period:', (maxSeconds / 3600).toFixed(1), 'hours');
+
+    return { observationCardinality, oldestAge, capacity, maxSeconds };
 }
 ```
 
@@ -153,19 +171,24 @@ async function checkOracleCapacity(poolAddress) {
 async function increaseOracleCapacity(poolAddress, desiredHours) {
     const pool = new ethers.Contract(poolAddress, poolABI, signer);
 
-    // Calculate needed cardinality (12s blocks)
-    const neededCardinality = Math.ceil((desiredHours * 3600) / 12);
+    // One more slot than blocks: N observations span N - 1 blocks
+    const neededCardinality = Math.ceil((desiredHours * 3600) / SECONDS_PER_BLOCK) + 1;
 
-    const slot0 = await pool.slot0();
-    if (slot0.observationCardinality < neededCardinality) {
-        await pool.increaseObservationCardinalityNext(neededCardinality);
-        console.log(`Increased oracle capacity to ${neededCardinality}`);
+    // Each new slot costs about 22,000 gas, so grow in steps that fit one transaction
+    const STEP = 400;
+    let next = (await pool.slot0()).observationCardinalityNext;
+    while (next < neededCardinality) {
+        next = Math.min(next + STEP, neededCardinality);
+        await (await pool.increaseObservationCardinalityNext(next)).wait();
     }
+    console.log(`Target oracle capacity: ${next}`);
 }
 
-// Support 24-hour TWAP
+// Support 24-hour TWAP: 9,764 observations
 await increaseOracleCapacity(poolAddress, 24);
 ```
+
+The new slots start empty. The pool fills one at most once per block, when a swap changes the tick or liquidity changes in the active range. A 24-hour TWAP works once the oldest observation is 24 hours old.
 
 ## TWAP Considerations
 

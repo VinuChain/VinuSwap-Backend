@@ -6,9 +6,9 @@ VinuSwap extends the standard position manager with **position locking** - a fea
 
 Position locking allows:
 - **Locking liquidity** until a future timestamp
-- **Demonstrating commitment** to liquidity provision
-- **Creating vesting schedules** for LP tokens
-- **Enabling trustless liquidity commitments**
+- **Showing others** that the liquidity will stay until then
+
+The examples use `positionManager` and the helper functions from [Providing Liquidity](providing-liquidity.md#prerequisites).
 
 ## How It Works
 
@@ -53,6 +53,8 @@ await lockPosition(tokenId, thirtyDays);
 
 ### Lock with Position Creation
 
+`createPosition` is defined in [Mint Position](providing-liquidity.md#mint-position).
+
 ```javascript
 async function createAndLockPosition(
     token0,
@@ -64,42 +66,11 @@ async function createAndLockPosition(
     amount1,
     lockDuration
 ) {
-    // Sort tokens
-    if (token0.toLowerCase() > token1.toLowerCase()) {
-        [token0, token1] = [token1, token0];
-        [amount0, amount1] = [amount1, amount0];
-    }
-
-    const deadline = Math.floor(Date.now() / 1000) + 1800;
-    const lockUntil = Math.floor(Date.now() / 1000) + lockDuration;
-
-    // Approve tokens
-    await approveTokens(token0, token1, amount0, amount1);
-
-    // Multicall: mint + lock
-    const mintParams = {
-        token0,
-        token1,
-        fee,
-        tickLower,
-        tickUpper,
-        amount0Desired: amount0,
-        amount1Desired: amount1,
-        amount0Min: 0,
-        amount1Min: 0,
-        recipient: signer.address,
-        deadline
-    };
-
     // We need to mint first to get tokenId, then lock
-    const mintTx = await positionManager.mint(mintParams);
-    const mintReceipt = await mintTx.wait();
-
-    const event = mintReceipt.events.find(e => e.event === 'IncreaseLiquidity');
-    const tokenId = event.args.tokenId;
-
-    // Lock the position
-    await positionManager.lock(tokenId, lockUntil, deadline);
+    const { tokenId } = await createPosition(
+        token0, token1, fee, tickLower, tickUpper, amount0, amount1
+    );
+    await lockPosition(tokenId, lockDuration);
 
     return tokenId;
 }
@@ -108,8 +79,8 @@ async function createAndLockPosition(
 const sixMonths = 180 * 24 * 60 * 60;
 await createAndLockPosition(
     USDT, WVC, 3000, tickLower, tickUpper,
-    ethers.utils.parseUnits('1000', 6),
-    ethers.utils.parseEther('0.5'),
+    ethers.utils.parseUnits('100', 6),  // 100 USDT
+    ethers.utils.parseEther('200'),     // 200 WVC
     sixMonths
 );
 ```
@@ -121,7 +92,7 @@ Locks can be extended but never shortened:
 ```javascript
 async function extendLock(tokenId, newLockUntil) {
     // Get current lock
-    const position = await getPositionWithLock(tokenId);
+    const position = await positionManager.positions(tokenId);
 
     if (newLockUntil <= position.lockedUntil) {
         throw new Error('New lock must be later than current lock');
@@ -145,7 +116,7 @@ async function getLockDetails(tokenId) {
     const position = await positionManager.positions(tokenId);
 
     const now = Math.floor(Date.now() / 1000);
-    const lockedUntil = position.lockedUntil?.toNumber() || 0;
+    const lockedUntil = position.lockedUntil.toNumber();
 
     return {
         lockedUntil,
@@ -170,50 +141,11 @@ Locks can only be extended. There is no shortening or unlocking transaction.
 
 ## Collecting Fees While Locked
 
-Fees can always be collected, even from locked positions:
-
-```javascript
-async function collectFromLockedPosition(tokenId) {
-    // This works even if position is locked
-    const params = {
-        tokenId,
-        recipient: signer.address,
-        amount0Max: ethers.constants.MaxUint128,
-        amount1Max: ethers.constants.MaxUint128
-    };
-
-    const tx = await positionManager.collect(params);
-    return await tx.wait();
-}
-```
+Fees can always be collected, even from locked positions. Use [`collectFees`](providing-liquidity.md#collect-accumulated-fees) as for any other position.
 
 ## Adding Liquidity to Locked Positions
 
-You can increase liquidity on locked positions:
-
-```javascript
-async function addToLockedPosition(tokenId, amount0, amount1) {
-    // Get position details
-    const position = await positionManager.positions(tokenId);
-
-    // Approve additional tokens
-    await approveToken(position.token0, amount0);
-    await approveToken(position.token1, amount1);
-
-    // Increase liquidity (works on locked positions)
-    const params = {
-        tokenId,
-        amount0Desired: amount0,
-        amount1Desired: amount1,
-        amount0Min: 0,
-        amount1Min: 0,
-        deadline: Math.floor(Date.now() / 1000) + 1800
-    };
-
-    const tx = await positionManager.increaseLiquidity(params);
-    return await tx.wait();
-}
-```
+[`increaseLiquidity`](providing-liquidity.md#increase-liquidity) also works on locked positions. The added liquidity is locked until the same time.
 
 ## Handling Locked Position Errors
 
@@ -229,146 +161,43 @@ async function safeDecreaseLiquidity(tokenId, liquidity) {
         );
     }
 
-    return positionManager.decreaseLiquidity({
-        tokenId,
-        liquidity,
-        amount0Min: 0,
-        amount1Min: 0,
-        deadline: Math.floor(Date.now() / 1000) + 1800
-    });
+    return decreaseLiquidity(tokenId, liquidity);
 }
 ```
 
+`decreaseLiquidity` is defined in [Decrease Liquidity](providing-liquidity.md#decrease-liquidity).
+
 ## Use Cases
 
-### 1. Launch Liquidity Lock
+### Launch Liquidity Lock
 
-Lock initial DEX liquidity to build trust:
+Lock initial DEX liquidity so holders can see it will stay in the pool. The [pool must already exist](../deployment/pool-creation.md). Always pass the price you intend: the position is locked for a year, and [someone else may have set another price](../deployment/pool-creation.md#adding-initial-liquidity). `createFullRangePosition` is defined in [Full Range Position](providing-liquidity.md#full-range-position).
 
 ```javascript
 // Lock liquidity for 1 year after launch
 const oneYear = 365 * 24 * 60 * 60;
-await createAndLockPosition(
+const { tokenId } = await createFullRangePosition(
     PROJECT_TOKEN,
     WVC,
     10000,  // 1% fee for new token
-    MIN_TICK,
-    MAX_TICK,
     totalProjectTokenSupply.mul(20).div(100),  // 20% of supply
-    launchVCAmount,
-    oneYear
+    launchWVCAmount,  // wrap VC to WVC first
+    launchSqrtPriceX96  // stops if the pool has another price
 );
+await lockPosition(tokenId, oneYear);
 ```
 
-### 2. Team Token Vesting
+### Staggered Unlock
 
-Create locked positions for team allocations:
-
-```javascript
-async function createVestedPosition(recipient, vestingMonths) {
-    const lockDuration = vestingMonths * 30 * 24 * 60 * 60;
-
-    const params = {
-        token0: STABLE_COIN,
-        token1: PROJECT_TOKEN,
-        fee: 3000,
-        tickLower: -887220,
-        tickUpper: 887220,
-        amount0Desired: 0,
-        amount1Desired: vestingAmount,
-        amount0Min: 0,
-        amount1Min: 0,
-        recipient,  // Team member receives NFT
-        deadline: Math.floor(Date.now() / 1000) + 1800
-    };
-
-    const { tokenId } = await createPosition(params);
-
-    // Lock for vesting period
-    const lockUntil = Math.floor(Date.now() / 1000) + lockDuration;
-    await positionManager.lock(tokenId, lockUntil, params.deadline);
-
-    return tokenId;
-}
-```
-
-### 3. Partnership Commitments
-
-Lock liquidity as part of partnership agreements:
-
-```javascript
-async function createPartnershipLock(
-    partnerToken,
-    ourToken,
-    partnerAmount,
-    ourAmount,
-    commitmentMonths
-) {
-    const lockDuration = commitmentMonths * 30 * 24 * 60 * 60;
-
-    const { tokenId } = await createPosition(
-        partnerToken,
-        ourToken,
-        3000,
-        calculateTicks(partnerToken, ourToken),
-        partnerAmount,
-        ourAmount
-    );
-
-    await lockPosition(tokenId, lockDuration);
-
-    return {
-        tokenId,
-        lockedUntil: new Date(Date.now() + lockDuration * 1000)
-    };
-}
-```
-
-### 4. Progressive Unlock Schedule
-
-Create multiple positions with staggered unlocks:
-
-```javascript
-async function createProgressiveUnlock(
-    totalAmount,
-    unlockSchedule  // Array of { percent, monthsFromNow }
-) {
-    const positions = [];
-
-    for (const { percent, monthsFromNow } of unlockSchedule) {
-        const amount = totalAmount.mul(percent).div(100);
-        const lockDuration = monthsFromNow * 30 * 24 * 60 * 60;
-
-        const { tokenId } = await createAndLockPosition(
-            /* ... position params ... */,
-            amount,
-            lockDuration
-        );
-
-        positions.push({
-            tokenId,
-            amount,
-            unlocksAt: new Date(Date.now() + lockDuration * 1000)
-        });
-    }
-
-    return positions;
-}
-
-// Example: 25% every 3 months
-await createProgressiveUnlock(totalAmount, [
-    { percent: 25, monthsFromNow: 3 },
-    { percent: 25, monthsFromNow: 6 },
-    { percent: 25, monthsFromNow: 9 },
-    { percent: 25, monthsFromNow: 12 }
-]);
-```
+Each position has one unlock time. To unlock liquidity in stages, split it over several positions with different `lockedUntil` values.
 
 ## Events
 
 ```solidity
-event Lock(uint256 indexed tokenId, uint256 lockedUntil);
+event Lock(uint256 tokenId, uint256 lockedUntil);
 ```
+
+`tokenId` is not indexed, so logs cannot be filtered by it.
 
 ## Monitoring Locked Positions
 

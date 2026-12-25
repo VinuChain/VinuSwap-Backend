@@ -58,9 +58,9 @@ For example:
 
 | Tick Spacing | Use Case |
 |--------------|----------|
-| 1 | Stable pairs (0.01% increments) |
-| 10 | Standard pairs (0.1% increments) |
-| 60 | Volatile pairs (0.6% increments) |
+| 10 | Stable pairs (0.1% increments) |
+| 60 | Standard pairs (0.6% increments) |
+| 200 | Exotic pairs (2% increments) |
 
 ## Positions
 
@@ -80,11 +80,11 @@ A **position** represents a liquidity provider's capital within a specific price
 ```
 Price Below Range     Price In Range       Price Above Range
     ┌───────┐            ┌───────┐            ┌───────┐
-    │100% B │            │ A │ B │            │100% A │
+    │100% A │            │ A │ B │            │100% B │
     └───────┘            └───────┘            └───────┘
 
 Position holds only    Position holds       Position holds only
-Token B (quote)        both tokens          Token A (base)
+Token A (token0)       both tokens          Token B (token1)
 ```
 
 ## Fees
@@ -94,11 +94,10 @@ Token B (quote)        both tokens          Token A (base)
 Fees are collected on every swap and distributed proportionally to in-range liquidity providers.
 
 ```
-Fee Tiers (examples):
-- 0.01% (1 bps)   - Stable pairs
-- 0.05% (5 bps)   - Standard pairs
-- 0.25% (25 bps)  - Moderate volatility
-- 1.00% (100 bps) - High volatility
+Fee tiers open to createStandardPool:
+- 0.05% (5 bps)   - Stable pairs
+- 0.30% (30 bps)  - Standard pairs
+- 1.00% (100 bps) - Exotic pairs
 ```
 
 ### Protocol Fees
@@ -163,9 +162,9 @@ const twapPrice = 1.0001 ** averageTick;
 When adding liquidity to a range, the required token amounts depend on the current price relative to the range:
 
 ```
-Current price below range:  Only token1 required
+Current price below range:  Only token0 required
 Current price in range:     Both tokens required (ratio depends on price)
-Current price above range:  Only token0 required
+Current price above range:  Only token1 required
 ```
 
 ### Liquidity Amount Calculation
@@ -173,7 +172,7 @@ Current price above range:  Only token0 required
 ```javascript
 // For in-range positions
 liquidity = min(
-    amount0 × √(pUpper × pLower) / (√pUpper - √pLower),
+    amount0 × √(pCurrent × pUpper) / (√pUpper - √pCurrent),
     amount1 / (√pCurrent - √pLower)
 )
 ```
@@ -232,13 +231,14 @@ struct Position {
 }
 ```
 
-Locked positions cannot:
-- Decrease liquidity
-- Be burned
+Locked positions cannot decrease liquidity. `burn` does not check the lock, but
+it needs zero liquidity and no owed tokens, so a locked position that still holds
+liquidity cannot be burned either.
 
-But can still:
+They can still:
 - Collect accumulated fees
 - Increase liquidity
+- Be transferred (the lock travels with the NFT)
 
 ## Next Steps
 

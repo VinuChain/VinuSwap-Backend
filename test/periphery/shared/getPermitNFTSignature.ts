@@ -1,8 +1,9 @@
-import { BigNumber, BigNumberish, constants, Signature, Wallet } from 'ethers'
+import { BigNumberish, constants, Signature } from 'ethers'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { splitSignature } from 'ethers/lib/utils'
 
 export default async function getPermitNFTSignature(
-  wallet: Wallet,
+  wallet: SignerWithAddress,
   positionManager: any,
   spender: string,
   tokenId: BigNumberish,

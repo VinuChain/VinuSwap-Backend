@@ -56,10 +56,9 @@ for (const [key, what] of Object.entries(CASES)) {
         txHash: r.transactionHash,
         type: Number(r.type),
         status: Number(r.status),
+        // tx.origin is observed directly only in the Executed event below.
         from: name(r.from),
         to: name(r.to),
-        // The receipt's sender. tx.origin is observed directly only in the Executed event below.
-        sender: name(r.from),
         gasUsed: Number(r.gasUsed),
         authorizationList: (tx.authorizationList || []).map((a) => ({ address: name(a.address), nonce: Number(a.nonce), chainId: Number(a.chainId) })),
         computeFee: fees,

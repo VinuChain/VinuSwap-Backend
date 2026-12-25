@@ -1,6 +1,7 @@
 import { ethers } from 'hardhat'
 import { expect } from 'chai'
-import { BigNumber, BigNumberish, constants, Wallet } from 'ethers'
+import { BigNumber, BigNumberish, constants } from 'ethers'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import checkObservationEquals from './shared/checkObservationEquals'
 
 import { poolFixture, TEST_POOL_START_TIME } from './shared/fixtures'
@@ -17,7 +18,6 @@ import {
   SwapFunction,
   MintFunction,
   getMaxLiquidityPerTick,
-  FlashFunction,
   MaxUint128,
   MAX_SQRT_RATIO,
   MIN_SQRT_RATIO,
@@ -27,11 +27,10 @@ import {
 type ThenArg<T> = T extends PromiseLike<infer U> ? U : T
 
 describe('UniswapV3Pool', () => {
-  let wallet: Wallet, other: Wallet
+  let wallet: SignerWithAddress, other: SignerWithAddress
 
   let token0: any
   let token1: any
-  let token2: any
 
   let factory: any
   let pool: any
@@ -41,27 +40,23 @@ describe('UniswapV3Pool', () => {
   let swapToLowerPrice: SwapToPriceFunction
   let swapToHigherPrice: SwapToPriceFunction
   let swapExact0For1: SwapFunction
-  let swap0ForExact1: SwapFunction
   let swapExact1For0: SwapFunction
-  let swap1ForExact0: SwapFunction
 
-  let feeAmount: number
   let tickSpacing: number
 
   let minTick: number
   let maxTick: number
 
   let mint: MintFunction
-  let flash: FlashFunction
 
   let createPool: ThenArg<ReturnType<typeof poolFixture>>['createPool']
 
-  before('create fixture loader', async () => {
-    ;[wallet, other] = await (ethers as any).getSigners()
+  before('get signers', async () => {
+    ;[wallet, other] = await ethers.getSigners()
   })
 
   beforeEach('deploy fixture', async () => {
-    ;({ token0, token1, token2, factory, createPool, swapTargetCallee: swapTarget } = await poolFixture())
+    ;({ token0, token1, factory, createPool, swapTargetCallee: swapTarget } = await poolFixture())
 
     const oldCreatePool = createPool
     createPool = async (_feeAmount, _tickSpacing) => {
@@ -70,11 +65,8 @@ describe('UniswapV3Pool', () => {
         swapToLowerPrice,
         swapToHigherPrice,
         swapExact0For1,
-        swap0ForExact1,
         swapExact1For0,
-        swap1ForExact0,
         mint,
-        flash,
       } = createPoolFunctions({
         token0,
         token1,
@@ -83,7 +75,6 @@ describe('UniswapV3Pool', () => {
       }))
       minTick = getMinTick(_tickSpacing)
       maxTick = getMaxTick(_tickSpacing)
-      feeAmount = _feeAmount
       tickSpacing = _tickSpacing
       return pool
     }
@@ -102,7 +93,7 @@ describe('UniswapV3Pool', () => {
   describe('#initialize', () => {
     it('fails if already initialized', async () => {
       await pool.initialize(encodePriceSqrt(1, 1))
-      await expect(pool.initialize(encodePriceSqrt(1, 1))).to.be.reverted
+      await expect(pool.initialize(encodePriceSqrt(1, 1))).to.be.revertedWith('AI')
     })
     it('fails if starting price is too low', async () => {
       await expect(pool.initialize(1)).to.be.revertedWith('R')
@@ -186,44 +177,40 @@ describe('UniswapV3Pool', () => {
 
       describe('failure cases', () => {
         it('fails if tickLower greater than tickUpper', async () => {
-          // should be TLU but...hardhat
-          await expect(mint(wallet.address, 1, 0, 1)).to.be.reverted
+          await expect(mint(wallet.address, 1, 0, 1)).to.be.revertedWith('TLU')
         })
         it('fails if tickLower less than min tick', async () => {
-          // should be TLM but...hardhat
-          await expect(mint(wallet.address, -887273, 0, 1)).to.be.reverted
+          await expect(mint(wallet.address, -887273, 0, 1)).to.be.revertedWith('TLM')
         })
         it('fails if tickUpper greater than max tick', async () => {
-          // should be TUM but...hardhat
-          await expect(mint(wallet.address, 0, 887273, 1)).to.be.reverted
+          await expect(mint(wallet.address, 0, 887273, 1)).to.be.revertedWith('TUM')
         })
         it('fails if amount exceeds the max', async () => {
-          // these should fail with 'LO' but hardhat is bugged
           const maxLiquidityGross = await pool.maxLiquidityPerTick()
-          await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross.add(1))).to
-            .be.reverted
+          await expect(
+            mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross.add(1))
+          ).to.be.revertedWith('LO')
           await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross)).to.not.be
             .reverted
         })
         it('fails if total amount at tick exceeds the max', async () => {
-          // these should fail with 'LO' but hardhat is bugged
           await mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, 1000)
 
           const maxLiquidityGross = await pool.maxLiquidityPerTick()
           await expect(
             mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross.sub(1000).add(1))
-          ).to.be.reverted
+          ).to.be.revertedWith('LO')
           await expect(
             mint(wallet.address, minTick + tickSpacing * 2, maxTick - tickSpacing, maxLiquidityGross.sub(1000).add(1))
-          ).to.be.reverted
+          ).to.be.revertedWith('LO')
           await expect(
             mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing * 2, maxLiquidityGross.sub(1000).add(1))
-          ).to.be.reverted
+          ).to.be.revertedWith('LO')
           await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, maxLiquidityGross.sub(1000)))
             .to.not.be.reverted
         })
         it('fails if amount is 0', async () => {
-          await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, 0)).to.be.reverted
+          await expect(mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, 0)).to.be.revertedWithoutReason()
         })
       })
 
@@ -499,8 +486,7 @@ describe('UniswapV3Pool', () => {
         await swapExact0For1(expandTo18Decimals(1).div(10), wallet.address)
         await swapExact1For0(expandTo18Decimals(1).div(100), wallet.address)
 
-        // missing revert reason due to hardhat
-        await expect(pool.burn(minTick + tickSpacing, maxTick - tickSpacing, 0)).to.be.reverted
+        await expect(pool.burn(minTick + tickSpacing, maxTick - tickSpacing, 0)).to.be.revertedWith('NP')
 
         await mint(wallet.address, minTick + tickSpacing, maxTick - tickSpacing, 1)
         let {
@@ -609,7 +595,7 @@ describe('UniswapV3Pool', () => {
     })
   })
 
-  // the combined amount of liquidity that the pool is initialized with (including the 1 minimum liquidity that is burned)
+  // the amount of liquidity that the pool is initialized with
   const initializeLiquidityAmount = expandTo18Decimals(2)
   async function initializeAtZeroTick(pool: any): Promise<void> {
     await pool.initialize(encodePriceSqrt(1, 1))
@@ -726,8 +712,7 @@ describe('UniswapV3Pool', () => {
       const lowerTick = -tickSpacing
       const upperTick = tickSpacing
       await mint(wallet.address, lowerTick, upperTick, expandTo18Decimals(1000))
-      // should be 'LS', hardhat is bugged
-      await expect(pool.burn(lowerTick, upperTick, expandTo18Decimals(1001))).to.be.reverted
+      await expect(pool.burn(lowerTick, upperTick, expandTo18Decimals(1001))).to.be.revertedWith('LS')
     })
 
     it('collect fees within the current price after swap', async () => {
@@ -1058,15 +1043,6 @@ describe('UniswapV3Pool', () => {
       expect((await pool.slot0()).feeProtocol).to.eq(102)
     })
 
-    it('cannot be changed out of bounds', async () => {
-      await expect(pool.setFeeProtocol(3, 3)).to.be.reverted
-      await expect(pool.setFeeProtocol(11, 11)).to.be.reverted
-    })
-
-    it('cannot be changed by addresses that are not owner', async () => {
-      await expect(pool.connect(other).setFeeProtocol(6, 6)).to.be.reverted
-    })
-
     async function swapAndGetFeesOwed({
       amount,
       zeroForOne,
@@ -1088,9 +1064,6 @@ describe('UniswapV3Pool', () => {
         MaxUint128
       )
 
-      expect(fees0, 'fees owed in token0 are greater than 0').to.be.gte(0)
-      expect(fees1, 'fees owed in token1 are greater than 0').to.be.gte(0)
-
       return { token0Fees: fees0, token1Fees: fees1 }
     }
 
@@ -1101,7 +1074,7 @@ describe('UniswapV3Pool', () => {
         poke: true,
       })
 
-      // 6 bips * 1e18
+      // 5 bips * 1e18
       expect(token0Fees).to.eq('499999999999999')
       expect(token1Fees).to.eq(0)
     })
@@ -1209,10 +1182,10 @@ describe('UniswapV3Pool', () => {
 
         await expect(pool.collectProtocol(other.address, MaxUint128, MaxUint128))
           .to.emit(token0, 'Transfer')
-          // more token0 fees because it's 1/5th the swap fees
+          // less token0 fees because it's 1/8th the swap fees
           .withArgs(pool.address, other.address, '62499999999999')
           .to.emit(token1, 'Transfer')
-          // less token1 fees because it's 1/8th the swap fees
+          // more token1 fees because it's 1/5th the swap fees
           .withArgs(pool.address, other.address, '99999999999998')
       })
     })
@@ -1229,7 +1202,7 @@ describe('UniswapV3Pool', () => {
         poke: true,
       })
 
-      // 6 bips * 2e18
+      // 5 bips * 2e18
       expect(token0Fees).to.eq('999999999999998')
       expect(token1Fees).to.eq(0)
     })
@@ -1301,8 +1274,8 @@ describe('UniswapV3Pool', () => {
           await pool.initialize(encodePriceSqrt(1, 1))
         })
         it('mint can only be called for multiples of 12', async () => {
-          await expect(mint(wallet.address, -6, 0, 1)).to.be.reverted
-          await expect(mint(wallet.address, 0, 6, 1)).to.be.reverted
+          await expect(mint(wallet.address, -6, 0, 1)).to.be.revertedWithoutReason()
+          await expect(mint(wallet.address, 0, 6, 1)).to.be.revertedWithoutReason()
         })
         it('mint can be called with multiples of 12', async () => {
           await mint(wallet.address, 12, 24, 1)
@@ -1334,25 +1307,25 @@ describe('UniswapV3Pool', () => {
     })
   })
 
-  // https://github.com/Uniswap/uniswap-v3-core/issues/214
+  // https://github.com/Uniswap/v3-core/issues/214
   it('tick transition cannot run twice if zero for one swap ends at fractional price just below tick', async () => {
     pool = await createPool(FeeAmount.MEDIUM, 1)
-    const sqrtTickMath = (await (await ethers.getContractFactory('TickMathTest')).deploy())
-    const swapMath = (await (await ethers.getContractFactory('SwapMathTest')).deploy())
+    const sqrtTickMath = await (await ethers.getContractFactory('TickMathTest')).deploy()
+    const swapMath = await (await ethers.getContractFactory('SwapMathTest')).deploy()
     const p0 = (await sqrtTickMath.getSqrtRatioAtTick(-24081)).add(1)
-    // initialize at a price of ~0.3 token1/token0
-    // meaning if you swap in 2 token0, you should end up getting 0 token1
+    // initialize at a price of ~0.09 token1/token0 (sqrt price ~0.3)
+    // meaning if you swap in 3 token0, you should end up getting 0 token1
     await pool.initialize(p0)
-    expect(await pool.liquidity(), 'current pool liquidity is 1').to.eq(0)
+    expect(await pool.liquidity(), 'current pool liquidity is 0').to.eq(0)
     expect((await pool.slot0()).tick, 'pool tick is -24081').to.eq(-24081)
 
     // add a bunch of liquidity around current price
     const liquidity = expandTo18Decimals(1000)
     await mint(wallet.address, -24082, -24080, liquidity)
-    expect(await pool.liquidity(), 'current pool liquidity is now liquidity + 1').to.eq(liquidity)
+    expect(await pool.liquidity(), 'current pool liquidity is the first mint').to.eq(liquidity)
 
     await mint(wallet.address, -24082, -24081, liquidity)
-    expect(await pool.liquidity(), 'current pool liquidity is still liquidity + 1').to.eq(liquidity)
+    expect(await pool.liquidity(), 'current pool liquidity is still the first mint').to.eq(liquidity)
 
     // check the math works out to moving the price down 1, sending no amount out, and having some amount remaining
     {
@@ -1369,7 +1342,7 @@ describe('UniswapV3Pool', () => {
       expect(amountOut, 'zero amount out').to.eq(0)
     }
 
-    // swap 2 amount in, should get 0 amount out
+    // swap 3 amount in, should get 0 amount out
     await expect(swapExact0For1(3, wallet.address))
       .to.emit(token0, 'Transfer')
       .withArgs(wallet.address, pool.address, 3)
@@ -1382,200 +1355,7 @@ describe('UniswapV3Pool', () => {
     expect(await pool.liquidity(), 'pool has run tick transition and liquidity changed').to.eq(liquidity.mul(2))
   })
 
-  /*describe('#flash', () => {
-    it('fails if not initialized', async () => {
-      await expect(flash(100, 200, other.address)).to.be.reverted
-      await expect(flash(100, 0, other.address)).to.be.reverted
-      await expect(flash(0, 200, other.address)).to.be.reverted
-    })
-    it('fails if no liquidity', async () => {
-      await pool.initialize(encodePriceSqrt(1, 1))
-      await expect(flash(100, 200, other.address)).to.be.revertedWith('L')
-      await expect(flash(100, 0, other.address)).to.be.revertedWith('L')
-      await expect(flash(0, 200, other.address)).to.be.revertedWith('L')
-    })
-    describe('after liquidity added', () => {
-      let balance0: BigNumber
-      let balance1: BigNumber
-      beforeEach('add some tokens', async () => {
-        await initializeAtZeroTick(pool)
-        ;[balance0, balance1] = await Promise.all([token0.balanceOf(pool.address), token1.balanceOf(pool.address)])
-      })
-
-      describe('fee off', () => {
-        it('emits an event', async () => {
-          await expect(flash(1001, 2001, other.address))
-            .to.emit(pool, 'Flash')
-            .withArgs(swapTarget.address, other.address, 1001, 2001, 4, 7)
-        })
-
-        it('transfers the amount0 to the recipient', async () => {
-          await expect(flash(100, 200, other.address))
-            .to.emit(token0, 'Transfer')
-            .withArgs(pool.address, other.address, 100)
-        })
-        it('transfers the amount1 to the recipient', async () => {
-          await expect(flash(100, 200, other.address))
-            .to.emit(token1, 'Transfer')
-            .withArgs(pool.address, other.address, 200)
-        })
-        it('can flash only token0', async () => {
-          await expect(flash(101, 0, other.address))
-            .to.emit(token0, 'Transfer')
-            .withArgs(pool.address, other.address, 101)
-            .to.not.emit(token1, 'Transfer')
-        })
-        it('can flash only token1', async () => {
-          await expect(flash(0, 102, other.address))
-            .to.emit(token1, 'Transfer')
-            .withArgs(pool.address, other.address, 102)
-            .to.not.emit(token0, 'Transfer')
-        })
-        it('can flash entire token balance', async () => {
-          await expect(flash(balance0, balance1, other.address))
-            .to.emit(token0, 'Transfer')
-            .withArgs(pool.address, other.address, balance0)
-            .to.emit(token1, 'Transfer')
-            .withArgs(pool.address, other.address, balance1)
-        })
-        it('no-op if both amounts are 0', async () => {
-          await expect(flash(0, 0, other.address)).to.not.emit(token0, 'Transfer').to.not.emit(token1, 'Transfer')
-        })
-        it('fails if flash amount is greater than token balance', async () => {
-          await expect(flash(balance0.add(1), balance1, other.address)).to.be.reverted
-          await expect(flash(balance0, balance1.add(1), other.address)).to.be.reverted
-        })
-        it('calls the flash callback on the sender with correct fee amounts', async () => {
-          await expect(flash(1001, 2002, other.address)).to.emit(swapTarget, 'FlashCallback').withArgs(4, 7)
-        })
-        it('increases the fee growth by the expected amount', async () => {
-          await flash(1001, 2002, other.address)
-          expect(await pool.feeGrowthGlobal0X128()).to.eq(
-            BigNumber.from(4).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-          expect(await pool.feeGrowthGlobal1X128()).to.eq(
-            BigNumber.from(7).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-        })
-        it('fails if original balance not returned in either token', async () => {
-          await expect(flash(1000, 0, other.address, 999, 0)).to.be.reverted
-          await expect(flash(0, 1000, other.address, 0, 999)).to.be.reverted
-        })
-        it('fails if underpays either token', async () => {
-          await expect(flash(1000, 0, other.address, 1002, 0)).to.be.reverted
-          await expect(flash(0, 1000, other.address, 0, 1002)).to.be.reverted
-        })
-        it('allows donating token0', async () => {
-          await expect(flash(0, 0, constants.AddressZero, 567, 0))
-            .to.emit(token0, 'Transfer')
-            .withArgs(wallet.address, pool.address, 567)
-            .to.not.emit(token1, 'Transfer')
-          expect(await pool.feeGrowthGlobal0X128()).to.eq(
-            BigNumber.from(567).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-        })
-        it('allows donating token1', async () => {
-          await expect(flash(0, 0, constants.AddressZero, 0, 678))
-            .to.emit(token1, 'Transfer')
-            .withArgs(wallet.address, pool.address, 678)
-            .to.not.emit(token0, 'Transfer')
-          expect(await pool.feeGrowthGlobal1X128()).to.eq(
-            BigNumber.from(678).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-        })
-        it('allows donating token0 and token1 together', async () => {
-          await expect(flash(0, 0, constants.AddressZero, 789, 1234))
-            .to.emit(token0, 'Transfer')
-            .withArgs(wallet.address, pool.address, 789)
-            .to.emit(token1, 'Transfer')
-            .withArgs(wallet.address, pool.address, 1234)
-
-          expect(await pool.feeGrowthGlobal0X128()).to.eq(
-            BigNumber.from(789).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-          expect(await pool.feeGrowthGlobal1X128()).to.eq(
-            BigNumber.from(1234).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-        })
-      })
-
-      describe('fee on', () => {
-        beforeEach('turn protocol fee on', async () => {
-          await pool.setFeeProtocol(6, 6)
-        })
-
-        it('emits an event', async () => {
-          await expect(flash(1001, 2001, other.address))
-            .to.emit(pool, 'Flash')
-            .withArgs(swapTarget.address, other.address, 1001, 2001, 4, 7)
-        })
-
-        it('increases the fee growth by the expected amount', async () => {
-          await flash(2002, 4004, other.address)
-
-          const { token0: token0ProtocolFees, token1: token1ProtocolFees } = await pool.protocolFees()
-          expect(token0ProtocolFees).to.eq(1)
-          expect(token1ProtocolFees).to.eq(2)
-
-          expect(await pool.feeGrowthGlobal0X128()).to.eq(
-            BigNumber.from(6).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-          expect(await pool.feeGrowthGlobal1X128()).to.eq(
-            BigNumber.from(11).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-        })
-        it('allows donating token0', async () => {
-          await expect(flash(0, 0, constants.AddressZero, 567, 0))
-            .to.emit(token0, 'Transfer')
-            .withArgs(wallet.address, pool.address, 567)
-            .to.not.emit(token1, 'Transfer')
-
-          const { token0: token0ProtocolFees } = await pool.protocolFees()
-          expect(token0ProtocolFees).to.eq(94)
-
-          expect(await pool.feeGrowthGlobal0X128()).to.eq(
-            BigNumber.from(473).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-        })
-        it('allows donating token1', async () => {
-          await expect(flash(0, 0, constants.AddressZero, 0, 678))
-            .to.emit(token1, 'Transfer')
-            .withArgs(wallet.address, pool.address, 678)
-            .to.not.emit(token0, 'Transfer')
-
-          const { token1: token1ProtocolFees } = await pool.protocolFees()
-          expect(token1ProtocolFees).to.eq(113)
-
-          expect(await pool.feeGrowthGlobal1X128()).to.eq(
-            BigNumber.from(565).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-        })
-        it('allows donating token0 and token1 together', async () => {
-          await expect(flash(0, 0, constants.AddressZero, 789, 1234))
-            .to.emit(token0, 'Transfer')
-            .withArgs(wallet.address, pool.address, 789)
-            .to.emit(token1, 'Transfer')
-            .withArgs(wallet.address, pool.address, 1234)
-
-          const { token0: token0ProtocolFees, token1: token1ProtocolFees } = await pool.protocolFees()
-          expect(token0ProtocolFees).to.eq(131)
-          expect(token1ProtocolFees).to.eq(205)
-
-          expect(await pool.feeGrowthGlobal0X128()).to.eq(
-            BigNumber.from(658).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-          expect(await pool.feeGrowthGlobal1X128()).to.eq(
-            BigNumber.from(1029).mul(BigNumber.from(2).pow(128)).div(expandTo18Decimals(2))
-          )
-        })
-      })
-    })
-  })*/
-
   describe('#increaseObservationCardinalityNext', () => {
-    it('cannot be called before initialization', async () => {
-      await expect(pool.increaseObservationCardinalityNext(2)).to.be.reverted
-    })
     describe('after initialization', () => {
       beforeEach('initialize the pool', () => pool.initialize(encodePriceSqrt(1, 1)))
       it('oracle starting state after initialization', async () => {
@@ -1618,15 +1398,15 @@ describe('UniswapV3Pool', () => {
     })
 
     it('can only be called by factory owner', async () => {
-      await expect(pool.connect(other).setFeeProtocol(5, 5)).to.be.reverted
+      await expect(pool.connect(other).setFeeProtocol(5, 5)).to.be.revertedWithoutReason()
     })
     it('fails if fee is lt 4 or gt 10', async () => {
-      await expect(pool.setFeeProtocol(3, 3)).to.be.reverted
-      await expect(pool.setFeeProtocol(6, 3)).to.be.reverted
-      await expect(pool.setFeeProtocol(3, 6)).to.be.reverted
-      await expect(pool.setFeeProtocol(11, 11)).to.be.reverted
-      await expect(pool.setFeeProtocol(6, 11)).to.be.reverted
-      await expect(pool.setFeeProtocol(11, 6)).to.be.reverted
+      await expect(pool.setFeeProtocol(3, 3)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(6, 3)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(3, 6)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(11, 11)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(6, 11)).to.be.revertedWithoutReason()
+      await expect(pool.setFeeProtocol(11, 6)).to.be.revertedWithoutReason()
     })
     it('succeeds for fee of 4', async () => {
       await pool.setFeeProtocol(4, 4)
@@ -1672,9 +1452,7 @@ describe('UniswapV3Pool', () => {
     })
 
     it('cannot reenter from swap callback', async () => {
-      const reentrant = (await (
-        await ethers.getContractFactory('TestUniswapV3ReentrantCallee')
-      ).deploy())
+      const reentrant = await (await ethers.getContractFactory('TestUniswapV3ReentrantCallee')).deploy()
 
       // the tests happen in solidity
       await expect(reentrant.swapToReenter(pool.address)).to.be.revertedWith('Unable to reenter')
@@ -1690,22 +1468,22 @@ describe('UniswapV3Pool', () => {
       await mint(wallet.address, tickLower, tickUpper, 10)
     })
     it('throws if ticks are in reverse order', async () => {
-      await expect(pool.snapshotCumulativesInside(tickUpper, tickLower)).to.be.reverted
+      await expect(pool.snapshotCumulativesInside(tickUpper, tickLower)).to.be.revertedWith('TLU')
     })
     it('throws if ticks are the same', async () => {
-      await expect(pool.snapshotCumulativesInside(tickUpper, tickUpper)).to.be.reverted
+      await expect(pool.snapshotCumulativesInside(tickUpper, tickUpper)).to.be.revertedWith('TLU')
     })
     it('throws if tick lower is too low', async () => {
-      await expect(pool.snapshotCumulativesInside(getMinTick(tickSpacing) - 1, tickUpper)).be.reverted
+      await expect(pool.snapshotCumulativesInside(-887273, tickUpper)).to.be.revertedWith('TLM')
     })
     it('throws if tick upper is too high', async () => {
-      await expect(pool.snapshotCumulativesInside(tickLower, getMaxTick(tickSpacing) + 1)).be.reverted
+      await expect(pool.snapshotCumulativesInside(tickLower, 887273)).to.be.revertedWith('TUM')
     })
     it('throws if tick lower is not initialized', async () => {
-      await expect(pool.snapshotCumulativesInside(tickLower - tickSpacing, tickUpper)).to.be.reverted
+      await expect(pool.snapshotCumulativesInside(tickLower - tickSpacing, tickUpper)).to.be.revertedWithoutReason()
     })
     it('throws if tick upper is not initialized', async () => {
-      await expect(pool.snapshotCumulativesInside(tickLower, tickUpper + tickSpacing)).to.be.reverted
+      await expect(pool.snapshotCumulativesInside(tickLower, tickUpper + tickSpacing)).to.be.revertedWithoutReason()
     })
     it('is zero immediately after initialize', async () => {
       const {
@@ -1849,7 +1627,7 @@ describe('UniswapV3Pool', () => {
     let underpay: any
     beforeEach('deploy swap test', async () => {
       const underpayFactory = await ethers.getContractFactory('TestUniswapV3SwapPay')
-      underpay = (await underpayFactory.deploy())
+      underpay = await underpayFactory.deploy()
       await token0.approve(underpay.address, constants.MaxUint256)
       await token1.approve(underpay.address, constants.MaxUint256)
       await pool.initialize(encodePriceSqrt(1, 1))

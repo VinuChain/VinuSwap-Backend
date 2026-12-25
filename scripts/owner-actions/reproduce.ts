@@ -35,11 +35,17 @@ type Target = {
 }
 // A build-environment variant: where npm packages are read from, and an optional
 // whole-file transform (e.g. line endings). Tried in order; the first exact match wins.
-type Variant = { name: string; deps?: Record<string, string>; transform?: (p: string, c: string) => string; evmVersion?: string }
+// `linkedLater` leaves `settings.libraries` out of the input, as a deploy script does when it links the library itself:
+// the setting is part of the metadata. It applies only to targets that have libraries.
+type Variant = { name: string; deps?: Record<string, string>; transform?: (p: string, c: string) => string; evmVersion?: string; linkedLater?: boolean }
 const PKGS = process.env.ALT_PKGS_DIR // directory holding npm-pack'ed alternates, see verification.md
-const VARIANTS: Variant[] = [
-    { name: 'lockfile node_modules, sources as committed (CRLF)' },
-    { name: 'sources with LF line endings', transform: (p, c) => (p.startsWith('contracts/') ? c.replace(/\r\n/g, '\n') : c) },
+// git stores every contract source with LF. A Windows checkout with core.autocrlf=true gives the compiler CRLF, which changes only the metadata.
+const crlf = (p: string, c: string) => (p.startsWith('contracts/') ? c.replace(/\r?\n/g, '\r\n') : c)
+const BASE_VARIANTS: Variant[] = [
+    { name: 'lockfile node_modules, sources as committed (LF)' },
+    { name: 'contracts/ with CRLF line endings', transform: crlf },
+    // the tree the December 2024 Quoter and position descriptor were built from
+    { name: 'IVinuSwapPool.sol with CRLF line endings, the rest as committed', transform: (p, c) => (p === 'contracts/core/interfaces/IVinuSwapPool.sol' ? crlf(p, c) : c) },
     // solc 0.7.6 defaults to istanbul, which the variants above use
     { name: 'evmVersion petersburg', evmVersion: 'petersburg' },
     { name: 'evmVersion berlin', evmVersion: 'berlin' },
@@ -49,6 +55,7 @@ const VARIANTS: Variant[] = [
         { name: '@openzeppelin/contracts 3.4.0-solc-0.7', deps: { '@openzeppelin/contracts': path.join(PKGS, 'openzeppelin-contracts-3.4.0-solc-0.7', 'package') } },
     ] : []),
 ]
+const VARIANTS: Variant[] = BASE_VARIANTS.flatMap(v => [v, { ...v, name: `${v.name}, library linked after the build`, linkedLater: true }])
 
 const initHashPatch = (hash: string): Patch => ({
     file: 'contracts/periphery/libraries/PoolAddress.sol',
@@ -136,8 +143,12 @@ function standardInput(sources: Record<string, { content: string }>, entry: stri
     }
 }
 
+// Several commits often give the same input. One target's results are kept, then dropped.
+const compiled = new Map<string, any>()
 function compile(input: any) {
-    const out = JSON.parse(execFileSync(SOLC, ['--standard-json'], { input: JSON.stringify(input), maxBuffer: 512 * 1024 * 1024 }).toString())
+    const key = JSON.stringify(input)
+    const out = compiled.get(key) || JSON.parse(execFileSync(SOLC, ['--standard-json'], { input: key, maxBuffer: 512 * 1024 * 1024 }).toString())
+    compiled.set(key, out)
     const errors = (out.errors || []).filter((e: any) => e.severity === 'error')
     if (errors.length) throw new Error(errors.map((e: any) => e.formattedMessage).join('\n'))
     return out
@@ -194,7 +205,8 @@ async function main() {
         const tx = await provider.send('eth_getTransactionByHash', [t.deployTx])
         let best: any = null
         const attempts: any[] = []
-        const combos = VARIANTS.flatMap(v => t.commits.map(commit => ({ commit, v })))
+        compiled.clear()
+        const combos = VARIANTS.filter(v => !v.linkedLater || t.libraries).flatMap(v => t.commits.map(commit => ({ commit, v })))
         for (const { commit, v } of combos) {
             let patches = t.patches || []
             if (t.autoInitHash) {
@@ -202,7 +214,7 @@ async function main() {
                 const committed = (git(['show', `${commit}:contracts/periphery/libraries/PoolAddress.sol`]).match(/POOL_INIT_CODE_HASH = (0x[0-9a-fA-F]{64})/) || [])[1]
                 let probe = ''
                 try {
-                    probe = compile(standardInput(loadSources(commit, t.source, [], v).sources, t.source, t.libraries, v.evmVersion)).contracts[t.source][t.contract].evm.deployedBytecode.object
+                    probe = compile(standardInput(loadSources(commit, t.source, [], v).sources, t.source, v.linkedLater ? undefined : t.libraries, v.evmVersion)).contracts[t.source][t.contract].evm.deployedBytecode.object
                 } catch (e: any) {
                     attempts.push({ commit, variant: v.name, error: String(e.message).slice(0, 400) })
                     continue
@@ -211,7 +223,7 @@ async function main() {
                 if (at >= 0) patches = [...patches, initHashPatch('0x' + live.slice(2 + at, 2 + at + 64))]
             }
             const { sources, applied } = loadSources(commit, t.source, patches, v)
-            const input = standardInput(sources, t.source, t.libraries, v.evmVersion)
+            const input = standardInput(sources, t.source, v.linkedLater ? undefined : t.libraries, v.evmVersion)
             let out
             try {
                 out = compile(input)
@@ -220,12 +232,14 @@ async function main() {
                 continue
             }
             const c = out.contracts[t.source][t.contract]
-            const cmp = compare(live, c.evm.deployedBytecode.object, c.evm.deployedBytecode.immutableReferences)
-            // constructor args = creation tx input minus compiled creation code
-            let creation = c.evm.bytecode.object as string
-            if (t.libraries) {
-                for (const [, libs] of Object.entries(t.libraries)) for (const [, addr] of Object.entries(libs)) creation = creation.replace(/__\$[0-9a-f]{34}\$__/g, addr.slice(2).toLowerCase())
+            // a build with `linkedLater` still has placeholders where the library's address goes
+            const link = (hex: string) => {
+                for (const [, libs] of Object.entries(t.libraries || {})) for (const [, addr] of Object.entries(libs)) hex = hex.replace(/__\$[0-9a-f]{34}\$__/g, addr.slice(2).toLowerCase())
+                return hex
             }
+            const cmp = compare(live, link(c.evm.deployedBytecode.object), c.evm.deployedBytecode.immutableReferences)
+            // constructor args = creation tx input minus compiled creation code
+            const creation = link(c.evm.bytecode.object)
             const txInput = (tx.input as string).slice(2)
             // Compare the creation code with every CBOR metadata block masked (contracts that embed other
             // contracts' creation code carry one block per embedded contract, not only at the end).
@@ -235,7 +249,8 @@ async function main() {
             const constructorArgs = txInput.length >= creation.length ? '0x' + txInput.slice(creation.length) : null
             const attempt = { commit, commitSha: fullSha(commit), variant: v.name, patchesApplied: applied, ...cmp, creationCodePrefixMatches: creationMatchesPrefix, constructorArgs }
             attempts.push({ commit, variant: v.name, executableMatch: cmp.executableMatch, metadataMatch: cmp.metadataMatch, differingBytes: cmp.differingBytes })
-            const score = (a: any) => (a.executableMatch ? 2 : 0) + (a.metadataMatch ? 1 : 0) - a.differingBytes / 1e6
+            // two unrelated 32-byte hashes can share a byte by chance, so count differing bytes in steps of 32: a tie keeps the first variant
+            const score = (a: any) => (a.executableMatch ? 2 : 0) + (a.metadataMatch ? 1 : 0) - Math.ceil(a.differingBytes / 32) / 1e6
             if (!best || score(attempt) > score(best)) best = { ...attempt, input }
             if (cmp.executableMatch && cmp.metadataMatch) break
         }
