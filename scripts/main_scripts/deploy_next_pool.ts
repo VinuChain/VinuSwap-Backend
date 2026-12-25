@@ -168,8 +168,7 @@ async function main() {
     const oneUsdWorthOfTokenAInWei = oneUsdWorthOfTokenA.multipliedBy(FixedMathBN(10).pow(tokenAInfo.decimals))
     const equivalentTokenBInWei = oneUsdWorthOfTokenAInWei.multipliedBy(ratio)
     const equivalentTokenB = equivalentTokenBInWei.dividedBy(FixedMathBN(10).pow(tokenBInfo.decimals))
-    const priceOfEquivalentTokenB = equivalentTokenB.multipliedBy(prices[remainingPool.tokenB])
-    console.log('If I send 1 USD worth of token A, I will get', equivalentTokenB.toString(), 'of token B worth', priceOfEquivalentTokenB.toString())
+    console.log('If I send 1 USD worth of token A, I will get', equivalentTokenB.toString(), 'of token B')
 
     // The pool price is token1/token0 by address order; flip when tokenA sorts second.
     const token0IsA = tokenAInfo.address.toLowerCase() < tokenBInfo.address.toLowerCase()
