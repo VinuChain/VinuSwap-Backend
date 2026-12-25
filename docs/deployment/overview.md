@@ -4,69 +4,22 @@ This section covers deploying VinuSwap contracts to VinuChain and other EVM netw
 
 ## Deployment Order
 
-VinuSwap contracts must be deployed in a specific order due to dependencies:
+`scripts/main_scripts/deploy_core.ts` deploys the contracts in this order. WVC must
+already exist, because the router, position descriptor, position manager and quoter
+take its address.
 
-```
-1. Fee Management (Optional)
-   └── TieredDiscount
-   └── OverridableFeeManager (if needed)
-   └── NoDiscount
+1. `Controller`, then `VinuSwapFactory`, whose ownership moves to the Controller
+2. `SwapRouter`
+3. `NFTDescriptor` (library), `NonfungibleTokenPositionDescriptor`, `NonfungiblePositionManager`
+4. `NoDiscount`, `TieredDiscount`, `OverridableFeeManager`, which becomes the
+   Controller's default fee manager
+5. Default tick spacings for `createStandardPool`
+6. `VinuSwapQuoter`
 
-2. Core Infrastructure
-   ├── Controller (fee distribution)
-   └── VinuSwapFactory
+`PoolInitHelper`, which only returns the pool init code hash, is optional. The
+script does not deploy it.
 
-3. Periphery Contracts
-   ├── SwapRouter
-   ├── NFTDescriptor (library)
-   ├── NonfungibleTokenPositionDescriptor
-   ├── NonfungiblePositionManager
-   └── VinuSwapQuoter
-
-4. Utility
-   └── WVC (if not existing)
-   └── PoolInitHelper
-```
-
-## Deployment Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           DEPLOYMENT PHASES                                 │
-└─────────────────────────────────────────────────────────────────────────────┘
-
-Phase 1: Fee Management
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  [TieredDiscount]         [NoDiscount]        [OverridableFeeManager]       │
-│       ↓                        ↓                       ↓                    │
-│   discountToken            passthrough            default + overrides       │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-Phase 2: Core Infrastructure
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  [Controller]  ←────────────→  [VinuSwapFactory]                            │
-│    accounts[]                      owner = Controller                       │
-│    shares[]                                                                 │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-Phase 3: Periphery
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  [SwapRouter]    [PositionManager]    [Quoter]    [Descriptor]              │
-│    factory         factory             factory      WVC                     │
-│    WVC             WVC                 factory                              │
-│                    descriptor                                               │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-Phase 4: Pool Creation
-┌─────────────────────────────────────────────────────────────────────────────┐
-│  [Pool 1: WVC/USDT]     [Pool 2: WVC/TOKEN_A]  [Pool 3: USDT/TOKEN_B]      │
-│    fee: 3000              fee: 3000             fee: 500                    │
-│    tickSpacing: 60        tickSpacing: 60       tickSpacing: 10             │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+Pools are created afterwards: see [Pool Creation](pool-creation.md).
 
 ## Prerequisites
 
@@ -89,8 +42,11 @@ VINUSWAP_RPC_URL=             # defaults to https://rpc.vinuchain.org
 ```
 
 The admin scripts also read `VINUSWAP_CONFIRM`, `VINUSWAP_DEPLOYMENTS_DIR`,
-`VINUSWAP_ALLOW_BYTECODE_MISMATCH`, `VINUSWAP_POOL_FEE_MANAGER`,
-`VINUSWAP_DEFAULT_DISCOUNT` and `COINGECKO_DEMO_API_KEY`; see the
+`VINUSWAP_ALLOW_BYTECODE_MISMATCH`, `VINUSWAP_INIT_CODE_HASH`,
+`VINUSWAP_POOL_FEE_MANAGER`, `VINUSWAP_DEFAULT_DISCOUNT` and `COINGECKO_DEMO_API_KEY`.
+`set_default_discount_fee_manager.ts` also reads four variables that choose its
+target contracts and one that skips the Controller update. All of them are
+explained in the
 [rehearsal section of OWNERSHIP.md](../OWNERSHIP.md#rehearsal).
 
 There is no explorer verification key: `hardhat.config.ts` has no verifier
@@ -103,28 +59,28 @@ Ensure the deployer account has sufficient native currency (**VC**) for gas:
 
 - **VinuChain**: keep a comfortable VC balance; a full deployment is ten
   contract creations plus configuration transactions
-- **Testnet**: Use faucet to obtain test tokens
+- **Testnet**: add a network with its own `chainId` to `hardhat.config.ts` first; the
+  scripts refuse a network without one
 
-## Quick Deploy
+## Deploy Commands
 
-### Using Deployment Script
-
-```bash
-npx hardhat run scripts/deploy.ts --network vinu
-```
-
-### Using Modular Scripts
+The scripts read `deployment_config.json` and write the new addresses back to it.
+Without `VINUSWAP_CONFIRM` they simulate the first write, print it and stop with an
+error. That is not a dry run of the whole deployment.
 
 ```bash
-# Deploy core
-npx hardhat run scripts/main_scripts/deploy_core.ts --network vinu
+# Create the config, then fill in the payees, discounts, tokens and pools
+cp deployment_config.example.json deployment_config.json
 
-# Deploy quoter
-npx hardhat run scripts/main_scripts/deploy_quoter.ts --network vinu
+# Deploy every contract
+VINUSWAP_CONFIRM=yes npx hardhat run scripts/main_scripts/deploy_core.ts --network vinu
 
-# Create initial pool
-npx hardhat run scripts/main_scripts/deploy_next_pool.ts --network vinu
+# Create the next pool in the config (needs COINGECKO_DEMO_API_KEY)
+VINUSWAP_CONFIRM=yes npx hardhat run scripts/main_scripts/deploy_next_pool.ts --network vinu
 ```
+
+`deploy_quoter.ts` is not part of a new deployment. Use it only to replace the
+quoter of a factory that already exists.
 
 ## Deployment Checklist
 
@@ -134,20 +90,12 @@ npx hardhat run scripts/main_scripts/deploy_next_pool.ts --network vinu
 - [ ] Run tests: `npm run test`
 - [ ] Verify bytecode sizes: `npx hardhat size-contracts`
 - [ ] Fund deployer account
-- [ ] Prepare fee manager configuration
-- [ ] Prepare Controller accounts and shares
+- [ ] Copy `deployment_config.example.json` to `deployment_config.json` and fill in the Controller payees and shares, the discount table, the tokens and the default tick spacings
 
 ### Deployment
 
-- [ ] Deploy fee managers
-- [ ] Deploy Controller and Factory
-- [ ] Transfer Factory ownership to Controller
-- [ ] Deploy SwapRouter
-- [ ] Deploy NFTDescriptor library
-- [ ] Deploy NonfungibleTokenPositionDescriptor
-- [ ] Deploy NonfungiblePositionManager
-- [ ] Deploy VinuSwapQuoter
-- [ ] Deploy PoolInitHelper
+- [ ] Run `deploy_core.ts` with `VINUSWAP_CONFIRM=yes` (order above) and check each address it records
+- [ ] Confirm the Controller owns the Factory
 
 ### Post-Deployment
 
@@ -164,30 +112,7 @@ The mainnet record is
 [`docs/deployments/vinuchain-207.json`](../deployments/vinuchain-207.json)
 (address, deploy block, deploy tx, deployer nonce, runtime code hash, explorer
 link, compiler settings, legacy sets). Extend that file after any new
-deployment. Minimal shape:
-
-```json
-{
-  "network": "vinu",
-  "chainId": 207,
-  "contracts": {
-    "WVC": "0x...",
-    "TieredDiscount": "0x...",
-    "Controller": "0x...",
-    "VinuSwapFactory": "0x...",
-    "SwapRouter": "0x...",
-    "NFTDescriptor": "0x...",
-    "NonfungibleTokenPositionDescriptor": "0x...",
-    "NonfungiblePositionManager": "0x...",
-    "VinuSwapQuoter": "0x...",
-    "PoolInitHelper": "0x..."
-  },
-  "pools": {
-    "WVC_USDT_3000": "0x...",
-    "WVC_TOKEN_A_3000": "0x..."
-  }
-}
-```
+deployment.
 
 ## Next Steps
 

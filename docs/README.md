@@ -30,39 +30,8 @@ Protocol fees can be distributed to multiple accounts with configurable shares t
 
 ## Architecture Overview
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        User Interface                           │
-└─────────────────────────────────────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                    Periphery Contracts                          │
-│  ┌─────────────┐  ┌──────────────────────┐  ┌───────────────┐   │
-│  │ SwapRouter  │  │ NonfungiblePosition  │  │ VinuSwapQuoter│   │
-│  │             │  │      Manager         │  │               │   │
-│  └─────────────┘  └──────────────────────┘  └───────────────┘   │
-└─────────────────────────────────────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      Core Contracts                             │
-│  ┌─────────────────┐              ┌──────────────────────────┐  │
-│  │ VinuSwapFactory │ ──creates──▶│     VinuSwapPool         │  │
-│  └─────────────────┘              │  - Concentrated Liquidity│  │
-│                                   │  - Fee Accumulation      │  │
-│                                   │  - TWAP Oracle           │  │
-│                                   └──────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                    Fee Management Layer                         │
-│  ┌──────────────┐  ┌─────────────────────┐  ┌────────────────┐  │
-│  │TieredDiscount│  │OverridableFeeManager│  │  Controller    │  │
-│  └──────────────┘  └─────────────────────┘  └────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
-```
+See [Architecture](overview/architecture.md) for the contract layers and how they
+connect.
 
 ## Getting Started
 
@@ -117,12 +86,11 @@ the live ownership and fee-policy state is in [OWNERSHIP.md](OWNERSHIP.md).
 
 ## Security
 
-VinuSwap inherits the battle-tested security of Uniswap V3 with additional security measures:
+VinuSwap keeps Uniswap V3's core protections:
 
-- **Reentrancy Protection** - All state-changing functions protected
+- **Reentrancy Protection** - Pool state changes are locked, except the one-time `initialize`
 - **Delegatecall Prevention** - Core contracts cannot be used as implementation targets
 - **Callback Validation** - Ensures callbacks originate from legitimate pools
-- **Position Locking** - Prevents unauthorized liquidity removal
 
 For security-related inquiries, please refer to the [Security Companion Document](../Security%20Companion%20Document.pdf).
 

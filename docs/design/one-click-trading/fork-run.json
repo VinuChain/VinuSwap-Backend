@@ -42,7 +42,6 @@
       "status": 1,
       "from": "trader",
       "to": "router",
-      "sender": "trader",
       "gasUsed": 146304,
       "authorizationList": [],
       "computeFee": [
@@ -69,7 +68,6 @@
       "status": 1,
       "from": "trader",
       "to": "trader",
-      "sender": "trader",
       "gasUsed": 36844,
       "authorizationList": [
         {
@@ -89,7 +87,6 @@
       "status": 1,
       "from": "trader",
       "to": "trader",
-      "sender": "trader",
       "gasUsed": 162199,
       "authorizationList": [],
       "computeFee": [
@@ -122,7 +119,6 @@
       "status": 1,
       "from": "trader",
       "to": "trader",
-      "sender": "trader",
       "gasUsed": 91468,
       "authorizationList": [],
       "computeFee": [],
@@ -136,7 +132,6 @@
       "status": 1,
       "from": "sessionKey",
       "to": "trader",
-      "sender": "sessionKey",
       "gasUsed": 156620,
       "authorizationList": [],
       "computeFee": [
@@ -169,7 +164,6 @@
       "status": 1,
       "from": "sessionKey",
       "to": "trader",
-      "sender": "sessionKey",
       "gasUsed": 171619,
       "authorizationList": [],
       "computeFee": [
@@ -202,7 +196,6 @@
       "status": 1,
       "from": "trader",
       "to": "linkedBalanceFixture",
-      "sender": "trader",
       "gasUsed": 44155,
       "authorizationList": [],
       "computeFee": [],
@@ -216,7 +209,6 @@
       "status": 1,
       "from": "sessionKey",
       "to": "trader",
-      "sender": "sessionKey",
       "gasUsed": 171886,
       "authorizationList": [],
       "computeFee": [
@@ -249,7 +241,6 @@
       "status": 1,
       "from": "trader",
       "to": "trader",
-      "sender": "trader",
       "gasUsed": 36800,
       "authorizationList": [
         {
@@ -269,7 +260,6 @@
       "status": 1,
       "from": "sessionKey",
       "to": "trader",
-      "sender": "sessionKey",
       "gasUsed": 33490,
       "authorizationList": [],
       "computeFee": [],

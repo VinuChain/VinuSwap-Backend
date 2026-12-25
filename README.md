@@ -34,8 +34,8 @@ npm package, and the vendored periphery is byte-identical to
 
 ## Admin & trust model
 
-Privileged roles (Controller owner, fee-manager owners) form a single `Ownable`
-chain under **single-key custody** (the accepted governance model). The owner can
+Privileged roles (Controller owner, fee-manager owners) are separate `Ownable`
+contracts held by one key (**single-key custody**, the accepted governance model). The owner can
 halt swaps (via a reverting fee manager), zero LP fee revenue (via 100%
 discounts), and reconfigure pool creation — but cannot drain LP funds, since
 `mint`/`burn`/`collect` do not consult the fee manager. See
@@ -60,6 +60,7 @@ powers, and the incident runbook.
 
 ```
 git clone https://github.com/VinuChain/VinuSwap-Backend
+cd VinuSwap-Backend
 npm install
 ```
 
