@@ -1,4 +1,4 @@
-import { ethers, BigNumberish } from "ethers";
+import { ethers, BigNumber, BigNumberish } from "ethers";
 
 import { VinuSwapPool } from "../typechain-types/contracts/core/VinuSwapPool";
 import { SwapRouter } from "../typechain-types/contracts/periphery/SwapRouter";
@@ -13,7 +13,6 @@ import { VinuSwapQuoter__factory } from "../typechain-types/factories/contracts/
 import ERC20Abi from "./abi/ERC20.json";
 
 import { encodePrice, decodePrice, withCustomTickSpacing } from "./utils";
-import { BigNumber } from "@ethersproject/bignumber";
 
 import { Percent, Token } from "@uniswap/sdk-core";
 import { TickMath, nearestUsableTick, Position, Pool } from "@uniswap/v3-sdk";

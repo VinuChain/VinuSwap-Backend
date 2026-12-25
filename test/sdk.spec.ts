@@ -1,4 +1,4 @@
-import { BigNumber } from "@ethersproject/bignumber"
+import { BigNumber } from "ethers"
 import bn from 'bignumber.js'
 
 import chai from "chai"

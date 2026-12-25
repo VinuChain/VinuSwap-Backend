@@ -135,7 +135,7 @@ console.log(new FixedMathBN(1).dividedBy(3).toString()); // 40 decimal places
 ### Working with Uniswap SDK
 
 ```typescript
-import { BigNumber } from '@ethersproject/bignumber';
+import { BigNumber } from 'ethers';
 import { withCustomTickSpacing } from './sdk/utils';
 import { Pool, Position, TickMath, nearestUsableTick } from '@uniswap/v3-sdk';
 import { Token } from '@uniswap/sdk-core';
@@ -184,7 +184,7 @@ async function createPosition(
 
 ```typescript
 import { FixedMathBN } from './sdk/utils';
-import { BigNumber } from '@ethersproject/bignumber';
+import { BigNumber } from 'ethers';
 
 // Convert sqrtPriceX96 to human-readable price manually
 function sqrtPriceX96ToPrice(
