@@ -206,7 +206,7 @@ Consequences, stated so that the frontend and keeper rely on them:
 - The **limit price holds per fill**: `req / fillIn >= minAmountOut / amountIn` (rounding up). All output goes to the recipient, so any price improvement and any **VINU discount** the filler earns raise the trader's proceeds. Nobody else captures them inside the contract.
 - The keeper chooses `fillIn` and `path`. The keeper may pick any path that meets `req`, so price improvement beyond the limit is **not** guaranteed (T2).
 - Pools are only those the router derives from the current factory (F7). Legacy pools are out of reach (F3, N2).
-- [`LimitOrderSettlement.fuzz.spec.ts`](../../test/limit-orders/LimitOrderSettlement.fuzz.spec.ts) property-tests the arithmetic over 200,000 random orders, sampling amounts across the whole uint128 range. Per-fill price is never below the limit, fees sum exactly to `keeperFee`, the sum of `req` stays within `[minAmountOut, minAmountOut + fills − 1]`, and the dust and all-or-nothing rules hold. It also checks the contract's own arithmetic against the model at 20,000 of those points.
+- [`LimitOrderSettlement.fuzz.spec.ts`](../../test/limit-orders/LimitOrderSettlement.fuzz.spec.ts) property-tests a BigInt model of the arithmetic over 200,000 random orders, sampling amounts across the whole uint128 range. Per-fill price is never below the limit, fees sum exactly to `keeperFee`, the sum of `req` stays within `[minAmountOut, minAmountOut + fills − 1]`, and the dust and all-or-nothing rules hold. It also checks that the contract's own `LimitOrderMath` matches the model at 20,000 of those fill points, legal and illegal.
 
 ### 5.5 `cancelOrder(orderId)`
 
@@ -538,7 +538,7 @@ The commands, outcomes and trust boundary of the validation script are in the ha
 #27's suite must cover at least:
 
 - every admission rule and error in §4 and §5.3;
-- every fill rule in §5.4, including the all-or-nothing, `minFillIn`, no-dust and final-remainder cases, and the ported §5.4 property test;
+- every fill rule in §5.4, including the all-or-nothing, `minFillIn`, no-dust and final-remainder cases, and the §5.4 property test;
 - every product and sum in §4 "Arithmetic width" at `type(uint128).max` operands;
 - the constructor reverting `RouterMismatch` for a router whose `WETH9()` or `factory()` differs;
 - the §5.6 view matrix: every view in every state (unknown id, `Open`, expired, `Filled`, `Cancelled`), with illegal `fillIn` values, and the error precedence;

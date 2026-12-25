@@ -29,4 +29,4 @@ Some suites depend on exact gas or exact bytecode, which instrumentation changes
 - `LimitOrderSettlement.abi.spec.ts`: the ABI and opcode checks.
 - `verify-input.spec.ts`: the standard-JSON reproduction.
 
-The fork suites (`*.fork.spec.ts`, `LO_FORK=1`) run against chain 207, not in CI.
+The fork suites (`*.fork.spec.ts`) run on a local fork of chain 207 and are skipped unless `LO_FORK=1` is set, so CI does not run them.
