@@ -131,10 +131,18 @@ async function multiHopSwap() {
     const amountIn = ethers.utils.parseEther('0.5');
 
     // Get quote
-    const [amountOut] = await sdk.quoter.callStatic.quoteExactInput(
+    const [amountOut, prices] = await sdk.quoter.callStatic.quoteExactInput(
         path,
         amountIn
     );
+
+    // A pool that runs out of liquidity stops at one of these prices. If a later
+    // pool does, the tokens it cannot take stay in the router, where anyone can
+    // withdraw them. amountOutMinimum does not prevent it.
+    const priceEnds = ['4295128740', '1461446703485210103287273052203988822378723970341'];
+    if (prices.some((price) => priceEnds.includes(price.toString()))) {
+        throw new Error('A pool on this route cannot take the full amount');
+    }
 
     await (await sdk.token1Contract.approve(config.router, amountIn)).wait();
 
