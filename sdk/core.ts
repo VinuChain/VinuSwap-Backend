@@ -495,9 +495,10 @@ class VinuSwap {
    * Price ratios are raw token1/token0 amounts, not adjusted for token decimals.
    * @param ratioLower The lowest price ratio at which the position will provide liquidity
    * @param ratioUpper The highest price ratio at which the position will provide liquidity
-   * @param amount0Desired The most token0 to provide. The transaction sends the amount quoteMint returns, rounded up
-   * @param amount1Desired The most token1 to provide. The transaction sends the amount quoteMint returns, rounded up
-   * @param slippageRatio A number between 0 and 1 representing the maximum slippage ratio
+   * @param amount0Desired The most token0 to provide. The transaction sends what the position needs at the price when mint runs
+   * @param amount1Desired The most token1 to provide. The transaction sends what the position needs at the price when mint runs
+   * @param slippageRatio A number between 0 and 1: the price move the minimum amounts allow for. The mint can revert after a
+   *   smaller move, about half this ratio mid-range and far less near a range edge
    * @param recipient Who will receive the NFT
    * @param deadline Deadline for the transaction
    * @returns The mint transaction

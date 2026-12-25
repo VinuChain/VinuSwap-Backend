@@ -354,7 +354,7 @@ async mint(
 | `ratioUpper` | `number` | Upper price ratio (raw token1 units per raw token0 unit) |
 | `amount0Desired` | `BigNumberish` | The most token0 to provide |
 | `amount1Desired` | `BigNumberish` | The most token1 to provide |
-| `slippageRatio` | `number` | Slippage tolerance. Must be a finite number in [0, 1] (e.g., 0.005 = 0.5%). Throws `"slippageRatio must be a finite number between 0 and 1"` if out of range or non-finite. |
+| `slippageRatio` | `number` | Slippage tolerance: the price move the minimum amounts allow for. Must be a finite number in [0, 1] (e.g., 0.005 = 0.5%). Throws `"slippageRatio must be a finite number between 0 and 1"` if out of range or non-finite. |
 | `recipient` | `string` | NFT recipient address |
 | `deadline` | `Date` | Transaction deadline |
 
@@ -373,6 +373,10 @@ const tx = await connected.mint(
     new Date(Date.now() + 30 * 60 * 1000)
 );
 ```
+
+`mint` reads the price again and sends only what the position needs at that price, never more than your two amounts. To hold it to an earlier quote, pass the amounts from `quoteMint` as the desired amounts.
+
+The mint can revert with `Price slippage check` after a price move smaller than `slippageRatio`. With 0.005, that is about 0.25% when the price is in the middle of the range, and far less when it is close to one end. Use a larger ratio if a mint keeps failing.
 
 ### quoteMint
 
