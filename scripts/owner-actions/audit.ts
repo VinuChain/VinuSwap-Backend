@@ -312,6 +312,11 @@ export function refuseWrongStop({ pools, liveOverride, actions }: { pools: strin
     if (JSON.stringify(need) !== JSON.stringify(have)) fail(`stop batch switches off ${have.join(',') || 'nothing'}, but the selected pools on now are ${need.join(',') || 'none'}: regenerate with PILOT_INTENT=stop`)
 }
 
+/** No start batch fits while TieredDiscount #2 holds table A and already routes a pool (moved from auditSafeFiles). */
+export function refuseBlockedStart({ intent, liveTable, td2Refs, ofmOwner }: { intent: string; liveTable: string | null; td2Refs: string[]; ofmOwner: string }, fail: (msg: string) => void) {
+    if (intent === 'start' && liveTable === 'A' && td2Refs.length) fail(`a start batch while TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwner)}`)
+}
+
 /**
  * The Safe files the live state requires of a start or ownership batch, derived independently of migration.ts (moved
  * from auditSafeFiles). A stop batch is checked by refuseWrongStop instead.
@@ -430,7 +435,7 @@ async function auditSafeFiles(head: number) {
     if (needTd2 && liveToken !== ADDR.VINU) fail(`TieredDiscount #2 token() is ${liveToken}, not VINU: every gate of this packet would fail, ON would discount on the wrong token, and an updateInfo would change it`)
     // no start batch fits while TieredDiscount #2 holds table A and already routes a pool: the approved pilot runs only
     // under table B, which would change those fees (migration.ts refuses to generate it; both print plan-constants tableABlockedGuidance)
-    if (intent === 'start' && liveTable === 'A' && td2Refs.length) fail(`a start batch while TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwner)}`)
+    refuseBlockedStart({ intent, liveTable, td2Refs, ofmOwner }, fail)
     // The pilot state the batch records, derived independently from live state: what each printed gate
     // and "Check after it executes" asserts. Foreign overrides (neither 0x0 nor TieredDiscount #2) are
     // derived live, never taken from the batch.

@@ -112,6 +112,15 @@ function writeSafeFiles(files: Record<string, any>) {
 const setOverrideData = (p: string, fm: string) => ABI.ofm.encodeFunctionData('setFeeManagerOverride', [p, fm])
 const overrideArgsOf = (p: string, fm: string) => [{ name: 'pool', type: 'address', value: p }, { name: 'newFeeManager', type: 'address', value: fm }]
 
+const CARRIED_NOTE = 'Carried over unchanged by a PILOT_INTENT=stop run (a stop reads no inventory); regenerate with PILOT_INTENT=ownership or start for current EOA steps.'
+const drift = (msg: string) => { throw new Error(`${msg}: investigate before generating`) }
+/** The EOA steps a stop carries over from the previous batch, which it does not regenerate (moved from stopMain). */
+export function carriedSteps(prev: any) {
+    return prev && prev.targetSafe?.address === SAFE.address && prev.eoaTransactions
+        ? { ...prev.eoaTransactions, carriedFromBlock: prev.eoaTransactions.carriedFromBlock ?? prev.generatedAtBlock, note: `${String(prev.eoaTransactions.note).replace(CARRIED_NOTE, '').trim()} ${CARRIED_NOTE}` }
+        : { note: 'A PILOT_INTENT=stop run reads no inventory: regenerate with PILOT_INTENT=ownership or start for the EOA steps.', steps: [] }
+}
+
 /**
  * PILOT_INTENT=stop: OFF files from the minimum of live state. Fatal only: the chain, the Safe's
  * identity and nonce, the OFM's owner/default/override reads, and the Safe-side simulations of the
@@ -119,7 +128,6 @@ const overrideArgsOf = (p: string, fm: string) => [{ name: 'pool', type: 'addres
  * tier table's consistency; the EOA steps of the previous batch are carried over unchanged (a stop
  * packet prints none).
  */
-const CARRIED_NOTE = 'Carried over unchanged by a PILOT_INTENT=stop run (a stop reads no inventory); regenerate with PILOT_INTENT=ownership or start for current EOA steps.'
 async function stopMain() {
     await assertChain()
     const head = parseInt(await provider.send('eth_blockNumber', []), 16)
@@ -153,9 +161,7 @@ async function stopMain() {
     if (nonceAfter !== safeLive.nonce) throw new Error(`the Safe nonce moved from ${safeLive.nonce} to ${nonceAfter} during generation: run migration.ts again`)
     selectionGuard()
     const prev = previousBatch()
-    const carried = prev && prev.targetSafe?.address === SAFE.address && prev.eoaTransactions
-        ? { ...prev.eoaTransactions, carriedFromBlock: prev.eoaTransactions.carriedFromBlock ?? prev.generatedAtBlock, note: `${String(prev.eoaTransactions.note).replace(CARRIED_NOTE, '').trim()} ${CARRIED_NOTE}` }
-        : { note: 'A PILOT_INTENT=stop run reads no inventory: regenerate with PILOT_INTENT=ownership or start for the EOA steps.', steps: [] }
+    const carried = carriedSteps(prev)
     writeSafeFiles(files)
     writeJson('docs/owner-actions/safe-tx-batch.json', {
         format: prev?.format ?? 'Index of the VinuSafe UI transaction files in docs/owner-actions/vinusafe/.',
@@ -193,14 +199,23 @@ export function planStopFiles(onLive: Record<string, boolean>, safeLive: { nonce
 
 /**
  * The Safe files a start or ownership run writes, from the live state main() read: only what is still pending,
- * from the live nonce (moved from main). `pilotPrerequisite` is the one read, before each ON file. Its warnings
- * are returned, not added to the module's. Reads the module's PILOT_POOLS and SAFE, fixed when the module loads.
- * The caller must refuse a start with table A live and TieredDiscount #2 referenced first, as main() does: this
- * function doesn't check it, and in that state its 01b would change live fees.
+ * from the live nonce (moved from main), after the start refusal and the table drift check (moved from main too).
+ * `pilotPrerequisite` is the one read before each ON file; the OFM owner is read only for the start refusal. Its
+ * warnings are returned, not added to the module's. Reads the module's PILOT_POOLS and SAFE, fixed when the module loads.
  */
 export async function planStartFiles({ intent, safeLive, tableNow, overrideNow, canary, updates, td2Refs }: { intent: 'start' | 'ownership'; safeLive: { nonce: number }; tableNow: string | null; overrideNow: Record<string, string>; canary: any; updates: any[]; td2Refs: string[] }, pilotPrerequisite: (p: string) => Promise<any>) {
     const INTENT = intent
     const warnings: string[] = []
+    const lastUpdate = updates[updates.length - 1]
+    const expectedTable = lastUpdate?.table ?? 'A' // TieredDiscount #2 held table A before any Safe update
+    // An approved pilot pool already ON under table A: the canary may only be the table-A no-op, and no start
+    // packet fits: the approved pilot runs only under table B, and table B would change the fees of what already
+    // routes through TieredDiscount #2. Only an ownership packet (canary, routing-only gates) or a stop fits this state.
+    if (INTENT === 'start' && td2Refs.length && tableNow === 'A') {
+        const ofmOwnerNow = await must(ADDR.ofm, ABI.ofm, 'owner')
+        drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: no start packet fits this state, because the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwnerNow)}`)
+    }
+    if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const tiersArg = (t: Tier[]) => [
         { name: '_token', type: 'address', value: ADDR.VINU },
         { name: '_thresholds', type: 'uint256[]', value: JSON.stringify(t.map(x => x.threshold)) },
@@ -260,6 +275,19 @@ export async function planStartFiles({ intent, safeLive, tableNow, overrideNow, 
         }
     }
     return { files, done, stateAfter, prerequisites, warnings }
+}
+
+/** Every VinuSwap contract's EOA step, in plan order, done or not, from the live inventory (moved from main). */
+export function eoaStepsOf(inventory: any[], xfer: string) {
+    const migrated = inventory.filter(o => MIGRATED(o.status))
+    if (migrated.length !== MIGRATION_ORDER.length || migrated.some(o => !MIGRATION_ORDER.includes(o.address))) throw new Error('migrated inventory differs from MIGRATION_ORDER')
+    const ordered = MIGRATION_ORDER.map(a => migrated.find(o => o.address === a))
+    return ordered.map((o, i) => ({
+        step: i + 1, from: ADDR.deployer, to: o.address, value: '0', data: xfer,
+        fn: `transferOwnership(${SAFE.address})`, contract: o.name, ownerAtGeneration: o.state, pending: o.state === 'EOA',
+        gasEstimate: o.transferOwnership?.gasEstimate ?? null,
+        verifyAfter: { call: `owner()`, to: o.address, expect: SAFE.address },
+    }))
 }
 
 async function main() {
@@ -371,7 +399,6 @@ async function main() {
     // ---- Safe-side transactions: only what is still pending, nonces from the live Safe nonce ----
     const tdNow = await tieredTable(PILOT_DISCOUNT)
     const tableNow = whichTable(tdNow.thresholds, tdNow.discounts)
-    const drift = (msg: string) => { throw new Error(`${msg}: investigate before generating`) }
     if (!tableNow) drift('TieredDiscount #2 holds neither pinned table A nor B')
     // every updateInfo file rewrites the token too: the 01alt no-op and every table file are exact only while it is VINU
     const tdToken = await must(PILOT_DISCOUNT, ABI.tiered, 'token')
@@ -398,22 +425,12 @@ async function main() {
     const executed = safeLogs.filter(l => l.topics[0] === safeEvents.executionSuccess).map(l => ({ safeTxHash: l.topics[1].toLowerCase(), txHash: l.transactionHash, block: parseInt(String(l.blockNumber), 16) }))
     const updates = await tableUpdates(SAFE.address, safeLive.nonce, executed)
     const canary: any = updates.length ? { done: true, ...updates[0] } : { done: false }
-    const lastUpdate = updates[updates.length - 1]
-    const expectedTable = lastUpdate?.table ?? 'A' // TieredDiscount #2 held table A before any Safe update
     // OFF clears an override back to the OFM default, so the pilot works only while the default is NoDiscount.
     // Every printed gate (check.ts pilot and pools) requires the NoDiscount default too, so no packet is generated without it.
     if (ofmDefault !== ADDR.noDiscount) drift(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: clearing an override would fall back to it, so the pilot's OFF would not restore the undiscounted fee, and every gate of the packet would fail. The OFM's owner must first set it back with setDefaultFeeManager(${ADDR.noDiscount}), a transaction outside this packet`)
     // generate nothing in a state check.ts pools refuses, or every packet would be unusable (the Controller default is
     // one of poolGate's problems). The OFM default is reported above.
     if (gate.poolProblems.length) drift(`check.ts pools, a gate of every packet, would fail: ${gate.poolProblems.join('; ')}. Resolve it first: a routing problem needs a transaction outside this packet, a missing pool a complete PoolCreated scan`)
-    // An approved pilot pool already ON under table A: the canary may only be the table-A no-op, and no start
-    // packet fits: the approved pilot runs only under table B, and table B would change the fees of what already
-    // routes through TieredDiscount #2. Only an ownership packet (canary, routing-only gates) or a stop fits this state.
-    if (INTENT === 'start' && td2Refs.length && tableNow === 'A') {
-        const ofmOwnerNow = await must(ADDR.ofm, ABI.ofm, 'owner')
-        drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: no start packet fits this state, because the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwnerNow)}`)
-    }
-    if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
     const { files, done, stateAfter, prerequisites, warnings: planWarnings } = await planStartFiles({ intent: INTENT as 'start' | 'ownership', safeLive, tableNow, overrideNow, canary, updates, td2Refs }, pilotPrerequisite)
     warnings.push(...planWarnings)
     // No OFF file here: start prepares only what it switches on, ownership only the canary. OFF
@@ -441,15 +458,7 @@ async function main() {
     const safeTxCost = { approveHash: range(pastGas.approveHash), execTransaction: range(pastGas.executionSuccess) }
 
     // ---- ordered EOA steps: every VinuSwap contract, done or not, so checks never lose one ----
-    const migrated = inventory.filter(o => MIGRATED(o.status))
-    if (migrated.length !== MIGRATION_ORDER.length || migrated.some(o => !MIGRATION_ORDER.includes(o.address))) throw new Error('migrated inventory differs from MIGRATION_ORDER')
-    const ordered = MIGRATION_ORDER.map(a => migrated.find(o => o.address === a))
-    const eoaSteps = ordered.map((o, i) => ({
-        step: i + 1, from: ADDR.deployer, to: o.address, value: '0', data: xfer,
-        fn: `transferOwnership(${SAFE.address})`, contract: o.name, ownerAtGeneration: o.state, pending: o.state === 'EOA',
-        gasEstimate: o.transferOwnership?.gasEstimate ?? null,
-        verifyAfter: { call: `owner()`, to: o.address, expect: SAFE.address },
-    }))
+    const eoaSteps = eoaStepsOf(inventory, xfer)
     const pendingGas = eoaSteps.reduce((a, s) => a + (s.gasEstimate || 0), 0)
 
     const deployerBalanceVC = Number(ethers.utils.formatEther(await provider.send('eth_getBalance', [ADDR.deployer, 'latest'])))
