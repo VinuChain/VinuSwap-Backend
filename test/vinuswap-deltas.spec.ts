@@ -355,8 +355,9 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             const tokenId = await s.mint(s.deployer, usdt, s.weth9, BigNumber.from(10).pow(6).mul(100), MONE.mul(10), 3000, -887220, 887220)
 
             const metadata = extractJSONFromURI(await s.nft.tokenURI(tokenId))
-            expect(metadata.name).to.include('USDT')
-            expect(metadata.name).to.include('VC')
+            // The descriptor names quote/base, and WETH9's priority (TokenRatioSortOrder.DENOMINATOR) makes it the base
+            // whichever token is token0, so the order is fixed: a swap of the two symbols fails here.
+            expect(metadata.name).to.include('USDT/VC')
         })
 
         // Documents the live defect: NFPM.tokenURI(1)/(3) on mainnet revert for USDT/WVC positions with
