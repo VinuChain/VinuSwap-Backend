@@ -1,0 +1,83 @@
+{
+  "comment": "The complete case sets of the three gas-report measurement files, with each fill's hop count and whether its token is synthetic (a test token, measured on a local pool with no upstream block). The spec hooks write a report only when every test in their suites passed and the rows match these exactly, scripts/limit-orders/write-report.js publishes a report only from a successful run, and scripts/limit-orders/gas-report-md.js refuses to render from files that do not match (scripts/limit-orders/report-check.js). Change this file together with the code that produces the cases.",
+  "payout": [
+    "cancel/ERC-20/expensive-balanceOf-burner",
+    "cancel/ERC-20/reject",
+    "cancel/ERC-20/cold-burner",
+    "cancel/ERC-20/7702-burner",
+    "cancel/ERC-20/eoa",
+    "cancel/ERC-20/revert-bomb",
+    "cancel/ERC-20/return-bomb",
+    "cancel/nativeIn/reject",
+    "cancel/nativeIn/cold-burner",
+    "cancel/nativeIn/7702-burner",
+    "cancel/nativeIn/eoa",
+    "cancel/nativeIn/revert-bomb",
+    "cancel/nativeIn/return-bomb",
+    "fill/reject",
+    "fill/burner",
+    "fill/7702-burner",
+    "fill/eoa",
+    "fill/revert-bomb",
+    "fill/return-bomb"
+  ],
+  "fills": [
+    {
+      "name": "h1 native WVC->USDT, 1 VC, full",
+      "hops": 1,
+      "synthetic": false
+    },
+    {
+      "name": "h1 native WVC->USDT, 50 VC, full",
+      "hops": 1,
+      "synthetic": false
+    },
+    {
+      "name": "h1 native WVC->USDT, 4 of 10 VC, partial",
+      "hops": 1,
+      "synthetic": false
+    },
+    {
+      "name": "h1 native WVC->USDT, 1 VC, full, contract payee",
+      "hops": 1,
+      "synthetic": false
+    },
+    {
+      "name": "h1 ERC-20 USDT->WVC, full",
+      "hops": 1,
+      "synthetic": false
+    },
+    {
+      "name": "h2 ERC-20 USDT->WVC->VINU, first half",
+      "hops": 2,
+      "synthetic": false
+    },
+    {
+      "name": "h2 ERC-20 USDT->WVC->VINU, final half",
+      "hops": 2,
+      "synthetic": false
+    },
+    {
+      "name": "h3 ERC-20 VINU->WVC->USDT->VIR, full",
+      "hops": 3,
+      "synthetic": false
+    },
+    {
+      "name": "capped: expensive tokenOut balanceOf, h1, local pool",
+      "hops": 1,
+      "synthetic": true
+    }
+  ],
+  "others": [
+    "placeOrder, native VC (first order: cold escrow slots)",
+    "placeOrder, native VC (second order)",
+    "placeOrder, ERC-20 USDT",
+    "cancelOrder, native VC (one payout of amountIn + fee)",
+    "cancelOrder, ERC-20 USDT (token refund + VC fee payout)"
+  ],
+  "parity": [
+    "router exactInput VC->USDT (1 hop), native VC",
+    "router exactInput VC->VINU (1 hop, fee 10000), native VC",
+    "LimitOrderSettlement creation (constructor + code deposit)"
+  ]
+}
