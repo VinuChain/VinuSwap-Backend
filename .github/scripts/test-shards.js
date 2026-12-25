@@ -121,9 +121,10 @@ function counts(output) {
 // arguments of its own and no shell operators.
 const TEST_SCRIPT_RE = /^node scripts\/run_hardhat_with_ts_node_files\.js test(?:\s+--?[A-Za-z][\w-]*)*$/
 
-// It must also keep hardhat-tracer off. hardhat-tracer turns itself on for every `hardhat test` run unless
-// --disabletracer is given, and --trace prints a call trace for every transaction: several times slower, and enough
-// log output to kill a runner (seen while sharding, #88 and #90).
+// It must also pass --disabletracer. With no flag, hardhat-tracer 3.4 is enabled at verbosity 0, which records and
+// prints nothing; but --disabletracer also overrides --trace and the -v flags, so a shard can't start tracing if one
+// of them is added to the script. A shard that traced every transaction ran several times slower, and its runner died
+// while tracing (shard 1 of run 51741546105, while sharding: #88 and #90).
 function testScriptProblem(script) {
   if (typeof script === 'string' && TEST_SCRIPT_RE.test(script.trim())) {
     if (script.trim().split(/\s+/).includes('--disabletracer')) return null
