@@ -132,6 +132,12 @@ export default{
         }
         
     },
+    mocha: {
+        // On CI (GitHub Actions sets CI=true) a describe.only / it.only fails the run instead of silently skipping
+        // every other test; the CI test shards would otherwise pass with most of their tests unrun. Merged over
+        // Hardhat's default Mocha options (the 40 s timeout stays).
+        forbidOnly: !!process.env.CI,
+    },
     contractSizer: {
         // Run with `npx hardhat size-contracts` on demand instead of every compile.
         runOnCompile: false

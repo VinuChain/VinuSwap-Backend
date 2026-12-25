@@ -10,7 +10,15 @@
 //
 //   node .github/scripts/test-shards.js verify <reports-dir>
 //     Reads every shard's report and fails unless each shard 1..total reported, all saw the same file list, every
-//     file ran in exactly one shard and no shard failed. Prints the per-shard and summed test counts.
+//     file was assigned to exactly one shard, no shard failed, and every shard given spec files ran (passed or
+//     marked pending) at least one test. Prints the per-shard and summed test counts.
+//
+//   node .github/scripts/test-shards.js plan <total>
+//     Prints the split into <total> shards with estimated runtimes, without running anything (for tuning WEIGHTS).
+//
+// "Assigned" stands in for "ran" because `run` refuses to start unless package.json's test script is the single
+// Hardhat test command (see testScriptProblem): then the files appended to `npm test --` are exactly the files Mocha
+// loads. Unit tests: .github/scripts/test-shards.test.js (run in the Static checks job).
 //
 // The split is longest-file-first onto the least-loaded shard, using the runtimes below (seconds, measured from CI
 // logs). They only balance the shards: a file missing from the table gets a default weight and still runs, so a
@@ -99,12 +107,30 @@ function counts(output) {
   return { passing: last('passing'), pending: last('pending') ?? 0, failing: last('failing') ?? 0 }
 }
 
-// `npm test` passes hardhat-tracer's --trace, but test/pool.spec.ts, test/sdk.spec.ts and test/vinuswap-deltas.spec.ts
-// set `hre.tracer.enabled = false` when mocha loads them, and mocha loads every file before running any test, so the
-// unsharded run has the tracer off for the whole suite. A shard without one of those files would instead print a
-// trace of every transaction (several times slower, and enough log output to kill a runner). --disabletracer gives
-// every shard the tracer state the unsharded run has.
+// The unsharded suite runs with hardhat-tracer off: `npm test` passes --trace, but test/pool.spec.ts, test/sdk.spec.ts
+// and test/vinuswap-deltas.spec.ts set `hre.tracer.enabled = false` when mocha loads them, and mocha loads every file
+// before running any test. A shard without one of those files would instead print a trace of every transaction
+// (several times slower, and enough log output to kill a runner). --disabletracer gives every shard the tracer state
+// the unsharded run has, and stays harmless if --trace or those lines are removed (#90).
 const SHARD_ARGS = ['--disabletracer']
+
+// `run` appends this shard's files to `npm test --`. That only runs exactly those files if the test script is one
+// Hardhat test invocation with flags only: no second command (`&& node x` would receive the files instead), no file
+// arguments of its own and no shell operators.
+const TEST_SCRIPT_RE = /^node scripts\/run_hardhat_with_ts_node_files\.js test(?:\s+--?[A-Za-z][\w-]*)*$/
+
+function testScriptProblem(script) {
+  if (typeof script === 'string' && TEST_SCRIPT_RE.test(script.trim())) return null
+  return `package.json "test" is ${JSON.stringify(script)}; the test shards need it to be the single Hardhat command ` +
+    `(node scripts/run_hardhat_with_ts_node_files.js test [--flags]). Update TEST_SCRIPT_RE in ${rel(__filename)} ` +
+    'if the new command still runs exactly the files appended to it.'
+}
+
+function parseShardCount(arg) {
+  const n = Number(arg)
+  if (!Number.isInteger(n) || n < 1) throw new Error(`bad shard count ${arg}`)
+  return n
+}
 
 function runFiles(files) {
   return new Promise((resolve) => {
@@ -129,11 +155,11 @@ function runFiles(files) {
 }
 
 async function run(shardArg, totalArg, reportFile) {
+  const total = parseShardCount(totalArg)
   const shard = Number(shardArg)
-  const total = Number(totalArg)
-  if (!Number.isInteger(total) || total < 1 || !Number.isInteger(shard) || shard < 1 || shard > total) {
-    throw new Error(`bad shard ${shardArg}/${totalArg}`)
-  }
+  if (!Number.isInteger(shard) || shard < 1 || shard > total) throw new Error(`bad shard ${shardArg}/${totalArg}`)
+  const problem = testScriptProblem(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).scripts?.test)
+  if (problem) throw new Error(problem)
   const allFiles = await discover()
   const plan = assign(allFiles, total)
   const mine = plan[shard - 1]
@@ -209,17 +235,22 @@ async function main() {
   if (mode === 'run' && args.length === 3) return run(...args)
   if (mode === 'verify' && args.length === 1) return verify(args[0])
   if (mode === 'plan' && args.length === 1) {
-    assign(await discover(), Number(args[0])).forEach((s, i) => console.log(`shard ${i + 1}: ~${Math.round(s.load)} s\n  ${s.files.join('\n  ')}`))
+    const total = parseShardCount(args[0])
+    assign(await discover(), total).forEach((s, i) => console.log(`shard ${i + 1}: ~${Math.round(s.load)} s\n  ${s.files.join('\n  ')}`))
     return 0
   }
   console.error('usage: test-shards.js run <shard> <total> <report.json> | verify <reports-dir> | plan <total>')
   return 2
 }
 
-main().then(
-  (code) => process.exit(code),
-  (e) => {
-    console.error(e)
-    process.exit(1)
-  }
-)
+module.exports = { assign, weightOf, counts, verify, testScriptProblem, parseShardCount }
+
+if (require.main === module) {
+  main().then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(e)
+      process.exit(1)
+    }
+  )
+}

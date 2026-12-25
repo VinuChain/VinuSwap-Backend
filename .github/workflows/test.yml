@@ -33,13 +33,9 @@ jobs:
       - name: Production audit residual guard
         run: npm run audit:prod-known-residual
 
-      - name: No exclusive tests (.only)
-        # A stray describe/context/it/specify .only would make mocha skip every other test in that shard while still passing.
-        run: |
-          if grep -rnE '\b(describe|context|it|specify)\s*\.only\s*\(' test; then
-            echo "::error::Remove .only from the test files above"
-            exit 1
-          fi
+      - name: Test the shard script
+        # Unit tests for the split and for the coverage check the "Compile & test" job relies on.
+        run: node --test .github/scripts/test-shards.test.js
 
       - name: Typecheck
         # The tsconfig project (tests, scripts, hardhat.config.ts and what they import). After
@@ -91,7 +87,9 @@ jobs:
   test:
     # Keeps the historical check name: green only when the static checks passed and every shard passed and reported.
     name: Compile & test
-    if: ${{ !cancelled() }}
+    # always(): GitHub reports a skipped job as passing, so this job must run (and fail) even when a shard timed out
+    # or the run was cancelled. Its steps fail unless every shard reported and every job succeeded.
+    if: ${{ always() }}
     needs: [checks, shard]
     runs-on: ubuntu-latest
     timeout-minutes: 10
