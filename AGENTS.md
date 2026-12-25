@@ -47,7 +47,8 @@ node scripts/check_periphery_purity.js
 - The pool factory and NFPM are within about 300 bytes of the 24,576-byte limit.
 - The purity check fails if the vendored periphery differs from upstream, or if
   a source of the deployed contracts changes: the pool, factory, NFPM, router,
-  quoter and the others in the script's `PINNED_FINGERPRINTS`.
+  quoter and the others in the script's `PINNED_FINGERPRINTS`. It doesn't check
+  what changed in the four files in `EXPECTED_DIVERGENT`.
 - CI also fails on a leftover `.only`, which `npm test` allows locally.
 - `npm test` skips the limit-order tests that need the live chain.
   `.github/workflows/fork-tests.yml` runs those on PRs that touch what they
