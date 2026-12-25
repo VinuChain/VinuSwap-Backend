@@ -43,7 +43,8 @@ const WEIGHTS = {
   'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 29.5,
   'test/core/UniswapV3Pool.spec.ts': 16,
   'test/limit-orders/report-guard.spec.ts': 13,
-  'test/pool.spec.ts': 11.5,
+  // Re-measured after #96 rewrote it: median of jobs in run 51820585805 (12.0, 11.1, 10.0 s).
+  'test/pool.spec.ts': 11,
   'test/owner-actions/states.spec.ts': 10.5,
   'test/periphery/NonfungiblePositionManager.spec.ts': 9,
   'test/limit-orders/payout.spec.ts': 8.5,
