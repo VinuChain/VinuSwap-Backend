@@ -9,9 +9,10 @@ import os from 'os'
 import path from 'path'
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
+import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { LIVE, describeFork, forkUpstream, impersonate, now, unfork, withSetupRetries } from './shared/fork'
+import { LIVE, describeFork, forkUpstream, impersonate, unfork, withSetupRetries } from './shared/fork'
 import {
   EXPECTED, SELECTORS, SafeTxFile, artifactInfo, codeChecks, creationData, deploy, localSafeTxHash, runtimeMatches, safeTxHash, stateChecks,
 } from '../../scripts/limit-orders/handover-lib'
@@ -141,7 +142,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   }
 
   async function order(recipient: string, amountIn: BigNumber, keeperFee: BigNumber) {
-    return { tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient, amountIn, minAmountOut: 1, minFillIn: 0, keeperFee, deadline: (await now()) + 86400, nativeIn: true }
+    return { tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient, amountIn, minAmountOut: 1, minFillIn: 0, keeperFee, deadline: (await time.latest()) + 86400, nativeIn: true }
   }
 
   // Order 1's owner cancels it and gets `amount` back, to the wei, and the contract is left empty (§9.4 step 2).

@@ -9,7 +9,7 @@
 // docs/limit-orders/gas-report-payout.json is published with `node scripts/limit-orders/write-report.js payout`.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { loadFixture, time } from '@nomicfoundation/hardhat-network-helpers'
+import { loadFixture, takeSnapshot, time } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, Contract, utils } from 'ethers'
 import { E18, KEEPER_FEE, Stack, createPool, defaultParams, deployStack, encodePath, errorSelector, place } from './shared/fixture'
 import { PassTracker, reportCheck, writeReport } from './shared/report-guard'
@@ -33,14 +33,14 @@ after(() => {
 async function lowestGasCase(s: Stack, label: string, tx: Tx, settlementDepth: number): Promise<string> {
   const est = await lowestPassingGas(tx)
   // One gas below must fail the payout gas check, which is the only gas cliff on the path.
-  const snap = await network.provider.send('evm_snapshot', [])
+  const snap = await takeSnapshot()
   const below = await sendExact(tx, est - 1)
   expect(below.status, `${label}: est-1 must revert`).to.equal(0)
   // The reason the MINED transaction reverted, from its trace (not a later simulation in another block context).
   expect((await minedRevertData(below.hash)).slice(0, 10), `${label}: est-1 reverts InsufficientPayoutGas`).to.equal(
     errorSelector(s.settlement, 'InsufficientPayoutGas')
   )
-  await network.provider.send('evm_revert', [snap])
+  await snap.restore()
   const ok = await sendExact(tx, est)
   expect(ok.status, `${label}: succeeds at the lowest passing gas`).to.equal(1)
   const spare = await frameSpare(ok.hash, settlementDepth)

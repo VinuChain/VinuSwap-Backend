@@ -4,6 +4,7 @@
 // that one fork. LO_FORK_BLOCK pins the block instead (the same block for every scenario of the run), which works only
 // through an archive node given as VINUSWAP_RPC_URL. The upstream must report chain id 207.
 import { ethers, network } from 'hardhat'
+import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { KEEPER_FEE, encodePath } from './fixture'
@@ -118,14 +119,6 @@ export async function unfork() {
   await network.provider.request({ method: 'hardhat_reset', params: [] })
 }
 
-export async function snapshot(): Promise<string> {
-  return network.provider.send('evm_snapshot', [])
-}
-
-export async function revert(id: string) {
-  await network.provider.send('evm_revert', [id])
-}
-
 export async function impersonate(addr: string, fund = utils.parseEther('100')): Promise<SignerWithAddress> {
   await network.provider.send('hardhat_impersonateAccount', [addr])
   await network.provider.send('hardhat_setBalance', [addr, utils.hexValue(fund)])
@@ -169,15 +162,11 @@ async function liveStack(): Promise<Live> {
   return { owner, trader, keeper, stranger, others, router, wvc, usdt, vinu, vir, settlement, routerVcAtFork }
 }
 
-export async function now(): Promise<number> {
-  return (await ethers.provider.getBlock('latest')).timestamp
-}
-
 // Buys `token` with `vc` VC through the live router (WVC -> token along `p`), for `who`.
 export async function buy(l: Live, who: SignerWithAddress, p: string, vc: BigNumber) {
   await l.wvc.connect(who).deposit({ value: vc })
   await l.wvc.connect(who).approve(l.router.address, vc)
-  await l.router.connect(who).exactInput({ path: p, recipient: who.address, deadline: (await now()) + 600, amountIn: vc, amountOutMinimum: 0 })
+  await l.router.connect(who).exactInput({ path: p, recipient: who.address, deadline: (await time.latest()) + 600, amountIn: vc, amountOutMinimum: 0 })
 }
 
 // What the live router would deliver for `amountIn` of `tokenIn` along `p` right now, simulated from `who`, which
@@ -186,7 +175,7 @@ export async function quote(l: Live, who: SignerWithAddress, p: string, tokenIn:
   if (tokenIn.toLowerCase() === LIVE.WVC.toLowerCase()) await l.wvc.connect(who).deposit({ value: amountIn })
   const token = await ethers.getContractAt('LOTestToken', tokenIn)
   await token.connect(who).approve(l.router.address, amountIn)
-  const out = await l.router.connect(who).callStatic.exactInput({ path: p, recipient: who.address, deadline: (await now()) + 600, amountIn, amountOutMinimum: 0 })
+  const out = await l.router.connect(who).callStatic.exactInput({ path: p, recipient: who.address, deadline: (await time.latest()) + 600, amountIn, amountOutMinimum: 0 })
   await token.connect(who).approve(l.router.address, 0)
   return out
 }
@@ -214,7 +203,7 @@ export async function nativeOrder(l: Live, vc: BigNumber, overrides: any = {}, l
   const q = await quote(l, l.others[8], P1(), LIVE.WVC, vc)
   const p = {
     tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient: l.trader.address, amountIn: vc, minAmountOut: q.mul(limitPercent).div(100),
-    minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await now()) + 86400, nativeIn: true, ...overrides,
+    minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: true, ...overrides,
   }
   return { id: await placeLive(l, p, l.trader), p }
 }

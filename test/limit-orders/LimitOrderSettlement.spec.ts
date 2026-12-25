@@ -2,7 +2,7 @@
 // Section numbers (§) and rule ids (I1-I6, T1-T19) point into the spec.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { loadFixture, time } from '@nomicfoundation/hardhat-network-helpers'
+import { loadFixture, takeSnapshot, time } from '@nomicfoundation/hardhat-network-helpers'
 import { anyUint } from '@nomicfoundation/hardhat-chai-matchers/withArgs'
 import { BigNumber, constants, utils } from 'ethers'
 import {
@@ -415,14 +415,14 @@ describe('LimitOrderSettlement', function () {
       const amountIn = E18.div(1000)
       const params = (minAmountOut: BigNumber | number) => defaultParams(s, { tokenOut: fot.address, amountIn, minAmountOut })
       // The net output the recipient would receive from this state, read through fill()'s return value.
-      const s0 = await network.provider.send('evm_snapshot', [])
+      const s0 = await takeSnapshot()
       const probeId = await place(s, await params(1))
       const net: BigNumber = await s.settlement.connect(s.keeper).callStatic.fill(probeId, amountIn, path)
-      await network.provider.send('evm_revert', [s0])
+      await s0.restore()
       expect(net).to.be.gt(0)
       // requiredOut equal to the net output: the fill passes, and the return value, the event and the recipient's
       // balance change all equal the net amount.
-      const s1 = await network.provider.send('evm_snapshot', [])
+      const s1 = await takeSnapshot()
       const id = await place(s, await params(net))
       expect(await s.settlement.requiredOut(id, amountIn)).to.equal(net)
       expect(await s.settlement.connect(s.keeper).callStatic.fill(id, amountIn, path)).to.equal(net)
@@ -430,7 +430,7 @@ describe('LimitOrderSettlement', function () {
       const tx = await s.settlement.connect(s.keeper).fill(id, amountIn, path)
       expect((await fot.balanceOf(s.trader.address)).sub(before)).to.equal(net)
       await expect(tx).to.emit(s.settlement, 'OrderFilled').withArgs(id, s.keeper.address, amountIn, net, anyUint, 0)
-      await network.provider.send('evm_revert', [s1])
+      await s1.restore()
       // One unit above the net output: the router's gross output still clears it, the net check does not.
       const id2 = await place(s, await params(net.add(1)))
       await expect(s.settlement.connect(s.keeper).fill(id2, amountIn, path)).to.be.revertedWithCustomError(s.settlement, 'InsufficientOutput')

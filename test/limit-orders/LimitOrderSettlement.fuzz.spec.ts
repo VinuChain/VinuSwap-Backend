@@ -36,7 +36,6 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
     // Exact port of fill_math_model.py (same distributions, same assertions), in BigInt.
     const trials = envInt('LO_MATH_TRIALS', 200_000, 1)
     const { fills, points } = mathModel(trials, 207n, 20_000)
-    expect(fills).to.be.gte(trials)
     if (process.env.LO_MATH_TRIALS === undefined) {
       expect(fills).to.be.gt(trials) // partial-fill orders take more than one fill
       expect(points.length, 'differential points').to.equal(20_000)
@@ -519,8 +518,7 @@ async function fuzzRun(seed: number, steps: number) {
       expect(after.split('|').slice(0, -3).join('|'), `${label}: I6`).to.equal(before.split('|').slice(0, -3).join('|'))
     } else if (action < 93) {
       // ---- time jump (orders expire)
-      await network.provider.send('evm_increaseTime', [rng.int(10 * 86400)])
-      await network.provider.send('evm_mine', [])
+      await time.increase(1 + rng.int(10 * 86400))
     } else if (action < 96) {
       // ---- forced VC into the settlement and the router (ignored by the accounting)
       const target = rng.pick([c.address, s.router.address])

@@ -19,6 +19,7 @@
 // present (shared/report-guard.ts).
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
+import { takeSnapshot, time } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber } from 'ethers'
 import {
   ForkedUpstream,
@@ -33,12 +34,9 @@ import {
   describeFork,
   freshLive,
   nativeOrder,
-  now,
   placeLive,
   placeTx,
   quote,
-  revert,
-  snapshot,
   unfork,
 } from './shared/fork'
 import { PassTracker, reportCheck, writeReport } from './shared/report-guard'
@@ -77,11 +75,11 @@ let upstream: ForkedUpstream | null = null
 async function measureFill(name: string, hops: number, payee: string, tx: Tx, synthetic = false): Promise<FillRow> {
   const est = await lowestPassingGas(tx, 1_500_000)
   const L = keeperLimit(est)
-  const s0 = await snapshot()
+  const s0 = await takeSnapshot()
   const atEst = await sendExact(tx, est)
   expect(atEst.status, `${name}: mined at est`).to.equal(1)
   const xAtEst = await executedGas(atEst.hash)
-  await revert(s0)
+  await s0.restore()
   const atL = await sendExact(tx, L)
   expect(atL.status, `${name}: mined at L`).to.equal(1)
   const x = await executedGas(atL.hash)
@@ -149,7 +147,7 @@ describeFork('Gas report: fills on a chain-207 fork (§8.1)', function () {
     const q = await quote(l, l.trader, P1R(), LIVE.USDT, amountIn)
     const p = {
       tokenIn: LIVE.USDT, tokenOut: LIVE.WVC, recipient: l.trader.address, amountIn, minAmountOut: q.mul(90).div(100),
-      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await now()) + 86400, nativeIn: false,
+      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false,
     }
     const id = await placeLive(l, p, l.trader)
     await measureFill('h1 ERC-20 USDT->WVC, full', 1, 'EOA', fillTx(l, l.keeper.address, id, amountIn, P1R()))
@@ -161,7 +159,7 @@ describeFork('Gas report: fills on a chain-207 fork (§8.1)', function () {
     const q = await quote(l, l.trader, P2(), LIVE.USDT, amountIn)
     const p = {
       tokenIn: LIVE.USDT, tokenOut: LIVE.VINU, recipient: l.trader.address, amountIn, minAmountOut: q.mul(85).div(100),
-      minFillIn: amountIn.div(4), keeperFee: KEEPER_FEE, deadline: (await now()) + 86400, nativeIn: false, // partial fills need minFillIn > 0
+      minFillIn: amountIn.div(4), keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false, // partial fills need minFillIn > 0
     }
     const id = await placeLive(l, p, l.trader)
     const half = amountIn.div(2)
@@ -175,7 +173,7 @@ describeFork('Gas report: fills on a chain-207 fork (§8.1)', function () {
     const q = await quote(l, l.trader, P3(l.vir), LIVE.VINU, amountIn)
     const p = {
       tokenIn: LIVE.VINU, tokenOut: l.vir, recipient: l.trader.address, amountIn, minAmountOut: q.mul(90).div(100),
-      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await now()) + 86400, nativeIn: false,
+      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false,
     }
     const id = await placeLive(l, p, l.trader)
     await measureFill('h3 ERC-20 VINU->WVC->USDT->VIR, full', 3, 'EOA', fillTx(l, l.keeper.address, id, amountIn, P3(l.vir)))
@@ -184,7 +182,7 @@ describeFork('Gas report: fills on a chain-207 fork (§8.1)', function () {
   it('placement and cancellation (informational)', async () => {
     const pn = {
       tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient: l.trader.address, amountIn: VC(1), minAmountOut: 1,
-      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await now()) + 86400, nativeIn: true,
+      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: true,
     }
     await measureOther('placeOrder, native VC (first order: cold escrow slots)', await placeTx(l, pn, l.trader))
     await measureOther('placeOrder, native VC (second order)', await placeTx(l, pn, l.trader))

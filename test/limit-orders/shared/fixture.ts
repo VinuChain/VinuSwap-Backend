@@ -6,6 +6,7 @@ import { ethers } from 'hardhat'
 import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, BigNumberish, Contract, constants, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
+import { encodePath as encodePathWithFees } from '../../periphery/shared/path'
 
 const FEE = 3000
 const TICK_SPACING = 60
@@ -15,13 +16,9 @@ export const E18 = BigNumber.from(10).pow(18)
 export const KEEPER_FEE = utils.parseEther('0.03') // the default keeper fee of a test order
 export const Status = { None: 0, Open: 1, Filled: 2, Cancelled: 3, Expired: 4 }
 
+// A path whose hops all charge FEE unless `fees` is given.
 export function encodePath(tokens: string[], fees: number[] = new Array(tokens.length - 1).fill(FEE)): string {
-  if (tokens.length !== fees.length + 1) throw new Error('path/fee lengths do not match')
-  let encoded = '0x'
-  for (let i = 0; i < fees.length; i++) {
-    encoded += tokens[i].slice(2) + fees[i].toString(16).padStart(6, '0')
-  }
-  return (encoded + tokens[tokens.length - 1].slice(2)).toLowerCase()
+  return encodePathWithFees(tokens, fees)
 }
 
 // The 4-byte selector of a settlement custom error.

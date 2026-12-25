@@ -2,7 +2,7 @@
 // The chain-207 fork versions live in LimitOrderSettlement.fork.spec.ts; the payout cases (T10) in payout.spec.ts.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { loadFixture, time } from '@nomicfoundation/hardhat-network-helpers'
+import { loadFixture, takeSnapshot, time } from '@nomicfoundation/hardhat-network-helpers'
 import { anyUint } from '@nomicfoundation/hardhat-chai-matchers/withArgs'
 import { BigNumber, Contract, constants, utils } from 'ethers'
 import {
@@ -262,12 +262,12 @@ describe('LimitOrderSettlement threats (§10)', function () {
           amountIn: amount,
           amountOutMinimum: 0,
         })
-      const snap = await network.provider.send('evm_snapshot', [])
+      const snap = await takeSnapshot()
       // Front-run far past the limit: the fill must revert.
       await push(E18.mul(5))
       await expect(s.settlement.connect(s.keeper).fill(1, E18, path)).to.be.revertedWith('Too little received')
       expect(await s.settlement.remainingIn(1)).to.equal(E18)
-      await network.provider.send('evm_revert', [snap])
+      await snap.restore()
       // Front-run toward, but not past, the limit: the fill delivers at least req.
       await push(E18.mul(15).div(10))
       const before = await s.tokenB.balanceOf(s.trader.address)
@@ -423,9 +423,9 @@ describe('LimitOrderSettlement threats (§10)', function () {
       // Blocked recipient of tokenOut.
       await place(s, await defaultParams(s, { tokenOut: blk.address, minAmountOut: 1 }))
       // Control: unblocked, the same fill on the same route succeeds.
-      const control = await network.provider.send('evm_snapshot', [])
+      const control = await takeSnapshot()
       await expect(s.settlement.connect(s.keeper).fill(1, E18, encodePath([s.tokenA.address, blk.address]))).to.emit(s.settlement, 'OrderFilled')
-      await network.provider.send('evm_revert', [control])
+      await control.restore()
       // Blocked: the pool's transfer of tokenOut to the recipient fails (the pool's TransferHelper reports 'TF').
       await blk.setBlocked(s.trader.address, true)
       await expect(s.settlement.connect(s.keeper).fill(1, E18, encodePath([s.tokenA.address, blk.address]))).to.be.revertedWith('TF')
@@ -456,11 +456,11 @@ describe('LimitOrderSettlement threats (§10)', function () {
       const p = await defaultParams(s, { tokenOut: s.tokenC.address, minAmountOut: 1 })
       await place(s, p)
       const path = encodePath([s.tokenA.address, s.wvc.address, s.tokenC.address])
-      const snap = await network.provider.send('evm_snapshot', [])
+      const snap = await takeSnapshot()
       let before = await s.tokenC.balanceOf(s.trader.address)
       await s.settlement.connect(s.keeper).fill(1, E18, path)
       const clean = (await s.tokenC.balanceOf(s.trader.address)).sub(before)
-      await network.provider.send('evm_revert', [snap])
+      await snap.restore()
       await network.provider.send('hardhat_setBalance', [s.router.address, utils.hexValue(E18.mul(5))])
       before = await s.tokenC.balanceOf(s.trader.address)
       await s.settlement.connect(s.keeper).fill(1, E18, path)
@@ -549,14 +549,14 @@ describe('LimitOrderSettlement threats (§10)', function () {
       const call = s.settlement.interface.encodeFunctionData('fill', [1, E18, path])
       await s.disc.setDiscounted(s.keeper.address, true)
       const outFrom = async (eoa: any) => {
-        const snap = await network.provider.send('evm_snapshot', [])
+        const snap = await takeSnapshot()
         const before = await s.tokenB.balanceOf(s.trader.address)
         const fwdBefore = await ethers.provider.getBalance(s.forwarder.address)
         const tx = await s.forwarder.connect(eoa).exec(s.settlement.address, call)
         await expect(tx).to.emit(s.settlement, 'OrderFilled').withArgs(1, s.forwarder.address, E18, anyUint, p.keeperFee, 0)
         const out = (await s.tokenB.balanceOf(s.trader.address)).sub(before)
         const fee = (await ethers.provider.getBalance(s.forwarder.address)).sub(fwdBefore)
-        await network.provider.send('evm_revert', [snap])
+        await snap.restore()
         return { out, fee }
       }
       const discounted = await outFrom(s.keeper)
@@ -573,11 +573,11 @@ describe('LimitOrderSettlement threats (§10)', function () {
       await s.disc.setDiscounted(s.trader.address, true)
       const path = encodePath([s.tokenA.address, s.tokenB.address])
       const fillBy = async (who: any) => {
-        const snap = await network.provider.send('evm_snapshot', [])
+        const snap = await takeSnapshot()
         const before = await s.tokenB.balanceOf(s.trader.address)
         await expect(s.settlement.connect(who).fill(1, E18, path)).to.emit(s.settlement, 'OrderFilled').withArgs(1, who.address, E18, anyUint, p.keeperFee, 0)
         const out = (await s.tokenB.balanceOf(s.trader.address)).sub(before)
-        await network.provider.send('evm_revert', [snap])
+        await snap.restore()
         return out
       }
       expect(await fillBy(s.trader)).to.be.gt(await fillBy(s.keeper))
