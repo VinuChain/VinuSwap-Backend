@@ -12,6 +12,7 @@
 // (docs/limit-orders/evm-parity.json, rendered into gas-report.md by gas-report-md.js).
 import fs from 'fs'
 import { ethers, network } from 'hardhat'
+import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { utils } from 'ethers'
 import { CHAIN_ID, LIVE, RPC, forkAt, upstreamBlock } from '../../test/limit-orders/shared/fork'
 import { encodePath } from '../../test/limit-orders/shared/fixture'
@@ -66,8 +67,7 @@ async function main() {
   // 207's own blocks) one second later. The pools' oracle write happens in both unless a swap already wrote an
   // observation in block N itself; `lastObservationAtN` reports that per pool.
   await forkAt(up)
-  await network.provider.send('evm_setNextBlockTimestamp', [ts + 1])
-  await network.provider.send('evm_mine', [])
+  await time.increaseTo(ts + 1)
   // State at N+1 is N's state (an empty block), so these reads describe block N.
   const lastObservationAtN: Record<string, boolean> = {}
   for (const pa of [LIVE.POOL_USDT_WVC, LIVE.POOL_VINU_WVC]) {

@@ -432,7 +432,7 @@ async function fuzzRun(seed: number, steps: number) {
       const path = pathFor(g)
       // The fill is mined at exactly `now` (it always sends with a gas limit, so it is mined even when it reverts).
       const now = (await time.latest()) + 1
-      await network.provider.send('evm_setNextBlockTimestamp', [now])
+      await time.setNextBlockTimestamp(now)
       const ok = !paused && g.status === Status.Open && now <= g.deadline && legal(rem, g.minFillIn, fillIn)
       if (!ok) {
         // §5.4 check order: paused, then not Open, then expired, then the amount.
@@ -448,7 +448,7 @@ async function fuzzRun(seed: number, steps: number) {
       const caller = byOwner ? traders.find((t) => t.address === g.owner)! : s.stranger
       // Mined at exactly `now` (sent with a gas limit, so a reverting cancel is mined too).
       const now = (await time.latest()) + 1
-      await network.provider.send('evm_setNextBlockTimestamp', [now])
+      await time.setNextBlockTimestamp(now)
       const ok = g.status === Status.Open && (byOwner || now > g.deadline)
       if (!ok) {
         // §5.5 check order: not Open, then a stranger before the deadline.
