@@ -8,9 +8,7 @@ import Mocha from 'mocha'
 import { spawnSync } from 'child_process'
 import { PassTracker, insideDir, reportCheck, writeReport } from './shared/report-guard'
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const renderer: { problems(f: any, p: any, q: any): string[]; render(f: any, p: any, q: any): string } = require('../../scripts/limit-orders/gas-report-md')
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const CASES = require('../../scripts/limit-orders/report-cases.json')
 
 const DOCS = path.join(__dirname, '../../docs/limit-orders')

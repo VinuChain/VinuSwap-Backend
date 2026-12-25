@@ -8,13 +8,11 @@ const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 
 const MAX_BASELINE_COUNTS = {
     info: 0,
-    low: 16,
-    moderate: 9,
-    // @openzeppelin/contracts + the braces chain (braces, chokidar, mocha,
-    // hardhat, hardhat-watcher, @uniswap/swap-router-contracts); see below.
-    high: 7,
+    low: 15,
+    moderate: 4,
+    high: 1, // @openzeppelin/contracts
     critical: 0,
-    total: 25,
+    total: 20,
 }
 
 const SEVERITY_RANK = {
@@ -102,21 +100,10 @@ const KNOWN_PRODUCTION_RESIDUALS = {
         severity: 'high',
         isDirect: true,
         sources: [1089132, 1090433, 1092641, 1094945],
-        nodes: [
-            'node_modules/@openzeppelin/contracts',
-            'node_modules/@uniswap/swap-router-contracts/node_modules/@openzeppelin/contracts',
-            'node_modules/@uniswap/v3-periphery/node_modules/@openzeppelin/contracts',
-            'node_modules/@uniswap/v3-staker/node_modules/@openzeppelin/contracts',
-        ],
-    },
-    '@sentry/node': {
-        severity: 'low',
-        isDirect: false,
-        sources: [],
-        nodes: ['node_modules/@sentry/node'],
+        nodes: ['node_modules/@openzeppelin/contracts'],
     },
     '@uniswap/swap-router-contracts': {
-        severity: 'high',
+        severity: 'moderate',
         isDirect: false,
         sources: [],
         nodes: ['node_modules/@uniswap/swap-router-contracts'],
@@ -139,37 +126,6 @@ const KNOWN_PRODUCTION_RESIDUALS = {
         sources: [],
         nodes: ['node_modules/@uniswap/v3-staker'],
     },
-    // npm advisory 1240992 (braces ReDoS, range "*", no patched release: 3.0.3
-    // is the latest braces). Reaches production only through the hardhat
-    // toolchain (hardhat-watcher/mocha -> chokidar -> braces), so every package
-    // in the chain inherits high. Remove all of these once braces ships a fix.
-    braces: {
-        severity: 'high',
-        isDirect: false,
-        sources: [1240992],
-        nodes: ['node_modules/braces'],
-    },
-    chokidar: {
-        severity: 'high',
-        isDirect: false,
-        sources: [],
-        nodes: [
-            'node_modules/chokidar',
-            'node_modules/hardhat/node_modules/mocha/node_modules/chokidar',
-        ],
-    },
-    mocha: {
-        severity: 'high',
-        isDirect: false,
-        sources: [],
-        nodes: ['node_modules/hardhat/node_modules/mocha'],
-    },
-    cookie: {
-        severity: 'low',
-        isDirect: false,
-        sources: [1103907],
-        nodes: ['node_modules/cookie'],
-    },
     elliptic: {
         severity: 'low',
         isDirect: false,
@@ -183,50 +139,10 @@ const KNOWN_PRODUCTION_RESIDUALS = {
         nodes: ['node_modules/ethers'],
     },
     hardhat: {
-        severity: 'high',
+        severity: 'low',
         isDirect: true,
         sources: [],
         nodes: ['node_modules/hardhat'],
-    },
-    'hardhat-watcher': {
-        severity: 'high',
-        isDirect: false,
-        sources: [],
-        nodes: ['node_modules/hardhat-watcher'],
-    },
-    'js-yaml': {
-        severity: 'moderate',
-        isDirect: false,
-        sources: [1112715, 1121860],
-        nodes: ['node_modules/js-yaml'],
-    },
-    // Advisories with no patched release inside the major hardhat resolves
-    // (minimatch fixed only in 11.x, serialize-javascript <7.1.3 has no fix on
-    // the line mocha pins; glob <=14.0.5 advisory 1251594 is fixed only in the
-    // 14.x major). Dev toolchain only; remove once upstream ships.
-    glob: {
-        severity: 'moderate',
-        isDirect: false,
-        sources: [1251594],
-        nodes: ['node_modules/hardhat/node_modules/glob'],
-    },
-    minimatch: {
-        severity: 'moderate',
-        isDirect: false,
-        sources: [1244012],
-        nodes: ['node_modules/hardhat/node_modules/minimatch'],
-    },
-    'serialize-javascript': {
-        severity: 'low',
-        isDirect: false,
-        sources: [1243082],
-        nodes: ['node_modules/serialize-javascript'],
-    },
-    uuid: {
-        severity: 'moderate',
-        isDirect: false,
-        sources: [1119441],
-        nodes: ['node_modules/uuid'],
     },
 }
 
@@ -325,11 +241,10 @@ function checkKnownResidual(vulnerability, expected, errors) {
 
 function main() {
     const report = runAudit()
-    const vulnerabilities = report.vulnerabilities || {}
-    const counts = report.metadata?.vulnerabilities || {}
+    const counts = report.metadata.vulnerabilities
     const errors = []
 
-    for (const vulnerability of Object.values(vulnerabilities)) {
+    for (const vulnerability of Object.values(report.vulnerabilities)) {
         const expected = KNOWN_PRODUCTION_RESIDUALS[vulnerability.name]
         if (!expected) {
             errors.push(
