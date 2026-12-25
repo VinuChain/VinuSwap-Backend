@@ -2,9 +2,10 @@
 // prints, and also writes a JSON file (path in TEST_SHARD_TIMES) with:
 //   loaded:  the test files Mocha loaded tests from (top-level suites or bare top-level it() calls), relative to the
 //            repo root;
-//   seconds: for each loaded file whose tests started, the time they took: its top-level suites (hooks included)
-//            plus its bare top-level tests. A file none of whose tests started (an empty describe, a grep that
-//            matches nothing) gets no time, and test-shards.js verify reports it.
+//   seconds: for each loaded file Mocha ran or skipped tests in, the time they took: its top-level suites (hooks
+//            included) plus its bare top-level tests; skipped tests count as 0 s. A file Mocha neither ran nor skipped
+//            a test in (an empty describe, a grep that matches nothing) gets no time, and test-shards.js verify
+//            reports it.
 // hardhat.config.ts selects this reporter only when TEST_SHARD_TIMES is set, so `npm test` is unchanged elsewhere.
 'use strict'
 
