@@ -18,7 +18,7 @@
 //
 // "Assigned" stands in for "ran" because `run` refuses to start unless package.json's test script is the single
 // Hardhat test command (see testScriptProblem): then the files appended to `npm test --` are exactly the files Mocha
-// loads. Unit tests: .github/scripts/test-shards.test.js (run in the Static checks job).
+// loads. Unit tests: .github/scripts/test-shards.test.js (run in shard 1's static checks).
 //
 // The split is longest-file-first onto the least-loaded shard, using the runtimes below (seconds, measured from CI
 // logs). They only balance the shards: a file missing from the table gets a default weight and still runs, so a
@@ -30,37 +30,46 @@ const path = require('path')
 const { spawn } = require('child_process')
 
 const WEIGHTS = {
-  'test/core/UniswapV3Pool.swaps.spec.ts': 60,
-  'test/core/UniswapV3Pool.spec.ts': 19,
-  'test/core/UniswapV3Factory.spec.ts': 1,
-  'test/core/UniswapV3Router.spec.ts': 1,
+  // Median seconds per file over five green sharded runs: 51766940790, 51767970562, 51773985745 and 51778149901 on
+  // 6319d41, and main's 51786080761 on 9ecf2b1 (after #86). Measured from the shard logs: a file runs from its first
+  // top-level suite line to the next file's (#91). The same file varies by up to ~40 s between runners.
+  'test/limit-orders/fee-floor.spec.ts': 107,
+  'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 104,
+  'test/core/UniswapV3Pool.swaps.spec.ts': 67,
+  'test/limit-orders/payout.spec.ts': 72,
+  'test/limit-orders/report-guard.spec.ts': 71,
+  'test/owner-actions/holder.spec.ts': 69,
   'test/sdk.spec.ts': 27,
-  'test/periphery/NonfungiblePositionManager.spec.ts': 17,
-  'test/periphery/SwapRouter.spec.ts': 13,
-  'test/periphery/NonfungibleTokenPositionDescriptor.spec.ts': 9,
-  'test/pool.spec.ts': 14,
-  'test/vinuswap-deltas.spec.ts': 7,
-  'test/scripts.spec.ts': 2,
-  'test/deployment-records.spec.ts': 1,
-  'test/periphery/shared/formatSqrtRatioX96.spec.ts': 0.5,
-  // Added by #85 and #79 (times from their CI logs; re-measure on main, see #91). Absent files are ignored.
-  'test/owner-actions/holder.spec.ts': 58,
+  'test/core/UniswapV3Pool.spec.ts': 24,
+  'test/periphery/NonfungiblePositionManager.spec.ts': 21,
+  'test/periphery/SwapRouter.spec.ts': 16,
+  'test/pool.spec.ts': 16,
   'test/owner-actions/states.spec.ts': 9,
-  'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 85,
-  'test/limit-orders/fee-floor.spec.ts': 85,
-  'test/limit-orders/report-guard.spec.ts': 60,
-  'test/limit-orders/payout.spec.ts': 56,
   'test/limit-orders/LimitOrderSettlement.spec.ts': 9,
-  'test/limit-orders/LimitOrderSettlement.threats.spec.ts': 7,
+  'test/periphery/NonfungibleTokenPositionDescriptor.spec.ts': 11,
+  'test/limit-orders/LimitOrderSettlement.threats.spec.ts': 9,
+  'test/vinuswap-deltas.spec.ts': 8,
   'test/limit-orders/verify-input.spec.ts': 2,
+  'test/scripts.spec.ts': 2,
   'test/limit-orders/rpc-proxy.spec.ts': 1,
+  'test/core/UniswapV3Factory.spec.ts': 0.5,
+  'test/core/UniswapV3Router.spec.ts': 0.5,
+  'test/deployment-records.spec.ts': 0.5,
   'test/limit-orders/LimitOrderSettlement.abi.spec.ts': 0.5,
-  'test/limit-orders/LimitOrderSettlement.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
   'test/limit-orders/fork-helpers.spec.ts': 0.5,
+  'test/periphery/shared/formatSqrtRatioX96.spec.ts': 0.5,
+  'test/limit-orders/LimitOrderSettlement.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
   'test/limit-orders/gas-report.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
+  // Added by #92 (times from its run 51760593939). Absent files are ignored.
+  'test/limit-orders/handover.spec.ts': 5,
+  'test/limit-orders/strict-rpc.spec.ts': 0.5,
+  'test/limit-orders/handover.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
 }
 const DEFAULT_SPEC_WEIGHT = 15 // an unknown file that looks like a test file
 const DEFAULT_OTHER_WEIGHT = 0.1 // helpers under test/ that Hardhat also loads (shared/, fixtures)
+// Shard 1 also runs the static checks (typecheck, contract sizes, audit guard, purity check, this script's unit tests;
+// see test.yml), about 7 s on CI, so the split starts it with that load.
+const SHARD1_EXTRA = 7
 
 const ROOT = path.resolve(__dirname, '..', '..')
 const SPEC_RE = /\.(spec|test)\.[cm]?[jt]s$/
@@ -73,7 +82,7 @@ function weightOf(file) {
 
 // Deterministic: the same file list always gives the same split, so every shard computes it independently.
 function assign(files, total) {
-  const shards = Array.from({ length: total }, () => ({ load: 0, files: [] }))
+  const shards = Array.from({ length: total }, (_, i) => ({ load: i === 0 ? SHARD1_EXTRA : 0, files: [] }))
   const order = [...files].sort((a, b) => weightOf(b) - weightOf(a) || (a < b ? -1 : a > b ? 1 : 0))
   for (const file of order) {
     let best = shards[0]
@@ -243,7 +252,7 @@ async function main() {
   return 2
 }
 
-module.exports = { assign, weightOf, counts, verify, testScriptProblem, parseShardCount }
+module.exports = { SHARD1_EXTRA, assign, weightOf, counts, verify, testScriptProblem, parseShardCount }
 
 if (require.main === module) {
   main().then(

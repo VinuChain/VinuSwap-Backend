@@ -1,5 +1,5 @@
 // Unit tests for test-shards.js: the split (`assign`) and the coverage check the "Compile & test" job relies on
-// (`verify`). Run with `node --test .github/scripts/test-shards.test.js`; the Static checks job runs them on every PR.
+// (`verify`). Run with `node --test .github/scripts/test-shards.test.js`; shard 1's static checks run them on every PR.
 'use strict'
 
 const { test } = require('node:test')
@@ -9,7 +9,7 @@ const os = require('os')
 const path = require('path')
 
 delete process.env.GITHUB_STEP_SUMMARY // keep verify's table out of the CI job summary
-const { assign, weightOf, counts, verify, testScriptProblem, parseShardCount } = require('./test-shards.js')
+const { SHARD1_EXTRA, assign, weightOf, counts, verify, testScriptProblem, parseShardCount } = require('./test-shards.js')
 
 const FILES = [
   'test/a.spec.ts',
@@ -61,13 +61,22 @@ test('assign puts every file in exactly one shard, deterministically', () => {
 test('assign keeps Hardhat order inside a shard and balances by weight', () => {
   const plan = assign(FILES, 2)
   for (const s of plan) assert.deepEqual(s.files, FILES.filter((f) => s.files.includes(f)))
-  // The 60 s swaps file goes alone; the three 15 s default specs and the helper share the other shard.
+  // The 67 s swaps file goes alone; the three 15 s default specs and the helper share the other shard.
   const swaps = plan.find((s) => s.files.includes('test/core/UniswapV3Pool.swaps.spec.ts'))
   assert.deepEqual(swaps.files, ['test/core/UniswapV3Pool.swaps.spec.ts'])
 })
 
+test('shard 1 starts with the static checks it also runs', () => {
+  assert.ok(SHARD1_EXTRA > 0)
+  const plan = assign(['test/x.spec.ts', 'test/y.spec.ts'], 2)
+  // Two equal files: the first goes to the empty shard 2, the second to shard 1 (load SHARD1_EXTRA < 15).
+  assert.equal(plan[0].load, SHARD1_EXTRA + 15)
+  assert.equal(plan[1].load, 15)
+  assert.equal(assign([], 3)[0].load, SHARD1_EXTRA)
+})
+
 test('weightOf gives unknown spec files a default weight and helpers a tiny one', () => {
-  assert.equal(weightOf('test/core/UniswapV3Pool.swaps.spec.ts'), 60)
+  assert.equal(weightOf('test/core/UniswapV3Pool.swaps.spec.ts'), 67)
   assert.equal(weightOf('test/new-thing.spec.ts'), 15)
   assert.equal(weightOf('test/new-thing.test.js'), 15)
   assert.ok(weightOf('test/shared/fixtures.ts') < 1)
