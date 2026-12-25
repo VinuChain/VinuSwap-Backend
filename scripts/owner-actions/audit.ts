@@ -305,8 +305,18 @@ function uiProblems(file: any): string[] {
     return out
 }
 
-/** The Safe files the live state requires, derived independently of migration.ts (moved from auditSafeFiles). */
-export function requiredSafeFiles({ canaryLive, td2Refs, intent, liveTable, pools, onLive }: { canaryLive: any; td2Refs: string[]; intent: string; liveTable: string | null; pools: string[]; onLive: Record<string, boolean> }) {
+/** A stop must switch off exactly the selected pools that are on now, no more and no fewer (moved from auditSafeFiles). */
+export function refuseWrongStop({ pools, liveOverride, actions }: { pools: string[]; liveOverride: Record<string, string>; actions: any[] }, fail: (msg: string) => void) {
+    const need = pools.filter(p => liveOverride[p] === PILOT_DISCOUNT).sort()
+    const have = actions.filter((a: any) => a?.kind === 'off').map((a: any) => a.pool).sort()
+    if (JSON.stringify(need) !== JSON.stringify(have)) fail(`stop batch switches off ${have.join(',') || 'nothing'}, but the selected pools on now are ${need.join(',') || 'none'}: regenerate with PILOT_INTENT=stop`)
+}
+
+/**
+ * The Safe files the live state requires of a start or ownership batch, derived independently of migration.ts (moved
+ * from auditSafeFiles). A stop batch is checked by refuseWrongStop instead.
+ */
+export function requiredSafeFiles({ canaryLive, td2Refs, intent, liveTable, pools, onLive }: { canaryLive: any; td2Refs: string[]; intent: 'start' | 'ownership'; liveTable: string | null; pools: string[]; onLive: Record<string, boolean> }) {
     const req: string[] = []
     if (!canaryLive.done && td2Refs.length) req.push('01alt-canary-td2-updateInfo-tiersA-noop')
     else {
@@ -388,11 +398,7 @@ async function auditSafeFiles(head: number) {
     // migration.ts generates no start/ownership packet without it (every printed gate requires it)
     if (intent !== 'stop' && ofmDefault !== ADDR.noDiscount) fail(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: every gate of this packet would fail and OFF would not restore the undiscounted fee`)
     // a stop must switch off exactly the selected pools that are on now, no more and no fewer
-    if (intent === 'stop') {
-        const need = pools.filter(p => liveOverride[p] === PILOT_DISCOUNT).sort()
-        const have = actions.filter((a: any) => a?.kind === 'off').map((a: any) => a.pool).sort()
-        if (JSON.stringify(need) !== JSON.stringify(have)) fail(`stop batch switches off ${have.join(',') || 'nothing'}, but the selected pools on now are ${need.join(',') || 'none'}: regenerate with PILOT_INTENT=stop`)
-    }
+    if (intent === 'stop') refuseWrongStop({ pools, liveOverride, actions }, fail)
     // fee-economics gates, read live
     const setsB = (a: any) => a && (a.kind === 'canary' || a.kind === 'table') && a.table === 'B'
     // every start/ownership batch: the required file set below depends on what routes through TieredDiscount #2

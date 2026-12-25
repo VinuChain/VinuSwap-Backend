@@ -172,8 +172,12 @@ async function stopMain() {
     console.log(`stop: target ${SAFE.address} ok; ${safeTransactions.length} OFF file(s) from nonce ${safeLive.nonce}; done: ${done.join('; ') || 'nothing'}`)
 }
 
-/** The OFF files a stop writes, from the live nonce: one per pilot pool that is on (moved from stopMain). */
-export function planStopFiles(on: Record<string, boolean>, safeLive: { nonce: number }) {
+/**
+ * The OFF files a stop writes, from the live nonce: one per pilot pool that is on (moved from stopMain).
+ * Leaves `onLive` as it is. Reads the module's PILOT_POOLS and SAFE, fixed when the module loads.
+ */
+export function planStopFiles(onLive: Record<string, boolean>, safeLive: { nonce: number }) {
+    const on = { ...onLive }
     const files: Record<string, any> = {}
     const stateAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
     let n = safeLive.nonce
@@ -189,9 +193,12 @@ export function planStopFiles(on: Record<string, boolean>, safeLive: { nonce: nu
 
 /**
  * The Safe files a start or ownership run writes, from the live state main() read: only what is still pending,
- * from the live nonce (moved from main). `pilotPrerequisite` is the one read, before each ON file.
+ * from the live nonce (moved from main). `pilotPrerequisite` is the one read, before each ON file. Its warnings
+ * are returned, not added to the module's. Reads the module's PILOT_POOLS and SAFE, fixed when the module loads.
  */
-export async function planStartFiles({ safeLive, tableNow, overrideNow, canary, updates, td2Refs }: { safeLive: { nonce: number }; tableNow: string | null; overrideNow: Record<string, string>; canary: any; updates: any[]; td2Refs: string[] }, pilotPrerequisite: (p: string) => Promise<any>) {
+export async function planStartFiles({ intent, safeLive, tableNow, overrideNow, canary, updates, td2Refs }: { intent: 'start' | 'ownership'; safeLive: { nonce: number }; tableNow: string | null; overrideNow: Record<string, string>; canary: any; updates: any[]; td2Refs: string[] }, pilotPrerequisite: (p: string) => Promise<any>) {
+    const INTENT = intent
+    const warnings: string[] = []
     const tiersArg = (t: Tier[]) => [
         { name: '_token', type: 'address', value: ADDR.VINU },
         { name: '_thresholds', type: 'uint256[]', value: JSON.stringify(t.map(x => x.threshold)) },
@@ -250,7 +257,7 @@ export async function planStartFiles({ safeLive, tableNow, overrideNow, canary, 
             }
         }
     }
-    return { files, done, stateAfter, prerequisites }
+    return { files, done, stateAfter, prerequisites, warnings }
 }
 
 async function main() {
@@ -405,7 +412,8 @@ async function main() {
         drift(`TieredDiscount #2 holds table A and is already referenced by ${td2Refs.join(', ')}: no start packet fits this state, because the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwnerNow)}`)
     }
     if (tableNow && tableNow !== expectedTable) drift(lastUpdate ? `the Safe's last table update (nonce ${lastUpdate.nonce}) set table ${lastUpdate.table}, but TieredDiscount #2 now holds table ${tableNow}` : `TieredDiscount #2 holds table ${tableNow} but the target Safe never executed a table update`)
-    const { files, done, stateAfter, prerequisites } = await planStartFiles({ safeLive, tableNow, overrideNow, canary, updates, td2Refs }, pilotPrerequisite)
+    const { files, done, stateAfter, prerequisites, warnings: planWarnings } = await planStartFiles({ intent: INTENT as 'start' | 'ownership', safeLive, tableNow, overrideNow, canary, updates, td2Refs }, pilotPrerequisite)
+    warnings.push(...planWarnings)
     // No OFF file here: start prepares only what it switches on, ownership only the canary. OFF
     // comes from stopMain (PILOT_INTENT=stop), built from the live overrides at stop time.
 
