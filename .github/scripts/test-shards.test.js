@@ -158,7 +158,7 @@ const failures = {
   ],
   'an assigned spec file Mocha loaded nothing from': [
     (r) => ((r[2].loaded = ['test/b.spec.ts']), r),
-    /shard 3 was assigned test\/c\.spec\.ts, but Mocha loaded no suite from it/,
+    /shard 3 was assigned test\/c\.spec\.ts, but Mocha loaded no tests from it/,
   ],
   'a loaded file with no time': [(r) => (delete r[2].seconds['test/c.spec.ts'], r), /shard 3 reported no time for test\/c\.spec\.ts/],
 }
@@ -190,33 +190,91 @@ test('parseShardCount rejects anything but a positive integer', () => {
   for (const bad of ['0', '-1', '2.5', 'abc', '']) assert.throws(() => parseShardCount(bad), /bad shard count/)
 })
 
-// Runs the real reporter under Hardhat's Mocha on two throwaway spec files. Needs node_modules (CI's shard 1 has it).
-test('shard-reporter lists the files Mocha loaded and times each one', async () => {
-  const ROOT = path.resolve(__dirname, '..', '..')
-  const hardhatDir = path.dirname(require.resolve('hardhat/package.json', { paths: [ROOT] }))
+// The real reporter, run under Hardhat's Mocha in a fresh node process (the reporter reads TEST_SHARD_TIMES once, when
+// it is loaded). Needs node_modules (CI's shard 1 has it). Returns Mocha's failure count and the times file, if any.
+const { spawnSync } = require('child_process')
+const ROOT = path.resolve(__dirname, '..', '..')
+const RUN_MOCHA = `
+  const path = require('path')
+  const [root, reporter, ...files] = process.argv.slice(1)
+  const hardhatDir = path.dirname(require.resolve('hardhat/package.json', { paths: [root] }))
   const Mocha = require(require.resolve('mocha', { paths: [hardhatDir] }))
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shard-reporter-'))
+  const mocha = new Mocha({ reporter })
+  if (reporter !== 'spec' && 'TEST_SHARD_TIMES' in process.env) throw new Error('TEST_SHARD_TIMES left in the environment')
+  for (const f of files) mocha.addFile(f)
+  Mocha.reporters.Base.consoleLog = () => {} // the spec reporter's output
+  mocha.run((failures) => process.stdout.write(JSON.stringify({ failures })))
+`
+function runReporter(dir, files, reporter = require.resolve('./shard-reporter.js')) {
   const times = path.join(dir, 'times.json')
-  const saved = process.env.TEST_SHARD_TIMES
+  fs.rmSync(times, { force: true })
+  const env = { ...process.env }
+  delete env.TEST_SHARD_TIMES
+  if (reporter !== 'spec') env.TEST_SHARD_TIMES = times
+  const r = spawnSync(process.execPath, ['-e', RUN_MOCHA, ROOT, reporter, ...files.map((f) => path.join(dir, f))], {
+    env,
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, r.stderr)
+  const { failures } = JSON.parse(r.stdout)
+  return { failures, times: fs.existsSync(times) ? JSON.parse(fs.readFileSync(times, 'utf8')) : null }
+}
+const SPECS = {
+  // Two top-level suites, one nested suite and a slow before hook: 0.6 + 0.2 + 0.5 + 0.3 = 1.6 s. Leaving the hook
+  // out gives 1.0, counting the nested suite twice 2.1, keeping only the last suite 0.3, milliseconds 1600.
+  'timed.spec.js': `
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    describe('first', () => {
+      before(() => wait(600))
+      it('a', () => wait(200))
+      describe('nested', () => { it('b', () => wait(500)) })
+    })
+    describe('second', () => { it('c', () => wait(300)) })`,
+  'bare.spec.js': "it('bare', () => new Promise((resolve) => setTimeout(resolve, 300)))",
+  'skipped.spec.js': "describe.skip('skipped', () => { it('never runs', () => {}) })",
+  'empty.spec.js': "describe('empty', () => {})",
+  // Specs that start a child Hardhat run pass process.env on (report-guard.spec.ts): the variable must be gone.
+  'env.spec.js': `
+    const seen = process.env.TEST_SHARD_TIMES
+    describe('env', () => { it('has no TEST_SHARD_TIMES', () => { if (seen !== undefined) throw new Error(seen) }) })`,
+  'failing.spec.js': `
+    describe('failing test', () => { it('throws', () => { throw new Error('boom') }) })
+    describe('failing hook', () => { before(() => { throw new Error('hook boom') }); it('never runs', () => {}) })`,
+  'helper.js': 'module.exports = 1',
+}
+
+test('shard-reporter lists the files Mocha loaded and times each one that started', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shard-reporter-'))
   try {
-    fs.writeFileSync(path.join(dir, 'slow.spec.js'), "describe('slow', () => { it('waits', (done) => setTimeout(done, 300)) })\n")
-    fs.writeFileSync(path.join(dir, 'skipped.spec.js'), "describe.skip('skipped', () => { it('never runs', () => {}) })\n")
-    fs.writeFileSync(path.join(dir, 'helper.js'), 'module.exports = 1\n')
-    process.env.TEST_SHARD_TIMES = times
-    const mocha = new Mocha({ reporter: require.resolve('./shard-reporter.js') })
-    for (const f of ['slow.spec.js', 'skipped.spec.js', 'helper.js']) mocha.addFile(path.join(dir, f))
-    const baseLog = Mocha.reporters.Base.consoleLog
-    Mocha.reporters.Base.consoleLog = () => {} // the spec reporter's output
-    const failures = await new Promise((resolve) => mocha.run(resolve)).finally(() => (Mocha.reporters.Base.consoleLog = baseLog))
-    assert.equal(failures, 0)
-    const { loaded, seconds } = JSON.parse(fs.readFileSync(times, 'utf8'))
+    for (const [f, src] of Object.entries(SPECS)) fs.writeFileSync(path.join(dir, f), src + '\n')
     const relDir = path.relative(ROOT, dir).split(path.sep).join('/')
-    assert.deepEqual(loaded, [`${relDir}/slow.spec.js`, `${relDir}/skipped.spec.js`])
-    assert.ok(seconds[`${relDir}/slow.spec.js`] >= 0.3, JSON.stringify(seconds))
-    assert.equal(typeof seconds[`${relDir}/skipped.spec.js`], 'number')
+    const at = (f) => `${relDir}/${f}`
+
+    const passing = ['timed.spec.js', 'bare.spec.js', 'skipped.spec.js', 'empty.spec.js', 'env.spec.js', 'helper.js']
+    const { failures, times } = runReporter(dir, passing)
+    assert.equal(failures, 0)
+    assert.ok(times, 'the reporter wrote no file')
+    const { loaded, seconds } = times
+    // helper.js defines no tests, so it is not loaded; empty.spec.js is loaded but none of its tests started.
+    assert.deepEqual([...loaded].sort(), ['timed.spec.js', 'bare.spec.js', 'skipped.spec.js', 'empty.spec.js', 'env.spec.js'].map(at).sort())
+    const timed = seconds[at('timed.spec.js')]
+    assert.ok(timed >= 1.5 && timed <= 2.05, `timed.spec.js took ${timed} s, expected about 1.6`)
+    const bare = seconds[at('bare.spec.js')]
+    assert.ok(bare >= 0.25 && bare <= 0.75, `bare.spec.js took ${bare} s, expected about 0.3`)
+    assert.equal(seconds[at('skipped.spec.js')], 0)
+    assert.deepEqual(Object.keys(seconds).sort(), ['timed.spec.js', 'bare.spec.js', 'skipped.spec.js', 'env.spec.js'].map(at).sort())
+    // verify reports the file none of whose tests started
+    assert.match(loadedProblems({ shard: 1, files: loaded, loaded, seconds }).join('\n'), /reported no time for .*empty\.spec\.js/)
+
+    // A failing test and a failing hook: the reporter changes no failure count, and still writes its file.
+    const failing = ['failing.spec.js', 'timed.spec.js']
+    const plain = runReporter(dir, failing, 'spec')
+    const shard = runReporter(dir, failing)
+    assert.equal(plain.failures, 2)
+    assert.equal(shard.failures, plain.failures)
+    assert.deepEqual([...shard.times.loaded].sort(), failing.map(at).sort())
+    assert.deepEqual(Object.keys(shard.times.seconds).sort(), failing.map(at).sort())
   } finally {
-    if (saved === undefined) delete process.env.TEST_SHARD_TIMES
-    else process.env.TEST_SHARD_TIMES = saved
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

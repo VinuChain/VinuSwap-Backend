@@ -7,7 +7,8 @@
 //     with no change here), assigns them to <total> shards, runs this shard's files with
 //     `npm test -- <files>` (the unsharded command, which turns hardhat-tracer off; see testScriptProblem) and writes
 //     <report.json>. Mocha runs with .github/scripts/shard-reporter.js (same output as the spec reporter), so the
-//     report also lists the files Mocha actually loaded and each file's time. Exits with the test run's exit code.
+//     report also lists the files Mocha actually loaded and each file's time. Exits with the test run's exit code,
+//     or 1 if the run exited 0 without printing Mocha's summary or without writing the reporter's file.
 //
 //   node .github/scripts/test-shards.js verify <reports-dir>
 //     Reads every shard's report and fails unless each shard 1..total reported, all saw the same file list, every
@@ -18,9 +19,11 @@
 //   node .github/scripts/test-shards.js plan <total>
 //     Prints the split into <total> shards with estimated runtimes, without running anything (for tuning WEIGHTS).
 //
-// "Assigned" stands in for "ran" because `run` refuses to start unless package.json's test script is the single
-// Hardhat test command (see testScriptProblem): then the files appended to `npm test --` are exactly the files Mocha
-// loads. Unit tests: .github/scripts/test-shards.test.js (run in shard 1's static checks).
+// For spec files, `verify` checks what Mocha loaded and ran, from the reporter's file. For the other files a shard is
+// assigned (helpers such as test/shared/utilities.ts, which hold no tests), "assigned" stands in for "ran" because
+// `run` refuses to start unless package.json's test script is the single Hardhat test command (see
+// testScriptProblem): then the files appended to `npm test --` are exactly the files Mocha loads. Unit tests:
+// .github/scripts/test-shards.test.js (run in shard 1's static checks).
 //
 // The split is longest-file-first onto the least-loaded shard, using the runtimes below (seconds, measured from CI
 // logs). They only balance the shards: a file missing from the table gets a default weight and still runs, so a
@@ -225,10 +228,12 @@ function loadedProblems(r) {
   const problems = []
   for (const f of r.loaded) if (!r.files.includes(f)) problems.push(`shard ${r.shard} loaded ${f}, which it was not assigned`)
   for (const f of r.files) {
-    if (SPEC_RE.test(f) && !r.loaded.includes(f)) problems.push(`shard ${r.shard} was assigned ${f}, but Mocha loaded no suite from it`)
+    if (SPEC_RE.test(f) && !r.loaded.includes(f)) {
+      problems.push(`shard ${r.shard} was assigned ${f}, but Mocha loaded no tests from it (no top-level describe or it)`)
+    }
   }
   for (const f of r.loaded) {
-    if (typeof r.seconds?.[f] !== 'number') problems.push(`shard ${r.shard} reported no time for ${f}`)
+    if (typeof r.seconds?.[f] !== 'number') problems.push(`shard ${r.shard} reported no time for ${f} (none of its tests started)`)
   }
   return problems
 }
