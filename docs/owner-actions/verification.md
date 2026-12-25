@@ -28,7 +28,7 @@ explorer.
   reproductions only.
 
 Re-check at any time with `npx ts-node --transpile-only scripts/owner-actions/explorer.ts`
-(HTTP GET only; exits 1 if an exact reproduction isn't fully verified).
+(HTTP GET only; exits 1 if an exact reproduction isn't fully verified). It rewrites the snapshot: see [Refreshing the snapshot](#refreshing-the-snapshot).
 
 Results: [`verification/results.json`](verification/results.json). It holds the
 commit SHA, verdict, byte-diff ranges, live and built CBOR metadata, immutable
@@ -206,11 +206,28 @@ standard JSON from the Hardhat build you deployed, before you compile anything e
    Save that file's `input` object as its own JSON file: it is the standard-JSON
    input. The compiler version is the same file's `solcLongVersion` with a `v` in
    front. If the contract links libraries, add their deployed addresses to the input
-   under `settings.libraries`.
-2. Submit it through the explorer's API or its Verify & Publish page, with the same
-   fields as [above](#how-the-exact-ones-were-verified). `constructorArgs` is the
-   ABI-encoded constructor arguments.
+   under `settings.libraries`. That gives a partial match at best: the addresses are
+   part of the metadata, so its hash differs from the deployed one. For a full match,
+   set `settings.libraries` in `hardhat.config.ts` before you build and deploy, so that
+   the build's own input already carries them.
+2. Submit it on the explorer's Verify & Publish page, or through the API route
+   [above](#how-the-exact-ones-were-verified). The API takes a multipart form:
+   `files[0]` (the input file), `compiler_version`, `contract_name`
+   (`<source path>:<Name>`), `constructor_args` (the ABI-encoded constructor
+   arguments) and `license_type`.
+3. Check the result. The API answers "Smart-contract verification started" before it
+   has verified anything. A minute later,
+   `GET /api/v2/smart-contracts/<address>` must show `is_fully_verified: true`, or
+   `is_partially_verified: true` where only a partial match is possible.
 
 `LimitOrderSettlement` has its input committed already, with the compiler version and
 contract name beside it: the `input` object in
 [`LimitOrderSettlement.standard-input.json`](../limit-orders/LimitOrderSettlement.standard-input.json).
+
+## Refreshing the snapshot
+
+`explorer.ts` rewrites `verification/explorer-status.json` with a new `readAt`. When you
+commit that, also update the same facts where they are repeated: `provenanceMethod` in
+[`vinuchain-207.json`](../deployments/vinuchain-207.json) (read date, counts and contract
+names, which `test/deployment-records.spec.ts` compares with the snapshot) and the status
+at the top of this page.

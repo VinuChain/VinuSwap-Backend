@@ -2384,7 +2384,7 @@
       ]
     },
     {
-      "text": "0xCA04…E4B5",
+      "text": "0xCA04…e4B5",
       "ref": "verification.md:23",
       "resolves": [
         "0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5"
@@ -2637,12 +2637,42 @@
     },
     {
       "ref": "verification.md:8",
+      "target": "https://github.com/VinuChain/VinuSwap-Backend/pull/65",
+      "kind": "external"
+    },
+    {
+      "ref": "verification.md:8",
       "target": "verification/explorer-submissions.json",
       "exists": true
     },
     {
+      "ref": "verification.md:31",
+      "target": "#refreshing-the-snapshot",
+      "kind": "external"
+    },
+    {
       "ref": "verification.md:33",
       "target": "verification/results.json",
+      "exists": true
+    },
+    {
+      "ref": "verification.md:198",
+      "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/39",
+      "kind": "external"
+    },
+    {
+      "ref": "verification.md:214",
+      "target": "#how-the-exact-ones-were-verified",
+      "kind": "external"
+    },
+    {
+      "ref": "verification.md:225",
+      "target": "../limit-orders/LimitOrderSettlement.standard-input.json",
+      "exists": true
+    },
+    {
+      "ref": "verification.md:231",
+      "target": "../deployments/vinuchain-207.json",
       "exists": true
     }
   ]

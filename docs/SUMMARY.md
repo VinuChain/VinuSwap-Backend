@@ -72,6 +72,7 @@
 * [Configuration](deployment/configuration.md)
 * [Ownership & Governance](OWNERSHIP.md)
 * [Mainnet Deployment Record](deployments/vinuchain-207.json)
+* [Source Verification](owner-actions/verification.md)
 
 ## Resources
 

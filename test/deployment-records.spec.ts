@@ -439,9 +439,9 @@ describe('deployment record checks (fixtures)', () => {
 // counts and named contracts agree with the committed explorer snapshot. No doc under docs/ may repeat the retired
 // claim in its known phrasings: "no [live|deployed] contract(s) is/are/has been/have been [source-]verified", read
 // through Markdown emphasis, links and quotes, and through JSON escapes. The pattern is deliberately narrow, so that
-// true statements pass, such as "no legacy contract is verified" and "no contract is verified with `hardhat verify`".
+// true statements pass: "no legacy contract is verified", and "no contract is verified with [the] `hardhat verify`".
 describe('Deployment record verification note', () => {
-    const STALE = /\bno (?:live |deployed )?contracts? (?:is|are|has been|have been) (?:source[- ])?verified\b(?! (?:with|by|through|via|using) hardhat\b)/i
+    const STALE = /\bno (?:live |deployed )?contracts? (?:is|are|has been|have been) (?:source[- ])?verified\b(?! (?:with|by|through|via|using) (?:the )?hardhat verify\b)/i
     const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8')
     const SNAPSHOT = 'docs/owner-actions/verification/explorer-status.json'
     let record: any
@@ -477,11 +477,12 @@ describe('Deployment record verification note', () => {
             status.contracts
                 .filter((c: any) => c.explorer === state)
                 .map((c: any) => `${c.name.replace(/( #\d+)?( \(.*\))?$/, '')} ${c.address.slice(0, 6)}…${c.address.slice(-4)}`)
-        const named = (text: string) => text.match(/\w+ 0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}/g) || []
-        expect(named(fullNames)).to.have.members(inState('full'))
-        expect(named(partialNames)).to.have.members(inState('partial'))
-        expect(named(noneNamed)).to.have.length(1)
-        expect(inState('unverified')).to.include.members(named(noneNamed))
+        // Every item of the note's list, so that one without an address, or an extra one, fails too.
+        const listed = (text: string) => text.split(', ').map((item) => item.replace(/^the (?:un)?referenced /, ''))
+        expect(listed(fullNames)).to.have.members(inState('full'))
+        expect(listed(partialNames)).to.have.members(inState('partial'))
+        expect(listed(noneNamed)).to.have.length(1)
+        expect(inState('unverified')).to.include.members(listed(noneNamed))
         expect([full, partial, none, otherNone].map(Number)).to.deep.equal([inState('full').length, inState('partial').length, inState('unverified').length, inState('unverified').length - 1])
         const addresses = [...record.contracts, ...record.legacy.flatMap((g: any) => g.contracts)].map((c: any) => c.address)
         expect([...new Set(addresses)]).to.have.members(status.contracts.map((c: any) => c.address))
@@ -492,6 +493,7 @@ describe('Deployment record verification note', () => {
     const plain = (text: string) =>
         text
             .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/g, '$1')
+            .replace(/[[\]]/g, '')
             .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
             .replace(/[*_`]/g, '')
             .replace(/\s+/g, ' ')
@@ -507,11 +509,13 @@ describe('Deployment record verification note', () => {
             'no live contract is\nsource-verified on the explorer',
             'no contract is [source-verified](verification.md)',
             '[no contract][status] is verified',
+            'no contract is [source-verified]',
+            'No contract is verified by hardhat or on the explorer',
             '> no contract is\n> source-verified',
         ])
             expect(staleClaim('a.md', text), text).to.not.equal(undefined)
         expect(staleClaim('a.json', '{"note":"No contract is\\nsource-verified"}')).to.not.equal(undefined)
-        for (const text of ['no legacy contract is verified', 'No contract is verified with `hardhat verify`; use the explorer.'])
+        for (const text of ['no legacy contract is verified', 'No contract is verified with `hardhat verify`; use the explorer.', 'No contract is verified with the `hardhat verify` task.'])
             expect(staleClaim('a.md', text), text).to.equal(undefined)
     })
 
