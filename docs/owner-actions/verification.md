@@ -172,6 +172,16 @@ contracts/core/interfaces/IVinuSwapPoolActions.sol
 contracts/core/interfaces/IVinuSwapPoolEvents.sol
 ```
 
+The Descriptor's mismatch alone proves less than the other two. `reproduce.ts` always
+builds the two position descriptors (current and Legacy-1) with `settings.libraries`,
+which is itself part of the metadata, while the repo's deploy scripts link the library
+at deploy time. So both were also built without that setting on 2026-12-25 (solc 0.7.6,
+every candidate commit, the live init code hash patched in). Neither matched: the
+metadata hashes start `81e681bd255c` (live `5c20da53`) and `0d7298b4e1bf` (live
+`15343bd7`). The factory and Quoter, which link no library, still single out these
+three files on their own, plus `TickBitmap.sol` from the `@uniswap/v3-core` 1.0.1
+package, which a deploy tree is unlikely to have edited.
+
 These files haven't changed in git since 2023-08. So the 2024-12 deploy tree
 very likely had uncommitted, non-code edits (comments or NatSpec) to them. The
 original text can't be recovered from the chain, because metadata records only
@@ -184,7 +194,7 @@ a hash. An exact factory verification would need those files or the original
 Per contract, `POST /api/v2/smart-contracts/<address>/verification/via/standard-input`
 with compiler `v0.7.6+commit.7338295f`, contract name `<source path>:<Name>` (for
 example `contracts/periphery/Controller.sol:Controller`), `constructorArgs` from
-`results.json`, the license from the source's SPDX header, and the matching
+`results.json`, the license as the explorer's code (`mit` or `gnu_gpl_v2`), and the matching
 `cache/owner-actions/verification/*.standard-input.json` from `reproduce.ts`
 (its keccak equal to `standardInputKeccak`). The descriptors' inputs already carry
 `settings.libraries` (`NFTDescriptor` at the address in the tables above). The
@@ -207,14 +217,14 @@ standard JSON from the Hardhat build you deployed, before you compile anything e
    input. The compiler version is the same file's `solcLongVersion` with a `v` in
    front. If the contract links libraries, add their deployed addresses to the input
    under `settings.libraries`. That gives a partial match at best: the addresses are
-   part of the metadata, so its hash differs from the deployed one. For a full match,
-   set `settings.libraries` in `hardhat.config.ts` before you build and deploy, so that
-   the build's own input already carries them.
+   part of the metadata, so its hash differs from the deployed one. The repo's deploy
+   scripts link `NFTDescriptor` at deploy time, so expect a partial match for the
+   position descriptor they deploy.
 2. Submit it on the explorer's Verify & Publish page, or through the API route
    [above](#how-the-exact-ones-were-verified). The API takes a multipart form:
    `files[0]` (the input file), `compiler_version`, `contract_name`
    (`<source path>:<Name>`), `constructor_args` (the ABI-encoded constructor
-   arguments) and `license_type`.
+   arguments) and `license_type` (the explorer's code, such as `mit` or `gnu_gpl_v2`).
 3. Check the result. The API answers "Smart-contract verification started" before it
    has verified anything. A minute later,
    `GET /api/v2/smart-contracts/<address>` must show `is_fully_verified: true`, or
@@ -229,5 +239,6 @@ contract name beside it: the `input` object in
 `explorer.ts` rewrites `verification/explorer-status.json` with a new `readAt`. When you
 commit that, also update the same facts where they are repeated: `provenanceMethod` in
 [`vinuchain-207.json`](../deployments/vinuchain-207.json) (read date, counts and contract
-names, which `test/deployment-records.spec.ts` compares with the snapshot) and the status
-at the top of this page.
+names, which `test/deployment-records.spec.ts` compares with the snapshot), the status
+at the top of this page, and the count of fully verified contracts in
+[`README.md`](README.md).

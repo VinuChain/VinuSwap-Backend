@@ -472,20 +472,28 @@ describe('Deployment record verification note', () => {
         const m = note.match(/of the (\d+) distinct contracts in this record (\d+) are fully verified \((.*?)\), (\d+) are partially verified \((.*?)\) and (\d+) have no verified source \((.*?) and the other (\d+) legacy contracts\)/)
         expect(m, 'the counts sentence').to.not.equal(null)
         const [, total, full, fullNames, partial, partialNames, none, noneNamed, otherNone] = m!
-        // Each contract as the note writes it: its name without the snapshot's "#2" or "(library)", then its short address.
+        const recorded = [...record.contracts, ...record.legacy.flatMap((g: any) => g.contracts)]
+        // The record has two TieredDiscounts and names one "unreferenced": the note must say which is which.
+        const label = (name: string, address: string) => {
+            if (name !== 'TieredDiscount') return ''
+            const unreferenced = recorded.some((c: any) => c.address === address && c.name.includes('unreferenced'))
+            return unreferenced ? 'the unreferenced ' : 'the referenced '
+        }
+        // Each contract as the note writes it: its label, its name without the snapshot's "#2" or "(library)", then its short address.
         const inState = (state: string) =>
             status.contracts
                 .filter((c: any) => c.explorer === state)
-                .map((c: any) => `${c.name.replace(/( #\d+)?( \(.*\))?$/, '')} ${c.address.slice(0, 6)}…${c.address.slice(-4)}`)
+                .map((c: any) => ({ address: c.address, name: c.name.replace(/( #\d+)?( \(.*\))?$/, '') }))
+                .map((c: any) => `${label(c.name, c.address)}${c.name} ${c.address.slice(0, 6)}…${c.address.slice(-4)}`)
         // Every item of the note's list, so that one without an address, or an extra one, fails too.
-        const listed = (text: string) => text.split(', ').map((item) => item.replace(/^the (?:un)?referenced /, ''))
+        const listed = (text: string) => text.split(', ')
         expect(listed(fullNames)).to.have.members(inState('full'))
         expect(listed(partialNames)).to.have.members(inState('partial'))
         expect(listed(noneNamed)).to.have.length(1)
         expect(inState('unverified')).to.include.members(listed(noneNamed))
         expect([full, partial, none, otherNone].map(Number)).to.deep.equal([inState('full').length, inState('partial').length, inState('unverified').length, inState('unverified').length - 1])
-        const addresses = [...record.contracts, ...record.legacy.flatMap((g: any) => g.contracts)].map((c: any) => c.address)
-        expect([...new Set(addresses)]).to.have.members(status.contracts.map((c: any) => c.address))
+        expect(Number(full) + Number(partial) + Number(none), 'the three counts add up').to.equal(Number(total))
+        expect([...new Set(recorded.map((c: any) => c.address))]).to.have.members(status.contracts.map((c: any) => c.address))
         expect(Number(total)).to.equal(status.contracts.length)
     })
 

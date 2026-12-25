@@ -1212,8 +1212,8 @@
       "refs": [
         "discount-pilot.md:35",
         "discount-pilot.md:57",
-        "discount-pilot.md:246",
         "discount-pilot.md:247",
+        "discount-pilot.md:248",
         "multisig-migration.md:143",
         "multisig-migration.md:237",
         "PACKET.md:78",
@@ -1229,8 +1229,8 @@
       "nonce": 1,
       "refs": [
         "discount-pilot.md:36",
-        "discount-pilot.md:246",
-        "discount-pilot.md:248",
+        "discount-pilot.md:247",
+        "discount-pilot.md:249",
         "PACKET.md:44",
         "PACKET.md:53",
         "PACKET.md:103",
@@ -1245,8 +1245,8 @@
       "nonce": 1,
       "refs": [
         "discount-pilot.md:36",
-        "discount-pilot.md:247",
-        "discount-pilot.md:249",
+        "discount-pilot.md:248",
+        "discount-pilot.md:250",
         "PACKET.md:44",
         "PACKET.md:53",
         "PACKET.md:103",
@@ -1273,7 +1273,7 @@
       "nonce": 1,
       "refs": [
         "discount-pilot.md:49",
-        "discount-pilot.md:275",
+        "discount-pilot.md:276",
         "README.md:196",
         "verification.md:95"
       ]
@@ -1285,8 +1285,8 @@
       "nonce": 1,
       "refs": [
         "discount-pilot.md:50",
-        "discount-pilot.md:242",
-        "discount-pilot.md:300",
+        "discount-pilot.md:243",
+        "discount-pilot.md:301",
         "multisig-migration.md:144",
         "PACKET.md:79",
         "verification.md:96"
@@ -1366,7 +1366,7 @@
       "codeBytes": 22158,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:168"
+        "discount-pilot.md:169"
       ]
     },
     {
@@ -1375,8 +1375,8 @@
       "codeBytes": 0,
       "nonce": 17191,
       "refs": [
-        "discount-pilot.md:271",
-        "discount-pilot.md:299",
+        "discount-pilot.md:272",
+        "discount-pilot.md:300",
         "README.md:183"
       ]
     },
@@ -1386,7 +1386,7 @@
       "codeBytes": 0,
       "nonce": 177,
       "refs": [
-        "discount-pilot.md:316",
+        "discount-pilot.md:317",
         "PACKET.md:44",
         "PACKET.md:53",
         "PACKET.md:103",
@@ -1400,7 +1400,7 @@
       "codeBytes": 11418,
       "nonce": 1,
       "refs": [
-        "discount-pilot.md:412"
+        "discount-pilot.md:413"
       ]
     },
     {
@@ -1895,105 +1895,105 @@
     },
     {
       "text": "0x8FA5…be5A",
-      "ref": "discount-pilot.md:146",
+      "ref": "discount-pilot.md:147",
       "resolves": [
         "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A"
       ]
     },
     {
       "text": "0xb5A8…7B43",
-      "ref": "discount-pilot.md:147",
+      "ref": "discount-pilot.md:148",
       "resolves": [
         "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43"
       ]
     },
     {
       "text": "0xB032…AF57",
-      "ref": "discount-pilot.md:148",
+      "ref": "discount-pilot.md:149",
       "resolves": [
         "0xB03226E7a1a9b2CAe365d1800cfa95D47d36AF57"
       ]
     },
     {
       "text": "0xd93f…7a2A",
-      "ref": "discount-pilot.md:149",
+      "ref": "discount-pilot.md:150",
       "resolves": [
         "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A"
       ]
     },
     {
       "text": "0xD0Ee…7498",
-      "ref": "discount-pilot.md:150",
+      "ref": "discount-pilot.md:151",
       "resolves": [
         "0xD0Ee99E67120635D7108869E31A0AB0c82367498"
       ]
     },
     {
       "text": "0x5174…B9cC",
-      "ref": "discount-pilot.md:151",
+      "ref": "discount-pilot.md:152",
       "resolves": [
         "0x5174703D6Ae67c044459bC41E55019A03b52B9cC"
       ]
     },
     {
       "text": "0xD83B…5D70",
-      "ref": "discount-pilot.md:152",
+      "ref": "discount-pilot.md:153",
       "resolves": [
         "0xD83BcAC4bbD0Ae141f4ADC8b68a9DA3FAd295D70"
       ]
     },
     {
       "text": "0xDD5f…7762",
-      "ref": "discount-pilot.md:153",
+      "ref": "discount-pilot.md:154",
       "resolves": [
         "0xDD5fe2604EF465dC3F3E1ef78bBFD45aB9517762"
       ]
     },
     {
       "text": "0x2f50…7112",
-      "ref": "discount-pilot.md:154",
+      "ref": "discount-pilot.md:155",
       "resolves": [
         "0x2f50d5E141A5B9F148187008DE4795A4Be407112"
       ]
     },
     {
       "text": "0x4820…748a",
-      "ref": "discount-pilot.md:155",
+      "ref": "discount-pilot.md:156",
       "resolves": [
         "0x482051A706Bb7D8988fE2a6d9fC48B4eD099748a"
       ]
     },
     {
       "text": "0x4617…B82F",
-      "ref": "discount-pilot.md:156",
+      "ref": "discount-pilot.md:157",
       "resolves": [
         "0x46178e48752c5498dF3B3491085e22012cabB82F"
       ]
     },
     {
       "text": "0xa72B…3A50",
-      "ref": "discount-pilot.md:157",
+      "ref": "discount-pilot.md:158",
       "resolves": [
         "0xa72B608719b9E0602a9106877561a22d4BdF3A50"
       ]
     },
     {
       "text": "0xa72B…3A50",
-      "ref": "discount-pilot.md:165",
+      "ref": "discount-pilot.md:166",
       "resolves": [
         "0xa72B608719b9E0602a9106877561a22d4BdF3A50"
       ]
     },
     {
       "text": "0xb961…1be",
-      "ref": "discount-pilot.md:372",
+      "ref": "discount-pilot.md:373",
       "resolves": [
         "0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be"
       ]
     },
     {
       "text": "0xE86F…65E3",
-      "ref": "discount-pilot.md:376",
+      "ref": "discount-pilot.md:377",
       "resolves": [
         "0xE86FA507cb7E4E16DA7377baf70845D0016F65E3"
       ]
@@ -2526,7 +2526,7 @@
       "exists": true
     },
     {
-      "ref": "discount-pilot.md:328",
+      "ref": "discount-pilot.md:329",
       "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/19",
       "kind": "external"
     },
@@ -2606,6 +2606,16 @@
       "exists": true
     },
     {
+      "ref": "README.md:23",
+      "target": "verification.md#verifying-a-new-contract",
+      "exists": true
+    },
+    {
+      "ref": "README.md:23",
+      "target": "verification.md#refreshing-the-snapshot",
+      "exists": true
+    },
+    {
       "ref": "README.md:24",
       "target": "state-snapshot.json",
       "exists": true
@@ -2656,23 +2666,28 @@
       "exists": true
     },
     {
-      "ref": "verification.md:198",
+      "ref": "verification.md:208",
       "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/39",
       "kind": "external"
     },
     {
-      "ref": "verification.md:214",
+      "ref": "verification.md:224",
       "target": "#how-the-exact-ones-were-verified",
       "kind": "external"
     },
     {
-      "ref": "verification.md:225",
+      "ref": "verification.md:235",
       "target": "../limit-orders/LimitOrderSettlement.standard-input.json",
       "exists": true
     },
     {
-      "ref": "verification.md:231",
+      "ref": "verification.md:241",
       "target": "../deployments/vinuchain-207.json",
+      "exists": true
+    },
+    {
+      "ref": "verification.md:244",
+      "target": "README.md",
       "exists": true
     }
   ]
