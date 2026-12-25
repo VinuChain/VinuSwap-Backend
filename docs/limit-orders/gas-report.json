@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-24T22:35:45.244Z",
+  "generated": "2026-12-24T23:34:42.303Z",
   "method": "est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over the real-token (synthetic: false) plain fills with h hops) rounded up to 1,000; the synthetic-token row checks the formula at the cap and is not in FILL_GAS, and a real-token fill at the cap stops the report; PAYOUT_SLACK = min(est - x) over the same real-token fills",
   "fills": [
     {
@@ -14,10 +14,11 @@
       "charged": 264625,
       "slack": 99872,
       "xAtEst": 245992,
-      "localBlock": 15723832,
+      "localBlock": 15724242,
       "upstream": {
-        "number": 15723824,
-        "hash": "0x0000219000001afbb9a2d2e281c7e3404ceaa72a4f08cd50efec931a9936d108"
+        "number": 15724234,
+        "hash": "0x00002190000029d49f3f94d7a1c2e3953dc7e43a370f343cad51108ea1afa627",
+        "routerVc": "0"
       }
     },
     {
@@ -32,10 +33,11 @@
       "charged": 247407,
       "slack": 99872,
       "xAtEst": 229194,
-      "localBlock": 15723837,
+      "localBlock": 15724247,
       "upstream": {
-        "number": 15723824,
-        "hash": "0x0000219000001afbb9a2d2e281c7e3404ceaa72a4f08cd50efec931a9936d108"
+        "number": 15724234,
+        "hash": "0x00002190000029d49f3f94d7a1c2e3953dc7e43a370f343cad51108ea1afa627",
+        "routerVc": "0"
       }
     },
     {
@@ -50,10 +52,11 @@
       "charged": 244225,
       "slack": 99872,
       "xAtEst": 226089,
-      "localBlock": 15723842,
+      "localBlock": 15724252,
       "upstream": {
-        "number": 15723824,
-        "hash": "0x0000219000001afbb9a2d2e281c7e3404ceaa72a4f08cd50efec931a9936d108"
+        "number": 15724234,
+        "hash": "0x00002190000029d49f3f94d7a1c2e3953dc7e43a370f343cad51108ea1afa627",
+        "routerVc": "0"
       }
     },
     {
@@ -68,10 +71,11 @@
       "charged": 254209,
       "slack": 102087,
       "xAtEst": 235560,
-      "localBlock": 15723848,
+      "localBlock": 15724258,
       "upstream": {
-        "number": 15723824,
-        "hash": "0x0000219000001afbb9a2d2e281c7e3404ceaa72a4f08cd50efec931a9936d108"
+        "number": 15724234,
+        "hash": "0x00002190000029d49f3f94d7a1c2e3953dc7e43a370f343cad51108ea1afa627",
+        "routerVc": "0"
       }
     },
     {
@@ -86,10 +90,11 @@
       "charged": 267615,
       "slack": 99872,
       "xAtEst": 248909,
-      "localBlock": 15723841,
+      "localBlock": 15724252,
       "upstream": {
-        "number": 15723830,
-        "hash": "0x0000219000001b3a1d205940a7533e387d25bd0550ff827bbf4074cc35782fc8"
+        "number": 15724241,
+        "hash": "0x0000219000002a0c4337d975c07861fdff4c221bae2f5b7fb40cb3a964fd29e4",
+        "routerVc": "0"
       }
     },
     {
@@ -104,10 +109,11 @@
       "charged": 374640,
       "slack": 99872,
       "xAtEst": 353323,
-      "localBlock": 15723847,
+      "localBlock": 15724255,
       "upstream": {
-        "number": 15723836,
-        "hash": "0x0000219000001b76a53ff166346d2d7121e92b8e160f5d49bbc851ee2830690c"
+        "number": 15724244,
+        "hash": "0x0000219000002a2ab861397df58e28b9fc2759f34a228bac922d44d144324ab3",
+        "routerVc": "0"
       }
     },
     {
@@ -122,28 +128,30 @@
       "charged": 360007,
       "slack": 99872,
       "xAtEst": 339047,
-      "localBlock": 15723848,
+      "localBlock": 15724256,
       "upstream": {
-        "number": 15723836,
-        "hash": "0x0000219000001b76a53ff166346d2d7121e92b8e160f5d49bbc851ee2830690c"
+        "number": 15724244,
+        "hash": "0x0000219000002a2ab861397df58e28b9fc2759f34a228bac922d44d144324ab3",
+        "routerVc": "0"
       }
     },
     {
       "name": "h3 ERC-20 VINU->WVC->USDT->VIR, full",
       "hops": 3,
       "payee": "EOA",
-      "est": 562948,
-      "L": 703685,
+      "est": 556235,
+      "L": 695294,
       "capped": false,
       "synthetic": false,
-      "x": 463076,
-      "charged": 487136,
+      "x": 456363,
+      "charged": 480256,
       "slack": 99872,
-      "xAtEst": 463076,
-      "localBlock": 15723853,
+      "xAtEst": 456363,
+      "localBlock": 15724262,
       "upstream": {
-        "number": 15723842,
-        "hash": "0x0000219000001bab0664f0773f40839c67e0354f2a4c6157f7a3d44877c44c86"
+        "number": 15724251,
+        "hash": "0x0000219000002a6c308feb8db0ef2bdfed1c044eb4f0891f31b35469a9b92509",
+        "routerVc": "0"
       }
     },
     {
@@ -168,8 +176,9 @@
       "est": 285451,
       "x": 283316,
       "upstream": {
-        "number": 15723848,
-        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
+        "number": 15724257,
+        "hash": "0x0000219000002aa4dfbc5c0d395b7fcdf286aa4415a7d1a36c64d79ed035bd4b",
+        "routerVc": "0"
       }
     },
     {
@@ -177,8 +186,9 @@
       "est": 234151,
       "x": 232016,
       "upstream": {
-        "number": 15723848,
-        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
+        "number": 15724257,
+        "hash": "0x0000219000002aa4dfbc5c0d395b7fcdf286aa4415a7d1a36c64d79ed035bd4b",
+        "routerVc": "0"
       }
     },
     {
@@ -186,8 +196,9 @@
       "est": 277629,
       "x": 275494,
       "upstream": {
-        "number": 15723848,
-        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
+        "number": 15724257,
+        "hash": "0x0000219000002aa4dfbc5c0d395b7fcdf286aa4415a7d1a36c64d79ed035bd4b",
+        "routerVc": "0"
       }
     },
     {
@@ -195,8 +206,9 @@
       "est": 180748,
       "x": 80287,
       "upstream": {
-        "number": 15723848,
-        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
+        "number": 15724257,
+        "hash": "0x0000219000002aa4dfbc5c0d395b7fcdf286aa4415a7d1a36c64d79ed035bd4b",
+        "routerVc": "0"
       }
     },
     {
@@ -204,8 +216,9 @@
       "est": 196989,
       "x": 96528,
       "upstream": {
-        "number": 15723848,
-        "hash": "0x0000219000001be9cd0755bf3f09fb202f98ac41ca44aecbb2fdabdc3721fcf6"
+        "number": 15724257,
+        "hash": "0x0000219000002aa4dfbc5c0d395b7fcdf286aa4415a7d1a36c64d79ed035bd4b",
+        "routerVc": "0"
       }
     }
   ],
@@ -213,7 +226,7 @@
     "FILL_GAS": {
       "1": 295000,
       "2": 413000,
-      "3": 536000
+      "3": 529000
     },
     "PAYOUT_SLACK": 99872,
     "PAYOUT_SLACK_MAX": 102087
