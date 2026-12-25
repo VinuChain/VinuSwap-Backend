@@ -234,7 +234,7 @@ async function canary() {
     const nonce = Number(await must(SAFE.address, ABI.safe, 'nonce'))
     const snapshot = require('../../docs/owner-actions/state-snapshot.json')
     const executed = await executedSafeTxHashes(SAFE.address, safeCreatedBlock(snapshot, SAFE.address), await provider.getBlockNumber())
-    const updates = await tableUpdates(SAFE.address, nonce, executed) // shared with migration.ts
+    const updates = await tableUpdates(SAFE.address, nonce, executed) // shared with migration.ts and audit.ts
     const hit = updates[0]
     check(!!hit, hit ? `the Safe executed the table-${hit.table} canary at nonce ${hit.nonce} (tx ${hit.txHash}, block ${hit.block})` : `no ExecutionSuccess for the canary on ${SAFE.address} at any nonce below ${nonce}`)
     for (const u of updates.slice(1)) console.log(`     later table update: table ${u.table} at nonce ${u.nonce} (tx ${u.txHash})`)

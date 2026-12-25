@@ -184,7 +184,7 @@ export async function pickHolder(traders: string[], tiers: Tier[] | null, need: 
         const vinu = BigInt(tiers![Math.min(2, tiers!.length - 1)].threshold)
         return { address: FALLBACK_HOLDER, vinu, source: 'fork-funded', qualifies: true, funding: await fundVinu(FALLBACK_HOLDER, vinu), ...(requested ? { requested } : {}), note }
     }
-    const survey = () => [...new Set(traders.map(a => ethers.utils.getAddress(a)))] // read only when a trader is needed
+    const survey = () => [...new Set(traders.map(a => ethers.utils.getAddress(a)))] // parsed only when a trader is needed
     const live = async () => {
         const best = await largest([...new Set([...survey(), ...(await vinuHolderScan())])])
         return reaches(best.vinu) ? best : null

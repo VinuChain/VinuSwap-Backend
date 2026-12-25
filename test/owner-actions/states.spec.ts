@@ -3,6 +3,7 @@
 // audit.ts requires of them from its own derivation, what check.ts ownership and check.ts pools conclude, and what a
 // start refuses. Every expectation is written by hand. Inputs are synthetic; where a decision reads the chain, the
 // fake chain (fake-chain.ts) serves it. No network. The packet's printed gates are tested in holder.spec.ts.
+// The audit.ts tests also check that a part of the audit prints its ok line only if nothing in it failed.
 import fs from 'fs' // the default import is the real module, so a test can replace readFileSync
 import * as path from 'path'
 import { expect } from 'chai'

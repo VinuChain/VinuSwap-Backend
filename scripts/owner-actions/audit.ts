@@ -33,15 +33,16 @@
 //    functionName and inputInfo (count, names, types, values) match its calldata; safeTxHash
 //    read from the Safe and recomputed off chain; the signing path simulated, including a
 //    VinuSafe UI executor. What PACKET.md shows and prints is reconciled with this run: the
-//    Safe (threshold, owners, nonce, verified live), the command environment (plan-constants runEnv), each file's recorded signing path
-//    and gas, and for start/ownership the canary, the ownership counts and the evidence holder.
+//    Safe (threshold, owners, nonce, verified live), the command environment (plan-constants
+//    runEnv), each file's recorded signing path and gas, and for start/ownership the canary,
+//    the ownership counts and the evidence holder.
 // 2. Addresses: every full address in the Markdown docs is checksum-checked and
 //    classified live (contract / EOA / VINU-only holder); one with no code, nonce, native or
 //    VINU balance fails unless documented as empty (the canonical Safe contracts, the
-//    synthetic fork-funded evidence holder FALLBACK_HOLDER, and a PILOT_HOLDER pin it replaced); every shortened 0xabcd…1234 form
-//    must match exactly one full address from a pinned source (the docs, the
-//    generated packet files, the snapshot without its rolling 90-day trader sample),
-//    so a later survey can never make an old reference unresolvable.
+//    synthetic fork-funded evidence holder FALLBACK_HOLDER, and a PILOT_HOLDER pin it
+//    replaced); every shortened 0xabcd…1234 form must match exactly one full address from a
+//    pinned source (the docs, the generated packet files, the snapshot without its rolling
+//    90-day trader sample), so a later survey can never make an old reference unresolvable.
 // 3. Links: every relative Markdown link must resolve to a file or directory.
 // 4. PACKET.md: exactly what packet.ts renders from the audited files (signers compare the UI
 //    against it), and no **FAILED** result.
