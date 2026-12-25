@@ -20,8 +20,8 @@
 //                                                 the Safe does not own, a non-NoDiscount default) is a
 //                                                 warning; it never reads TieredDiscount #2. ownership and
 //                                                 stop need no pilot.ts run.
-//   PILOT_HOLDER=<EOA holding VINU>               start only: the pin pilot.ts ran with (HOLDER is an alias used only
-//                                                 while PILOT_HOLDER is unset); any other one aborts the run
+//   PILOT_HOLDER=<EOA holding VINU>               start only: the pin pilot.ts ran with, or the holder it chose; any other
+//                                                 one aborts the run (HOLDER is an alias used only while PILOT_HOLDER is unset)
 //   CONFIRM_SELECTION_CHANGE=yes                  required when the target Safe or the pilot pools differ from
 //                                                 the ones the committed safe-tx-batch.json was generated for
 //
@@ -36,7 +36,7 @@
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
-import { ABI, ADDR, assertChain, call, codeHash, getLogs, iface, mapLimit, must, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson } from './lib'
+import { ABI, ADDR, assertChain, call, CHAIN_ID, codeHash, getLogs, iface, mapLimit, must, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson } from './lib'
 import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
 import { CANARY, eoaOwnedOutsidePlan, evidenceHolderRecord, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates } from './plan-constants'
 import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
@@ -46,8 +46,6 @@ const INTENT = process.env.PILOT_INTENT || 'start'
 if (!PILOT_INTENTS.includes(INTENT)) throw new Error('PILOT_INTENT must be start, ownership or stop')
 const STOP = INTENT === 'stop'
 const warnings: string[] = []
-/** A problem that aborts start/ownership generation (stop never reaches these reads: see stopMain). */
-const essential = (msg: string) => { throw new Error(msg) }
 const SAFE_SCHEMA_VERSION = 1 // MULTISIG-P/src/config.json schemaVersion
 const VINUSAFE_DIR = path.join(__dirname, '../../docs/owner-actions/vinusafe')
 
@@ -136,9 +134,10 @@ async function stopMain() {
     const overrideNow: Record<string, string> = {}
     for (const p of PILOT_POOLS) overrideNow[p] = await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [p])
     const on: Record<string, boolean> = Object.fromEntries(PILOT_POOLS.map(p => [p, overrideNow[p] === PILOT_DISCOUNT]))
+    const foreign = PILOT_POOLS.filter(p => ![ZERO, PILOT_DISCOUNT].includes(overrideNow[p]))
     const done: string[] = []
     for (const p of PILOT_POOLS) {
-        if (![ZERO, PILOT_DISCOUNT].includes(overrideNow[p])) warnings.push(`pool ${p} has a foreign override ${overrideNow[p]}: not the pilot's, so no OFF file for it; investigate separately`)
+        if (foreign.includes(p)) warnings.push(`pool ${p} has a foreign override ${overrideNow[p]}: not the pilot's, so no OFF file for it; investigate separately`)
         else if (!on[p]) done.push(`pilot already OFF for ${p}`)
     }
     if (PILOT_POOLS.some(p => on[p])) {
@@ -163,12 +162,12 @@ async function stopMain() {
     writeSafeFiles(files)
     writeJson('docs/owner-actions/safe-tx-batch.json', {
         format: prev?.format ?? 'Index of the VinuSafe UI transaction files in docs/owner-actions/vinusafe/.',
-        chainId: 207,
+        chainId: CHAIN_ID,
         generatedAtBlock: head,
         targetSafe: { address: SAFE.address, threshold: safeLive.threshold, owners: safeLive.owners, nonceAtGeneration: safeLive.nonce },
         eoaTransactions: carried,
         safeTransactions,
-        state: { intent: INTENT, env: RUN_ENV, pilotPools: PILOT_POOLS, pilotPoolsIsSubset: !!process.env.PILOT_POOLS, ofmOwner, ofmDefault, overrides: overrideNow, foreignOverrides: PILOT_POOLS.filter(p => ![ZERO, PILOT_DISCOUNT].includes(overrideNow[p])), pilotOn: on, warnings },
+        state: { intent: INTENT, env: RUN_ENV, pilotPools: PILOT_POOLS, pilotPoolsIsSubset: !!process.env.PILOT_POOLS, ofmOwner, ofmDefault, overrides: overrideNow, foreignOverrides: foreign, pilotOn: on, warnings },
         alreadyDone: done,
         neverSend: prev?.neverSend ?? [],
     })
@@ -243,7 +242,7 @@ export async function planStartFiles({ intent, safeLive, tableNow, overrideNow, 
             snap('01-canary-td2-updateInfo-tiersB')
             n++
         }
-        // ON files only while table B is live (token VINU checked above). A Safe file runs at a fixed
+        // ON files only while table B is live (main() has checked that the token is VINU). A Safe file runs at a fixed
         // nonce after whatever takes the earlier nonces: an ON generated behind 01 or 01b would run
         // under table A if 01alt, or any other transaction, took that nonce. So before the canary a
         // start carries only 01 and 01alt, after the table-A canary only 01b, and the ON files come
@@ -324,19 +323,19 @@ async function main() {
         const owner = await call(address, ABI.ownable, 'owner')
         const role = ROLE[address]
         if (!role) {
-            if (owner === ADDR.deployer) essential(`${address} is owned by the EOA but not classified in ROLE`)
+            if (owner === ADDR.deployer) throw new Error(`${address} is owned by the EOA but not classified in ROLE`)
             continue
         }
-        if (owner === null) essential(`${address} (${role.name}): owner() read failed`)
+        if (owner === null) throw new Error(`${address} (${role.name}): owner() read failed`)
         const state = owner === ADDR.deployer ? 'EOA' : owner === SAFE.address ? 'SAFE' : 'OTHER'
         // another product moves to its own owner in its own repo: any owner is fine for it here
-        if (state === 'OTHER' && MIGRATED(role.status)) essential(`${address} (${role.name}) is owned by ${owner}, neither the EOA nor the target Safe`)
+        if (state === 'OTHER' && MIGRATED(role.status)) throw new Error(`${address} (${role.name}) is owned by ${owner}, neither the EOA nor the target Safe`)
         const code = (await codeHash(address)).code
         const sels = dispatcherSelectors(code)
         const slot0 = ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_getStorageAt', [address, '0x0', 'latest']), 12))
         const ownerInSlot0 = slot0 === owner
         // the Safe-side simulations override slot 0, so every contract this batch migrates must keep its owner there
-        if (MIGRATED(role.status) && !ownerInSlot0) essential(`${address}: owner() is not stored in slot 0, so the Safe-side overrides would be wrong`)
+        if (MIGRATED(role.status) && !ownerInSlot0) throw new Error(`${address}: owner() is not stored in slot 0, so the Safe-side overrides would be wrong`)
         const entry: any = {
             address, ...role, runtimeCodeSize: (code.length - 2) / 2, owner, state, ownerInSlot0,
             // PUSH4 operands in the runtime: a selector the contract dispatches OR one it calls out to
@@ -346,7 +345,7 @@ async function main() {
         if (!MIGRATED(role.status) && state === 'EOA') {
             // other products: not in this batch, but record that the same transfer works from the EOA
             entry.transferOwnership = { data: xfer, simulateFromEoa: await sim(ADDR.deployer, address, xfer), gasEstimate: await estimate(ADDR.deployer, address, xfer), simulateFromUnrelatedAddress: await sim(STRANGER, address, xfer) }
-            if (!entry.transferOwnership.simulateFromEoa.ok || !refusedNotOwner(entry.transferOwnership.simulateFromUnrelatedAddress, STRANGER)) essential(`${address}: transferOwnership simulation failed: ${JSON.stringify(entry.transferOwnership)}`)
+            if (!entry.transferOwnership.simulateFromEoa.ok || !refusedNotOwner(entry.transferOwnership.simulateFromUnrelatedAddress, STRANGER)) throw new Error(`${address}: transferOwnership simulation failed: ${JSON.stringify(entry.transferOwnership)}`)
         }
         if (MIGRATED(role.status) && state === 'EOA') {
             entry.transferOwnership = {
@@ -359,14 +358,14 @@ async function main() {
                 ownerReadsSafeAfter: ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_call', [{ to: address, data: ABI.ownable.encodeFunctionData('owner') }, 'latest', ownerOverride(address, SAFE.address)]), 12)) === SAFE.address,
             }
             const t = entry.transferOwnership
-            if (!t.simulateFromEoa.ok || !t.simulateSafePassesOnlyOwnerAfter.ok || !refusedNotOwner(t.simulateEoaRejectedAfter, ADDR.deployer) || !t.ownerReadsSafeAfter) essential(`${address}: transferOwnership simulations failed: ${JSON.stringify(t)}`)
+            if (!t.simulateFromEoa.ok || !t.simulateSafePassesOnlyOwnerAfter.ok || !refusedNotOwner(t.simulateEoaRejectedAfter, ADDR.deployer) || !t.ownerReadsSafeAfter) throw new Error(`${address}: transferOwnership simulations failed: ${JSON.stringify(t)}`)
         }
         inventory.push(entry)
     }
-    for (const a of Object.keys(ROLE)) if (!inventory.some(e => e.address === a)) essential(`${a} (${ROLE[a].name}) missing from the inventory`)
+    for (const a of Object.keys(ROLE)) if (!inventory.some(e => e.address === a)) throw new Error(`${a} (${ROLE[a].name}) missing from the inventory`)
     // live discovery past the snapshot: contracts the deployer created or received since the survey
     const unplanned = await eoaOwnedOutsidePlan(head)
-    if (unplanned.length) essential(`the EOA owns contracts the plan does not classify (${unplanned.map(u => `${u.address}: ${u.how}`).join('; ')}): classify them in plan-constants ROLE (and re-run survey.ts) first`)
+    if (unplanned.length) throw new Error(`the EOA owns contracts the plan does not classify (${unplanned.map(u => `${u.address}: ${u.how}`).join('; ')}): classify them in plan-constants ROLE (and re-run survey.ts) first`)
 
     // ---- factories controlled through each Controller ----
     const factories = snapshot.ownership.currentOwnerOfThoseContracts.filter((x: any) => inventory.some(o => o.address === x.owner) && x.contract !== x.owner)
@@ -377,7 +376,7 @@ async function main() {
     const poolLogs = await poolCreatedByFactory(factories.map((f: any) => f.contract), scanHead)
     const factoryPools = await mapLimit(factories, 3, async (f: any) => {
         const ownerNow = await must(f.contract, ABI.factory, 'owner')
-        if (ownerNow !== f.owner) essential(`factory ${f.contract} is now owned by ${ownerNow}, not its Controller ${f.owner}`)
+        if (ownerNow !== f.owner) throw new Error(`factory ${f.contract} is now owned by ${ownerNow}, not its Controller ${f.owner}`)
         const pools = await mapLimit(poolLogs[f.contract], 4, async (l: any) => {
             const pool = poolOfLog(l)
             const t0 = await must(pool, ABI.pool, 'token0')
@@ -391,7 +390,7 @@ async function main() {
         return { factory: f.contract, owner: f.owner, poolCount: pools.length, poolsWithLiquidity: pools.filter(p => p.liquidity !== '0').length, pools }
     })
     const pairProblems = factoryPairProblems(factoryPools.map(f => [f.factory, f.owner] as [string, string]))
-    if (pairProblems.length) essential(`factory → Controller pairs differ from plan-constants FACTORY_CONTROLLERS: ${pairProblems.join('; ')}`)
+    if (pairProblems.length) throw new Error(`factory → Controller pairs differ from plan-constants FACTORY_CONTROLLERS: ${pairProblems.join('; ')}`)
 
     // ---- fresh-Safe alternative: gas for createProxyWithNonce, 5 placeholder owners, threshold 3 ----
     const safeIface = iface(['function setup(address[] _owners, uint256 _threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)'])
@@ -484,7 +483,7 @@ async function main() {
     // ---- every read done and validated: write (only the files this generator owns) ----
     writeSafeFiles(files)
     writeJson('docs/owner-actions/migration-inventory.json', {
-        generatedBy: 'scripts/owner-actions/migration.ts', chainId: 207, block: head,
+        generatedBy: 'scripts/owner-actions/migration.ts', chainId: CHAIN_ID, block: head,
         gasPriceWei: gasPrice.toString(),
         targetSafe: safe,
         inventory,
@@ -496,7 +495,7 @@ async function main() {
     })
     writeJson('docs/owner-actions/safe-tx-batch.json', {
         format: 'Index of the VinuSafe UI (MULTISIG-P, schemaVersion 1) transaction files in docs/owner-actions/vinusafe/: each entry references one file by path and fileKeccak (keccak256 of the file\'s compact JSON) and repeats its to/data/functionName; the files themselves are the source. Load one file at a time via "Load a transaction file" and check that the UI shows the listed nonce and safeTxHash.',
-        chainId: 207,
+        chainId: CHAIN_ID,
         generatedAtBlock: head,
         targetSafe: { address: SAFE.address, threshold: safe.threshold, owners: safe.owners, nonceAtGeneration: safeLive.nonce },
         eoaTransactions: { note: 'Sent by the deployer EOA, not by the Safe. Unsigned; to/data only. Execute pending steps in order; verify owner() == targetSafe after each.', steps: eoaSteps },

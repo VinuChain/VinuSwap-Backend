@@ -257,7 +257,7 @@ export function render(): string {
     L.push('## Part 1: ownership, sent by the deployer EOA')
     L.push('')
     if (STOP) {
-        // a stop reads only what OFF needs; its inventory checks are warnings, so it carries no ownership steps
+        // a stop reads no inventory: the packet reports only how many steps the previous batch had
         L.push(`Not part of a stop packet (a stop reads no inventory; ${steps.length || (Array.isArray(rawSteps) && rawSteps.length) ? `the last ownership-reading run, at block ${(batch.eoaTransactions.carriedFromBlock ?? batch.generatedAtBlock).toLocaleString('en-US')}, ${stepsComplete ? `had ${pending.length} of ${steps.length} steps pending` : `recorded ${Array.isArray(rawSteps) ? rawSteps.length : 0} steps, some malformed or without a valid pending flag (the count is unavailable)`}` : 'no earlier batch recorded the steps'}). For the ownership steps, regenerate with \`PILOT_INTENT=ownership\` (${both(['migration.ts', { PILOT_INTENT: 'ownership' }])}, then \`packet.ts\` and ${both(['audit.ts', { PILOT_INTENT: 'ownership' }])}).`)
     } else if (!pending.length) {
         L.push(`Complete: all ${steps.length} contracts are owned by the Safe.`)

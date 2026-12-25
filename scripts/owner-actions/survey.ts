@@ -6,16 +6,17 @@
 // (see lib.ts READ_METHODS); there is no signer and no key handling.
 import { ethers } from 'ethers'
 import { ABI, ADDR, assertChain, blockAtTimestamp, call, CHAIN_ID, codeHash, getLogs, mapLimit, must, pad32, provider, RPC_URL, tieredTable, writeJson } from './lib'
+import { FALLBACK_SLOT, GUARD_SLOT, SENTINEL, slotAddr, VINUSAFE } from './safe-constants'
 
 const knownPools: Record<string, string[]> = require('./known-pools.json').factories
 const SWAP_WINDOW_DAYS = Number(process.env.SWAP_WINDOW_DAYS || 90)
 
 const SAFE = {
-    masterCopy: '0x4C8E030234284C3A857cFA413b0D793aB8844429',
-    proxyFactory: '0xeAa0C090eE953b9F2fb803dd1A98D72cd8cf5Bed',
+    masterCopy: VINUSAFE.masterCopy,
+    proxyFactory: VINUSAFE.proxyFactory,
     multiSend: '0x19D5aede763160EAe01614f8fb71ed77Ea9Dbc99',
     multiSendCallOnly: '0x9641920514969CC7F5A26c5419b0Da0809320f74',
-    fallbackHandler: '0xA5372D1FAe060Fab58129B5e0Cc750D7F13BF850',
+    fallbackHandler: VINUSAFE.fallbackHandler,
     signMessageLib: '0x71697fA34Aa51A8E57b6d603b0f4802bcD93cDF6',
     createCall: '0x9B6dC2ecAD218fEEF2DBBdA081120Dce361D2645',
     simulateTxAccessor: '0xe4E7A239c3Eff81e35cB7f5782D90405F6107b1D',
@@ -37,14 +38,6 @@ const CANONICAL = {
     'v1.3.0 GnosisSafeL2': '0x3E5c63644E683549055b9Be8653de26E0B4CD36E',
     'v1.3.0 ProxyFactory': '0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2',
 }
-
-// Safe storage slots (v1.4.1): guard and fallback handler live at fixed keccak slots.
-const GUARD_SLOT = ethers.utils.id('guard_manager.guard.address')
-const FALLBACK_SLOT = ethers.utils.id('fallback_manager.handler.address')
-const SENTINEL = '0x0000000000000000000000000000000000000001'
-
-const slotAddr = async (a: string, slot: string) =>
-    ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_getStorageAt', [a, slot, 'latest']), 12))
 
 async function readSafe(address: string) {
     const code = await codeHash(address)

@@ -68,7 +68,7 @@
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
-import { ABI, ADDR, assertChain, call, mapLimit, must, NOT_OWNER, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson } from './lib'
+import { ABI, ADDR, assertChain, call, CHAIN_ID, mapLimit, must, NOT_OWNER, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson } from './lib'
 import { APPROVED_PILOT_POOLS, FALLBACK_HOLDER, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable, ZERO } from './pilot-constants'
 import { expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, factoryPoolList, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates } from './plan-constants'
 import { executedSafeTxHashes, simulateSafeExec, targetSafe, verifySafe } from './safe-constants'
@@ -207,6 +207,7 @@ async function auditCalldata() {
 }
 
 async function auditAddresses() {
+    const failuresBefore = failures
     const full = new Map<string, Set<string>>() // lower → "file:line" refs
     const short: { text: string; ref: string }[] = []
     const known = new Set<string>()
@@ -249,8 +250,7 @@ async function auditAddresses() {
         if (matches.length !== 1) fail(`${s.ref}: ${s.text} matches ${matches.length} known full addresses or hashes`)
         return { ...s, resolves: matches.map(m => (m.length === 42 ? ethers.utils.getAddress(m) : m)) }
     })
-    const shortBad = shortened.filter(s => s.resolves.length !== 1).length
-    ok(`${addresses.length} full addresses checked (${addresses.filter(a => a.kind === 'contract').length} contracts, ${addresses.filter(a => a.kind === 'eoa').length} EOAs, ${addresses.filter(a => a.kind === 'vinu-holder').length} VINU-only holders, ${addresses.filter(a => a.kind === 'unused').length} documented empty); ${shortened.length - shortBad}/${shortened.length} shortened forms resolve uniquely`)
+    if (failures === failuresBefore) ok(`${addresses.length} full addresses checked (${addresses.filter(a => a.kind === 'contract').length} contracts, ${addresses.filter(a => a.kind === 'eoa').length} EOAs, ${addresses.filter(a => a.kind === 'vinu-holder').length} VINU-only holders, ${addresses.filter(a => a.kind === 'unused').length} documented empty); all ${shortened.length} shortened forms resolve uniquely`)
     return { addresses, shortened }
 }
 
@@ -529,6 +529,7 @@ async function auditSafeFiles(head: number) {
 }
 
 function auditLinks() {
+    const failuresBefore = failures
     const links: any[] = []
     for (const f of MD_FILES) {
         fs.readFileSync(path.join(DOCS, f), 'utf8').split('\n').forEach((line, n) => {
@@ -541,7 +542,7 @@ function auditLinks() {
             }
         })
     }
-    ok(`${links.length} Markdown links checked, ${links.filter(l => l.exists === false).length} broken`)
+    if (failures === failuresBefore) ok(`${links.length} Markdown links checked, none broken`)
     return links
 }
 
@@ -574,7 +575,7 @@ async function main() {
     const failedRows = packet.split('\n').map((l, i) => [l, i + 1] as [string, number]).filter(([l]) => l.includes('**FAILED**'))
     for (const [, n] of failedRows) fail(`PACKET.md:${n}: renders a **FAILED** result`)
     if (!failedRows.length) ok('PACKET.md renders no **FAILED** result')
-    writeJson('docs/owner-actions/audit.json', { generatedBy: 'scripts/owner-actions/audit.ts', chainId: 207, block, targetSafe: SAFE, intent, scope: scoped ? 'stop: Safe files and PACKET.md' : 'full', failures, eoaSteps, calldata, safeFiles, addresses, shortened, links })
+    writeJson('docs/owner-actions/audit.json', { generatedBy: 'scripts/owner-actions/audit.ts', chainId: CHAIN_ID, block, targetSafe: SAFE, intent, scope: scoped ? 'stop: Safe files and PACKET.md' : 'full', failures, eoaSteps, calldata, safeFiles, addresses, shortened, links })
     console.log(failures ? `${failures} failure(s)` : 'all checks passed')
     process.exit(failures ? 1 : 0)
 }

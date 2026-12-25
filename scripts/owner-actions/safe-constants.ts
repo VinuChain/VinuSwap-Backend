@@ -2,7 +2,7 @@
 // check against it. Generators and checkers compare the chain to these values;
 // they never adopt what they read as the new expectation.
 import { ethers } from 'ethers'
-import { ABI, ADDR, CHAIN_ID, codeHash, getLogs, must, provider, revertedWith, Sim, simulate } from './lib'
+import { ABI, ADDR, CHAIN_ID, codeHash, getLogs, must, ownerOverride, provider, revertedWith, Sim, simulate } from './lib'
 
 // VinuSafe v1.4.1 deployment on chain 207 (MULTISIG-P/src/config.json safeConfig."207").
 export const VINUSAFE = {
@@ -47,8 +47,12 @@ export function targetSafe(): SafeSpec {
     return spec
 }
 
-const SENTINEL = '0x0000000000000000000000000000000000000001'
-const slotAddr = async (a: string, slot: string) => ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_getStorageAt', [a, slot, 'latest']), 12))
+/** The head of a Safe's module list. */
+export const SENTINEL = '0x0000000000000000000000000000000000000001'
+// Safe v1.4.1 keeps its guard and fallback handler at fixed keccak slots.
+export const GUARD_SLOT = ethers.utils.id('guard_manager.guard.address')
+export const FALLBACK_SLOT = ethers.utils.id('fallback_manager.handler.address')
+export const slotAddr = async (a: string, slot: string) => ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_getStorageAt', [a, slot, 'latest']), 12))
 const sameSet = (a: string[], b: string[]) => a.length === b.length && [...a].map(x => x.toLowerCase()).sort().join() === [...b].map(x => x.toLowerCase()).sort().join()
 
 /** Reads the Safe live and returns every way it differs from `spec` (empty = matches). */
@@ -63,8 +67,8 @@ export async function verifySafe(spec: SafeSpec) {
         threshold: Number(await must(spec.address, ABI.safe, 'getThreshold')),
         nonce: Number(await must(spec.address, ABI.safe, 'nonce')),
         modules: ((await must(spec.address, ABI.safe, 'getModulesPaginated', [SENTINEL, 10]))[0]) as string[],
-        guard: await slotAddr(spec.address, ethers.utils.id('guard_manager.guard.address')),
-        fallbackHandler: await slotAddr(spec.address, ethers.utils.id('fallback_manager.handler.address')),
+        guard: await slotAddr(spec.address, GUARD_SLOT),
+        fallbackHandler: await slotAddr(spec.address, FALLBACK_SLOT),
     }
     const problems: string[] = []
     if (REJECTED_SAFES[ethers.utils.getAddress(spec.address)]) problems.push(`rejected Safe: ${REJECTED_SAFES[ethers.utils.getAddress(spec.address)]}`)
@@ -94,7 +98,7 @@ const approvedSlot = (owner: string, hash: string) => ethers.utils.keccak256(eth
 const ZERO_ADDR = ethers.constants.AddressZero
 
 /** safeTxHash exactly as protocol-kit 1.3.0 builds it for a VinuSafe 1.4.1 CALL with gasPrice 0, read from the Safe itself. */
-export async function safeTxHash(safe: string, to: string, data: string, nonce: number): Promise<string> {
+async function safeTxHash(safe: string, to: string, data: string, nonce: number): Promise<string> {
     const raw = await provider.send('eth_call', [{ to: safe, data: SAFE_IFACE.encodeFunctionData('getTransactionHash', [to, 0, data, 0, 0, 0, 0, ZERO_ADDR, ZERO_ADDR, nonce]) }, 'latest'])
     return SAFE_IFACE.decodeFunctionResult('getTransactionHash', raw)[0]
 }
@@ -155,7 +159,7 @@ export async function simulateSafeExec(safe: SafeSpec, to: string, data: string,
     const withApprovals = approvalsFor(hash, safeState)
     const noApprovals: any = { ...safeState }
     for (const o of safe.owners) noApprovals[approvedSlot(o, hash)] = pad('0x0')
-    const target = targetOwnerSlot0 ? { [to]: { stateDiff: { [pad('0x0')]: pad(safe.address) } } } : {}
+    const target = targetOwnerSlot0 ? ownerOverride(to, safe.address) : {}
     const approve = []
     for (const a of newApprovers) {
         const r = await simulate(a, safe.address, SAFE_IFACE.encodeFunctionData('approveHash', [hash]), { [safe.address]: { stateDiff: safeState } })

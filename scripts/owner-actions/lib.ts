@@ -1,4 +1,4 @@
-// Read-only JSON-RPC helpers for the owner-actions survey. No signer is ever
+// Read-only JSON-RPC helpers and constants shared by the owner-actions scripts. No signer is ever
 // constructed: the provider refuses every method outside READ_METHODS, so these
 // scripts cannot send a transaction even by mistake.
 import { ethers } from 'ethers'
@@ -108,12 +108,11 @@ export const refusedNotOwner = (r: { ok: boolean; reason?: string }, from: strin
  * reverts or returns nothing decodable (no such function, or no code); any
  * transport or RPC failure throws, so missing evidence is never read as "none".
  */
-export async function call(to: string, i: ethers.utils.Interface, fn: string, args: any[] = [], block: string | number = 'latest') {
+export async function call(to: string, i: ethers.utils.Interface, fn: string, args: any[] = []) {
     const data = i.encodeFunctionData(fn, args)
-    const tag = typeof block === 'number' ? ethers.utils.hexValue(block) : block
     let raw: string
     try {
-        raw = await provider.send('eth_call', [{ to, data }, tag])
+        raw = await provider.send('eth_call', [{ to, data }, 'latest'])
     } catch (e) {
         if (isRevert(e)) return null
         throw e
@@ -148,21 +147,21 @@ export async function simulate(from: string, to: string, data: string, stateOver
 }
 
 /** call() for evidence a script cannot do without: a revert or empty result aborts the run. */
-export async function must(to: string, i: ethers.utils.Interface, fn: string, args: any[] = [], block: string | number = 'latest') {
-    const r = await call(to, i, fn, args, block)
+export async function must(to: string, i: ethers.utils.Interface, fn: string, args: any[] = []) {
+    const r = await call(to, i, fn, args)
     if (r === null || r === undefined) throw new Error(`required read ${fn}(${args.join(', ')}) on ${to} returned nothing`)
     return r
 }
 
 /** A TieredDiscount's live table (thresholds/discounts read until the array ends). */
-export async function tieredTable(td: string, block: string | number = 'latest') {
+export async function tieredTable(td: string) {
     const thresholds: string[] = []
     const discounts: number[] = []
     for (let i = 0; i < 64; i++) {
-        const t = await call(td, ABI.tiered, 'thresholds', [i], block) // reverts past the end of the array
+        const t = await call(td, ABI.tiered, 'thresholds', [i]) // reverts past the end of the array
         if (t === null) break
         thresholds.push(t.toString())
-        discounts.push(Number(await must(td, ABI.tiered, 'discounts', [i], block)))
+        discounts.push(Number(await must(td, ABI.tiered, 'discounts', [i])))
     }
     return { thresholds, discounts }
 }
@@ -179,8 +178,9 @@ export async function blockAtTimestamp(ts: number, head: number) {
     return lo
 }
 
-/** eth_getLogs rows as the node returns them: blockNumber is a hex string, not ethers' number. */
-export type RawLog = Omit<ethers.providers.Log, 'blockNumber'> & { blockNumber: string }
+/** eth_getLogs rows as the node returns them: these three are hex strings, not ethers' numbers. */
+type HexField = 'blockNumber' | 'transactionIndex' | 'logIndex'
+export type RawLog = Omit<ethers.providers.Log, HexField> & Record<HexField, string>
 
 export async function getLogs(filter: { address?: string | string[]; topics?: any[] }, fromBlock: number, toBlock: number) {
     const out: RawLog[] = []
@@ -227,7 +227,7 @@ export const ownerOverride = (contract: string, owner: string) => ({ [contract]:
 export const PILOT_INTENTS = ['start', 'ownership', 'stop']
 /** An address that owns nothing: onlyOwner must refuse it. */
 export const STRANGER = '0x000000000000000000000000000000000000dEaD'
-/** An address without VINU: quotes from it get no discount. */
+/** A synthetic comparison address, expected to hold no VINU; check.ts follows its live balance. */
 export const NON_HOLDER = '0x1111111111111111111111111111111111111111'
 
 export const ADDR = {

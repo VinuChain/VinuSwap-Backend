@@ -24,7 +24,7 @@ const SOLC_BUILD = process.platform === 'win32' ? ['windows-amd64', 'solc-window
     : process.platform === 'darwin' ? ['macosx-amd64', 'solc-macosx-amd64-v0.7.6+commit.7338295f']
     : ['linux-amd64', 'solc-linux-amd64-v0.7.6+commit.7338295f']
 const SOLC = process.env.SOLC || path.join(HARDHAT_CACHE, 'compilers-v2', ...SOLC_BUILD)
-const RUNS1 = new Set(['contracts/periphery/NonfungiblePositionManager.sol', 'contracts/core/VinuSwapFactory.sol', 'contracts/extra/PoolInitHelper.sol'])
+const RUNS1 = new Set(['contracts/periphery/NonfungiblePositionManager.sol', 'contracts/core/VinuSwapFactory.sol'])
 
 type Patch = { file: string; from: RegExp; to: string; why: string }
 type Target = {

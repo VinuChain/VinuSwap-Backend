@@ -5,7 +5,7 @@
 //
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, codeHash, getLogs, mapLimit, must, NON_HOLDER, ownerOverride, pinReadsAt, provider, refusedNotOwner, simulate, tieredTable, writeJson } from './lib'
+import { ABI, ADDR, assertChain, CHAIN_ID, codeHash, getLogs, mapLimit, must, NON_HOLDER, ownerOverride, pinReadsAt, provider, refusedNotOwner, simulate, tieredTable, writeJson } from './lib'
 import { encUpdate, poolCreatedByFactory, poolOfLog } from './plan-constants'
 import { discountFor, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, withTransferScan, word, ZERO } from './pilot-constants'
 import { targetSafe } from './safe-constants'
@@ -79,10 +79,10 @@ async function generate() {
     const overridesLive = await mapLimit(created, 4, async pool => ({
         pool,
         pair: known.get(pool)?.pair ?? null,
-        fee: Number(await must(pool, ABI.pool, 'fee', [], head)),
+        fee: Number(await must(pool, ABI.pool, 'fee')),
         ...(known.has(pool) ? {} : { notInSnapshot: true }),
-        feeManager: await must(pool, ABI.pool, 'feeManager', [], head),
-        feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool], head),
+        feeManager: await must(pool, ABI.pool, 'feeManager'),
+        feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool]),
     }))
     const missing = [...known.keys()].filter(a => !created.includes(a))
     if (missing.length) throw new Error(`snapshot pools not found in the current factory's PoolCreated logs: ${missing.join(', ')}`)
@@ -92,9 +92,9 @@ async function generate() {
         block: head,
         overridableFeeManager: {
             address: ADDR.ofm,
-            owner: await must(ADDR.ofm, ABI.ofm, 'owner', [], head),
-            defaultFeeManager: await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager', [], head),
-            controllerDefaultFeeManagerForFactory: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory], head),
+            owner: await must(ADDR.ofm, ABI.ofm, 'owner'),
+            defaultFeeManager: await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager'),
+            controllerDefaultFeeManagerForFactory: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
         },
         currentFactoryPoolCount: overridesLive.length,
         createdSinceSnapshot: overridesLive.filter((o: any) => o.notInSnapshot).map(o => o.pool),
@@ -108,11 +108,11 @@ async function generate() {
     // otherwise leave stale tier metadata next to live quotes. Every read is pinned to `head`, the block
     // recorded as readAtBlock (and as liveState.block). DENOMINATOR is a constant.
     const liveTd = async (snap: any) => {
-        const t = await tieredTable(snap.address, head)
+        const t = await tieredTable(snap.address)
         return {
             ...snap,
-            owner: await must(snap.address, ABI.tiered, 'owner', [], head),
-            token: await must(snap.address, ABI.tiered, 'token', [], head),
+            owner: await must(snap.address, ABI.tiered, 'owner'),
+            token: await must(snap.address, ABI.tiered, 'token'),
             tiers: t.thresholds.map((th, i) => ({ index: i, thresholdWei: th, thresholdTokens: ethers.utils.formatUnits(th, 18), discountBps: t.discounts[i] })),
             readAtBlock: head,
         }
@@ -286,7 +286,7 @@ async function generate() {
 
     writeJson('docs/owner-actions/discount-pilot.json', {
         generatedBy: 'scripts/owner-actions/pilot.ts',
-        chainId: 207,
+        chainId: CHAIN_ID,
         liveState: live,
         tieredDiscount: {
             legacy: { ...tdLegacy, referencedBy: legacyPoolsOnTd1.map((a: string) => ({ pool: a, how: 'immutable pool.feeManager' })) },

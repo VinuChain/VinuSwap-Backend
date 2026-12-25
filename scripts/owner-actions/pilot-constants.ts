@@ -101,7 +101,7 @@ async function scanTransfers(from: number, to: number, into: Map<string, number>
  * that pins its reads calls this before pinning; vinuHolderScan then scans only the blocks after it, and every
  * state read (code, balances) stays at the pinned block.
  */
-export async function prefetchVinuTransfers() {
+async function prefetchVinuTransfers() {
     const to = await provider.getBlockNumber()
     const first = new Map<string, number>()
     await scanTransfers(0, to, first)
@@ -135,7 +135,7 @@ export async function withTransferScan<T>(run: () => Promise<T>, onRestart: () =
 }
 
 /** Every address that ever sent or received VINU (Transfer logs up to the pinned block, or the head), EOAs only. */
-export async function vinuHolderScan(): Promise<string[]> {
+async function vinuHolderScan(): Promise<string[]> {
     const pinned = pinnedHead()
     if (pinned !== null && !transfers) throw new TransferScanNeeded()
     const head = pinned ?? (await provider.getBlockNumber())
@@ -149,7 +149,7 @@ export async function vinuHolderScan(): Promise<string[]> {
 
 let balanceSlot: number | null = null
 /** A state override giving `holder` exactly `amount` VINU (the balances mapping slot is found by probing, then checked). */
-export async function fundVinu(holder: string, amount: bigint) {
+async function fundVinu(holder: string, amount: bigint) {
     const ov = (slot: number) => ({ [ADDR.VINU]: { stateDiff: { [ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [holder, slot]))]: word(amount) } } })
     const reads = async (slot: number) => {
         const r = await simulate(holder, ADDR.VINU, ABI.erc20.encodeFunctionData('balanceOf', [holder]), ov(slot))

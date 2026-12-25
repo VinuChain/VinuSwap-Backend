@@ -287,7 +287,7 @@ export async function pools(poolList = factoryPoolList) {
 }
 
 /** The chain reads of `ownership`, in the order it makes them (the tests pass synthetic ones). */
-export const ownershipReads = {
+const ownershipReads = {
     verifySafe: () => verifySafe(SAFE),
     owner: (contract: string) => must(contract, ABI.ownable, 'owner'),
     factoryOwner: (factory: string) => must(factory, ABI.factory, 'owner'),

@@ -48,7 +48,7 @@ const snapshotOf = () => require('../../docs/owner-actions/state-snapshot.json')
 // every pool of the nine pinned factories at a fixed block (poolGate requires each in the live scan)
 export const KNOWN_POOLS: { block: number; factories: Record<string, string[]> } = require('./known-pools.json')
 
-export type Status = 'live' | 'pilot' | 'abandoned' | 'other-product'
+type Status = 'live' | 'pilot' | 'abandoned' | 'other-product'
 
 // Every contract the deployer EOA owned at survey time, by role. A contract the EOA owns
 // that is not listed here aborts migration.ts: classify it first.
