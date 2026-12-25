@@ -39,11 +39,11 @@ import * as path from 'path'
 import { ABI, ADDR, assertChain, call, CHAIN_ID, codeHash, getLogs, iface, mapLimit, must, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson } from './lib'
 import { pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, ZERO } from './pilot-constants'
 import { CANARY, eoaOwnedOutsidePlan, evidenceHolderRecord, factoryPairProblems, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, poolCreatedByFactory, poolOfLog, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates } from './plan-constants'
-import { APPROVED_SAFE, simulateSafeExec, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
+import { APPROVED_SAFE, simulateSafeExec, slotAddr, targetSafe, verifySafe, VINUSAFE } from './safe-constants'
 
 const SAFE = targetSafe()
 const INTENT = process.env.PILOT_INTENT || 'start'
-if (!PILOT_INTENTS.includes(INTENT)) throw new Error('PILOT_INTENT must be start, ownership or stop')
+if (!PILOT_INTENTS.includes(INTENT)) throw new Error(`PILOT_INTENT must be one of ${PILOT_INTENTS.join(', ')}`)
 const STOP = INTENT === 'stop'
 const warnings: string[] = []
 const SAFE_SCHEMA_VERSION = 1 // MULTISIG-P/src/config.json schemaVersion
@@ -332,7 +332,7 @@ async function main() {
         if (state === 'OTHER' && MIGRATED(role.status)) throw new Error(`${address} (${role.name}) is owned by ${owner}, neither the EOA nor the target Safe`)
         const code = (await codeHash(address)).code
         const sels = dispatcherSelectors(code)
-        const slot0 = ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_getStorageAt', [address, '0x0', 'latest']), 12))
+        const slot0 = await slotAddr(address, '0x0')
         const ownerInSlot0 = slot0 === owner
         // the Safe-side simulations override slot 0, so every contract this batch migrates must keep its owner there
         if (MIGRATED(role.status) && !ownerInSlot0) throw new Error(`${address}: owner() is not stored in slot 0, so the Safe-side overrides would be wrong`)

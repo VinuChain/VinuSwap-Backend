@@ -2,7 +2,7 @@
 // check against it. Generators and checkers compare the chain to these values;
 // they never adopt what they read as the new expectation.
 import { ethers } from 'ethers'
-import { ABI, ADDR, CHAIN_ID, codeHash, getLogs, must, ownerOverride, provider, revertedWith, Sim, simulate } from './lib'
+import { ABI, ADDR, CHAIN_ID, codeHash, getLogs, must, ownerOverride, pad32, provider, revertedWith, Sim, simulate } from './lib'
 
 // VinuSafe v1.4.1 deployment on chain 207 (MULTISIG-P/src/config.json safeConfig."207").
 export const VINUSAFE = {
@@ -153,12 +153,11 @@ export async function simulateSafeExec(safe: SafeSpec, to: string, data: string,
     const signers = [...new Set([...approvers, executor])].sort(byAddr).slice(0, safe.threshold)
     const sigs = '0x' + signers.map(o => ethers.utils.hexZeroPad(o, 32).slice(2) + '0'.repeat(64) + '01').join('')
     const exec = SAFE_IFACE.encodeFunctionData('execTransaction', [to, 0, data, 0, 0, 0, 0, ZERO_ADDR, ZERO_ADDR, sigs])
-    const pad = (v: string) => ethers.utils.hexZeroPad(v, 32)
-    const approvalsFor = (h: string, base: any) => { const o = { ...base }; for (const a of approvers) o[approvedSlot(a, h)] = pad('0x1'); return o }
-    const safeState: any = { [pad('0x5')]: pad(ethers.utils.hexValue(nonce)) }
+    const approvalsFor = (h: string, base: any) => { const o = { ...base }; for (const a of approvers) o[approvedSlot(a, h)] = pad32('0x1'); return o }
+    const safeState: any = { [pad32('0x5')]: pad32(ethers.utils.hexValue(nonce)) }
     const withApprovals = approvalsFor(hash, safeState)
     const noApprovals: any = { ...safeState }
-    for (const o of safe.owners) noApprovals[approvedSlot(o, hash)] = pad('0x0')
+    for (const o of safe.owners) noApprovals[approvedSlot(o, hash)] = pad32('0x0')
     const target = targetOwnerSlot0 ? ownerOverride(to, safe.address) : {}
     const approve = []
     for (const a of newApprovers) {

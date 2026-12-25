@@ -43,7 +43,7 @@ export function evidenceHolderRecord(h: any, pin: string | undefined): { address
     return { address: h.address, source: h.source, requested }
 }
 
-// loaded on first use, so importing this module (a stop audit, packet.ts) never needs the survey snapshot
+// loaded on first use, so importing this module (a stop audit) never needs the survey snapshot
 const snapshotOf = () => require('../../docs/owner-actions/state-snapshot.json')
 // every pool of the nine pinned factories at a fixed block (poolGate requires each in the live scan)
 export const KNOWN_POOLS: { block: number; factories: Record<string, string[]> } = require('./known-pools.json')

@@ -265,6 +265,24 @@ describe('owner-actions packet per chain state (offline)', function () {
         expect(m.carriedSteps({ ...BATCH, targetSafe: { address: STRANGER } }).steps).to.deep.equal([])
     })
 
+    describe('audit.ts', () => {
+        it("prints a part's ok line only if nothing failed since the part started", async () => {
+            const { fail, startPart } = load('audit.ts')
+            const results: boolean[] = []
+            const out = await printed(async () => {
+                const first = startPart()
+                results.push(first(() => 'first part'))
+                const second = startPart()
+                fail('a problem in the second part')
+                results.push(second(() => 'second part'))
+                const third = startPart() // an earlier part's failure does not count against it
+                results.push(third(() => 'third part'), first(() => 'first part, asked again'))
+            })
+            expect(out).to.deep.equal(['ok   first part', 'FAIL a problem in the second part', 'ok   third part'])
+            expect(results).to.deep.equal([true, false, true, false])
+        })
+    })
+
     describe('check.ts', () => {
         let check: any
         before(() => (check = load('check.ts')))

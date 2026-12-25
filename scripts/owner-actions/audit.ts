@@ -37,8 +37,8 @@
 //    and gas, and for start/ownership the canary, the ownership counts and the evidence holder.
 // 2. Addresses: every full address in the Markdown docs is checksum-checked and
 //    classified live (contract / EOA / VINU-only holder); one with no code, nonce, native or
-//    VINU balance fails unless documented as empty (the canonical Safe contracts, and the
-//    synthetic fork-funded evidence holder FALLBACK_HOLDER); every shortened 0xabcd…1234 form
+//    VINU balance fails unless documented as empty (the canonical Safe contracts, the
+//    synthetic fork-funded evidence holder FALLBACK_HOLDER, and a PILOT_HOLDER pin it replaced); every shortened 0xabcd…1234 form
 //    must match exactly one full address from a pinned source (the docs, the
 //    generated packet files, the snapshot without its rolling 90-day trader sample),
 //    so a later survey can never make an old reference unresolvable.
@@ -94,8 +94,17 @@ let expectedEmptySet: Set<string> | null = null
 const expectedEmpty = () => (expectedEmptySet ??= new Set([...Object.values(JSON.parse(fs.readFileSync(path.join(DOCS, 'state-snapshot.json'), 'utf8')).safeInfrastructure.canonicalAddressesCodeSize).map((c: any) => c.address.toLowerCase()), FALLBACK_HOLDER.toLowerCase(), ...supersededPin()]))
 
 let failures = 0
-const fail = (msg: string) => { failures++; console.log(`FAIL ${msg}`) }
+export const fail = (msg: string) => { failures++; console.log(`FAIL ${msg}`) }
 const ok = (msg: string) => console.log(`ok   ${msg}`)
+/** Starts one part of the audit. The function it returns prints the part's ok line, and returns true, only if nothing has failed since. */
+export function startPart() {
+    const before = failures
+    return (msg: () => string) => {
+        const clean = failures === before
+        if (clean) ok(msg())
+        return clean
+    }
+}
 
 const DECODERS = [ABI.ofm, ABI.tiered, ABI.controller, ABI.factory, ABI.ownable]
 function decode(data: string) {
@@ -163,7 +172,7 @@ async function auditCalldata() {
     const payloads = collect()
     const out: any[] = []
     for (const p of payloads) {
-        const failuresBefore = failures
+        const okIfClean = startPart()
         const label = `${p.sources[0]} → ${p.to}`
         const d = decode(p.data)
         if (!d) { fail(`${label}: calldata does not decode against any known ABI`); out.push({ ...p, decoded: null }); continue }
@@ -200,14 +209,14 @@ async function auditCalldata() {
         }
         const fromStranger = await sim(STRANGER, p.to, p.data)
         if (!refusedNotOwner(fromStranger, STRANGER)) fail(`${label}: from an unrelated address it ${fromStranger.ok ? 'succeeds' : `reverts with "${fromStranger.reason ?? fromStranger.error}"`}, not onlyOwner's refusal ("${NOT_OWNER}" or OwnableUnauthorizedAccount)`)
-        if (failures === failuresBefore) ok(`${d.signature} on ${p.to}${inventoryOnly ? ' (inventory only: another product, not in this packet)' : ''}: decodes, canonical, intent ok; owner ${owner === ADDR.deployer ? 'EOA' : owner} ok${fromSafe ? ', Safe ok' : ''}${afterTransfer ? ', after transfer: owner()=Safe, Safe passes, EOA refused' : ''}, stranger refused by onlyOwner (${p.sources.length} source${p.sources.length > 1 ? 's' : ''})`)
+        okIfClean(() => `${d.signature} on ${p.to}${inventoryOnly ? ' (inventory only: another product, not in this packet)' : ''}: decodes, canonical, intent ok; owner ${owner === ADDR.deployer ? 'EOA' : owner} ok${fromSafe ? ', Safe ok' : ''}${afterTransfer ? ', after transfer: owner()=Safe, Safe passes, EOA refused' : ''}, stranger refused by onlyOwner (${p.sources.length} source${p.sources.length > 1 ? 's' : ''})`)
         out.push({ to: p.to, data: p.data, sources: p.sources, decoded: d, inventoryOnly, currentOwner: owner, simulations: { fromCurrentOwner: fromOwner, fromSafeAfterMigration: fromSafe, afterTransfer, fromUnrelatedAddress: fromStranger } })
     }
     return out
 }
 
 async function auditAddresses() {
-    const failuresBefore = failures
+    const okIfClean = startPart()
     const full = new Map<string, Set<string>>() // lower → "file:line" refs
     const short: { text: string; ref: string }[] = []
     const known = new Set<string>()
@@ -250,7 +259,7 @@ async function auditAddresses() {
         if (matches.length !== 1) fail(`${s.ref}: ${s.text} matches ${matches.length} known full addresses or hashes`)
         return { ...s, resolves: matches.map(m => (m.length === 42 ? ethers.utils.getAddress(m) : m)) }
     })
-    if (failures === failuresBefore) ok(`${addresses.length} full addresses checked (${addresses.filter(a => a.kind === 'contract').length} contracts, ${addresses.filter(a => a.kind === 'eoa').length} EOAs, ${addresses.filter(a => a.kind === 'vinu-holder').length} VINU-only holders, ${addresses.filter(a => a.kind === 'unused').length} documented empty); all ${shortened.length} shortened forms resolve uniquely`)
+    okIfClean(() => `${addresses.length} full addresses checked (${addresses.filter(a => a.kind === 'contract').length} contracts, ${addresses.filter(a => a.kind === 'eoa').length} EOAs, ${addresses.filter(a => a.kind === 'vinu-holder').length} VINU-only holders, ${addresses.filter(a => a.kind === 'unused').length} documented empty); all ${shortened.length} shortened forms resolve uniquely`)
     return { addresses, shortened }
 }
 
@@ -260,25 +269,25 @@ async function auditAddresses() {
  * contract at generation, and still matches the live owner (pending: the EOA; done: the Safe).
  */
 async function auditEoaSteps() {
+    const okIfClean = startPart()
     const batch = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8'))
     const steps = batch.eoaTransactions.steps
     const want = ABI.ofm.encodeFunctionData('transferOwnership', [SAFE]).toLowerCase()
-    let bad = 0
-    if (JSON.stringify(steps.map((x: any) => x.to)) !== JSON.stringify(MIGRATION_ORDER)) { bad++; fail(`safe-tx-batch.json EOA steps are not exactly MIGRATION_ORDER (${steps.length} steps vs ${MIGRATION_ORDER.length})`) }
+    if (JSON.stringify(steps.map((x: any) => x.to)) !== JSON.stringify(MIGRATION_ORDER)) fail(`safe-tx-batch.json EOA steps are not exactly MIGRATION_ORDER (${steps.length} steps vs ${MIGRATION_ORDER.length})`)
     steps.forEach((x: any, i: number) => {
-        if (x.step !== i + 1 || x.from !== ADDR.deployer || x.value !== '0' || String(x.data).toLowerCase() !== want) { bad++; fail(`EOA step ${i + 1} (${x.to}): step/from/value/data not step ${i + 1}, ${ADDR.deployer}, 0, transferOwnership(${SAFE})`) }
+        if (x.step !== i + 1 || x.from !== ADDR.deployer || x.value !== '0' || String(x.data).toLowerCase() !== want) fail(`EOA step ${i + 1} (${x.to}): step/from/value/data not step ${i + 1}, ${ADDR.deployer}, 0, transferOwnership(${SAFE})`)
     })
     for (const x of steps) {
-        if (typeof x.pending !== 'boolean' || !['EOA', 'SAFE'].includes(x.ownerAtGeneration) || x.pending !== (x.ownerAtGeneration === 'EOA')) { bad++; fail(`EOA step ${x.step} (${x.to}): pending ${JSON.stringify(x.pending)} with ownerAtGeneration ${JSON.stringify(x.ownerAtGeneration)}`); continue }
+        if (typeof x.pending !== 'boolean' || !['EOA', 'SAFE'].includes(x.ownerAtGeneration) || x.pending !== (x.ownerAtGeneration === 'EOA')) { fail(`EOA step ${x.step} (${x.to}): pending ${JSON.stringify(x.pending)} with ownerAtGeneration ${JSON.stringify(x.ownerAtGeneration)}`); continue }
         const live = await must(x.to, ABI.ownable, 'owner')
         const want = x.pending ? ADDR.deployer : SAFE
-        if (live !== want) { bad++; fail(`EOA step ${x.step} (${x.to}): recorded ${x.pending ? 'pending' : 'done'}, but owner() is ${live} now, not ${want}: regenerate with migration.ts`) }
+        if (live !== want) fail(`EOA step ${x.step} (${x.to}): recorded ${x.pending ? 'pending' : 'done'}, but owner() is ${live} now, not ${want}: regenerate with migration.ts`)
     }
     // the ownership summary PACKET.md prints (and the check.ts ownership pre/progress/post gate it picks) counts these steps
     const counts = { safe: steps.filter((x: any) => x.ownerAtGeneration === 'SAFE').length, eoa: steps.filter((x: any) => x.ownerAtGeneration === 'EOA').length }
-    if (JSON.stringify(batch.state.ownership) !== JSON.stringify(counts)) { bad++; fail(`safe-tx-batch.json records ownership ${JSON.stringify(batch.state.ownership)}, but its steps count ${JSON.stringify(counts)}`) }
-    if (!bad) ok(`${steps.length} EOA steps are MIGRATION_ORDER in order, each transferOwnership(${SAFE}) from the deployer with value 0; ${steps.filter((x: any) => x.pending).length} pending, each flag matching its live owner`)
-    return { steps: steps.length, ok: !bad }
+    if (JSON.stringify(batch.state.ownership) !== JSON.stringify(counts)) fail(`safe-tx-batch.json records ownership ${JSON.stringify(batch.state.ownership)}, but its steps count ${JSON.stringify(counts)}`)
+    const clean = okIfClean(() => `${steps.length} EOA steps are MIGRATION_ORDER in order, each transferOwnership(${SAFE}) from the deployer with value 0; ${steps.filter((x: any) => x.pending).length} pending, each flag matching its live owner`)
+    return { steps: steps.length, ok: clean }
 }
 
 /** inputInfo exactly as the VinuSafe UI shows it: one entry per ABI input, same name, type and value. */
@@ -347,7 +356,7 @@ export function expectedStateAfter({ intent, liveTable, onLive, batch, actions }
 }
 
 async function auditSafeFiles(head: number) {
-    const failuresBefore = failures
+    const okIfClean = startPart()
     const batch = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8'))
     // the Safe read once, live: identity checks below, and its nonce for every file
     const spec = targetSafe()
@@ -524,12 +533,12 @@ async function auditSafeFiles(head: number) {
     // every file was simulated at the nonce read once above: it must not have moved during the run
     const nonceAfter = Number(await must(SAFE, ABI.safe, 'nonce'))
     if (nonceAfter !== nonce) fail(`the Safe nonce moved from ${nonce} to ${nonceAfter} during this audit: re-run it`)
-    if (failures === failuresBefore) ok(`${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the set this state requires (${intent === 'stop' ? 'OFF for the selected pools on now' : 'derived from the live canary history, table, TieredDiscount #2 references and overrides'}), in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce; unrelated address refused; OFM default ${ofmDefault === ADDR.noDiscount ? 'NoDiscount' : ofmDefault}; ${needTd2 ? `table ${liveTable ?? 'neither'} live` : 'TieredDiscount #2 not read (no file depends on it)'}${needTd2 ? `; token ${liveToken === ADDR.VINU ? 'VINU' : liveToken}${actions.some(writesInfo) ? ', table A before every updateInfo' : ''}${actions.some((a: any) => a?.kind === 'on') ? ', table B live for every ON' : ''}` : ''}; the Safe shown (threshold, owners, nonce), the command environment, ${intent === 'stop' ? '' : 'the canary, the evidence holder, '}each file's recorded signing path and gas, the recorded pilot state and every stateAfter match this run and live state${intent === 'stop' ? ` (foreign overrides: ${foreignLive.length ? foreignLive.join(', ') : 'none'})` : ''}${actions.some(setsB) ? '; nothing else routes through TieredDiscount #2' : ''}${intent === 'stop' ? '; OFF exactly for the selected pools on now' : ''}`)
+    okIfClean(() => `${listed.length} VinuSafe files (PILOT_INTENT=${intent}): exactly the set this state requires (${intent === 'stop' ? 'OFF for the selected pools on now' : 'derived from the live canary history, table, TieredDiscount #2 references and overrides'}), in nonce order from live nonce ${nonce}; each does what its name says for pools ${pools.map(p => p.slice(0, 8)).join(', ')}; functionName and inputInfo match the calldata; safeTxHash read from the Safe and recomputed off chain (EIP-712); signing path simulated from the owners (UI executor, GS025 without approvals), with the gas limit measured at the live nonce; unrelated address refused; OFM default ${ofmDefault === ADDR.noDiscount ? 'NoDiscount' : ofmDefault}; ${needTd2 ? `table ${liveTable ?? 'neither'} live` : 'TieredDiscount #2 not read (no file depends on it)'}${needTd2 ? `; token ${liveToken === ADDR.VINU ? 'VINU' : liveToken}${actions.some(writesInfo) ? ', table A before every updateInfo' : ''}${actions.some((a: any) => a?.kind === 'on') ? ', table B live for every ON' : ''}` : ''}; the Safe shown (threshold, owners, nonce), the command environment, ${intent === 'stop' ? '' : 'the canary, the evidence holder, '}each file's recorded signing path and gas, the recorded pilot state and every stateAfter match this run and live state${intent === 'stop' ? ` (foreign overrides: ${foreignLive.length ? foreignLive.join(', ') : 'none'})` : ''}${actions.some(setsB) ? '; nothing else routes through TieredDiscount #2' : ''}${intent === 'stop' ? '; OFF exactly for the selected pools on now' : ''}`)
     return { files: out, ignored: IGNORED_FILES, poolScanBlock }
 }
 
 function auditLinks() {
-    const failuresBefore = failures
+    const okIfClean = startPart()
     const links: any[] = []
     for (const f of MD_FILES) {
         fs.readFileSync(path.join(DOCS, f), 'utf8').split('\n').forEach((line, n) => {
@@ -542,7 +551,7 @@ function auditLinks() {
             }
         })
     }
-    if (failures === failuresBefore) ok(`${links.length} Markdown links checked, none broken`)
+    okIfClean(() => `${links.length} Markdown links checked, none broken`)
     return links
 }
 
