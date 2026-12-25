@@ -1219,7 +1219,7 @@
         "PACKET.md:78",
         "PACKET.md:119",
         "PACKET.md:139",
-        "verification.md:97"
+        "verification.md:98"
       ]
     },
     {
@@ -1275,7 +1275,7 @@
         "discount-pilot.md:49",
         "discount-pilot.md:276",
         "README.md:196",
-        "verification.md:98"
+        "verification.md:99"
       ]
     },
     {
@@ -1289,7 +1289,7 @@
         "discount-pilot.md:301",
         "multisig-migration.md:144",
         "PACKET.md:79",
-        "verification.md:99"
+        "verification.md:100"
       ]
     },
     {
@@ -1310,7 +1310,7 @@
         "discount-pilot.md:57",
         "multisig-migration.md:145",
         "PACKET.md:80",
-        "verification.md:117"
+        "verification.md:119"
       ]
     },
     {
@@ -1550,7 +1550,7 @@
       "refs": [
         "multisig-migration.md:146",
         "PACKET.md:81",
-        "verification.md:93"
+        "verification.md:94"
       ]
     },
     {
@@ -1561,7 +1561,7 @@
       "refs": [
         "multisig-migration.md:147",
         "PACKET.md:82",
-        "verification.md:118"
+        "verification.md:120"
       ]
     },
     {
@@ -1718,7 +1718,7 @@
       "codeBytes": 10636,
       "nonce": 1,
       "refs": [
-        "verification.md:94"
+        "verification.md:95"
       ]
     },
     {
@@ -1727,7 +1727,7 @@
       "codeBytes": 24306,
       "nonce": 1,
       "refs": [
-        "verification.md:95"
+        "verification.md:96"
       ]
     },
     {
@@ -1736,7 +1736,7 @@
       "codeBytes": 24013,
       "nonce": 1,
       "refs": [
-        "verification.md:96"
+        "verification.md:97"
       ]
     },
     {
@@ -1745,7 +1745,7 @@
       "codeBytes": 7551,
       "nonce": 1,
       "refs": [
-        "verification.md:100"
+        "verification.md:101"
       ]
     },
     {
@@ -1754,7 +1754,7 @@
       "codeBytes": 5412,
       "nonce": 1,
       "refs": [
-        "verification.md:101"
+        "verification.md:102"
       ]
     },
     {
@@ -1763,7 +1763,7 @@
       "codeBytes": 24468,
       "nonce": 48,
       "refs": [
-        "verification.md:102"
+        "verification.md:103"
       ]
     },
     {
@@ -1772,7 +1772,7 @@
       "codeBytes": 10636,
       "nonce": 1,
       "refs": [
-        "verification.md:119"
+        "verification.md:121"
       ]
     },
     {
@@ -1781,7 +1781,7 @@
       "codeBytes": 24013,
       "nonce": 1,
       "refs": [
-        "verification.md:120"
+        "verification.md:122"
       ]
     },
     {
@@ -1790,7 +1790,7 @@
       "codeBytes": 5412,
       "nonce": 1,
       "refs": [
-        "verification.md:121"
+        "verification.md:123"
       ]
     },
     {
@@ -1799,7 +1799,7 @@
       "codeBytes": 24306,
       "nonce": 1,
       "refs": [
-        "verification.md:122"
+        "verification.md:124"
       ]
     },
     {
@@ -1808,7 +1808,7 @@
       "codeBytes": 7551,
       "nonce": 1,
       "refs": [
-        "verification.md:123"
+        "verification.md:125"
       ]
     },
     {
@@ -1817,7 +1817,7 @@
       "codeBytes": 10636,
       "nonce": 1,
       "refs": [
-        "verification.md:124"
+        "verification.md:126"
       ]
     },
     {
@@ -1826,7 +1826,7 @@
       "codeBytes": 24306,
       "nonce": 1,
       "refs": [
-        "verification.md:125"
+        "verification.md:127"
       ]
     },
     {
@@ -1835,7 +1835,7 @@
       "codeBytes": 7551,
       "nonce": 1,
       "refs": [
-        "verification.md:126"
+        "verification.md:128"
       ]
     },
     {
@@ -1844,7 +1844,7 @@
       "codeBytes": 24468,
       "nonce": 6,
       "refs": [
-        "verification.md:127"
+        "verification.md:129"
       ]
     },
     {
@@ -1853,7 +1853,7 @@
       "codeBytes": 24468,
       "nonce": 2,
       "refs": [
-        "verification.md:128"
+        "verification.md:130"
       ]
     }
   ],
@@ -2427,63 +2427,63 @@
     },
     {
       "text": "0xA529…B93a",
-      "ref": "verification.md:93",
+      "ref": "verification.md:94",
       "resolves": [
         "0xA529d46D97C9be7b93F44A9A0Ca4672C4591B93a"
       ]
     },
     {
       "text": "0x5F8B…20d1",
-      "ref": "verification.md:101",
+      "ref": "verification.md:102",
       "resolves": [
         "0x5F8B62BB7C255196bF58CabD62B7b37B0C1c20d1"
       ]
     },
     {
       "text": "0x21129fe2…052e",
-      "ref": "verification.md:119",
+      "ref": "verification.md:121",
       "resolves": [
         "0x21129fe2f5e0814a1bf0c6f700d9bdb92a673e24e7e0ca8d2ac85eb94362052e"
       ]
     },
     {
       "text": "0x874bcfe4…8164",
-      "ref": "verification.md:124",
+      "ref": "verification.md:126",
       "resolves": [
         "0x874bcfe44dae21f829cadfec2e5f9ad62e3b7c1f3a8d32f3c244a297fe608164"
       ]
     },
     {
       "text": "0xd74d…3EEe",
-      "ref": "verification.md:165",
+      "ref": "verification.md:168",
       "resolves": [
         "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe"
       ]
     },
     {
       "text": "0x822F…5939",
-      "ref": "verification.md:166",
+      "ref": "verification.md:169",
       "resolves": [
         "0x822F75e07E54C7168C7b962fC5155c77A91b5939"
       ]
     },
     {
       "text": "0xabbb…ea3f",
-      "ref": "verification.md:166",
+      "ref": "verification.md:169",
       "resolves": [
         "0xabbbd0d15b71abfbaad4b7a124f1070d10b298946137a0f9178c1a8d09b9ea3f"
       ]
     },
     {
       "text": "0x9070…54C5",
-      "ref": "verification.md:167",
+      "ref": "verification.md:170",
       "resolves": [
         "0x9070A6cf592C2602A5d1DA35fc656577f42454C5"
       ]
     },
     {
       "text": "0xabbb…ea3f",
-      "ref": "verification.md:167",
+      "ref": "verification.md:170",
       "resolves": [
         "0xabbbd0d15b71abfbaad4b7a124f1070d10b298946137a0f9178c1a8d09b9ea3f"
       ]
@@ -2671,33 +2671,48 @@
       "exists": true
     },
     {
-      "ref": "verification.md:179",
+      "ref": "verification.md:182",
       "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/39#issuecomment-8064080235",
       "kind": "external"
     },
     {
-      "ref": "verification.md:220",
+      "ref": "verification.md:222",
+      "target": "#verifying-a-new-contract",
+      "kind": "external"
+    },
+    {
+      "ref": "verification.md:229",
       "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/39",
       "kind": "external"
     },
     {
-      "ref": "verification.md:236",
-      "target": "#how-the-exact-ones-were-verified",
+      "ref": "verification.md:245",
+      "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/39",
       "kind": "external"
     },
     {
       "ref": "verification.md:247",
+      "target": "#how-to-submit-an-exact-match",
+      "kind": "external"
+    },
+    {
+      "ref": "verification.md:258",
       "target": "../limit-orders/LimitOrderSettlement.standard-input.json",
       "exists": true
     },
     {
-      "ref": "verification.md:253",
+      "ref": "verification.md:264",
       "target": "../deployments/vinuchain-207.json",
       "exists": true
     },
     {
-      "ref": "verification.md:256",
+      "ref": "verification.md:267",
       "target": "README.md",
+      "exists": true
+    },
+    {
+      "ref": "verification.md:268",
+      "target": "../specs/widget-referral-fee.md",
       "exists": true
     }
   ]

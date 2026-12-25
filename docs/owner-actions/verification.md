@@ -82,9 +82,10 @@ chain with `eth_getCode` and `eth_getTransactionByHash` only.
 ## Results
 
 `exact` means the full runtime matches, metadata included. `partial` means the
-executable is byte-identical once immutables are filled in from the live code,
-but the trailing CBOR metadata hash differs. Blockscout and Sourcify call this a
-partial match. `mismatch` means bytes differ inside the executable code.
+executable matches but the trailing CBOR metadata hash differs. Blockscout and
+Sourcify call this a partial match. `mismatch` means bytes differ inside the
+executable code. Immutables, and a library's own address, are filled in from the live
+code before comparing, so no verdict here proves those values.
 
 ### Current generation (deployed 2024-12-05, source commit `cfba163336`, "Unified pool deployment and initialization.", 2024-11-30)
 
@@ -101,7 +102,8 @@ partial match. `mismatch` means bytes differ inside the executable code.
 | NonfungibleTokenPositionDescriptor | `0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5` | **exact**\* | `IVinuSwapPool.sol` with CRLF, every other source LF; NFTDescriptor `0x5F8B…20d1` linked after the build |
 | VinuSwapFactory | `0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe` | **mismatch, 32 B** | see "Not reproducible" |
 
-\* Built from `cfba163` with exactly one line changed:
+\* Built from `cfba163` with exactly one line changed (the Quoter and the position
+descriptor also need `IVinuSwapPool.sol` as CRLF):
 `contracts/periphery/libraries/PoolAddress.sol` gets
 `POOL_INIT_CODE_HASH = 0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e`.
 The standard-JSON inputs contain that patched file, so verify with them and not
@@ -137,7 +139,8 @@ Git stores every contract source with LF. `.gitattributes` has forced LF since
 CRLF. That leaves the code alone but changes the metadata hash. `reproduce.ts` applies
 the line endings itself, so your own checkout's setting doesn't matter:
 
-- **Legacy, June and September 2024:** every file under `contracts/` was CRLF.
+- **Legacy, June and September 2024:** every file under `contracts/` that
+  the exact builds use was CRLF.
 - **December 2024:** only `contracts/core/interfaces/IVinuSwapPool.sol` was CRLF, in the
   Quoter's and the position descriptor's builds. The other seven exact builds don't
   import it and need no CRLF.
@@ -179,8 +182,8 @@ the three generations. None of these reproduces any of the three embedded pool h
 [on #39](https://github.com/VinuChain/VinuSwap-Backend/issues/39#issuecomment-8064080235)):
 
 - every variant in `reproduce.ts`, compiled: LF, CRLF in all of `contracts/` or in only
-  `IVinuSwapPool.sol`, EVM versions petersburg and berlin, and the `@openzeppelin/contracts`
-  3.4.0, 3.4.1 and 3.4.2 `-solc-0.7` packages (with `ALT_PKGS_DIR`)
+  `IVinuSwapPool.sol`, and EVM versions petersburg and berlin. The factories and the pool
+  import nothing from OpenZeppelin, so its package variants are only the LF build again
 - CRLF in `contracts/` and `node_modules`, and CRLF in only the three `IVinuSwapPool*`
   interface files, compiled
 - every mix of LF and CRLF across every committed version of the open repo files, and
@@ -191,6 +194,10 @@ the three generations. None of these reproduces any of the three embedded pool h
   as spaces, in every committed version
 - one-line changes to each open repo file: a line removed or uncommented, a blank line or a
   trailing space added, and line endings that change at one line
+- every other published `@uniswap/v3-core` version that has the files the pool imports, with
+  every mix of line endings and committed versions of the open repo files. The exact
+  NonfungiblePositionManager builds from all three deployments also need 1.0.1's
+  `FullMath.sol`, which no other version has
 
 Everything after the first two items was checked by computing the metadata hash directly,
 without a new compile. So the deploy trees probably had larger uncommitted, non-code edits
@@ -201,16 +208,18 @@ can't be recovered from the chain, because metadata records only a hash. Either 
 the deploy-time source files, or the `artifacts/build-info/*.json` from each deployment
 (June, September and December 2024).
 
-## How the exact ones were verified
+## How to submit an exact match
 
-Per contract, `POST /api/v2/smart-contracts/<address>/verification/via/standard-input`
+The 7 fully verified contracts were submitted this way. Per contract, `POST /api/v2/smart-contracts/<address>/verification/via/standard-input`
 with compiler `v0.7.6+commit.7338295f`, contract name `<source path>:<Name>` (for
 example `contracts/periphery/Controller.sol:Controller`), `constructorArgs` from
 `results.json`, the license as the explorer's code (`mit` or `gnu_gpl_v2`), and the matching
 `cache/owner-actions/verification/*.standard-input.json` from `reproduce.ts`
 (its keccak equal to `standardInputKeccak`). The position descriptors' inputs leave out
 `settings.libraries`, because their builds did. Whether the explorer's verifier can link
-the library itself hasn't been tried. If it can't, those two can only be partial matches. The
+the library itself hasn't been tried. If it can't, those two can only be partial matches,
+and need a different input, with `settings.libraries` added as in step 1 of
+[Verifying a new contract](#verifying-a-new-contract). `reproduce.ts` doesn't write that one. The
 same fields work in the explorer UI (Verify & Publish → "Solidity (Standard JSON
 input)").
 
@@ -231,9 +240,11 @@ standard JSON from the Hardhat build you deployed, before you compile anything e
    under `settings.libraries`. That gives a partial match at best: the addresses are
    part of the metadata, so its hash differs from the deployed one. The repo's deploy
    scripts link `NFTDescriptor` at deploy time, so expect a partial match for the
-   position descriptor they deploy.
+   position descriptor they deploy. Leaving the setting out could give a full match, but
+   only if the explorer can link the library itself, which
+   [#39](https://github.com/VinuChain/VinuSwap-Backend/issues/39) has yet to test.
 2. Submit it on the explorer's Verify & Publish page, or through the API route
-   [above](#how-the-exact-ones-were-verified). The API takes a multipart form:
+   [above](#how-to-submit-an-exact-match). The API takes a multipart form:
    `files[0]` (the input file), `compiler_version`, `contract_name`
    (`<source path>:<Name>`), `constructor_args` (the ABI-encoded constructor
    arguments) and `license_type` (the explorer's code, such as `mit` or `gnu_gpl_v2`).
@@ -252,5 +263,6 @@ contract name beside it: the `input` object in
 commit that, also update the same facts where they are repeated: `provenanceMethod` in
 [`vinuchain-207.json`](../deployments/vinuchain-207.json) (read date, counts and contract
 names, which `test/deployment-records.spec.ts` compares with the snapshot), the status
-at the top of this page, and the count of fully verified contracts in
-[`README.md`](README.md).
+at the top of this page, the counts of fully verified and not yet submitted contracts in
+[`README.md`](README.md), and the routers' status under "Verification" in
+[`widget-referral-fee.md`](../specs/widget-referral-fee.md).
