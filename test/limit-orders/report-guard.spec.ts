@@ -301,6 +301,9 @@ describe('Gas report evidence guard', () => {
     expect(insideDir(root, path.resolve('/repo/docs/x.json'), 'linux')).to.equal(true)
     expect(insideDir(root, path.resolve('/repo/docs-other/x.json'), 'win32')).to.equal(false)
     expect(insideDir(root, path.resolve('/repo/x.json'), 'win32')).to.equal(false)
+    const top = path.parse(root).root // C:\ or /, which already ends in a separator
+    expect(insideDir(top, root, 'win32')).to.equal(true)
+    expect(insideDir(top, root, 'linux')).to.equal(true)
   })
 
   it('write-report.js refuses a run that produces no report and leaves the committed file as it was', function () {

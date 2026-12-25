@@ -47,11 +47,12 @@ export class PassTracker {
 }
 
 // True when `target` is `dir` or inside it. Windows and macOS file systems are usually case-insensitive, so there
-// `DOCS/...` or a lower-case drive letter names the same files and is compared case-folded.
+// `DOCS/...` or a lower-case drive letter names the same files and is compared case-folded. It compares resolved path
+// strings: it stops a spec writing to docs/ by accident, and does not follow links or junctions.
 export function insideDir(dir: string, target: string, platform: string = process.platform): boolean {
   const fold = platform === 'win32' || platform === 'darwin' ? (p: string) => p.toLowerCase() : (p: string) => p
   const [d, t] = [fold(path.resolve(dir)), fold(path.resolve(target))]
-  return t === d || t.startsWith(d + path.sep)
+  return t === d || t.startsWith(d.endsWith(path.sep) ? d : d + path.sep) // a root such as C:\ or / already ends in one
 }
 
 // Writes `data` to `file`, or throws without writing when anything is missing. The committed files under docs/ are
