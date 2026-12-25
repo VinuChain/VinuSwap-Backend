@@ -30,23 +30,24 @@ const path = require('path')
 const { spawn } = require('child_process')
 
 const WEIGHTS = {
-  // Median seconds per file over the green sharded runs 51766940790, 51767970562, 51773985745 and 51778149901 on
-  // 6319d41 (#91), measured from the log: a file runs from its first top-level suite line to the next file's.
-  'test/limit-orders/fee-floor.spec.ts': 124,
+  // Median seconds per file over five green sharded runs: 51766940790, 51767970562, 51773985745 and 51778149901 on
+  // 6319d41, and main's 51786080761 on 9ecf2b1 (after #86). Measured from the shard logs: a file runs from its first
+  // top-level suite line to the next file's (#91). The same file varies by up to ~40 s between runners.
+  'test/limit-orders/fee-floor.spec.ts': 107,
   'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 104,
-  'test/core/UniswapV3Pool.swaps.spec.ts': 90,
+  'test/core/UniswapV3Pool.swaps.spec.ts': 67,
   'test/limit-orders/payout.spec.ts': 72,
   'test/limit-orders/report-guard.spec.ts': 71,
   'test/owner-actions/holder.spec.ts': 69,
-  'test/sdk.spec.ts': 39,
+  'test/sdk.spec.ts': 27,
   'test/core/UniswapV3Pool.spec.ts': 24,
   'test/periphery/NonfungiblePositionManager.spec.ts': 21,
-  'test/periphery/SwapRouter.spec.ts': 17,
+  'test/periphery/SwapRouter.spec.ts': 16,
   'test/pool.spec.ts': 16,
-  'test/owner-actions/states.spec.ts': 14,
-  'test/limit-orders/LimitOrderSettlement.spec.ts': 12,
+  'test/owner-actions/states.spec.ts': 9,
+  'test/limit-orders/LimitOrderSettlement.spec.ts': 9,
   'test/periphery/NonfungibleTokenPositionDescriptor.spec.ts': 11,
-  'test/limit-orders/LimitOrderSettlement.threats.spec.ts': 10,
+  'test/limit-orders/LimitOrderSettlement.threats.spec.ts': 9,
   'test/vinuswap-deltas.spec.ts': 8,
   'test/limit-orders/verify-input.spec.ts': 2,
   'test/scripts.spec.ts': 2,
