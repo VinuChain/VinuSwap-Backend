@@ -126,11 +126,14 @@ const params = {
     deadline: Math.floor(Date.now() / 1000) + 1800
 };
 
-// Preview with eth_call (needs both approvals), then accept at most 0.5% less
+// Preview with eth_call (needs both approvals), then accept at most the previewed
+// amounts and at least 0.5% less
 const withSlippage = (amount) => amount.mul(995).div(1000);
 const preview = await positionManager.callStatic.mint(params);
 const tx = await positionManager.mint({
     ...params,
+    amount0Desired: preview.amount0,
+    amount1Desired: preview.amount1,
     amount0Min: withSlippage(preview.amount0),
     amount1Min: withSlippage(preview.amount1)
 });
@@ -479,6 +482,8 @@ const value = params.amount1Desired;
 const preview = await positionManager.callStatic.mint(params, { value });
 const mintParams = {
     ...params,
+    amount0Desired: preview.amount0,
+    amount1Desired: preview.amount1,
     amount0Min: withSlippage(preview.amount0),
     amount1Min: withSlippage(preview.amount1)
 };

@@ -47,9 +47,11 @@ function withSlippage(amount, slippagePercent = 0.5) {
 }
 ```
 
-The minimums from a simulated mint protect against price changes after it, not against a pool whose price is already wrong. Anyone can move the price of a pool without liquidity for the cost of gas, so pass `expectedSqrtPriceX96` when you add the first liquidity.
+Each example below simulates the call, then sends the simulated amounts as the desired amounts, with minimums slightly below them. Both are needed: with a larger desired amount, a price move toward that token takes more of it and still passes the minimums.
 
-`provider`, `signer` and `erc20ABI` are defined in the [Executing Swaps setup](swapping.md#prerequisites). If you use both pages in one file, copy only those three lines from there: the other constants are repeated here.
+This does not help if the price is already wrong. Anyone can move the price of a pool without liquidity for the cost of gas, so pass `expectedSqrtPriceX96` when you add the first liquidity.
+
+`provider`, `signer` and `erc20ABI` are defined in the [Executing Swaps setup](swapping.md#prerequisites). If you paste both setups into one file, leave out the second `ethers`, `WVC` and `USDT` lines.
 
 ## Creating Positions
 
@@ -129,6 +131,8 @@ async function createPosition(
     const preview = await positionManager.callStatic.mint(params, { blockTag });
     const tx = await positionManager.mint({
         ...params,
+        amount0Desired: preview.amount0,  // take no more than the preview, whatever the price does
+        amount1Desired: preview.amount1,
         amount0Min: withSlippage(preview.amount0, slippagePercent),
         amount1Min: withSlippage(preview.amount1, slippagePercent)
     });
@@ -201,6 +205,8 @@ async function increaseLiquidity(tokenId, amount0, amount1) {
     const preview = await positionManager.callStatic.increaseLiquidity(params);
     const tx = await positionManager.increaseLiquidity({
         ...params,
+        amount0Desired: preview.amount0,  // take no more than the preview, whatever the price does
+        amount1Desired: preview.amount1,
         amount0Min: withSlippage(preview.amount0),
         amount1Min: withSlippage(preview.amount1)
     });

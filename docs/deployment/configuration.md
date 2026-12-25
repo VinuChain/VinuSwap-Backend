@@ -16,7 +16,7 @@ live table with `accounts(i)` / `shares(account)` / `totalShares()`.
 async function printFeeDistribution(controller: Contract) {
     const totalShares = await controller.totalShares();
     // There is no getter for the number of payees, so stop when all shares are found
-    let found = BigNumber.from(0);
+    let found = ethers.BigNumber.from(0);
     for (let i = 0; found.lt(totalShares); i++) {
         const account = await controller.accounts(i);
         const share = await controller.shares(account);

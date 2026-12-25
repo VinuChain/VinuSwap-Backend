@@ -255,11 +255,14 @@ async function addInitialLiquidity(
         throw new Error(`Pool price is ${sqrtPriceX96}, expected ${pool.sqrtPriceX96}`);
     }
 
-    // The zero minimums above are only for this simulation; the transaction
-    // accepts at most 0.5% less than the simulated amounts.
+    // The zero minimums above are only for this simulation. The transaction accepts
+    // at most the simulated amounts and at least 0.5% less, so it stops if someone
+    // moves the price in between.
     const preview = await positionManager.callStatic.mint(params, { blockTag });
     const tx = await positionManager.mint({
         ...params,
+        amount0Desired: preview.amount0,
+        amount1Desired: preview.amount1,
         amount0Min: preview.amount0.mul(995).div(1000),
         amount1Min: preview.amount1.mul(995).div(1000)
     });
