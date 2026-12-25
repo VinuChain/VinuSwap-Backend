@@ -175,14 +175,16 @@ contracts/core/interfaces/IVinuSwapPoolEvents.sol
 The Descriptor's mismatch alone proves less than the other two. `reproduce.ts` always
 builds the two position descriptors (current and Legacy-1) with `settings.libraries`,
 which is itself part of the metadata, while the repo's deploy scripts link the library
-at deploy time. So both were also built without that setting on 2026-12-25 (solc 0.7.6,
-every candidate commit, the live init code hash patched in). Neither matched: the
-metadata hashes start `81e681bd255c` (live `5c20da53`) and `0d7298b4e1bf` (live
-`15343bd7`). The factory and Quoter, which link no library, still single out these
+at deploy time. So both were also built without that setting on 2026-12-25, at every
+candidate commit and with every variant `reproduce.ts` has (line endings, EVM version,
+OpenZeppelin package). Neither matched: as committed, the metadata hashes start
+`81e681bd255c` (live `5c20da53`) and `0d7298b4e1bf` (live `15343bd7`). The script and its
+full output are [on #39](https://github.com/VinuChain/VinuSwap-Backend/issues/39#issuecomment-8064080235).
+The factory and Quoter, which link no library, still single out these
 three files on their own, plus `TickBitmap.sol` from the `@uniswap/v3-core` 1.0.1
 package, which a deploy tree is unlikely to have edited.
 
-These files haven't changed in git since 2023-08. So the 2024-12 deploy tree
+The three interface files haven't changed in git since 2023-08. So the 2024-12 deploy tree
 very likely had uncommitted, non-code edits (comments or NatSpec) to them. The
 original text can't be recovered from the chain, because metadata records only
 a hash. An exact factory verification would need those files or the original

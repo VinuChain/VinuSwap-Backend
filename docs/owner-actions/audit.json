@@ -2666,27 +2666,32 @@
       "exists": true
     },
     {
-      "ref": "verification.md:208",
+      "ref": "verification.md:182",
+      "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/39#issuecomment-8064080235",
+      "kind": "external"
+    },
+    {
+      "ref": "verification.md:210",
       "target": "https://github.com/VinuChain/VinuSwap-Backend/issues/39",
       "kind": "external"
     },
     {
-      "ref": "verification.md:224",
+      "ref": "verification.md:226",
       "target": "#how-the-exact-ones-were-verified",
       "kind": "external"
     },
     {
-      "ref": "verification.md:235",
+      "ref": "verification.md:237",
       "target": "../limit-orders/LimitOrderSettlement.standard-input.json",
       "exists": true
     },
     {
-      "ref": "verification.md:241",
+      "ref": "verification.md:243",
       "target": "../deployments/vinuchain-207.json",
       "exists": true
     },
     {
-      "ref": "verification.md:244",
+      "ref": "verification.md:246",
       "target": "README.md",
       "exists": true
     }
