@@ -297,8 +297,10 @@ This returns the hash of the **locally compiled** pool
 
 ### How do I verify contracts?
 
-You cannot with `hardhat verify`: no verifier is configured for chain 207 and
-no live contract is source-verified. Use the deployment record
+You cannot with `hardhat verify`: no verifier is configured for chain 207.
+Which contracts are already source-verified on the explorer, fully or partially,
+is tracked in [`docs/owner-actions/verification.md`](../owner-actions/verification.md).
+For provenance, use the deployment record
 [`docs/deployments/vinuchain-207.json`](../deployments/vinuchain-207.json)
 (deploy tx, block, runtime code keccak) and the explorer
 `https://vinuexplorer.org/address/<address>`.

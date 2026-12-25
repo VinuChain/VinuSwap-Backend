@@ -435,15 +435,42 @@ describe('deployment record checks (fixtures)', () => {
     })
 })
 
-// The record's verification note must not go stale silently: it names its source and date and
-// defers to the verification doc (VinuChain/VinuSwap-Backend#66).
+// The record's verification note (VinuChain/VinuSwap-Backend#66): it names its source and read date, defers to
+// verification.md, and its counts agree with the committed explorer snapshot. No doc under docs/ may claim that no
+// contract is verified.
 describe('Deployment record verification note', () => {
-    it('names the explorer source, a read date and verification.md, which exists', () => {
-        const record = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/deployments/vinuchain-207.json'), 'utf8'))
-        const note: string = record.provenanceMethod
-        expect(note).to.not.match(/No contract is source-verified/)
+    const record = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/deployments/vinuchain-207.json'), 'utf8'))
+    const note: string = record.provenanceMethod
+    const STALE = /no (?:live |deployed )?contracts? (?:is|are) (?:source[- ])?verified/i
+
+    it('defers to verification.md, which exists', () => {
         expect(note).to.match(/source of truth is docs\/owner-actions\/verification\.md/)
-        expect(note).to.match(/explorer API \(https:\/\/mainnet\.vinuexplorer\.org\/api\/v2\/smart-contracts\/<address>\) on \d{4}-\d{2}-\d{2}/)
         expect(fs.existsSync(path.join(ROOT, 'docs/owner-actions/verification.md'))).to.equal(true)
+    })
+
+    it('names the explorer API it read', () => {
+        expect(note).to.contain('explorer API (https://mainnet.vinuexplorer.org/api/v2/smart-contracts/<address>)')
+    })
+
+    it('names the date it was read', () => {
+        expect(note).to.match(/smart-contracts\/<address>\) on \d{4}-\d{2}-\d{2},/)
+    })
+
+    it('gives counts that match the committed explorer snapshot and the record', () => {
+        const status = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/owner-actions/verification/explorer-status.json'), 'utf8'))
+        const count = (state: string) => status.contracts.filter((c: any) => c.explorer === state).length
+        const m = note.match(/of the (\d+) distinct contracts in this record (\d+) are fully verified .*?(\d+) are partially verified .*?(\d+) have no verified source/)
+        expect(m, 'the counts sentence').to.not.equal(null)
+        const [total, full, partial, none] = m!.slice(1).map(Number)
+        expect([full, partial, none]).to.deep.equal([count('full'), count('partial'), count('unverified')])
+        const addresses = new Set([...record.contracts, ...record.legacy.flatMap((g: any) => g.contracts)].map((c: any) => c.address.toLowerCase()))
+        expect(total).to.equal(addresses.size)
+        expect(full + partial + none).to.equal(total)
+    })
+
+    it('appears in no doc under docs/ as a claim that no contract is verified', () => {
+        for (const file of files(path.join(ROOT, 'docs'), ['.md', '.json'])) {
+            expect(fs.readFileSync(file, 'utf8').replace(/\s+/g, ' '), rel(file)).to.not.match(STALE)
+        }
     })
 })
