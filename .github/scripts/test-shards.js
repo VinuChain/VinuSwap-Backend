@@ -4,8 +4,9 @@
 //
 //   node .github/scripts/test-shards.js run <shard> <total> <report.json>
 //     Asks Hardhat for the files `npm test` would run (its own test-file discovery, so a new test file is picked up
-//     with no change here), assigns them to <total> shards, runs this shard's files with `npm test -- <files>` (the
-//     same command as an unsharded run) and writes <report.json>. Exits with the test run's exit code.
+//     with no change here), assigns them to <total> shards, runs this shard's files with
+//     `npm test -- --disabletracer <files>` (the unsharded command; see SHARD_ARGS for the flag) and writes
+//     <report.json>. Exits with the test run's exit code.
 //
 //   node .github/scripts/test-shards.js verify <reports-dir>
 //     Reads every shard's report and fails unless each shard 1..total reported, all saw the same file list, every
@@ -92,10 +93,17 @@ function counts(output) {
   return { passing: last('passing'), pending: last('pending') ?? 0, failing: last('failing') ?? 0 }
 }
 
+// `npm test` passes hardhat-tracer's --trace, but test/pool.spec.ts, test/sdk.spec.ts and test/vinuswap-deltas.spec.ts
+// set `hre.tracer.enabled = false` when mocha loads them, and mocha loads every file before running any test, so the
+// unsharded run has the tracer off for the whole suite. A shard without one of those files would instead print a
+// trace of every transaction (several times slower, and enough log output to kill a runner). --disabletracer gives
+// every shard the tracer state the unsharded run has.
+const SHARD_ARGS = ['--disabletracer']
+
 function runFiles(files) {
   return new Promise((resolve) => {
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-    const child = spawn(npm, ['test', '--', ...files], {
+    const child = spawn(npm, ['test', '--', ...SHARD_ARGS, ...files], {
       cwd: ROOT,
       stdio: ['inherit', 'pipe', 'pipe'],
       shell: process.platform === 'win32',
