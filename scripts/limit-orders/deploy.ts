@@ -14,7 +14,8 @@
 // Step 4 (the Safe's acceptOwnership) is scripts/limit-orders/safe-acceptance.ts. The rehearsal of all four steps on a
 // chain-207 fork is test/limit-orders/handover.fork.spec.ts.
 import { ethers, network } from 'hardhat'
-import { CHAIN_ID, EXPECTED, checkDeployment, deploy, networkReader, nominate, preDeployComparison } from './handover-lib'
+import { CHAIN_ID, EXPECTED, checkDeployment, deploy, networkReader, nominate, preDeployComparison, signerCall } from './handover-lib'
+import { safeCode } from './strict-rpc'
 
 /// Why send mode must not broadcast, or undefined to go on. Called as each value becomes known; a value not yet known
 /// is left out.
@@ -35,9 +36,9 @@ function stopIf(why: string | undefined) {
 async function main() {
   const send = process.env.LO_DEPLOY_SEND === '1'
   if (send) stopIf(refuseSend({ rpcUrl: process.env.LO_RPC_URL }))
-  const [signer] = await ethers.getSigners()
+  const [signer] = await signerCall('loading the signer', () => ethers.getSigners())
   if (!signer) throw new Error('no signer configured for this network')
-  const deployer = await signer.getAddress()
+  const deployer = await signerCall("the signer's address", () => signer.getAddress())
   const reader = networkReader() // every check reads through strict-rpc.ts
   const chainId = await reader.chainId()
   console.log(`network ${network.name}, chainId ${chainId}, deployer ${deployer}`)
@@ -54,7 +55,7 @@ async function main() {
     refuseSend({
       rpcUrl: process.env.LO_RPC_URL,
       chainId,
-      signerChainId: await signer.getChainId(),
+      signerChainId: await signerCall("the signer's chain id", () => signer.getChainId()),
       approved: process.env.LO_APPROVED_BYTECODE_HASH,
       bytecodeHash: cmp.bytecodeHash,
     })
@@ -72,7 +73,9 @@ async function main() {
 
 if (require.main === module) {
   main().catch((e) => {
-    console.error(e)
+    // The message only, never the error object and its cause chain: signer-path errors are made safe in handover-lib.
+    const code = safeCode(e)
+    console.error(`${e?.message ?? String(e)}${code !== undefined ? ` (code ${code})` : ''}`)
     process.exitCode = 1
   })
 }

@@ -8,7 +8,7 @@
 import path from 'path'
 import { artifacts, ethers, network } from 'hardhat'
 import { Signer, utils } from 'ethers'
-import { Snapshot, StrictReader, eip1193Transport, httpTransport } from './strict-rpc'
+import { Snapshot, StrictReader, describeError, eip1193Transport, httpTransport, safeCode } from './strict-rpc'
 
 export const CHAIN_ID = 207
 
@@ -116,19 +116,49 @@ export const STEP2_ABANDON = 'This run sent no nomination. Do not run send mode 
 /// Once the nomination is sent.
 export const STEP3_CHECK = 'Do not run send mode again: it deploys a new contract. Check this nomination on an explorer: if it succeeded, continue with safe-acceptance.ts (step 4), whose checks require it; if not, abandon this deployment and restart from step 1.'
 
+/// When a send fails without a hash, the transaction may still be on chain.
+export const MAYBE_SENT = "It may have been broadcast: before anything else, check the Deployer EOA's latest nonce and transactions on an explorer, and never run send mode again until you know."
+
+// Errors on the signer's path come from Hardhat's provider and ethers, whose messages can carry the RPC URL, so they
+// show only their code and a fixed label (describeError) and carry no cause.
+
+/// A call to the signer or its provider (its address, its chain id), with its error made safe to print.
+export async function signerCall<T>(what: string, call: () => Promise<T>): Promise<T> {
+  try {
+    return await call()
+  } catch (e: any) {
+    throw Object.assign(new Error(`${what} failed (${describeError(e)})`), { code: safeCode(e) })
+  }
+}
+
+/// Sends a transaction. ethers broadcasts and then looks the transaction up: a failed lookup rejects with the hash in
+/// transactionHash, and a lost reply to the broadcast rejects with no hash. Either failure names what to do next: with
+/// a hash, the step's guidance; without one, MAYBE_SENT first.
+export async function sendStep<T>(send: () => Promise<T>, what: string, next: string): Promise<T> {
+  try {
+    return await send()
+  } catch (e: any) {
+    const hash = isTxHash(e?.transactionHash) ? e.transactionHash : undefined
+    const message = hash
+      ? `${what} was sent in ${hash}, but the send did not complete (${describeError(e)}). ${next}`
+      : `${what} failed (${describeError(e)}). ${MAYBE_SENT} If it was broadcast: ${next}`
+    throw Object.assign(new Error(message), { code: safeCode(e) })
+  }
+}
+
 /// Waits for a sent transaction's receipt. A failure names the transaction, the step's evidence, and what to do next.
 export async function waitSent<T>(tx: { hash: string; wait(): Promise<T> }, sent: string, next: string): Promise<T> {
   try {
     return await tx.wait()
   } catch (e: any) {
-    throw Object.assign(new Error(`${sent} in ${tx.hash}, but waiting for its receipt failed: ${e?.message ?? e}. ${next}`), { code: e?.code, cause: e })
+    throw Object.assign(new Error(`${sent} in ${tx.hash}, but waiting for its receipt failed (${describeError(e)}). ${next}`), { code: safeCode(e) })
   }
 }
 
 export async function deploy(deployer: Signer) {
-  const from = await deployer.getAddress()
+  const from = await signerCall("the deployer's address", () => deployer.getAddress())
   const Settlement = await ethers.getContractFactory('LimitOrderSettlement', deployer)
-  const c = await Settlement.deploy(EXPECTED.router, EXPECTED.wvc, EXPECTED.factory, from)
+  const c = await sendStep(() => Settlement.deploy(EXPECTED.router, EXPECTED.wvc, EXPECTED.factory, from), 'the deployment', STEP2_ABANDON)
   const receipt = await waitSent(c.deployTransaction, `deployed ${c.address}`, STEP2_ABANDON)
   return { address: c.address, txHash: receipt.transactionHash, block: receipt.blockNumber }
 }
@@ -271,7 +301,8 @@ export async function nominate(deployer: Signer, address: string, r: StrictReade
   const data = (await settlementInterface()).encodeFunctionData('transferOwnership', [EXPECTED.vinuSafe])
   if (data.slice(0, 10) !== SELECTORS.transferOwnership) throw new Error('transferOwnership selector')
   checkAddress('nominee', utils.getAddress('0x' + data.slice(34, 74)), EXPECTED.vinuSafe)
-  const receipt = await waitSent(await deployer.sendTransaction({ to: address, data }), `nominated ${EXPECTED.vinuSafe}`, STEP3_CHECK)
+  const tx = await sendStep(() => deployer.sendTransaction({ to: address, data }), `the nomination of ${EXPECTED.vinuSafe}`, STEP3_CHECK)
+  const receipt = await waitSent(tx, `nominated ${EXPECTED.vinuSafe}`, STEP3_CHECK)
   try {
     const at = await r.block(receipt.blockNumber)
     checkAddress('pendingOwner()', (await r.view(await settlementInterface(), address, 'pendingOwner', [], at.hash))[0], EXPECTED.vinuSafe)
@@ -427,8 +458,9 @@ export async function stateChecks(r: StrictReader, settlement: string, deployTx:
 /// file's schema and every fixed value, the nonce rule and the safeTxHash, an eth_call of the call from the Safe, and
 /// the pre-accept state checks, all at one snapshot block. Returns every problem found (ok when there are none); a
 /// failed read throws. The Safe nonce is read again at the latest block last, so a Safe transaction mined while the
-/// checks ran makes the file stale instead of passing; a latest block that went back, or a snapshot block that changed
-/// hash meanwhile, is a problem too.
+/// checks ran makes the file stale instead of passing; a latest block that went back, a latest block at a later height
+/// with the snapshot's hash, or a snapshot block that changed hash meanwhile, is a problem too. These latest-block
+/// checks are this function's: the post-accept run reads one snapshot block and re-reads only its hash.
 export async function validateSafeTx(r: StrictReader, tx: unknown, template: SafeTxFile, settlement: string, opts: { chainId?: number; deployTx: string; snapshot?: Snapshot }) {
   const schema = safeFileProblems(tx, template, settlement, opts.chainId ?? CHAIN_ID)
   if (schema.length) return { ok: false, problems: schema, callOk: false }

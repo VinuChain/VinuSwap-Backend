@@ -51,8 +51,12 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   let owners: SignerWithAddress[]
   let tmp: string
   let chainId: number // the fork's local chain id, passed explicitly: the CLI itself refuses anything but 207
-  // The validator's reads go through the same strict reader the CLI uses, here over the in-process fork.
-  const rd = new StrictReader(eip1193Transport(network.provider))
+  // The validator's reads go through the same strict reader the CLI uses, here over the in-process fork. It refuses
+  // eth_getLogs, so every run in this file also shows that the handover reads no event logs.
+  const fork = eip1193Transport(network.provider)
+  const rd = new StrictReader({
+    request: (method, params) => (method === 'eth_getLogs' ? Promise.reject(new Error('the handover reads no event logs')) : fork.request(method, params)),
+  })
 
   // Setup failures are retried inside withSetupRetries (mocha does not retry a failed hook).
   beforeEach(async () => {

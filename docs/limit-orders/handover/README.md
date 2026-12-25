@@ -5,13 +5,14 @@ How to run the scripts behind spec §9.3 ([`limit-order-settlement.md`](../limit
 ## Files
 
 - [`accept-ownership.template.json`](accept-ownership.template.json): the Safe transaction for §9.3 step 4. `safe-acceptance.ts` fills it in. Never sign a file that script has not just validated.
-- [`LimitOrderSettlement.standard-input.json`](LimitOrderSettlement.standard-input.json): the standard-JSON input for source verification.
+- [`LimitOrderSettlement.standard-input.json`](../LimitOrderSettlement.standard-input.json): the standard-JSON input for source verification.
 
 ## Steps
 
-1. **Steps 1 to 3** (compare, deploy, nominate): `scripts/limit-orders/deploy.ts`. Its header lists the commands. It prints the deploy transaction hash, which every later step needs as `LO_DEPLOY_TX`. Once it has sent the deployment, never run send mode again: it deploys a new contract. Every failure after a send names the transaction and the next step. After the deployment and before the nomination (step 2: its receipt or its checks), nothing was nominated: abandon that deployment, which the Deployer EOA still owns, and restart from step 1. If its state is unknown, or the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks `paused() == true`, and any order follows spec §9.4 steps 2-3. After the nomination is sent (step 3), check that transaction on an explorer: if it succeeded, continue with step 4; if not, abandon the deployment and restart from step 1.
+1. **Steps 1 to 3** (compare, deploy, nominate): `scripts/limit-orders/deploy.ts`. Its header lists the commands. It prints the deploy transaction hash, which every later step needs as `LO_DEPLOY_TX`. Once it has sent the deployment, never run send mode again: it deploys a new contract. Every failure after a send names the transaction, when the node returned its hash, and the next step. A send that fails with no hash may still have been broadcast: before anything else, check the Deployer EOA's latest nonce and transactions on an explorer. After the deployment and before the nomination (step 2: its receipt or its checks), nothing was nominated: abandon that deployment, which the Deployer EOA still owns, and restart from step 1. If its state is unknown, or the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks `paused() == true`, and any order follows spec §9.4 steps 2-3. After the nomination is sent (step 3), check that transaction on an explorer: if it succeeded, continue with step 4; if not, abandon the deployment and restart from step 1.
 2. **Step 4, generate and validate** the Safe file:
-   `LO_SETTLEMENT=0x... LO_DEPLOY_TX=0x... npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu`
+   `LO_APPROVED_BYTECODE_HASH=0x... LO_SETTLEMENT=0x... LO_DEPLOY_TX=0x... npx hardhat run scripts/limit-orders/safe-acceptance.ts --network vinu`
+   `LO_APPROVED_BYTECODE_HASH` is the creation bytecode hash the audit (#28) approved, the same value `deploy.ts` requires. Every phase refuses a checkout whose compiled hash differs, and prints the hash as `bytecodeHash`, so a PASS means the chain matches the approved build, not just this checkout.
 3. **Step 4, validate again** immediately before the owners sign, and before owner 2 executes:
    the same command with `LO_SAFE_TX=<file>`. An empty `LO_SAFE_TX` is refused.
 4. **After execution**, run the post-acceptance checks:
@@ -28,10 +29,10 @@ Act only on a run that passes. On a STOP, fix and run again only if every reason
 
 | Phase | Fixable kinds | Otherwise (§9.3 step 4) |
 | --- | --- | --- |
-| Before acceptance (generate or validate) | a wrong input, a stale file, a failed request, a node that is behind, a step not yet run | do not sign or execute; abandon this deployment and restart from step 1 |
+| Before acceptance (generate or validate) | a wrong input, a stale file, a failed request, a node that is behind, a step not yet run | do not sign or execute; if the reasons show the contract unpaused or an order placed, the Deployer EOA first pauses it and checks `paused() == true`, and any order follows §9.4 steps 2-3; then abandon this deployment and restart from step 1 |
 | After acceptance (`LO_PHASE=post-accept`) | a wrong input, a failed request, a node that is behind | do not publish or unpause; pause from the Safe if unpaused, §9.4 for any order, then abandon |
 
-A run that ends with an error is a STOP too, with the same rule for its phase. The error message lists any problems found before the error; they still apply.
+A run that ends with an error is a STOP too, with the same rule for its phase. The error message lists any problems found before the error; they still apply. Errors show a node's or library's code and, for a few messages an operator acts on (such as `missing trie node` or `execution reverted`), a fixed label, never the message's own text: it can carry the RPC URL and its key.
 
 The script checks its inputs and the Safe file's schema before its first RPC request, and the RPC's chain id before anything else is read.
 
@@ -77,7 +78,7 @@ This rests on chain 207's finality (spec §2, F14): a block the network has deci
 
 ## Trust boundary
 
-The checks stop on an RPC answer that is erroring or malformed, on a node that is behind the deployment, and on answers that disagree within a run (a changed block hash, a latest block that goes back, one block hash at two heights, a deploy transaction whose block is not canonical). A node that is only behind the chain head is covered by the freshness step above. The checks cannot detect an RPC that lies consistently, giving answers that are wrong but agree with each other.
+The checks stop on an RPC answer that is erroring or malformed, on a node that is behind the deployment, and on answers that disagree within a run: in every run, a snapshot block whose hash changes before the end and a deploy transaction whose block is not canonical; and when validating a Safe file, between the snapshot and the latest block, a latest block that goes back or that carries the snapshot's hash at another height. A node that is only behind the chain head is covered by the freshness step above. The checks cannot detect an RPC that lies consistently, giving answers that are wrong but agree with each other.
 
 To cover that, repeat the read-only validation against a second, independently run chain-207 RPC with `LO_RPC_URL=<url>`: `safe-acceptance.ts` with `LO_SAFE_TX` set to the same file, and again with `LO_PHASE=post-accept` after execution. Act only if both pass. Never generate a second file this way. `deploy.ts` refuses `LO_RPC_URL` in send mode, so its checks read the network its signer sends to. An RPC node that #45 runs itself qualifies as the second RPC.
 

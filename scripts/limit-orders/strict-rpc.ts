@@ -18,11 +18,44 @@ export interface Transport {
   request(method: string, params: unknown[]): Promise<unknown>
 }
 
+// Node and transport messages are never shown: an endpoint, a proxy or a client library can echo any part of the URL,
+// which can hold credentials, in any encoding or case. An error shows its code and, for the few messages an operator
+// acts on, a fixed label.
+const LABELS: [RegExp, string][] = [
+  [/execution reverted/i, 'execution reverted'],
+  [/missing trie node/i, 'missing trie node'],
+  [/header not found|unknown block/i, 'block not found'],
+  [/insufficient funds/i, 'insufficient funds'],
+  [/nonce too low/i, 'nonce too low'],
+  [/replacement transaction underpriced/i, 'replacement transaction underpriced'],
+  [/already known/i, 'already known'],
+  [/timed? ?out/i, 'timed out'],
+  [/rate limit|too many requests/i, 'rate limited'],
+]
+
+/// A fixed label for a message, or 'message not shown': never any of the message's own text.
+export function messageLabel(message: unknown): string {
+  const text = String(message ?? '')
+  return LABELS.find(([re]) => re.test(text))?.[1] ?? 'message not shown'
+}
+
+/// An error's code, when it is a number or a plain identifier, or undefined.
+export function safeCode(e: any): string | number | undefined {
+  const c = e?.code
+  return typeof c === 'number' || (typeof c === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(c)) ? c : undefined
+}
+
+/// An error from a path that can carry the RPC URL (Node's HTTP client, the signer's provider): its code and a fixed
+/// label, never its message.
+export function describeError(e: any): string {
+  return `${safeCode(e) ?? 'no code'}: ${messageLabel(e?.message)}`
+}
+
 /// A JSON-RPC endpoint over HTTP(S). The URL can hold credentials, so errors never include it or any part of it, even
 /// when the endpoint echoes it back: a body that is not a JSON-RPC answer is never shown, a node's error and a
-/// transport error are shown with every part of the URL redacted, and a malformed or out-of-range endpoint-supplied
-/// value is shown only as its kind or length (see shown()). Well-formed values (hashes, addresses, return data) can
-/// appear in a check's problems: they are the diagnostics.
+/// transport error show only their code and a fixed label (describeError), and a malformed or out-of-range
+/// endpoint-supplied value is shown only as its kind or length (see shown()). Well-formed values (hashes, addresses,
+/// return data) can appear in a check's problems: they are the diagnostics.
 export function httpTransport(url: string, timeoutMs = 30_000): Transport {
   let u: URL
   try {
@@ -32,13 +65,6 @@ export function httpTransport(url: string, timeoutMs = 30_000): Transport {
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw Object.assign(new Error('RPC URL must be http or https'), { code: 'RPC_URL' })
   const lib = u.protocol === 'http:' ? http : https
-  // The host too (some providers put the key in a subdomain), and each path segment and query value on its own.
-  const parts = [...u.pathname.split('/'), ...[...u.searchParams.values()]]
-  const secrets = [u.href, u.host + u.pathname, u.host, u.hostname, u.pathname.length > 1 ? u.pathname : '', u.search, u.username, u.password, ...parts]
-    .flatMap((x) => [x, safeDecode(x)])
-    .filter((x) => x.length > 1)
-    .sort((a, b) => b.length - a.length)
-  const scrub = (text: string) => secrets.reduce((t, x) => t.split(x).join('<redacted>'), text).slice(0, 160)
   let nextId = 1
   const post = (body: string) =>
     new Promise<{ status: number; text: string }>((resolve, reject) => {
@@ -65,7 +91,7 @@ export function httpTransport(url: string, timeoutMs = 30_000): Transport {
       try {
         ;({ status, text } = await post(JSON.stringify({ jsonrpc: '2.0', id, method, params })))
       } catch (e: any) {
-        throw rpcError(method, `request failed: ${scrub(String(e?.message ?? e))}`, typeof e?.code === 'string' ? e.code : 'RPC_TRANSPORT')
+        throw rpcError(method, `request failed (${describeError(e)})`, safeCode(e) ?? 'RPC_TRANSPORT')
       }
       // A body that is not a JSON-RPC answer is never shown: only its size (it can echo the request URL in any form).
       if (status !== 200) throw rpcError(method, `HTTP ${status} (${text.length}-byte body not shown)`)
@@ -78,7 +104,10 @@ export function httpTransport(url: string, timeoutMs = 30_000): Transport {
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw rpcError(method, 'response is not one JSON-RPC object')
       if (body.jsonrpc !== '2.0') throw rpcError(method, 'response is not JSON-RPC 2.0')
       if (body.id !== id) throw rpcError(method, `response id ${shown(body.id)} != request id ${id}`)
-      if ('error' in body) throw rpcError(method, `error ${scrub(JSON.stringify(body.error) ?? 'null')}`, typeof body.error?.code === 'number' ? body.error.code : 'RPC_ERROR')
+      if ('error' in body) {
+        const code = typeof body.error?.code === 'number' ? body.error.code : undefined
+        throw rpcError(method, `error ${code ?? 'without a numeric code'}: ${messageLabel(body.error?.message)}`, code ?? 'RPC_ERROR')
+      }
       if (!('result' in body)) throw rpcError(method, 'response has no result')
       return body.result
     },

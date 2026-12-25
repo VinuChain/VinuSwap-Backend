@@ -13,7 +13,9 @@
 //       (docs/limit-orders/handover/README.md).
 //
 // LO_DEPLOY_TX is the deployment's transaction hash, which deploy.ts prints: every phase checks that this transaction
-// created the settlement from the audited creation code (handover-lib's deployTxChecks).
+// created the settlement from the audited creation code (handover-lib's deployTxChecks). LO_APPROVED_BYTECODE_HASH,
+// required in every phase as deploy.ts requires it, is the creation bytecode hash the audit (#28) approved: the run
+// refuses a checkout whose compiled hash differs, so "audited" means that hash, and the output prints it.
 //
 // Two outcomes, as §9.3 step 4 has: PASS, or STOP with the reasons (exit code 1). Every difference stops it, and so
 // does every read that fails or that strict-rpc.ts cannot vouch for. It refuses any RPC whose chain id is not 207. It
@@ -21,8 +23,8 @@
 import fs from 'fs'
 import path from 'path'
 import { ethers } from 'hardhat'
-import { CHAIN_ID, SafeTxFile, TEMPLATE_PATH as TEMPLATE, buildSafeTx, isTxHash, networkReader, safeFileProblems, stateChecks, validateSafeTx } from './handover-lib'
-import { StrictReader } from './strict-rpc'
+import { CHAIN_ID, SafeTxFile, TEMPLATE_PATH as TEMPLATE, artifactInfo, buildSafeTx, isTxHash, networkReader, safeFileProblems, stateChecks, validateSafeTx } from './handover-lib'
+import { StrictReader, safeCode } from './strict-rpc'
 
 export interface RunOptions {
   settlement: string
@@ -32,6 +34,7 @@ export interface RunOptions {
   phase?: 'pre-accept' | 'post-accept'
   chainId?: number // the chain the file must name: 207 (the default); the fork rehearsal passes its local chain id
   requireChainId?: number // refuse an RPC whose chain id differs, checked after the local checks (the CLI passes 207)
+  approvedBytecodeHash?: string // refuse a checkout whose creation bytecode hash differs, before any request (the CLI requires it)
 }
 
 export interface RunResult {
@@ -44,10 +47,19 @@ export interface RunResult {
   safeNonce?: string
   callOk?: boolean // eth_call of the acceptance from VinuSafe succeeded
   state?: unknown
+  bytecodeHash?: string // keccak256 of this checkout's creation bytecode, the code every check compares with
 }
 
 /// The script's whole behaviour, callable from the fork rehearsal. Returns ok = false on any failed check.
 export async function runSafeAcceptance(r: StrictReader, opts: RunOptions): Promise<RunResult> {
+  const { bytecodeHash } = await artifactInfo()
+  if (opts.approvedBytecodeHash !== undefined && opts.approvedBytecodeHash.toLowerCase() !== bytecodeHash.toLowerCase()) {
+    throw new Error(`this checkout's creation bytecode hash ${bytecodeHash} != LO_APPROVED_BYTECODE_HASH ${opts.approvedBytecodeHash || '(empty)'}: check out and compile the audited commit`)
+  }
+  return { ...(await run(r, opts)), bytecodeHash }
+}
+
+async function run(r: StrictReader, opts: RunOptions): Promise<RunResult> {
   const { settlement } = opts
   if (!settlement || !ethers.utils.isAddress(settlement)) throw new Error('set LO_SETTLEMENT to the deployed settlement address')
   if (!isTxHash(opts.deployTx)) throw new Error('set LO_DEPLOY_TX to the deployment transaction hash that deploy.ts printed')
@@ -94,7 +106,7 @@ const RERUN = {
   post: 'Only if every reason is a wrong input, a failed request or a node that is behind, fix that and run again, and act only on a run that passes.',
 }
 const FAILURE = {
-  pre: 'Otherwise follow §9.3 step 4: abandon this deployment and restart from step 1.',
+  pre: 'Otherwise follow §9.3 step 4: if the reasons show the contract unpaused or an order placed, the Deployer EOA first pauses it and checks paused() == true, and any order follows §9.4 steps 2-3; then abandon this deployment and restart from step 1.',
   post: 'Otherwise follow §9.3 step 4: pause from the Safe if unpaused, §9.4 for any order, then abandon.',
 }
 
@@ -118,9 +130,12 @@ async function main() {
   const phase = process.env.LO_PHASE ?? 'pre-accept' // only an unset LO_PHASE means the default; an empty one is refused
   if (phase !== 'pre-accept' && phase !== 'post-accept') throw new Error(`LO_PHASE=${phase}: set pre-accept (the default) or post-accept`)
   const post = phase === 'post-accept'
+  const approved = process.env.LO_APPROVED_BYTECODE_HASH
+  if (!approved) throw new Error('set LO_APPROVED_BYTECODE_HASH to the creation bytecode hash the audit (#28) approved, as deploy.ts requires')
   const reader = networkReader()
   const result = await runSafeAcceptance(reader, {
     requireChainId: CHAIN_ID,
+    approvedBytecodeHash: approved,
     settlement: process.env.LO_SETTLEMENT as string,
     deployTx: process.env.LO_DEPLOY_TX as string,
     safeTx: process.env.LO_SAFE_TX,
@@ -137,7 +152,9 @@ async function main() {
 
 if (require.main === module) {
   main().catch((e) => {
-    console.error(e)
+    // The message only, never the error object and its cause chain (handover-lib, signerCall).
+    const code = safeCode(e)
+    console.error(`${e?.message ?? String(e)}${code !== undefined ? ` (code ${code})` : ''}`)
     console.error(errorAdvice(process.env.LO_PHASE === 'post-accept'))
     process.exitCode = 1
   })

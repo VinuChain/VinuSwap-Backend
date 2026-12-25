@@ -6,7 +6,7 @@ import http from 'http'
 import { AddressInfo } from 'net'
 import { expect } from 'chai'
 import { utils } from 'ethers'
-import { StrictReader, Transport, eip1193Transport, httpTransport } from '../../scripts/limit-orders/strict-rpc'
+import { StrictReader, Transport, describeError, eip1193Transport, httpTransport, messageLabel } from '../../scripts/limit-orders/strict-rpc'
 
 const HASH = '0x' + 'ab'.repeat(32)
 const ADDR = '0x' + '11'.repeat(20)
@@ -51,7 +51,7 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
         ['HTTP 204', () => ({ status: 204, text: '' }), /HTTP 204/],
         ['another id', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id + 1, result: '0x' }) }), /response id \d+ != request id \d+/],
         ['id as a string', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: String(b.id), result: '0x' }) }), /response id a string of \d+ characters? != request id/],
-        ['an error with a result', (b) => ({ text: ok(b, { error: { code: -32000, message: 'execution reverted' } }) }), /error \{"code":-32000/],
+        ['an error with a result', (b) => ({ text: ok(b, { error: { code: -32000, message: 'execution reverted' } }) }), /^eth_call: error -32000: execution reverted$/],
         ['no result', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id }) }), /has no result/],
         ['no jsonrpc', (b) => ({ text: JSON.stringify({ id: b.id, result: '0x' }) }), /not JSON-RPC 2\.0/],
         ['a batch', (b) => ({ text: `[${ok(b)}]` }), /not one JSON-RPC object/],
@@ -77,7 +77,9 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       const cases: [string, (b: any) => { status?: number; text: string }, RegExp][] = [
         ['HTTP 500 body', (b) => ({ status: 500, text: echo(b) }), /^eth_blockNumber: HTTP 500 \(\d+-byte body not shown\)$/],
         ['non-JSON body', (b) => ({ text: echo(b) }), /^eth_blockNumber: response is not JSON \(\d+-byte body not shown\)$/],
-        ['error member', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -1, message: echo(b) } }) }), /^eth_blockNumber: error \{.*<redacted>/],
+        ['error member', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -1, message: echo(b) } }) }), /^eth_blockNumber: error -1: message not shown$/],
+        ['error member, labelled', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -32000, message: `missing trie node ${echo(b)}` } }) }), /^eth_blockNumber: error -32000: missing trie node$/],
+        ['error member, no code', (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: echo(b), message: echo(b) } }) }), /^eth_blockNumber: error without a numeric code: message not shown$/],
       ]
       // One request per case: its rejection must have the expected form and hold no part of the URL.
       const leakFree = async (p: Promise<unknown>, re: RegExp, label: string) => {
@@ -120,7 +122,26 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       }
       // A transport failure (nothing listens on port 9) names neither the host nor the key.
       const down = 'http://user:s3cret@127.0.0.1:9/key-abc123?token=t0k3n'
-      await leakFree(httpTransport(down).request('eth_blockNumber', []), /^eth_blockNumber: request failed: /, 'refused')
+      await leakFree(httpTransport(down).request('eth_blockNumber', []), /^eth_blockNumber: request failed \(ECONNREFUSED: message not shown\)$/, 'refused')
+      // Forms of a key that a node can echo other than as written (Opus B4): a query value with + or %2B, the Basic
+      // credentials in base64, a path in another case. The node's message is never shown, so none can appear.
+      const forms = [
+        [`${url}/x?key=AAbb+CCdd`, /AAbb|CCdd/i],
+        [`${url}/x?key=AAbb%2BCCdd`, /AAbb|CCdd/i],
+        [url.replace('http://', 'http://user:s3cretpw@') + '/x', new RegExp(`s3cretpw|${Buffer.from('user:s3cretpw').toString('base64')}`, 'i')],
+        [`${url}/KeyABC`, /keyabc/i],
+      ] as [string, RegExp][]
+      for (const [u, re] of forms) {
+        reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -32000, message: `invalid key AAbb+CCdd AAbb%2BCCdd ${Buffer.from('user:s3cretpw').toString('base64')} keyabc` } }) })
+        const e: any = await httpTransport(u).request('eth_chainId', []).then(() => expect.fail(u), (x) => x)
+        expect(e.message, u).to.equal('eth_chainId: error -32000: message not shown').and.not.match(re)
+      }
+      // The labels are fixed text; a message that matches one still shows none of its own text.
+      expect(messageLabel('Missing Trie Node 0xabc at https://k3y@rpc')).to.equal('missing trie node')
+      expect(messageLabel(undefined)).to.equal('message not shown')
+      expect(describeError(Object.assign(new Error('timeout at https://k3y@rpc'), { code: 'TIMEOUT' }))).to.equal('TIMEOUT: timed out')
+      expect(describeError(Object.assign(new Error('x'), { code: 'https://k3y@rpc' }))).to.equal('no code: message not shown')
+      expect(describeError(Object.assign(new Error('x'), { code: -32005 }))).to.equal('-32005: message not shown')
       // An unparsable URL or another scheme is refused without echoing the input.
       for (const bad of ['not a url key-abc123', 'ftp://user:s3cret@127.0.0.1/key-abc123', 'ws://127.0.0.1/key-abc123']) {
         let msg = ''
