@@ -4,15 +4,19 @@ require('solidity-docgen');
 import { HardhatUserConfig, subtask } from "hardhat/config";
 import { TASK_COMPILE_SOLIDITY_COMPILE_JOBS } from "hardhat/builtin-tasks/task-names";
 import "@nomiclabs/hardhat-ethers"
-import "./scripts/hardhat-tracer-guarded" // hardhat-tracer, with its provider start guarded (#72)
+const { tracerRequested } = require("./scripts/tracer-request")
+// hardhat-tracer (with its provider start guarded, #72) loads only when the command asks for tracing (--trace,
+// --v to --vvvv, its tasks: see scripts/tracer-request.js). Loaded, its VM hooks make the full suite take 2.6-2.9x as
+// long even when switched off (#121), so `npm test` and the CI shards run without it.
+if (tracerRequested(process.argv.slice(2))) require("./scripts/hardhat-tracer-guarded")
 import "@nomicfoundation/hardhat-toolbox"
 
 import "hardhat-contract-sizer"
 
-// hardhat-tracer re-reads every artifact after each compilation job, without waiting for the read. Hardhat compiles
-// jobs in parallel (the limit-order build adds one 0.8.26 job per source override), so that read can catch another
-// job's artifact half-written and leave the tracer's decoder rejected. Park the decoder while the jobs compile and
-// refresh it once, after every artifact is on disk.
+// When loaded, hardhat-tracer re-reads every artifact after each compilation job, without waiting for the read. Hardhat
+// compiles jobs in parallel (the limit-order build adds one 0.8.26 job per source override), so that read can catch
+// another job's artifact half-written and leave the tracer's decoder rejected. Park the decoder while the jobs compile
+// and refresh it once, after every artifact is on disk.
 subtask(TASK_COMPILE_SOLIDITY_COMPILE_JOBS).setAction(async (args, hre: any, runSuper) => {
     const decoder = hre.tracer?.decoder
     if (!decoder) {

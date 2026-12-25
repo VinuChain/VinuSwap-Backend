@@ -4,11 +4,11 @@
 //
 //   node .github/scripts/test-shards.js run <shard> <total> <report.json>
 //     Asks Hardhat for the files `npm test` would run (its own test-file discovery, so a new test file is picked up
-//     with no change here), assigns them to <total> shards, runs this shard's files with
-//     `npm test -- <files>` (the unsharded command, which turns hardhat-tracer off; see testScriptProblem) and writes
-//     <report.json>. Mocha runs with .github/scripts/shard-reporter.js (same output as the spec reporter), so the
-//     report also lists the files Mocha actually loaded and each file's time. Exits with the test run's exit code,
-//     or 1 if the run exited 0 without printing Mocha's summary or without writing the reporter's file.
+//     with no change here), assigns them to <total> shards, runs this shard's files with `npm test -- <files>` (the
+//     unsharded command, which runs without hardhat-tracer; see testScriptProblem) and writes <report.json>. Mocha runs
+//     with .github/scripts/shard-reporter.js (same output as the spec reporter), so the report also lists the files
+//     Mocha actually loaded and each file's time. Exits with the test run's exit code, or 1 if the run exited 0 without
+//     printing Mocha's summary or without writing the reporter's file.
 //
 //   node .github/scripts/test-shards.js verify <reports-dir>
 //     Reads every shard's report and fails unless each shard 1..total reported, all saw the same file list, every
@@ -36,40 +36,42 @@ const { spawn } = require('child_process')
 const os = require('os')
 
 const WEIGHTS = {
-  // Median seconds per file over five green sharded runs: 51766940790, 51767970562, 51773985745 and 51778149901 on
-  // 6319d41, and main's 51786080761 on 9ecf2b1 (after #86). Measured from the shard logs: a file runs from its first
-  // top-level suite line to the next file's (#91). The same file varies by up to ~40 s between runners.
-  'test/limit-orders/fee-floor.spec.ts': 107,
-  'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 104,
-  'test/core/UniswapV3Pool.swaps.spec.ts': 44, // #89: was 67 before loadFixture; scaled from run 51799054048 (53.6 s; report-guard 86.9 s there, weight 71)
-  'test/limit-orders/payout.spec.ts': 72,
-  'test/limit-orders/report-guard.spec.ts': 71,
-  'test/owner-actions/holder.spec.ts': 69,
-  'test/sdk.spec.ts': 27,
-  'test/core/UniswapV3Pool.spec.ts': 24,
-  'test/periphery/NonfungiblePositionManager.spec.ts': 21,
-  'test/periphery/SwapRouter.spec.ts': 16,
-  'test/pool.spec.ts': 16,
-  'test/owner-actions/states.spec.ts': 9,
-  'test/limit-orders/LimitOrderSettlement.spec.ts': 9,
-  'test/periphery/NonfungibleTokenPositionDescriptor.spec.ts': 11,
-  'test/limit-orders/LimitOrderSettlement.threats.spec.ts': 9,
-  'test/vinuswap-deltas.spec.ts': 8,
+  // Median seconds per file over three single-job runs of the whole suite without hardhat-tracer (#121): jobs
+  // 160169108211, 160169108544 and 160169108572 of run 51808912471, timed by the shard reporter (#122). Files under
+  // 1 s get 0.5. The same file varies by about half between runners (holder: 61-93 s).
+  'test/owner-actions/holder.spec.ts': 66,
+  'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 29.5,
+  'test/core/UniswapV3Pool.spec.ts': 16,
+  'test/limit-orders/report-guard.spec.ts': 13,
+  // Re-measured after #96 rewrote it: median of jobs in run 51820585805 (12.0, 11.1, 10.0 s).
+  'test/pool.spec.ts': 11,
+  'test/owner-actions/states.spec.ts': 10.5,
+  'test/periphery/NonfungiblePositionManager.spec.ts': 9,
+  'test/limit-orders/payout.spec.ts': 8.5,
+  'test/core/UniswapV3Pool.swaps.spec.ts': 7.5,
+  'test/limit-orders/fee-floor.spec.ts': 7.5,
+  'test/limit-orders/handover.spec.ts': 6.5,
+  'test/periphery/SwapRouter.spec.ts': 5.5,
+  'test/limit-orders/LimitOrderSettlement.spec.ts': 4,
+  'test/vinuswap-deltas.spec.ts': 3.5,
+  'test/limit-orders/LimitOrderSettlement.threats.spec.ts': 3,
+  'test/sdk.spec.ts': 3,
   'test/limit-orders/verify-input.spec.ts': 2,
-  'test/scripts.spec.ts': 2,
+  'test/core/UniswapV3Factory.spec.ts': 1.5,
+  'test/scripts.spec.ts': 1.5,
   'test/limit-orders/rpc-proxy.spec.ts': 1,
-  'test/core/UniswapV3Factory.spec.ts': 0.5,
+  'test/periphery/NonfungibleTokenPositionDescriptor.spec.ts': 1,
   'test/core/UniswapV3Router.spec.ts': 0.5,
   'test/deployment-records.spec.ts': 0.5,
   'test/limit-orders/LimitOrderSettlement.abi.spec.ts': 0.5,
+  'test/limit-orders/LimitOrderSettlement.fork.spec.ts': 0.5,
   'test/limit-orders/fork-helpers.spec.ts': 0.5,
-  'test/periphery/shared/formatSqrtRatioX96.spec.ts': 0.5,
-  'test/limit-orders/LimitOrderSettlement.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
-  'test/limit-orders/gas-report.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
-  // Added by #92 (times from its run 51760593939). Absent files are ignored.
-  'test/limit-orders/handover.spec.ts': 5,
+  'test/limit-orders/gas-report.fork.spec.ts': 0.5,
+  'test/limit-orders/handover.fork.spec.ts': 0.5,
   'test/limit-orders/strict-rpc.spec.ts': 0.5,
-  'test/limit-orders/handover.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
+  // #93 deletes this spec. Kept until then: only files that exist are looked up, so the entry is harmless after it,
+  // and without it the 0 s file would get the 15 s default.
+  'test/periphery/shared/formatSqrtRatioX96.spec.ts': 0.5,
 }
 const DEFAULT_SPEC_WEIGHT = 15 // an unknown file that looks like a test file
 const DEFAULT_OTHER_WEIGHT = 0.1 // helpers under test/ that Hardhat also loads (shared/, fixtures)
@@ -127,15 +129,19 @@ function counts(output) {
 // arguments of its own and no shell operators.
 const TEST_SCRIPT_RE = /^node scripts\/run_hardhat_with_ts_node_files\.js test(?:\s+--?[A-Za-z][\w-]*)*$/
 
-// It must also pass --disabletracer. With no flag, hardhat-tracer 3.4 is enabled at verbosity 0, which records and
-// prints nothing; but --disabletracer also overrides --trace and the -v flags, so a shard can't start tracing if one
-// of them is added to the script. A shard that traced every transaction ran several times slower, and its runner died
-// while tracing (shard 1 of run 51741546105, while sharding: #88 and #90).
+// It must also pass no flag that loads hardhat-tracer (scripts/tracer-request.js): hardhat.config.ts loads the plugin
+// only for those, and loaded, even switched off with --disabletracer, its hooks make the full suite take 2.6-2.9x as
+// long (#121). A shard that traced every transaction ran several times slower still, and its runner died while tracing
+// (shard 1 of run 51741546105, while sharding: #88 and #90). The shard reporter also checks, inside the test process,
+// that the plugin wasn't loaded, so verify catches it however it got loaded.
 function testScriptProblem(script) {
   if (typeof script === 'string' && TEST_SCRIPT_RE.test(script.trim())) {
-    if (script.trim().split(/\s+/).includes('--disabletracer')) return null
-    return `package.json "test" is ${JSON.stringify(script)}; the test shards need it to pass --disabletracer, so ` +
-      'hardhat-tracer stays off (see the note above testScriptProblem).'
+    // Required here, not at the top: the "Compile & test" job checks out only .github/scripts to run verify.
+    const { TRACER_FLAGS } = require('../../scripts/tracer-request')
+    const flags = script.trim().split(/\s+/).filter((a) => TRACER_FLAGS.includes(a))
+    if (flags.length === 0) return null
+    return `package.json "test" is ${JSON.stringify(script)}; ${flags.join(' ')} would load hardhat-tracer, and the ` +
+      'test shards must run without it (see the note above testScriptProblem).'
   }
   return `package.json "test" is ${JSON.stringify(script)}; the test shards need it to be the single Hardhat command ` +
     `(node scripts/run_hardhat_with_ts_node_files.js test [--flags]). Update TEST_SCRIPT_RE in ${rel(__filename)} ` +
@@ -216,7 +222,8 @@ async function run(shardArg, totalArg, reportFile) {
 function readTimes(file) {
   try {
     const t = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return Array.isArray(t.loaded) && t.seconds && typeof t.seconds === 'object' ? { loaded: t.loaded, seconds: t.seconds } : null
+    if (!Array.isArray(t.loaded) || !t.seconds || typeof t.seconds !== 'object') return null
+    return { loaded: t.loaded, seconds: t.seconds, tracerLoaded: t.tracerLoaded }
   } catch {
     return null
   }
@@ -231,6 +238,12 @@ function loadedProblems(r) {
     if (SPEC_RE.test(f) && !r.loaded.includes(f)) {
       problems.push(`shard ${r.shard} was assigned ${f}, but Mocha loaded no tests from it (no top-level describe or it)`)
     }
+  }
+  // #121: hardhat-tracer must not be loaded in a shard's test process (see scripts/tracer-request.js).
+  if (r.loaded.length > 0 && r.tracerLoaded !== false) {
+    problems.push(r.tracerLoaded
+      ? `shard ${r.shard} ran with hardhat-tracer loaded; the test shards must run without it (scripts/tracer-request.js)`
+      : `shard ${r.shard} did not report whether hardhat-tracer was loaded`)
   }
   for (const f of r.loaded) {
     if (typeof r.seconds?.[f] !== 'number') problems.push(`shard ${r.shard} reported no time for ${f} (none of its tests started)`)
@@ -322,7 +335,7 @@ async function main() {
   return 2
 }
 
-module.exports = { SHARD1_EXTRA, assign, weightOf, counts, verify, loadedProblems, readTimes, testScriptProblem, parseShardCount }
+module.exports = { WEIGHTS, SHARD1_EXTRA, assign, weightOf, counts, verify, loadedProblems, readTimes, testScriptProblem, parseShardCount }
 
 if (require.main === module) {
   main().then(

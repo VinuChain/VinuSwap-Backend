@@ -5,7 +5,10 @@
 //   seconds: for each loaded file Mocha ran or skipped tests in, the time they took: its top-level suites (hooks
 //            included) plus its bare top-level tests; skipped tests count as 0 s. A file Mocha neither ran nor skipped
 //            a test in (an empty describe, a grep that matches nothing) gets no time, and test-shards.js verify
-//            reports it.
+//            reports it;
+//   tracerLoaded: whether hardhat-tracer was loaded in this test process (its module in require.cache, or hre.tracer
+//            set). The shards must run without it (#121: its hooks make the full suite take 2.6-2.9x as long even
+//            switched off), and verify fails a shard unless this is false.
 // hardhat.config.ts selects this reporter only when TEST_SHARD_TIMES is set, so `npm test` is unchanged elsewhere.
 'use strict'
 
@@ -27,6 +30,10 @@ const { EVENT_RUN_BEGIN, EVENT_RUN_END, EVENT_SUITE_BEGIN, EVENT_SUITE_END, EVEN
   Mocha.Runner.constants
 
 const rel = (f) => path.relative(ROOT, f).split(path.sep).join('/')
+// Checked at the end of the run, so a spec or a late require that loads the plugin is caught too.
+const tracerLoaded = () =>
+  Object.keys(require.cache).some((k) => /[\\/]node_modules[\\/]hardhat-tracer[\\/]/.test(k)) ||
+  (global.hre !== undefined && global.hre.tracer !== undefined)
 
 class ShardReporter extends Mocha.reporters.Spec {
   constructor(runner, options) {
@@ -59,7 +66,7 @@ class ShardReporter extends Mocha.reporters.Spec {
     runner.on(EVENT_TEST_END, end)
     runner.once(EVENT_RUN_END, () => {
       const seconds = Object.fromEntries([...ms].map(([f, t]) => [f, Math.round(t / 100) / 10]))
-      fs.writeFileSync(OUT, JSON.stringify({ loaded, seconds }, null, 2) + '\n')
+      fs.writeFileSync(OUT, JSON.stringify({ loaded, seconds, tracerLoaded: tracerLoaded() }, null, 2) + '\n')
     })
   }
 }
