@@ -28,6 +28,9 @@ export function refuseSend(o: { rpcUrl?: string; chainId?: number; signerChainId
   return undefined
 }
 
+// The send can hang before any hash is known (handover-lib's sendStep): what to do then.
+export const HANG_BEFORE_HASH = "If this hangs or is interrupted before a hash is printed, it may have been broadcast: do not run send mode again; check the Deployer EOA's latest nonce and transactions on an explorer first (README step 1)."
+
 function stopIf(why: string | undefined) {
   if (why) throw new Error(`refusing to send: ${why}`)
 }
@@ -60,12 +63,14 @@ async function main() {
     })
   )
 
-  // Each hash is printed as soon as its transaction is sent, before its receipt (README step 1).
+  // A line before each send, and each hash as soon as its transaction is sent, before its receipt (README step 1).
+  console.log(`step 2: sending the deployment. ${HANG_BEFORE_HASH}`)
   const d = await deploy(signer, (s) => console.log(`step 2: sent the deployment of ${s.address} in ${s.txHash}; record this hash now`))
   console.log(`step 2: deployed ${d.address} in ${d.txHash} (block ${d.block})`)
   // Any failure from here on names the transaction it follows and what to do next (STEP2_ABANDON, STEP3_CHECK).
   await checkDeployment(reader, d, deployer, (reads) => console.log(JSON.stringify(reads, null, 2)))
 
+  console.log(`step 3: sending the nomination of ${EXPECTED.vinuSafe} to ${d.address}. ${HANG_BEFORE_HASH}`)
   const n = await nominate(signer, d.address, reader, (s) => console.log(`step 3: sent the nomination in ${s.txHash}; record this hash now`))
   console.log(`step 3: nominated ${EXPECTED.vinuSafe} in ${n.txHash} (block ${n.block})`)
   console.log(`next: LO_APPROVED_BYTECODE_HASH=${process.env.LO_APPROVED_BYTECODE_HASH} LO_SETTLEMENT=${d.address} LO_DEPLOY_TX=${d.txHash} npx hardhat run scripts/limit-orders/safe-acceptance.ts --network ${network.name}`)

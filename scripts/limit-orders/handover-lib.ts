@@ -114,7 +114,7 @@ export async function preDeployComparison(r: StrictReader, deployer: string) {
 /// Once the deployment is sent, send mode cannot resume: a rerun deploys a new contract (README step 1).
 export const STEP2_ABANDON = 'This run sent no nomination. Do not run send mode again to retry: it deploys a new contract. Abandon this deployment, which the Deployer EOA still owns, and restart from step 1. If the deployment\'s state is unknown, or the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks paused() == true, and any order follows spec §9.4 steps 2-3.'
 /// Once the nomination is sent.
-export const STEP3_CHECK = 'Do not run send mode again: it deploys a new contract. Check this nomination on an explorer: if it succeeded, continue with safe-acceptance.ts (step 4), whose checks require it; if not, abandon this deployment and restart from step 1.'
+export const STEP3_CHECK = "Do not run send mode again: it deploys a new contract. Check this nomination on an explorer. If it is still pending or not yet visible, it is undecided: wait until it is mined, or until the Deployer EOA's nonce is used by another transaction. If it succeeded, continue with safe-acceptance.ts (step 4), whose checks require it; if it failed or was replaced, abandon this deployment and restart from step 1."
 
 /// When a send fails without a hash, the transaction may still be on chain.
 export const MAYBE_SENT = "It may have been broadcast: before anything else, check the Deployer EOA's latest nonce and transactions on an explorer, and do not run send mode again until you know which."
@@ -139,7 +139,9 @@ export async function signerCall<T>(what: string, call: () => Promise<T>): Promi
 
 /// Sends a transaction. ethers broadcasts and then looks the transaction up: a failed lookup rejects with the hash in
 /// transactionHash, and a lost reply to the broadcast rejects with no hash. Either failure names what to do next: with
-/// a hash, the step's guidance; without one, MAYBE_SENT first, then what to do in each case.
+/// a hash, the step's guidance; without one, MAYBE_SENT first, then what to do in each case. The lookup has no time
+/// limit, so a node that accepted the transaction but never shows it makes the send hang with no hash: deploy.ts prints
+/// a line before each send saying what to do then (README step 1).
 export async function sendStep<T>(send: () => Promise<T>, what: string, next: string, notSent: string): Promise<T> {
   try {
     return await send()
@@ -431,9 +433,10 @@ function withFound(e: any, found: string[]) {
 // order was ever placed and that the contract is paused at that block. Past pauses, unpauses or ownership changes leave
 // nothing else behind, so event logs are not read.
 
-/// The §9.3 step 4 state checks, all at one snapshot block named by its hash (latest unless `at` gives a block number
-/// or snapshot): `deployTx`, the hash deploy.ts prints, created `settlement` from the audited creation code
-/// (deployTxChecks); the code is the audited artifact with the expected immutables (codeChecks); DEPLOY_BLOCK() is the
+/// The §9.3 step 4 state checks. First the deploy-transaction checks, by transaction hash and block height: `deployTx`,
+/// the hash deploy.ts prints, created `settlement` from the audited creation code in a canonical block
+/// (deployTxChecks). Then the code and state reads, all at one snapshot block named by its hash (latest unless `at`
+/// gives a block number or snapshot): the code is the audited artifact with the expected immutables (codeChecks); DEPLOY_BLOCK() is the
 /// creation's block; before acceptance owner = Deployer EOA and pendingOwner = VinuSafe, after it owner = VinuSafe and
 /// pendingOwner = 0; in both, paused and nextOrderId == 1. The snapshot block must still have the same hash at the end.
 /// Returns every problem found; a failed read throws, carrying the problems found before it.
@@ -473,8 +476,9 @@ export async function stateChecks(r: StrictReader, settlement: string, deployTx:
 }
 
 /// Validates a Safe acceptance file against a deployed settlement (§9.3 step 4, the ticket's acceptance criterion): the
-/// file's schema and every fixed value, the nonce rule and the safeTxHash, an eth_call of the call from the Safe, and
-/// the pre-accept state checks, all at one snapshot block. Returns every problem found (ok when there are none); a
+/// file's schema and every fixed value; then, at one snapshot block, the nonce rule and the safeTxHash and an eth_call
+/// of the call from the Safe; then the pre-accept state checks (the deploy-transaction checks, and the code and state
+/// reads at that snapshot block). Returns every problem found (ok when there are none); a
 /// failed read throws. The Safe nonce is read again at the latest block last, so a Safe transaction mined while the
 /// checks ran makes the file stale instead of passing; a latest block that went back, a latest block at a later height
 /// with the snapshot's hash, or a snapshot block that changed hash meanwhile, is a problem too. These latest-block

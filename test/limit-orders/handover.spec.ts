@@ -11,7 +11,7 @@ import { artifacts, ethers, network } from 'hardhat'
 import { utils } from 'ethers'
 import { TEMPLATE_PATH, SELECTORS, EXPECTED, MAYBE_SENT, STEP2_ABANDON, STEP2_NOT_SENT, STEP3_CHECK, artifactInfo, errorText, sendStep, signerCall, step3NotSent, checkDeployment, deploy, waitSent, creationData, deployTxChecks, nominate, postDeployReads, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
 import { advice, errorAdvice, runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
-import { refuseSend } from '../../scripts/limit-orders/deploy'
+import { HANG_BEFORE_HASH, refuseSend } from '../../scripts/limit-orders/deploy'
 import { StrictReader, Transport, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
 import { ProviderError } from 'hardhat/internal/core/providers/errors'
 import { deployStack } from './shared/fixture'
@@ -340,8 +340,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     let heads = 0
     const back = await validateSafeTx((await chain({ blockNumber: () => (heads++ < 1 ? 150 : 149) })).r, file(), template(), AT, { deployTx: TX })
     expect(back).to.deep.include({ ok: false, problems: ['the node went back: its latest block 149 precedes the snapshot block 150'] })
-    // A latest block that carries the snapshot's hash at another height stops the run (astra-loop S55, Astra S21): the
-    // snapshot is (150, A), and the latest block then says (151, A), so the nonce re-read would not be a later state.
+    // A latest block that carries the snapshot's hash at another height stops the run: the snapshot is (150, A), and
+    // the latest block then says (151, A), so the nonce re-read would not be a later state.
     let later = 0
     const twice = await validateSafeTx((await chain({ blockNumber: () => (later++ < 1 ? 150 : 151), blockHash: (n: number) => H(n === 151 ? 150 : n) })).r, file(), template(), AT, { deployTx: TX })
     expect(twice).to.deep.include({ ok: false, problems: [`block hash ${H(150)} names both block 150 and block 151`] })
@@ -436,6 +436,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const noHash = await fail(deploy(deploySend({})))
     expect(noHash.message).to.equal(`the deployment failed (SERVER_ERROR: message not shown). ${MAYBE_SENT} If it was broadcast: ${STEP2_ABANDON} ${STEP2_NOT_SENT}`)
     expect(STEP2_NOT_SENT).to.equal('If it was not broadcast, nothing is on chain: restart from step 1.')
+    // A sent nomination that is still pending is undecided: wait, never abandon or continue on it yet.
+    expect(STEP3_CHECK).to.match(/If it is still pending or not yet visible, it is undecided: wait until it is mined, or until the Deployer EOA's nonce is used by another transaction\./)
     const nominateSend = (extra: object) => ({ sendTransaction: async () => { throw leaky(extra) } }) as any
     const nHash = await fail(nominate(nominateSend({ transactionHash: H(9) }), AT, (await chain()).r))
     expect(nHash.message).to.equal(`the nomination of ${EXPECTED.vinuSafe} was sent in ${H(9)}, but the send did not complete (SERVER_ERROR: message not shown). ${STEP3_CHECK}`)
@@ -448,6 +450,9 @@ describe('LimitOrderSettlement handover artefacts', function () {
       expect(x.cause).to.equal(undefined)
     }
     expect(await sendStep(async () => 'sent', 'x', 'next', 'not sent')).to.equal('sent')
+    // The send can hang with no hash (ethers polls for the transaction with no time limit): deploy.ts says before each
+    // send what to do then.
+    expect(HANG_BEFORE_HASH).to.equal("If this hangs or is interrupted before a hash is printed, it may have been broadcast: do not run send mode again; check the Deployer EOA's latest nonce and transactions on an explorer first (README step 1).")
     // The signer's own calls (its address, its chain id) are made safe the same way, and the CLIs print an error as its
     // message and code only.
     const sc = await fail(signerCall("the signer's chain id", async () => { throw leaky({}) }))
