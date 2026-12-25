@@ -124,7 +124,7 @@ describe('owner-actions packet per chain state (offline)', function () {
         const rows: [string, 'start' | 'ownership', State, Record<string, number>][] = [
             ['before the migration (the approved batch)', 'start', { table: 'A' }, { [F01]: N, [F01ALT]: N }],
             ['before the migration', 'ownership', { table: 'A' }, { [F01]: N, [F01ALT]: N }],
-            ['after step 1 with the table-B canary (also after step 2, mid-batch, migration complete)', 'start', { table: 'B', canary: 'B' }, { [on(0, P1)]: N, [on(1, P2)]: N + 1 }],
+            ['after step 1 with the table-B canary (also after step 2, mid-batch, migration complete, restart after shutdown)', 'start', { table: 'B', canary: 'B' }, { [on(0, P1)]: N, [on(1, P2)]: N + 1 }],
             ['after step 1 with the table-B canary', 'ownership', { table: 'B', canary: 'B' }, {}],
             ['after the table-A canary: 01b (table B) before any ON file', 'start', { table: 'A', canary: 'A' }, { [F01B]: N }],
             ['after the table-A canary', 'ownership', { table: 'A', canary: 'A' }, {}],
@@ -153,8 +153,6 @@ describe('owner-actions packet per chain state (offline)', function () {
             expect(r.nonces, name).to.deep.equal(want)
             agree('stop', s, r)
         }
-        // after shutdown a start switches both pools on again
-        expect((await plan('start', { table: 'B', canary: 'B' })).nonces).to.deep.equal({ [on(0, P1)]: N, [on(1, P2)]: N + 1 })
     })
 
     it('audit.ts refuses a stop batch that switches off the wrong pools, and records the state each canary file leaves', () => {

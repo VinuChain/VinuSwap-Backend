@@ -580,9 +580,11 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                 ]
                 for (const [label, opts, balances] of states) {
                     const st = (on: [boolean, boolean]) => ({ ...fork('B', on, opts), vinu: balances })
-                    // OFF is judged from the override and from the OFM default it falls back to (NoDiscount)
-                    const wrongDefault = { ...st([false, false]), ofm: { owner: SAFE, defaultFeeManager: TD2, overrides: {} } }
-                    holds(label, off, st([false, false]), [[st([true, false]), OVR(P1)], [wrongDefault, /^FAIL OFM\.defaultFeeManager/]])
+                    // OFF is judged from the override, the OFM default it falls back to (NoDiscount), and the fee that default charges:
+                    // P2 holds VINU here, so TieredDiscount #2 as the default would discount it
+                    const wrongDefault = { ...st([false, false]), vinu: { ...balances, [P2]: vinu(20) }, ofm: { owner: SAFE, defaultFeeManager: TD2, overrides: {} } }
+                    holds(label, off, st([false, false]), [[st([true, false]), OVR(P1)], [wrongDefault, /^FAIL OFM\.defaultFeeManager/],
+                        [wrongDefault, new RegExp(`^FAIL pool ${P2} \\(expected OFF\\): OFM\\.computeFee`)]])
                 }
             })
         })
