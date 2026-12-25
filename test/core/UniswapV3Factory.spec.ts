@@ -1,5 +1,5 @@
-import { Wallet } from 'ethers'
 import { ethers } from 'hardhat'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { expect } from 'chai'
 import { FeeAmount, TICK_SPACINGS } from './shared/utilities'
 
@@ -12,7 +12,7 @@ const TEST_ADDRESSES: [string, string] = [
 
 
 describe('UniswapV3Factory', () => {
-  let wallet: Wallet, other: Wallet
+  let wallet: SignerWithAddress, other: SignerWithAddress
 
   let factory: any
   let noDiscount : any
@@ -23,7 +23,7 @@ describe('UniswapV3Factory', () => {
   })
 
   beforeEach('deploy factory', async () => {
-    [wallet, other] = await (ethers as any).getSigners()
+    [wallet, other] = await ethers.getSigners()
     const factoryFactory = await ethers.getContractFactory('VinuSwapFactory')
     factory = await factoryFactory.deploy()
   })

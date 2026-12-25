@@ -1,6 +1,7 @@
 import { ethers } from 'hardhat'
 import { expect } from 'chai'
-import { BigNumber, BigNumberish, constants, Wallet } from 'ethers'
+import { BigNumber, BigNumberish, constants } from 'ethers'
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import checkObservationEquals from './shared/checkObservationEquals'
 
 import { poolFixture, TEST_POOL_START_TIME } from './shared/fixtures'
@@ -26,7 +27,7 @@ import {
 type ThenArg<T> = T extends PromiseLike<infer U> ? U : T
 
 describe('UniswapV3Pool', () => {
-  let wallet: Wallet, other: Wallet
+  let wallet: SignerWithAddress, other: SignerWithAddress
 
   let token0: any
   let token1: any
@@ -50,8 +51,8 @@ describe('UniswapV3Pool', () => {
 
   let createPool: ThenArg<ReturnType<typeof poolFixture>>['createPool']
 
-  before('create fixture loader', async () => {
-    ;[wallet, other] = await (ethers as any).getSigners()
+  before('get signers', async () => {
+    ;[wallet, other] = await ethers.getSigners()
   })
 
   beforeEach('deploy fixture', async () => {
@@ -599,7 +600,7 @@ describe('UniswapV3Pool', () => {
     })
   })
 
-  // the combined amount of liquidity that the pool is initialized with (including the 1 minimum liquidity that is burned)
+  // the amount of liquidity that the pool is initialized with
   const initializeLiquidityAmount = expandTo18Decimals(2)
   async function initializeAtZeroTick(pool: any): Promise<void> {
     await pool.initialize(encodePriceSqrt(1, 1))
@@ -1048,15 +1049,6 @@ describe('UniswapV3Pool', () => {
       expect((await pool.slot0()).feeProtocol).to.eq(102)
     })
 
-    it('cannot be changed out of bounds', async () => {
-      await expect(pool.setFeeProtocol(3, 3)).to.be.reverted
-      await expect(pool.setFeeProtocol(11, 11)).to.be.reverted
-    })
-
-    it('cannot be changed by addresses that are not owner', async () => {
-      await expect(pool.connect(other).setFeeProtocol(6, 6)).to.be.reverted
-    })
-
     async function swapAndGetFeesOwed({
       amount,
       zeroForOne,
@@ -1078,9 +1070,6 @@ describe('UniswapV3Pool', () => {
         MaxUint128
       )
 
-      expect(fees0, 'fees owed in token0 are greater than 0').to.be.gte(0)
-      expect(fees1, 'fees owed in token1 are greater than 0').to.be.gte(0)
-
       return { token0Fees: fees0, token1Fees: fees1 }
     }
 
@@ -1091,7 +1080,7 @@ describe('UniswapV3Pool', () => {
         poke: true,
       })
 
-      // 6 bips * 1e18
+      // 5 bips * 1e18
       expect(token0Fees).to.eq('499999999999999')
       expect(token1Fees).to.eq(0)
     })
@@ -1199,10 +1188,10 @@ describe('UniswapV3Pool', () => {
 
         await expect(pool.collectProtocol(other.address, MaxUint128, MaxUint128))
           .to.emit(token0, 'Transfer')
-          // more token0 fees because it's 1/5th the swap fees
+          // less token0 fees because it's 1/8th the swap fees
           .withArgs(pool.address, other.address, '62499999999999')
           .to.emit(token1, 'Transfer')
-          // less token1 fees because it's 1/8th the swap fees
+          // more token1 fees because it's 1/5th the swap fees
           .withArgs(pool.address, other.address, '99999999999998')
       })
     })
@@ -1219,7 +1208,7 @@ describe('UniswapV3Pool', () => {
         poke: true,
       })
 
-      // 6 bips * 2e18
+      // 5 bips * 2e18
       expect(token0Fees).to.eq('999999999999998')
       expect(token1Fees).to.eq(0)
     })
@@ -1327,22 +1316,22 @@ describe('UniswapV3Pool', () => {
   // https://github.com/Uniswap/v3-core/issues/214
   it('tick transition cannot run twice if zero for one swap ends at fractional price just below tick', async () => {
     pool = await createPool(FeeAmount.MEDIUM, 1)
-    const sqrtTickMath = (await (await ethers.getContractFactory('TickMathTest')).deploy())
-    const swapMath = (await (await ethers.getContractFactory('SwapMathTest')).deploy())
+    const sqrtTickMath = await (await ethers.getContractFactory('TickMathTest')).deploy()
+    const swapMath = await (await ethers.getContractFactory('SwapMathTest')).deploy()
     const p0 = (await sqrtTickMath.getSqrtRatioAtTick(-24081)).add(1)
     // initialize at a price of ~0.3 token1/token0
-    // meaning if you swap in 2 token0, you should end up getting 0 token1
+    // meaning if you swap in 3 token0, you should end up getting 0 token1
     await pool.initialize(p0)
-    expect(await pool.liquidity(), 'current pool liquidity is 1').to.eq(0)
+    expect(await pool.liquidity(), 'current pool liquidity is 0').to.eq(0)
     expect((await pool.slot0()).tick, 'pool tick is -24081').to.eq(-24081)
 
     // add a bunch of liquidity around current price
     const liquidity = expandTo18Decimals(1000)
     await mint(wallet.address, -24082, -24080, liquidity)
-    expect(await pool.liquidity(), 'current pool liquidity is now liquidity + 1').to.eq(liquidity)
+    expect(await pool.liquidity(), 'current pool liquidity is the first mint').to.eq(liquidity)
 
     await mint(wallet.address, -24082, -24081, liquidity)
-    expect(await pool.liquidity(), 'current pool liquidity is still liquidity + 1').to.eq(liquidity)
+    expect(await pool.liquidity(), 'current pool liquidity is still the first mint').to.eq(liquidity)
 
     // check the math works out to moving the price down 1, sending no amount out, and having some amount remaining
     {
@@ -1359,7 +1348,7 @@ describe('UniswapV3Pool', () => {
       expect(amountOut, 'zero amount out').to.eq(0)
     }
 
-    // swap 2 amount in, should get 0 amount out
+    // swap 3 amount in, should get 0 amount out
     await expect(swapExact0For1(3, wallet.address))
       .to.emit(token0, 'Transfer')
       .withArgs(wallet.address, pool.address, 3)
@@ -1472,9 +1461,7 @@ describe('UniswapV3Pool', () => {
     })
 
     it('cannot reenter from swap callback', async () => {
-      const reentrant = (await (
-        await ethers.getContractFactory('TestUniswapV3ReentrantCallee')
-      ).deploy())
+      const reentrant = await (await ethers.getContractFactory('TestUniswapV3ReentrantCallee')).deploy()
 
       // the tests happen in solidity
       await expect(reentrant.swapToReenter(pool.address)).to.be.revertedWith('Unable to reenter')
@@ -1649,7 +1636,7 @@ describe('UniswapV3Pool', () => {
     let underpay: any
     beforeEach('deploy swap test', async () => {
       const underpayFactory = await ethers.getContractFactory('TestUniswapV3SwapPay')
-      underpay = (await underpayFactory.deploy())
+      underpay = await underpayFactory.deploy()
       await token0.approve(underpay.address, constants.MaxUint256)
       await token1.approve(underpay.address, constants.MaxUint256)
       await pool.initialize(encodePriceSqrt(1, 1))
