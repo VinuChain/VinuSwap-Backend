@@ -66,7 +66,7 @@ The fee manager is called during swaps:
 
 ```solidity
 // Inside VinuSwapPool.swap()
-uint24 effectiveFee = IFeeManager(feeManager).computeFee(fee);
+uint24 actualFee = IFeeManager(feeManager).computeFee(fee);
 ```
 
 ### 2. Owner-Only Pool Creation
@@ -104,47 +104,13 @@ Each pool stores these values immutably at deployment:
 
 ## Pool State Variables
 
-### Slot0
-
-The primary state slot containing current pool status:
-
-```solidity
-struct Slot0 {
-    uint160 sqrtPriceX96;         // Current √price in Q64.96
-    int24 tick;                   // Current tick
-    uint16 observationIndex;      // Oracle array index
-    uint16 observationCardinality;     // Oracle array size
-    uint16 observationCardinalityNext; // Next oracle size
-    uint8 feeProtocol;            // Protocol fee (packed)
-    bool unlocked;                // Reentrancy lock
-}
-```
-
-### Global Fee Accumulators
-
-```solidity
-uint256 feeGrowthGlobal0X128;  // Token0 fees per unit liquidity
-uint256 feeGrowthGlobal1X128;  // Token1 fees per unit liquidity
-```
-
-### Protocol Fees
-
-```solidity
-uint128 protocolFees.token0;   // Uncollected protocol fees
-uint128 protocolFees.token1;
-```
-
-### Liquidity
-
-```solidity
-uint128 liquidity;  // Current in-range liquidity
-```
+See [VinuSwapPool state variables](pool.md#state-variables).
 
 ## Security Features
 
 ### Reentrancy Protection
 
-All state-changing functions are protected:
+Every pool state change takes the lock, except the one-time `initialize`. `swap` does it inline; the other functions use this modifier:
 
 ```solidity
 modifier lock() {
@@ -195,18 +161,7 @@ modifier noDelegateCall() {
 
 ## Error Messages
 
-| Error | Meaning |
-|-------|---------|
-| `LOK` | Reentrancy detected |
-| `TLU` | tickLower >= tickUpper |
-| `TLM` | tickLower < MIN_TICK |
-| `TUM` | tickUpper > MAX_TICK |
-| `AI` | Pool already initialized |
-| `M0` | Mint amount cannot be 0 |
-| `AS` | Amount specified cannot be 0 |
-| `IIA` | Invalid input amount |
-| `SPL` | sqrtPriceLimit invalid |
-| `L` | Liquidity overflow |
+See [VinuSwapPool error codes](pool.md#error-codes).
 
 ## Next Steps
 

@@ -59,16 +59,13 @@ function uniswapV3SwapCallback(
 
     SwapCallbackData memory data = abi.decode(_data, (SwapCallbackData));
 
-    // Verify this callback is from a legitimate pool
-    CallbackValidation.verifyCallback(factory, data.poolKey);
+    (address tokenIn, address tokenOut, uint24 fee) = data.path.decodeFirstPool();
 
-    // Safe to proceed - transfer tokens to pool
-    if (amount0Delta > 0) {
-        pay(data.poolKey.token0, data.payer, msg.sender, uint256(amount0Delta));
-    }
-    if (amount1Delta > 0) {
-        pay(data.poolKey.token1, data.payer, msg.sender, uint256(amount1Delta));
-    }
+    // Verify this callback is from a legitimate pool
+    CallbackValidation.verifyCallback(factory, tokenIn, tokenOut, fee);
+
+    // Safe to proceed: pay the pool, or start the next hop of an exact output swap
+    // ...
 }
 ```
 
@@ -106,27 +103,6 @@ Without callback validation, an attacker could:
 The validation ensures:
 - `msg.sender` matches the computed pool address
 - The pool was deployed by the legitimate factory
-
-## Implementation
-
-```solidity
-library CallbackValidation {
-    function verifyCallback(
-        address factory,
-        address tokenA,
-        address tokenB,
-        uint24 fee
-    ) internal view returns (IUniswapV3Pool pool) {
-        pool = IUniswapV3Pool(
-            PoolAddress.computeAddress(
-                factory,
-                PoolAddress.getPoolKey(tokenA, tokenB, fee)
-            )
-        );
-        require(msg.sender == address(pool));
-    }
-}
-```
 
 ## Related
 

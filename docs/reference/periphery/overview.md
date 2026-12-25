@@ -149,7 +149,7 @@ Simulates swaps to return expected amounts.
 - Quote exact input amounts
 - Quote exact output amounts
 - Returns price after swap
-- Estimates gas cost (ticks crossed)
+- Returns a gas estimate and the number of ticks crossed
 
 [Full Reference →](quoter.md)
 
@@ -168,7 +168,7 @@ Generates NFT metadata and SVG visualizations.
 
 ### Deadline Protection
 
-All state-changing operations accept a deadline:
+Swaps, `mint`, `increaseLiquidity`, `decreaseLiquidity` and `lock` take a deadline:
 
 ```javascript
 const deadline = Math.floor(Date.now() / 1000) + 60 * 20; // 20 minutes
@@ -180,6 +180,7 @@ await router.exactInputSingle({ ...params, deadline });
 Specify minimum output (exact input) or maximum input (exact output):
 
 ```javascript
+// Example for a quote of 1:1 between two 18-decimal tokens
 // Exact input: specify minimum output
 await router.exactInputSingle({
     ...params,
@@ -209,46 +210,36 @@ await router.multicall(calls);
 
 ### VC Handling
 
-The periphery contracts handle VC automatically:
+The router wraps VC sent with the call and unwraps WVC on request. Each needs a multicall: VC or WVC left in the router between transactions can be taken by anyone.
 
 ```javascript
-// Send VC with the transaction
-await router.exactInputSingle(
-    { ...params, tokenIn: WVC },
-    { value: amountIn }
+const encode = (name, args) => router.interface.encodeFunctionData(name, args);
+
+// Pay with VC: refundETH returns whatever the swap did not use
+await router.multicall(
+    [
+        encode('exactInputSingle', [{ ...params, tokenIn: WVC }]),
+        encode('refundETH')
+    ],
+    { value: params.amountIn }
 );
 
-// Receive VC from swap
-await router.exactInputSingle({
-    ...params,
-    tokenOut: WVC,
-    recipient: ADDRESS_ZERO // Indicates unwrap
-});
-await router.unwrapWETH9(amountOutMinimum, recipientAddress);
+// Receive VC: the zero recipient keeps the WVC in the router for unwrapWETH9
+await router.multicall([
+    encode('exactInputSingle', [{
+        ...params,
+        tokenOut: WVC,
+        recipient: ethers.constants.AddressZero
+    }]),
+    encode('unwrapWETH9', [params.amountOutMinimum, recipientAddress])
+]);
 ```
 
 ## VinuSwap Extensions
 
 ### Position Locking
 
-The NonfungiblePositionManager adds position locking:
-
-```javascript
-// Lock position until timestamp
-await positionManager.lock(
-    tokenId,
-    lockUntil,  // Unix timestamp
-    deadline
-);
-
-// Locked positions cannot:
-// - decreaseLiquidity()
-// - burn()
-
-// Locked positions can still:
-// - collect() fees
-// - increaseLiquidity()
-```
+`NonfungiblePositionManager.lock` blocks `decreaseLiquidity` until a timestamp; it cannot be undone or shortened. See [lock](position-manager.md#lock) and the [Position Locking guide](../../guides/position-locking.md).
 
 ## Security Considerations
 
@@ -256,9 +247,7 @@ await positionManager.lock(
 
 2. **Slippage**: Set appropriate minimums/maximums based on market conditions.
 
-3. **Recipient**: Use `address(0)` for ETH unwrapping, actual address for tokens.
-
-4. **Permit Signatures**: Verify permit parameters carefully to prevent replay attacks.
+3. **Recipient**: `address(0)` sends the output to the router. Use it only together with `unwrapWETH9` or `sweepToken` in the same multicall.
 
 ## Next Steps
 

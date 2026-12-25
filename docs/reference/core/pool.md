@@ -128,12 +128,12 @@ Sets the initial price for the pool. Can only be called once.
 **Events Emitted:**
 - `Initialize(sqrtPriceX96, tick)`
 
-**Example:**
+The factory owner on VinuChain is the Controller, and `Controller.createPool` and `createStandardPool` initialize the pool they create. Only a pool created without a price needs a separate call, sent by the Controller owner:
 
 ```javascript
-// Initialize at price 1.0 (token0 = token1)
-const sqrtPriceX96 = BigNumber.from(2).pow(96);
-await pool.initialize(sqrtPriceX96);
+// Raw price 1.0 (one unit of token1 per unit of token0)
+const sqrtPriceX96 = ethers.BigNumber.from(2).pow(96);
+await controller.initialize(poolAddress, sqrtPriceX96);
 ```
 
 ---
@@ -337,6 +337,7 @@ function increaseObservationCardinalityNext(uint16 observationCardinalityNext)
     external
     override
     lock
+    noDelegateCall
 ```
 
 Increases the oracle's capacity to store more observations.
@@ -354,7 +355,7 @@ Increases the oracle's capacity to store more observations.
 ### setFeeProtocol
 
 ```solidity
-function setFeeProtocol(uint8 feeProtocol0, uint8 feeProtocol1) external override lock
+function setFeeProtocol(uint8 feeProtocol0, uint8 feeProtocol1) external override lock onlyFactoryOwner
 ```
 
 Sets the protocol fee percentage.
@@ -387,7 +388,7 @@ function collectProtocol(
     address recipient,
     uint128 amount0Requested,
     uint128 amount1Requested
-) external override lock returns (uint128 amount0, uint128 amount1)
+) external override lock onlyFactoryOwner returns (uint128 amount0, uint128 amount1)
 ```
 
 Collects accumulated protocol fees.
@@ -500,7 +501,7 @@ event CollectProtocol(
 
 | Code | Meaning |
 |------|---------|
-| `LOK` | Locked - reentrancy detected |
+| `LOK` | Locked: reentrant call, or the pool is not initialized |
 | `TLU` | Tick lower >= tick upper |
 | `TLM` | Tick lower < MIN_TICK |
 | `TUM` | Tick upper > MAX_TICK |
@@ -508,9 +509,19 @@ event CollectProtocol(
 | `M0` | Insufficient token0 transferred in mint callback |
 | `M1` | Insufficient token1 transferred in mint callback |
 | `AS` | Amount specified is 0 |
-| `IIA` | Invalid input amount |
+| `IIA` | Insufficient input token transferred in swap callback |
 | `SPL` | Invalid sqrt price limit |
-| `L` | Liquidity overflow |
+| `IFV` | The fee manager returned more than the pool `fee` |
+| `LO` | Liquidity on a tick exceeds `maxLiquidityPerTick` |
+| `LS` | Liquidity underflow, such as burning more than the position holds |
+| `LA` | Liquidity overflow |
+| `NP` | `burn` with a zero `amount` on a position without liquidity |
+| `I` | `observe` on a pool that is not initialized |
+| `OLD` | `observe` asked for a time before the oldest observation |
+| `R` | `initialize` price outside the valid range |
+| `TF` | Token transfer out of the pool failed |
+
+`mint` with a zero `amount`, a tick that is not a multiple of `tickSpacing`, an out-of-range `setFeeProtocol` value and calls from anyone but the factory owner to owner-only functions revert without a message.
 
 ## Constants
 

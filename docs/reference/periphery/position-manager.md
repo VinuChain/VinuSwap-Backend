@@ -107,21 +107,41 @@ struct MintParams {
 **Example:**
 
 ```javascript
+// Range of 100 tick spacings on each side of the current price
+const { tick } = await pool.slot0();
+const tickSpacing = await pool.tickSpacing();  // 60 for the live 0.3% pools
+const center = Math.round(tick / tickSpacing) * tickSpacing;
+
 const params = {
     token0: USDT,           // Must be sorted
     token1: WVC,
     fee: 3000,
-    tickLower: -60000,      // Must be divisible by tickSpacing
-    tickUpper: 60000,
-    amount0Desired: ethers.utils.parseUnits('1000', 6),
-    amount1Desired: ethers.utils.parseEther('0.5'),
-    amount0Min: 0,
+    tickLower: center - 100 * tickSpacing,  // Must be divisible by tickSpacing
+    tickUpper: center + 100 * tickSpacing,
+    amount0Desired: ethers.utils.parseUnits('100', 6),
+    amount1Desired: ethers.utils.parseEther('200'),
+    amount0Min: 0,          // Only for the preview below
     amount1Min: 0,
     recipient: userAddress,
     deadline: Math.floor(Date.now() / 1000) + 1800
 };
 
-const { tokenId, liquidity, amount0, amount1 } = await positionManager.mint(params);
+// Preview with eth_call (needs both approvals), then accept at most the previewed
+// amounts and at least 0.5% less
+const withSlippage = (amount) => amount.mul(995).div(1000);
+const preview = await positionManager.callStatic.mint(params);
+const tx = await positionManager.mint({
+    ...params,
+    amount0Desired: preview.amount0,
+    amount1Desired: preview.amount1,
+    amount0Min: withSlippage(preview.amount0),
+    amount1Min: withSlippage(preview.amount1)
+});
+
+// The transaction returns no values; read them from the event
+const receipt = await tx.wait();
+const { tokenId, liquidity, amount0, amount1 } =
+    receipt.events.find((e) => e.event === 'IncreaseLiquidity').args;
 ```
 
 ---
@@ -167,6 +187,7 @@ function decreaseLiquidity(DecreaseLiquidityParams calldata params)
     external
     payable
     override
+    isAuthorizedForToken(params.tokenId)
     checkDeadline(params.deadline)
     returns (uint256 amount0, uint256 amount1)
 ```
@@ -207,6 +228,7 @@ function collect(CollectParams calldata params)
     external
     payable
     override
+    isAuthorizedForToken(params.tokenId)
     returns (uint256 amount0, uint256 amount1)
 ```
 
@@ -235,15 +257,18 @@ struct CollectParams {
 **Example:**
 
 ```javascript
+const MAX_UINT128 = ethers.BigNumber.from(2).pow(128).sub(1);
+
 // Collect all owed tokens
-const params = {
+const tx = await positionManager.collect({
     tokenId: positionId,
     recipient: userAddress,
-    amount0Max: ethers.constants.MaxUint128,
-    amount1Max: ethers.constants.MaxUint128
-};
+    amount0Max: MAX_UINT128,
+    amount1Max: MAX_UINT128
+});
 
-const { amount0, amount1 } = await positionManager.collect(params);
+const receipt = await tx.wait();
+const { amount0, amount1 } = receipt.events.find((e) => e.event === 'Collect').args;
 ```
 
 ---
@@ -251,7 +276,7 @@ const { amount0, amount1 } = await positionManager.collect(params);
 ### burn
 
 ```solidity
-function burn(uint256 tokenId) external payable override
+function burn(uint256 tokenId) external payable override isAuthorizedForToken(tokenId)
 ```
 
 Burns a position NFT.
@@ -270,7 +295,7 @@ function lock(
     uint256 tokenId,
     uint256 lockedUntil,
     uint256 deadline
-) external checkDeadline(deadline)
+) external override isAuthorizedForToken(tokenId) checkDeadline(deadline)
 ```
 
 **VinuSwap Extension**
@@ -451,115 +476,72 @@ event Lock(
 ### Create Position with VC
 
 ```javascript
-// Token0 is WVC
-const params = {
-    token0: WVC,
-    token1: USDT,
-    fee: 3000,
-    tickLower: -60000,
-    tickUpper: 60000,
-    amount0Desired: ethers.utils.parseEther('1'),
-    amount1Desired: ethers.utils.parseUnits('2000', 6),
-    amount0Min: 0,
-    amount1Min: 0,
-    recipient: userAddress,
-    deadline: deadline
+// USDT sorts below WVC, so the VC amount is amount1Desired.
+// params, withSlippage: as in the mint example above.
+const value = params.amount1Desired;
+const preview = await positionManager.callStatic.mint(params, { value });
+const mintParams = {
+    ...params,
+    amount0Desired: preview.amount0,
+    amount1Desired: preview.amount1,
+    amount0Min: withSlippage(preview.amount0),
+    amount1Min: withSlippage(preview.amount1)
 };
 
-// Send VC with transaction
-await positionManager.mint(params, { value: params.amount0Desired });
+// mint wraps only the VC it needs. refundETH in the same multicall returns the
+// rest; otherwise anyone could take it.
+await positionManager.multicall(
+    [
+        positionManager.interface.encodeFunctionData('mint', [mintParams]),
+        positionManager.interface.encodeFunctionData('refundETH')
+    ],
+    { value }
+);
 ```
 
 ### Remove All Liquidity
 
 ```javascript
-// Get current position
-const position = await positionManager.positions(tokenId);
+const MAX_UINT128 = ethers.BigNumber.from(2).pow(128).sub(1);
 
-// Decrease full liquidity
-await positionManager.decreaseLiquidity({
-    tokenId,
-    liquidity: position.liquidity,
-    amount0Min: 0,
-    amount1Min: 0,
-    deadline
+// Decrease full liquidity (reverts 'Locked' while the position is locked).
+// The zero minimums are only for the eth_call preview.
+const { liquidity } = await positionManager.positions(tokenId);
+const params = { tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline };
+const preview = await positionManager.callStatic.decreaseLiquidity(params);
+const decreaseTx = await positionManager.decreaseLiquidity({
+    ...params,
+    amount0Min: preview.amount0.mul(995).div(1000),  // 0.5% slippage
+    amount1Min: preview.amount1.mul(995).div(1000)
 });
+await decreaseTx.wait();
 
 // Collect tokens
-await positionManager.collect({
+const collectTx = await positionManager.collect({
     tokenId,
     recipient: userAddress,
-    amount0Max: ethers.constants.MaxUint128,
-    amount1Max: ethers.constants.MaxUint128
+    amount0Max: MAX_UINT128,
+    amount1Max: MAX_UINT128
 });
+await collectTx.wait();
 
-// Burn NFT (if unlocked)
+// Burn the empty NFT
 await positionManager.burn(tokenId);
 ```
 
 ### Lock and Provide Liquidity
 
 ```javascript
-// Mint position
-const { tokenId } = await positionManager.mint(mintParams);
+// Mint position and read its ID from the event
+const mintTx = await positionManager.mint(mintParams);
+const receipt = await mintTx.wait();
+const { tokenId } = receipt.events.find((e) => e.event === 'IncreaseLiquidity').args;
 
 // Lock for 6 months
 const sixMonths = 6 * 30 * 24 * 60 * 60;
 const lockUntil = Math.floor(Date.now() / 1000) + sixMonths;
 
 await positionManager.lock(tokenId, lockUntil, deadline);
-```
-
-## Interface
-
-```solidity
-interface INonfungiblePositionManager {
-    struct MintParams {
-        address token0;
-        address token1;
-        uint24 fee;
-        int24 tickLower;
-        int24 tickUpper;
-        uint256 amount0Desired;
-        uint256 amount1Desired;
-        uint256 amount0Min;
-        uint256 amount1Min;
-        address recipient;
-        uint256 deadline;
-    }
-
-    struct IncreaseLiquidityParams {
-        uint256 tokenId;
-        uint256 amount0Desired;
-        uint256 amount1Desired;
-        uint256 amount0Min;
-        uint256 amount1Min;
-        uint256 deadline;
-    }
-
-    struct DecreaseLiquidityParams {
-        uint256 tokenId;
-        uint128 liquidity;
-        uint256 amount0Min;
-        uint256 amount1Min;
-        uint256 deadline;
-    }
-
-    struct CollectParams {
-        uint256 tokenId;
-        address recipient;
-        uint128 amount0Max;
-        uint128 amount1Max;
-    }
-
-    function positions(uint256 tokenId) external view returns (...);
-    function mint(MintParams calldata params) external payable returns (...);
-    function increaseLiquidity(IncreaseLiquidityParams calldata params) external payable returns (...);
-    function decreaseLiquidity(DecreaseLiquidityParams calldata params) external payable returns (...);
-    function collect(CollectParams calldata params) external payable returns (...);
-    function burn(uint256 tokenId) external payable;
-    function lock(uint256 tokenId, uint256 lockedUntil, uint256 deadline) external;
-}
 ```
 
 ## Related

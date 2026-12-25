@@ -9,7 +9,7 @@ The VinuSwapQuoter simulates swaps to return expected amounts without executing 
 The quoter:
 - Estimates swap output amounts
 - Returns price impact information
-- Provides gas cost estimates via tick crossing counts
+- Returns the gas the simulated swap used and the ticks it crossed
 - Uses a revert-based simulation pattern
 
 ## How It Works
@@ -234,19 +234,9 @@ Quotes the input amount needed for a multi-hop exact output swap.
 
 ### Exact Input Path
 
-Encode tokens and fees in order:
+Encode tokens and fees in swap order, with `encodePath` from the [Path library page](../libraries/path.md#javascript-implementation):
 
 ```javascript
-function encodePath(tokens, fees) {
-    let path = '0x';
-    for (let i = 0; i < fees.length; i++) {
-        path += tokens[i].slice(2);
-        path += fees[i].toString(16).padStart(6, '0');
-    }
-    path += tokens[tokens.length - 1].slice(2);
-    return path;
-}
-
 // WVC → USDT → TOKEN_C
 const path = encodePath([WVC, USDT, TOKEN_C], [3000, 500]);
 ```
@@ -276,41 +266,13 @@ Number of tick boundaries crossed. Useful for:
 
 ### gasEstimate
 
-Estimated gas cost based on:
-- Base swap cost
-- Per-tick crossing cost
-- Path length (for multi-hop)
+Gas measured around the simulated `pool.swap`, summed over the hops of a multi-hop quote. It leaves out the router, the input token payment and the transaction base cost, so a real swap uses more.
 
 ## Usage Patterns
 
 ### Compare Routes
 
-```javascript
-async function findBestRoute(tokenIn, tokenOut, amountIn) {
-    const routes = [
-        { path: [tokenIn, tokenOut], fees: [500] },
-        { path: [tokenIn, tokenOut], fees: [3000] },
-        { path: [tokenIn, USDT, tokenOut], fees: [3000, 500] }
-    ];
-
-    let best = { amountOut: BigNumber.from(0) };
-
-    for (const route of routes) {
-        try {
-            const path = encodePath(route.path, route.fees);
-            const [amountOut] = await quoter.callStatic.quoteExactInput(path, amountIn);
-
-            if (amountOut.gt(best.amountOut)) {
-                best = { amountOut, route };
-            }
-        } catch {
-            // Route doesn't exist or insufficient liquidity
-        }
-    }
-
-    return best;
-}
-```
+Quote each candidate route and keep the best output. See [Using the Quoter](../../guides/quoting.md) for a route finder.
 
 ### Calculate Slippage
 
@@ -364,15 +326,23 @@ console.log('Estimated gas cost:', ethers.utils.formatEther(gasCost), 'VC');
 
 ### Static Calls Required
 
-Always use `callStatic` when calling quoter functions:
+Always use `callStatic` when calling quoter functions. They are not `view`, so a plain call sends a real transaction, which costs gas and returns a TransactionResponse instead of the quote:
 
 ```javascript
 // Correct
-const result = await quoter.callStatic.quoteExactInputSingle(...);
+const [amountOut] = await quoter.callStatic.quoteExactInputSingle(params);
 
-// Incorrect - will revert
-const result = await quoter.quoteExactInputSingle(...);
+// Incorrect: sends a transaction
+const tx = await quoter.quoteExactInputSingle(params);
 ```
+
+### Partial Quotes
+
+If a pool runs out of liquidity partway, an exact-input quote does not revert. It returns the output for the part of `amountIn` the pool could take. When you pass no price limit, you can tell from `sqrtPriceX96After`: it is at the end of the price range, `MIN_SQRT_RATIO + 1` when `tokenIn` is token0 and `MAX_SQRT_RATIO - 1` when it is token1.
+
+**On a multi-hop route this can lose tokens.** If a pool after the first runs out, the router has already received the full output of the pool before it. It keeps what the next pool cannot take, and anyone can then withdraw that with `sweepToken`. `amountOutMinimum` does not stop the swap if you took it from the same quote. Do not send the swap if any entry of `sqrtPriceX96AfterList` is at an end of the range. [`swapExactInput`](../../guides/swapping.md#exact-input-multi-hop) shows the check.
+
+An exact-output quote with no price limit reverts instead.
 
 ### No State Changes
 
@@ -384,64 +354,6 @@ Quotes are simulations. Actual swap amounts may differ due to:
 ### Gas Limitations
 
 Large swaps crossing many ticks may exceed block gas limits in simulation. Consider splitting into smaller amounts.
-
-## Interface
-
-```solidity
-interface IQuoterV2 {
-    struct QuoteExactInputSingleParams {
-        address tokenIn;
-        address tokenOut;
-        uint256 amountIn;
-        uint24 fee;
-        uint160 sqrtPriceLimitX96;
-    }
-
-    struct QuoteExactOutputSingleParams {
-        address tokenIn;
-        address tokenOut;
-        uint256 amount;
-        uint24 fee;
-        uint160 sqrtPriceLimitX96;
-    }
-
-    function quoteExactInputSingle(QuoteExactInputSingleParams memory params)
-        external
-        returns (
-            uint256 amountOut,
-            uint160 sqrtPriceX96After,
-            uint32 initializedTicksCrossed,
-            uint256 gasEstimate
-        );
-
-    function quoteExactInput(bytes memory path, uint256 amountIn)
-        external
-        returns (
-            uint256 amountOut,
-            uint160[] memory sqrtPriceX96AfterList,
-            uint32[] memory initializedTicksCrossedList,
-            uint256 gasEstimate
-        );
-
-    function quoteExactOutputSingle(QuoteExactOutputSingleParams memory params)
-        external
-        returns (
-            uint256 amountIn,
-            uint160 sqrtPriceX96After,
-            uint32 initializedTicksCrossed,
-            uint256 gasEstimate
-        );
-
-    function quoteExactOutput(bytes memory path, uint256 amountOut)
-        external
-        returns (
-            uint256 amountIn,
-            uint160[] memory sqrtPriceX96AfterList,
-            uint32[] memory initializedTicksCrossedList,
-            uint256 gasEstimate
-        );
-}
-```
 
 ## Related
 

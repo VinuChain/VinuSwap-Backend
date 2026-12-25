@@ -9,7 +9,7 @@ The NonfungibleTokenPositionDescriptor generates metadata and SVG visualizations
 The descriptor:
 - Generates on-chain SVG images for position NFTs
 - Provides ERC721 `tokenURI` metadata
-- Displays position details (tokens, range, liquidity)
+- Displays position details (tokens, fee tier, range)
 
 ## Functions
 
@@ -33,15 +33,25 @@ Returns the full URI for a position NFT's metadata.
 
 **Returns:**
 
-A base64-encoded data URI containing JSON metadata:
+A base64-encoded data URI containing JSON metadata. For position 2 (VINU/WVC, 1%), the live descriptor returns:
 
 ```json
 {
-  "name": "VinuSwap - 0.3% - USDT/WVC - 1800<>2200",
-  "description": "This NFT represents a liquidity position...",
+  "name": "Uniswap - 1% - VINU/VinuSwap Position - 0.00000000000000000000000000000014677<>3383600000000000000000000000000",
+  "description": "This NFT represents a liquidity position in a Uniswap V3 VINU-VinuSwap Position pool. ...",
   "image": "data:image/svg+xml;base64,..."
 }
 ```
+
+## Known Defects
+
+The live descriptor `0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5` has three defects:
+
+- `nativeCurrencyLabel()` is `VinuSwap Position` instead of `VC`, so WVC shows under that label.
+- Names and descriptions carry Uniswap branding.
+- `tokenURI` reverts for some very wide ranges in pairs of an 18-decimal and a 6-decimal token, such as USDT/WVC and VIR/USDT: a range end beyond about tick ±611,000 that is not the exact full-range tick can overflow the price calculation. Live positions 1, 3, 4 and 20 are affected. Handle the revert instead of assuming every position has metadata.
+
+They cannot be fixed in place: the descriptor address is immutable in the live NonfungiblePositionManager, so a fix needs a new descriptor and a new position manager. The cause is in [OWNERSHIP.md](../../OWNERSHIP.md#known-immutable-defect-position-nft-descriptor).
 
 ## Generated SVG
 
@@ -49,120 +59,27 @@ The SVG visualization includes:
 
 - **Token symbols** - Both tokens in the pair
 - **Fee tier** - Pool fee percentage
-- **Price range** - Lower and upper tick prices
+- **Range** - Minimum and maximum tick, and a curve showing the range
 - **Position ID** - Token ID
-- **Pool address** - Contract address
-
-### Example SVG Elements
-
-```svg
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 290 500">
-  <!-- Background gradient -->
-  <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#1a1a2e"/>
-      <stop offset="100%" style="stop-color:#16213e"/>
-    </linearGradient>
-  </defs>
-  <rect width="290" height="500" fill="url(#bg)" rx="20"/>
-
-  <!-- Token symbols -->
-  <text x="145" y="50" text-anchor="middle" fill="#fff" font-size="24">
-    USDT/WVC
-  </text>
-
-  <!-- Fee tier -->
-  <text x="145" y="80" text-anchor="middle" fill="#888" font-size="14">
-    0.30%
-  </text>
-
-  <!-- Price range visualization -->
-  <rect x="30" y="120" width="230" height="20" fill="#333" rx="5"/>
-  <rect x="80" y="120" width="100" height="20" fill="#4CAF50" rx="5"/>
-
-  <!-- Range values -->
-  <text x="30" y="160" fill="#fff" font-size="12">
-    Min: 1,800 USDT/WVC
-  </text>
-  <text x="30" y="180" fill="#fff" font-size="12">
-    Max: 2,200 USDT/WVC
-  </text>
-
-  <!-- Token ID -->
-  <text x="145" y="450" text-anchor="middle" fill="#888" font-size="10">
-    ID: 12345
-  </text>
-</svg>
-```
+- **Token addresses** - Animated along the border
 
 ## Dependencies
 
 ### NFTDescriptor Library
 
-The descriptor uses the `NFTDescriptor` library for SVG generation:
-
-```solidity
-import './libraries/NFTDescriptor.sol';
-
-function tokenURI(...) external view returns (string memory) {
-    return NFTDescriptor.constructTokenURI(
-        NFTDescriptor.ConstructTokenURIParams({
-            tokenId: tokenId,
-            quoteTokenAddress: token0,
-            baseTokenAddress: token1,
-            quoteTokenSymbol: symbol0,
-            baseTokenSymbol: symbol1,
-            quoteTokenDecimals: decimals0,
-            baseTokenDecimals: decimals1,
-            flipRatio: flipRatio,
-            tickLower: tickLower,
-            tickUpper: tickUpper,
-            tickCurrent: tickCurrent,
-            tickSpacing: tickSpacing,
-            fee: fee,
-            poolAddress: poolAddress
-        })
-    );
-}
-```
+`tokenURI` reads the position and pool, picks the base and quote token, and passes them to `NFTDescriptor.constructTokenURI`, which builds the JSON. The quote token is `token1`, or `token0` when `token1` is WVC.
 
 ### NFTSVG Library
 
-Lower-level SVG construction:
-
-```solidity
-import './libraries/NFTSVG.sol';
-
-// Generates SVG paths, gradients, and text elements
-```
+`NFTDescriptor` uses `NFTSVG` to build the image.
 
 ## Token Symbol Resolution
 
-The descriptor attempts to resolve token symbols:
+The descriptor resolves token symbols in this order:
 
-1. Calls `symbol()` on the token contract
-2. Falls back to address truncation if call fails
-3. Uses WVC native symbol for wrapped VC
-
-```solidity
-function tokenSymbol(address token) private view returns (string memory) {
-    if (token == WETH9) {
-        return nativeCurrencyLabelBytes;  // e.g., "VC"
-    }
-
-    // Try to call symbol()
-    (bool success, bytes memory data) = token.staticcall(
-        abi.encodeWithSelector(IERC20Metadata.symbol.selector)
-    );
-
-    if (success && data.length > 0) {
-        return abi.decode(data, (string));
-    }
-
-    // Fallback to address
-    return addressToString(token);
-}
-```
+1. For WVC, uses `nativeCurrencyLabel()`
+2. Calls `symbol()` on the token contract
+3. Falls back to a truncated address if the call fails
 
 ## Constructor
 
@@ -180,50 +97,7 @@ constructor(
 
 ## Integration
 
-### Position Manager Integration
-
-The NonfungiblePositionManager calls the descriptor:
-
-```solidity
-function tokenURI(uint256 tokenId) public view override returns (string memory) {
-    require(_exists(tokenId), 'Invalid token ID');
-    return INonfungibleTokenPositionDescriptor(tokenDescriptor_)
-        .tokenURI(this, tokenId);
-}
-```
-
-### Marketplace Compatibility
-
-The generated metadata is compatible with:
-- OpenSea
-- Rarible
-- LooksRare
-- Other NFT marketplaces supporting ERC721 metadata
-
-## Customization
-
-To customize NFT appearance:
-
-1. Deploy new NFTDescriptor library
-2. Deploy new NonfungibleTokenPositionDescriptor
-3. Link to position manager (requires redeployment or proxy update)
-
-## Gas Considerations
-
-- `tokenURI` is a view function (no gas for reads)
-- SVG generation is computationally intensive
-- Large positions with many ticks may hit view function limits
-
-## Interface
-
-```solidity
-interface INonfungibleTokenPositionDescriptor {
-    function tokenURI(
-        INonfungiblePositionManager positionManager,
-        uint256 tokenId
-    ) external view returns (string memory);
-}
-```
+`NonfungiblePositionManager.tokenURI(tokenId)` calls the descriptor, and reverts without a message if the token does not exist.
 
 ## Related
 

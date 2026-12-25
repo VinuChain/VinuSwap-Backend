@@ -17,10 +17,10 @@ interface IFeeManager {
 
 ## Purpose
 
-Every VinuSwap pool is deployed with a `feeManager` address. During swaps, the pool calls:
+Every VinuSwap pool is deployed with a `feeManager` address. On every swap step, the pool calls:
 
 ```solidity
-uint24 effectiveFee = IFeeManager(feeManager).computeFee(fee);
+uint24 actualFee = IFeeManager(feeManager).computeFee(fee);
 ```
 
 This allows:
@@ -67,7 +67,7 @@ Returns the fee unchanged:
 
 ```solidity
 contract NoDiscount is IFeeManager {
-    function computeFee(uint24 fee) external pure returns (uint24) {
+    function computeFee(uint24 fee) external pure override returns (uint24) {
         return fee;
     }
 }
@@ -75,17 +75,7 @@ contract NoDiscount is IFeeManager {
 
 ### TieredDiscount
 
-Balance-based discounts:
-
-```solidity
-contract TieredDiscount is IFeeManager {
-    function computeFee(uint24 fee) external view returns (uint24) {
-        uint256 balance = IERC20(token).balanceOf(tx.origin);
-        uint16 discount = getDiscount(balance);
-        return uint24(uint256(fee) * (10000 - discount) / 10000);
-    }
-}
-```
+Discounts based on the token balance of `tx.origin`. See [TieredDiscount](tiered-discount.md) for the logic and the live tiers.
 
 ### OverridableFeeManager
 
@@ -111,7 +101,7 @@ contract OverridableFeeManager is IFeeManager {
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.7.0;
 
-import '../interfaces/IFeeManager.sol';
+import '../core/interfaces/IFeeManager.sol'; // from contracts/periphery/
 
 contract CustomFeeManager is IFeeManager {
     function computeFee(uint24 fee) external override returns (uint24) {
@@ -173,9 +163,14 @@ contract NFTHolderDiscount is IFeeManager {
 
 ```solidity
 contract VolumeBasedFeeManager is IFeeManager {
+    address public immutable recorder;
     mapping(address => uint256) public userVolume;
     uint256[] public volumeThresholds = [1000e18, 10000e18, 100000e18];
     uint16[] public discounts = [100, 200, 300]; // 1%, 2%, 3%
+
+    constructor(address _recorder) {
+        recorder = _recorder;
+    }
 
     function computeFee(uint24 fee) external view override returns (uint24) {
         uint256 volume = userVolume[tx.origin];
@@ -191,8 +186,9 @@ contract VolumeBasedFeeManager is IFeeManager {
         return uint24(uint256(fee) * (10000 - discount) / 10000);
     }
 
-    // Called externally to update volume
+    // Restricted: anyone who can call this can grant themselves the top discount
     function recordVolume(address user, uint256 amount) external {
+        require(msg.sender == recorder, 'Not recorder');
         userVolume[user] += amount;
     }
 }
@@ -202,17 +198,11 @@ contract VolumeBasedFeeManager is IFeeManager {
 
 ### Pool Integration
 
-The pool calls the fee manager during swap execution:
+The pool uses the returned fee for:
 
-```solidity
-// In VinuSwapPool.swap()
-uint24 effectiveFee = IFeeManager(feeManager).computeFee(fee);
-
-// effectiveFee is used for:
-// 1. Fee amount calculation
-// 2. Fee growth accumulation
-// 3. Protocol fee calculation
-```
+1. Fee amount calculation
+2. Fee growth accumulation
+3. Protocol fee calculation
 
 ### Context Available
 
@@ -229,16 +219,7 @@ Inside `computeFee()`, you have access to:
 
 ## Gas Considerations
 
-Fee managers are called on every swap:
-
-| Complexity | Approximate Gas |
-|------------|-----------------|
-| Passthrough (NoDiscount) | ~200 |
-| Single storage read | ~2,600 |
-| Balance check | ~2,600 |
-| Multiple checks | ~5,000-10,000 |
-
-Keep fee managers simple to minimize swap gas costs.
+Fee managers are called on every swap step, so a swap that crosses several ticks pays their cost several times. Keep them simple to minimize swap gas costs.
 
 ## Security Considerations
 

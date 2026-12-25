@@ -101,7 +101,7 @@
       "runtimeCodeKeccak": "0x55446110a38f04ccde6a37bd2346c9186c7464cd4a06fa4ef9ec2d0084a2fb3c",
       "runtimeCodeSize": 5412,
       "sourceMatchesHead": null,
-      "note": "Immutable defect: nativeCurrencyLabel() = 'VinuSwap Position' (should be 'VC'); tokenURI names carry 'Uniswap' branding; tokenURI reverts for USDT/WVC positions. Library-linked artifact not byte-comparable."
+      "note": "Immutable defect: nativeCurrencyLabel() = 'VinuSwap Position' (should be 'VC'); tokenURI names carry 'Uniswap' branding; tokenURI reverts for some very wide ranges in 18/6-decimal pairs (positions 1, 3, 4 and 20). Library-linked artifact not byte-comparable."
     },
     {
       "name": "NonfungiblePositionManager",
