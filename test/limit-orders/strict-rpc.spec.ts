@@ -6,7 +6,7 @@ import http from 'http'
 import { AddressInfo } from 'net'
 import { expect } from 'chai'
 import { utils } from 'ethers'
-import { StrictReader, Transport, describeError, eip1193Transport, httpTransport, messageLabel } from '../../scripts/limit-orders/strict-rpc'
+import { StrictReader, Transport, describeError, eip1193Transport, httpTransport, messageLabel, retrying } from '../../scripts/limit-orders/strict-rpc'
 
 const HASH = '0x' + 'ab'.repeat(32)
 const ADDR = '0x' + '11'.repeat(20)
@@ -41,6 +41,36 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       expect(await httpTransport(url).request('eth_blockNumber', [])).to.equal('0x2a')
       reply = (b) => ({ text: JSON.stringify({ jsonrpc: '2.0', id: b.id, result: null }) })
       expect(await httpTransport(url).request('eth_getTransactionByHash', [HASH])).to.equal(null)
+    })
+
+    it('asks again after HTTP 429, 5xx or a dropped connection, a limited number of times, and never after an answer', async () => {
+      let n = 0
+      const failing = (times: number, status: number) => {
+        n = 0
+        reply = (b) => (n++ < times ? { status, text: 'busy' } : { text: JSON.stringify({ jsonrpc: '2.0', id: b.id, result: '0x2a' }) })
+      }
+      const get = (tries: number) => retrying(httpTransport(url), tries, 1).request('eth_blockNumber', [])
+      for (const status of [429, 500, 503]) {
+        failing(2, status)
+        expect(await get(3), String(status)).to.equal('0x2a')
+        expect(n).to.equal(3)
+        // Still failing at the limit: the last failure is thrown as it is.
+        failing(9, status)
+        await rejects(get(3), new RegExp(`^eth_blockNumber: HTTP ${status} \\(4-byte body not shown\\)$`))
+        expect(n).to.equal(3)
+      }
+      let drops = 0
+      const dropped: Transport = { request: async () => { drops++; return httpTransport('http://127.0.0.1:1').request('eth_blockNumber', []) } }
+      await rejects(retrying(dropped, 3, 1).request('eth_blockNumber', []), /^eth_blockNumber: request failed \(/)
+      expect(drops).to.equal(3)
+      // A refusal or an error the node itself gave is an answer.
+      failing(9, 403)
+      await rejects(get(3), /HTTP 403/)
+      expect(n).to.equal(1)
+      n = 0
+      reply = (b) => { n++; return { text: JSON.stringify({ jsonrpc: '2.0', id: b.id, error: { code: -32000, message: 'missing trie node' } }) } }
+      await rejects(get(3), /error -32000: missing trie node$/)
+      expect(n).to.equal(1)
     })
 
     it('refuses any other answer: a non-200 status, a wrong id, an error member, no result, or not one JSON-RPC 2.0 object', async () => {
@@ -200,7 +230,11 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       await rejects(fake({ eth_getBlockByNumber: { number: '0x11', hash: HASH } }).r.block(16), /asked for block 16, got 17/)
       await rejects(fake({ eth_getBlockByNumber: { number: '0x10', hash: '0x12' } }).r.block(16), /is not a 32-byte hash/)
       await rejects(fake({ eth_getBlockByNumber: null }).r.block(16), /block 16 not found/)
-      expect(await fake({ eth_getBlockByNumber: { number: '0x10', hash: HASH } }).r.block(16)).to.deep.equal({ number: 16, hash: HASH })
+      await rejects(fake({ eth_getBlockByNumber: { number: '0x10', hash: HASH } }).r.block(16), /^eth_getBlockByNumber\.timestamp: undefined is not a quantity$/)
+      expect(await fake({ eth_getBlockByNumber: { number: '0x10', hash: HASH, timestamp: '0x5' } }).r.block(16)).to.deep.equal({ number: 16, hash: HASH, timestamp: 5 })
+      const n = fake({ eth_getTransactionCount: (p: unknown[]) => (p[1] === 'pending' ? '0x8' : '0x7') })
+      expect([await n.r.nonce(ADDR, 'latest'), await n.r.nonce(ADDR, 'pending')]).to.deep.equal([7, 8])
+      await rejects(fake({ eth_getTransactionCount: null }).r.nonce(ADDR, 'latest'), /^eth_getTransactionCount: null is not a quantity$/)
       // Transactions and receipts: every field in its format; null means not found.
       const tx = { hash: HASH, from: ADDR, to: null, input: '0x6000', blockNumber: '0x10', blockHash: HASH }
       expect(await fake({ eth_getTransactionByHash: tx }).r.tx(HASH)).to.deep.equal({ ...tx, from: utils.getAddress(ADDR), blockNumber: 16 })

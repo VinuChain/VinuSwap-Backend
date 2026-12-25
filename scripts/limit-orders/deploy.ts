@@ -1,29 +1,44 @@
 // LimitOrderSettlement deployment, spec §9.3 steps 1-3 (owner ticket #45, after the audit in #28).
 //
-//   npx hardhat run scripts/limit-orders/deploy.ts --network vinu      # step 1 only: prints the comparison, sends nothing
+//   npx hardhat run scripts/limit-orders/deploy.ts --network vinu      # dry run: step 1 only, sends nothing, needs no key
 //   LO_DEPLOY_SEND=1 LO_APPROVED_BYTECODE_HASH=0x... npx hardhat run scripts/limit-orders/deploy.ts --network vinu
 //                                                                      # steps 1-3: deploy from the Deployer EOA, check the
 //                                                                      # reads, then nominate VinuSafe (transferOwnership)
+//   LO_DEPLOY_SEND=1 LO_RESUME_DEPLOY_TX=0x... LO_APPROVED_BYTECODE_HASH=0x... npx hardhat run ... --network vinu
+//                                                                      # continue from a deployment that is on chain:
+//                                                                      # deploys nothing, checks it, then nominates
 //
 // Send mode refuses to broadcast unless the chain id is 207 and the local creation bytecode's keccak256 equals
-// LO_APPROVED_BYTECODE_HASH, the hash the audit (#28) and the rehearsal approved. The constructor arguments are fixed by
+// LO_APPROVED_BYTECODE_HASH: the hash the audit (#28) will approve, taken from the audit's report and never from this
+// script's output, which only shows what this checkout compiles to. The constructor arguments are fixed by
 // handover-lib's EXPECTED, with initialOwner the Deployer EOA, which step 1 checks. It also refuses LO_RPC_URL, so its
-// checks read the same network the signer sends to, and a signer whose own chain id is not 207. LO_RPC_URL is only for
-// repeating safe-acceptance.ts's read-only validation (docs/limit-orders/handover/README.md).
+// checks read the same network the signer sends to, a signer whose own chain id is not 207, and an account with a
+// transaction still pending. LO_RPC_URL is only for a dry run and for repeating safe-acceptance.ts's read-only
+// validation (docs/limit-orders/handover/README.md).
 //
 // Step 4 (the Safe's acceptOwnership) is scripts/limit-orders/safe-acceptance.ts. The rehearsal of all four steps on a
 // chain-207 fork is test/limit-orders/handover.fork.spec.ts.
+import { Signer } from 'ethers'
 import { ethers, network } from 'hardhat'
-import { CHAIN_ID, EXPECTED, checkDeployment, deploy, errorText, networkReader, nominate, preDeployComparison, signerCall } from './handover-lib'
+import { CHAIN_ID, EXPECTED, STEP2_NEXT, checkDeployment, deploy, errorText, networkReader, nominate, preDeployComparison, resumeDeployment, rpcSource, signerCall } from './handover-lib'
+import { StrictReader } from './strict-rpc'
+
+export interface Nonces {
+  latest: number // the account's next nonce
+  pending: number // higher than latest when the node holds a transaction from it that is not mined
+}
 
 /// Why send mode must not broadcast, or undefined to go on. Called as each value becomes known; a value not yet known
 /// is left out.
-export function refuseSend(o: { rpcUrl?: string; chainId?: number; signerChainId?: number; approved?: string; bytecodeHash?: string }): string | undefined {
+export function refuseSend(o: { rpcUrl?: string; chainId?: number; signerChainId?: number; approved?: string; bytecodeHash?: string; nonces?: Nonces }): string | undefined {
   if (o.rpcUrl !== undefined) return 'LO_RPC_URL is set: unset it, so the checks read the network the signer sends to'
   if (o.chainId !== undefined && o.chainId !== CHAIN_ID) return `chain ${o.chainId} is not ${CHAIN_ID}`
   if (o.signerChainId !== undefined && o.signerChainId !== CHAIN_ID) return `the signer's chain ${o.signerChainId} is not ${CHAIN_ID}`
   if (o.bytecodeHash !== undefined && (!o.approved || o.approved.toLowerCase() !== o.bytecodeHash.toLowerCase())) {
-    return `creation bytecode hash ${o.bytecodeHash} != LO_APPROVED_BYTECODE_HASH ${o.approved || '(unset)'}`
+    return `creation bytecode hash ${o.bytecodeHash} != LO_APPROVED_BYTECODE_HASH ${o.approved || '(unset)'}: take the approved hash from the audit's report (#28), never from this output`
+  }
+  if (o.nonces && o.nonces.pending !== o.nonces.latest) {
+    return `the Deployer EOA has a transaction that is not mined (next nonce ${o.nonces.latest}, ${o.nonces.pending} with pending ones): settle it first (README step 1)`
   }
   return undefined
 }
@@ -35,49 +50,83 @@ function stopIf(why: string | undefined) {
   if (why) throw new Error(`refusing to send: ${why}`)
 }
 
-async function main() {
-  const send = process.env.LO_DEPLOY_SEND === '1'
-  if (send) stopIf(refuseSend({ rpcUrl: process.env.LO_RPC_URL }))
-  const [signer] = await signerCall('loading the signer', () => ethers.getSigners())
-  if (!signer) throw new Error('no signer configured for this network')
-  const deployer = await signerCall("the signer's address", () => signer.getAddress())
-  const reader = networkReader() // every check reads through strict-rpc.ts
+export interface DeployRun {
+  env: Record<string, string | undefined>
+  signer: () => Promise<Signer | undefined>
+  reader: () => StrictReader // called only after the environment is accepted
+  source: () => string // which RPC the reader reads, without its URL
+  networkName: string
+  log: (line: string) => void
+}
+
+/// The script's whole behaviour, callable from the tests. Any refusal or failure throws.
+export async function runDeploy(o: DeployRun): Promise<void> {
+  const { env, log } = o
+  const send = env.LO_DEPLOY_SEND === '1'
+  const resume = env.LO_RESUME_DEPLOY_TX
+  if (resume !== undefined && !send) throw new Error('LO_RESUME_DEPLOY_TX is set without LO_DEPLOY_SEND=1: it only continues a send')
+  if (send) stopIf(refuseSend({ rpcUrl: env.LO_RPC_URL }))
+  const signer = await signerCall('loading the signer', o.signer)
+  if (send && !signer) throw new Error('no signer configured for this network')
+  const deployer = signer ? await signerCall("the signer's address", () => signer.getAddress()) : EXPECTED.deployer
+  const reader = o.reader() // every check reads through strict-rpc.ts
+  const nonces = async (): Promise<Nonces> => ({ latest: await reader.nonce(deployer, 'latest'), pending: await reader.nonce(deployer, 'pending') })
   const chainId = await reader.chainId()
-  console.log(`network ${network.name}, chainId ${chainId}, deployer ${deployer}`)
+  log(`network ${o.networkName}, chainId ${chainId}, deployer ${deployer}${signer ? '' : ' (no signer configured: the expected Deployer EOA)'}, reading from ${o.source()}`)
 
   const cmp = await preDeployComparison(reader, deployer)
-  console.log('step 1: comparison')
-  console.log(JSON.stringify({ ...cmp, vinuSafe: EXPECTED.vinuSafe }, null, 2))
+  const before = await nonces()
+  log('step 1: comparison')
+  log(JSON.stringify({ ...cmp, vinuSafe: EXPECTED.vinuSafe, deployerNonce: before }, null, 2))
 
-  if (!send) {
-    console.log('dry run: nothing sent. Set LO_DEPLOY_SEND=1 and LO_APPROVED_BYTECODE_HASH to deploy and nominate.')
+  if (!send || !signer) {
+    log("dry run: nothing sent. bytecodeHash is this checkout's own: compare it with the audit's report (#28), and use the report's value as LO_APPROVED_BYTECODE_HASH. Set LO_DEPLOY_SEND=1 as well to deploy and nominate.")
     return
   }
   stopIf(
     refuseSend({
-      rpcUrl: process.env.LO_RPC_URL,
+      rpcUrl: env.LO_RPC_URL,
       chainId,
       signerChainId: await signerCall("the signer's chain id", () => signer.getChainId()),
-      approved: process.env.LO_APPROVED_BYTECODE_HASH,
+      approved: env.LO_APPROVED_BYTECODE_HASH,
       bytecodeHash: cmp.bytecodeHash,
+      nonces: before,
     })
   )
 
-  // A line before each send, and each hash as soon as its transaction is sent, before its receipt (README step 1).
-  console.log(`step 2: sending the deployment. ${HANG_BEFORE_HASH}`)
-  const d = await deploy(signer, (s) => console.log(`step 2: sent the deployment of ${s.address} in ${s.txHash}; record this hash now`))
-  console.log(`step 2: deployed ${d.address} in ${d.txHash} (block ${d.block})`)
-  // Any failure from here on names the transaction it follows and what to do next (STEP2_ABANDON, STEP3_CHECK).
-  await checkDeployment(reader, d, deployer, (reads) => console.log(JSON.stringify(reads, null, 2)))
-
-  console.log(`step 3: sending the nomination of ${EXPECTED.vinuSafe} to ${d.address}. ${HANG_BEFORE_HASH}`)
-  const n = await nominate(signer, d.address, reader, (s) => console.log(`step 3: sent the nomination in ${s.txHash}; record this hash now`))
-  console.log(`step 3: nominated ${EXPECTED.vinuSafe} in ${n.txHash} (block ${n.block})`)
-  console.log(`next: LO_APPROVED_BYTECODE_HASH=${process.env.LO_APPROVED_BYTECODE_HASH} LO_SETTLEMENT=${d.address} LO_DEPLOY_TX=${d.txHash} npx hardhat run scripts/limit-orders/safe-acceptance.ts --network ${network.name}`)
+  let d: { address: string; txHash: string; block: number }
+  if (resume !== undefined) {
+    d = await resumeDeployment(reader, resume)
+    log(`step 2: continuing from ${d.address}, deployed in ${d.txHash} (block ${d.block}); nothing is deployed`)
+  } else {
+    // A line before each send, and each hash as soon as its transaction is sent, before its receipt (README step 1).
+    log(`step 2: sending the deployment, next nonce ${before.latest}. ${HANG_BEFORE_HASH}`)
+    d = await deploy(signer, (s) => log(`step 2: sent the deployment of ${s.address} in ${s.txHash} (nonce ${s.nonce}); record this hash and nonce now`))
+    log(`step 2: deployed ${d.address} in ${d.txHash} (block ${d.block})`)
+  }
+  // Any failure from here on names the transaction it follows and what to do next (STEP2_NEXT, STEP3_CHECK).
+  await checkDeployment(reader, d, deployer, (reads) => log(JSON.stringify(reads, null, 2)))
+  try {
+    const now = await nonces()
+    stopIf(refuseSend({ nonces: now }))
+    log(`step 3: sending the nomination of ${EXPECTED.vinuSafe} to ${d.address}, next nonce ${now.latest}. ${HANG_BEFORE_HASH}`)
+  } catch (e: any) {
+    throw Object.assign(new Error(`the nomination of ${d.address} (${d.txHash}) was not sent: ${e?.message ?? e}. ${STEP2_NEXT}`), { code: e?.code, cause: e })
+  }
+  const n = await nominate(signer, d.address, reader, (s) => log(`step 3: sent the nomination in ${s.txHash} (nonce ${s.nonce}); record this hash and nonce now`))
+  log(`step 3: nominated ${EXPECTED.vinuSafe} in ${n.txHash} (block ${n.block})`)
+  log(`next: LO_APPROVED_BYTECODE_HASH=${env.LO_APPROVED_BYTECODE_HASH} LO_SETTLEMENT=${d.address} LO_DEPLOY_TX=${d.txHash} npx hardhat run scripts/limit-orders/safe-acceptance.ts --network ${o.networkName}`)
 }
 
 if (require.main === module) {
-  main().catch((e) => {
+  runDeploy({
+    env: process.env,
+    signer: async () => (await ethers.getSigners())[0],
+    reader: () => networkReader(),
+    source: () => rpcSource().source,
+    networkName: network.name,
+    log: (line) => console.log(line),
+  }).catch((e) => {
     // The message only, never the error object and its cause chain: signer-path errors are made safe in handover-lib.
     console.error(errorText(e))
     process.exitCode = 1

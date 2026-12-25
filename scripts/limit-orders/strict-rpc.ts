@@ -91,10 +91,13 @@ export function httpTransport(url: string, timeoutMs = 30_000): Transport {
       try {
         ;({ status, text } = await post(JSON.stringify({ jsonrpc: '2.0', id, method, params })))
       } catch (e: any) {
-        throw rpcError(method, `request failed (${describeError(e)})`, safeCode(e) ?? 'RPC_TRANSPORT')
+        throw transient(rpcError(method, `request failed (${describeError(e)})`, safeCode(e) ?? 'RPC_TRANSPORT'))
       }
       // A body that is not a JSON-RPC answer is never shown: only its size (it can echo the request URL in any form).
-      if (status !== 200) throw rpcError(method, `HTTP ${status} (${text.length}-byte body not shown)`)
+      if (status !== 200) {
+        const e = rpcError(method, `HTTP ${status} (${text.length}-byte body not shown)`)
+        throw status === 429 || status >= 500 ? transient(e) : e
+      }
       let body: any
       try {
         body = JSON.parse(text)
@@ -110,6 +113,29 @@ export function httpTransport(url: string, timeoutMs = 30_000): Transport {
       }
       if (!('result' in body)) throw rpcError(method, 'response has no result')
       return body.result
+    },
+  }
+}
+
+// A request that got no answer from the node (a transport failure, HTTP 429 or 5xx): asking again can succeed.
+function transient(e: Error) {
+  return Object.assign(e, { transient: true })
+}
+
+/// `t`, asking again after a transient failure, up to `tries` times in all with a doubling delay. Safe because
+/// StrictReader only reads. An answer from the node is never asked for again, however wrong it is, and the last failure
+/// is thrown as it is, so a read that keeps failing still stops the check.
+export function retrying(t: Transport, tries = 5, delayMs = 1_000): Transport {
+  return {
+    async request(method, params) {
+      for (let i = 1; ; i++) {
+        try {
+          return await t.request(method, params)
+        } catch (e: any) {
+          if (!e?.transient || i >= tries) throw e
+          await new Promise((r) => setTimeout(r, delayMs * 2 ** (i - 1)))
+        }
+      }
     },
   }
 }
@@ -145,6 +171,7 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/
 export interface Snapshot {
   number: number
   hash: string
+  timestamp: number // seconds, the block's own
 }
 export interface TxRecord {
   hash: string
@@ -177,7 +204,13 @@ export class StrictReader {
     return quantity('eth_blockNumber', await this.get('eth_blockNumber', []))
   }
 
-  /// The block at `n` (latest when omitted): its number and hash, the snapshot every state read is pinned to.
+  /// The account's transaction count: 'latest' is its next nonce, and a higher 'pending' means the node holds a
+  /// transaction from it that is not mined. The one read here that names no block hash: no check of state rests on it.
+  async nonce(account: string, tag: 'latest' | 'pending'): Promise<number> {
+    return quantity('eth_getTransactionCount', await this.get('eth_getTransactionCount', [account, tag]))
+  }
+
+  /// The block at `n` (latest when omitted): its number, hash and timestamp, the snapshot every state read is pinned to.
   async block(n?: number): Promise<Snapshot> {
     const at = n ?? (await this.blockNumber())
     const b: any = await this.get('eth_getBlockByNumber', [utils.hexValue(at), false])
@@ -185,7 +218,7 @@ export class StrictReader {
     const number = quantity('eth_getBlockByNumber.number', b.number)
     if (number !== at) throw rpcError('eth_getBlockByNumber', `asked for block ${at}, got ${number}`)
     const h = hash('eth_getBlockByNumber.hash', b.hash)
-    return { number, hash: h }
+    return { number, hash: h, timestamp: quantity('eth_getBlockByNumber.timestamp', b.timestamp) }
   }
 
   async code(address: string, blockHash: string): Promise<string> {
