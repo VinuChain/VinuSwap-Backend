@@ -1,5 +1,5 @@
 name: Install and compile
-description: Node.js, npm ci (with the npm download cache) and a Hardhat compile, shared by the jobs of test.yml.
+description: Node.js, npm ci (with the npm download cache) and a Hardhat compile, shared by test.yml and fork-tests.yml.
 runs:
   using: composite
   steps:

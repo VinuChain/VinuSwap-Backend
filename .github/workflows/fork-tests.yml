@@ -6,10 +6,15 @@ name: Live-chain fork tests
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-hardhat/**'
       - '.github/workflows/fork-tests.yml'
       - 'contracts/limit-orders/**'
+      - 'contracts/test/RevertingFee.sol'
+      - 'hardhat.config.ts'
+      - 'package-lock.json'
       - 'scripts/limit-orders/**'
       - 'test/limit-orders/**'
+      - 'test/periphery/shared/path.ts'
   schedule:
     - cron: '0 7 * * 1'
   workflow_dispatch:
