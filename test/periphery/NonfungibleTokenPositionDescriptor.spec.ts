@@ -50,7 +50,7 @@ describe('NonfungibleTokenPositionDescriptor', () => {
     await pool.initialize(initialPrice)
   }
 
-  before('get signers', async () => {
+  before('get signers and deploy the fee manager', async () => {
     wallets = await ethers.getSigners()
     const noDiscountFactory = await ethers.getContractFactory('NoDiscount')
     noDiscount = await noDiscountFactory.deploy()
