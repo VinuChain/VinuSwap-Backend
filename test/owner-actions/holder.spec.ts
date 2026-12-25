@@ -260,6 +260,29 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             expect(r.out, r.out).to.contain(`PILOT_HOLDER ${LOW} (500000000.0 VINU) reaches no tier of table B, but the live address ${QUIET} does`)
             expect(fs.existsSync(path.join(tmpDocs(), 'discount-pilot.json'))).to.equal(false)
         })
+        it('pilot.ts labels table A as the recorded baseline against each live table: byte-identical only where it is, and a restore after a table-B canary moves #2', () => {
+            const approved = require('../../docs/owner-actions/discount-pilot.json').calldata.updateInfo
+            const head = 'updateInfo(VINU, table A thresholds, same discounts): the recorded baseline table A; byte-identical to the table TieredDiscount #1 holds live; '
+            const cases: [string, FakeState, string, string][] = [
+                // before the canary, or after the table-A canary (a no-op): #2 still holds table A
+                ['table A live on #2', chain(BALANCES, preCanary()), 'A', 'byte-identical to the table TieredDiscount #2 holds live, so restoring A on #2 changes nothing'],
+                ['after a table-B canary', chain(BALANCES), 'B', "not the table TieredDiscount #2 holds live (table B): restoring A changes #2's live table and returns it to the recorded baseline"],
+            ]
+            for (const [name, state, live, td2] of cases) {
+                const r = pilot(state, [LOW, RICH])
+                expect(r.code, `${name}\n${r.out}`).to.equal(0)
+                const doc = JSON.parse(fs.readFileSync(path.join(tmpDocs(), 'discount-pilot.json'), 'utf8'))
+                expect(doc.recommendation.tieredDiscount2TableNow, name).to.equal(live)
+                expect(doc.calldata.updateInfo.A_restore.fn, name).to.equal(head + td2)
+                // only the label follows the state: both updateInfo calldatas are the approved ones
+                expect([doc.calldata.updateInfo.A_restore.data, doc.calldata.updateInfo.B.data], name).to.deep.equal([approved.A_restore.data, approved.B.data])
+            }
+            // neither is a state to label: pilot.ts stops
+            for (const [tiered, why] of [[{ [TD1]: table(TIERS_B), [TD2]: table(TIERS_A) }, 'TieredDiscount #1 no longer holds table A'], [{ [TD1]: table(TIERS_A), [TD2]: table(TIERS_A.slice(1)) }, 'TieredDiscount #2 holds neither table A nor B']] as const) {
+                const r = pilot(chain(BALANCES, { ...preCanary(), tiered }), [LOW, RICH])
+                expect([r.code, r.out.includes(why)], r.out).to.deep.equal([1, true])
+            }
+        })
         it('packet.ts pins the holder pilot.ts generated and migration.ts recorded, and the printed gate passes with it', () => {
             /** A minimal synthetic start batch (ownership done, canary done, table B, pilot on: the fake chain's state), as migration.ts writes it. */
             const render = (evidenceHolder: any, env: Record<string, string>) => {
