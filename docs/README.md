@@ -99,4 +99,4 @@ For security-related inquiries, please refer to the [Security Companion Document
 - Core contracts: BUSL-1.1
 - Periphery contracts: GPL-2.0-or-later
 - Custom extensions: MIT
-- `contracts/extra/WETH9.sol` (from dapphub/ds-weth): GPL-3.0-or-later
+- `contracts/extra/WETH9.sol` (from dapphub/ds-weth): [GPL-3.0-or-later](../LICENSES/GPL-3.0-or-later.txt)

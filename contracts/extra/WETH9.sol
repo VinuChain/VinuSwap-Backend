@@ -15,7 +15,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // From https://github.com/dapphub/ds-weth/blob/abb410d/src/weth9.sol
-// Modified on 2023-08-21: contract renamed from WETH9_
+// Modified on 2023-08-21: contract renamed from WETH9_. The licence text is in LICENSES/GPL-3.0-or-later.txt
 pragma solidity ^0.4.18;
 
 contract WETH9 {
