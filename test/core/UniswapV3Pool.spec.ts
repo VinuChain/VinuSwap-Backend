@@ -1319,7 +1319,7 @@ describe('UniswapV3Pool', () => {
     const sqrtTickMath = await (await ethers.getContractFactory('TickMathTest')).deploy()
     const swapMath = await (await ethers.getContractFactory('SwapMathTest')).deploy()
     const p0 = (await sqrtTickMath.getSqrtRatioAtTick(-24081)).add(1)
-    // initialize at a price of ~0.3 token1/token0
+    // initialize at a price of ~0.09 token1/token0 (sqrt price ~0.3)
     // meaning if you swap in 3 token0, you should end up getting 0 token1
     await pool.initialize(p0)
     expect(await pool.liquidity(), 'current pool liquidity is 0').to.eq(0)

@@ -65,7 +65,7 @@ describe('NonfungiblePositionManager', () => {
     return pool
   }
 
-  before('get signers', async () => {
+  before('get signers and deploy the fee manager', async () => {
     ;[wallet, other] = await ethers.getSigners()
 
     const noDiscountFactory = await ethers.getContractFactory('NoDiscount')
@@ -411,6 +411,7 @@ describe('NonfungiblePositionManager', () => {
         .to.emit(weth9, 'Deposit')
         .withArgs(nft.address, 100)
       expect((await nft.positions(wethTokenId)).liquidity).to.eq(200)
+      expect(await ethers.provider.getBalance(nft.address), 'unspent VC is refunded').to.eq(0)
     })
   })
 

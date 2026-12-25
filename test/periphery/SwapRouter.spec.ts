@@ -54,7 +54,7 @@ describe('SwapRouter', () => {
   }>
 
 
-  before('get signers', async () => {
+  before('get signers and deploy the fee manager', async () => {
     ;[wallet, trader] = await ethers.getSigners()
     const noDiscountFactory = await ethers.getContractFactory('NoDiscount')
     noDiscount = await noDiscountFactory.deploy()
@@ -94,8 +94,7 @@ describe('SwapRouter', () => {
     }
   })
 
-  // ensure the swap router never ends up with a balance
-  afterEach('load fixture', async () => {
+  afterEach('check the router holds no balance', async () => {
     const balances = await getBalances(router.address)
     for (const [token, tokenBalance] of Object.entries(balances)) {
       expect(tokenBalance, token).to.be.eq(0)
