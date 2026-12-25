@@ -90,17 +90,21 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   afterEach(() => tmp && fs.rmSync(tmp, { recursive: true, force: true }))
   after(async () => unfork())
 
-  // deploy.ts's send mode, whole, as #45 runs it. Only the chain id differs here: the script refuses anything but 207, and the fork's
+  // deploy.ts, whole, as #45 runs it. Only the chain id differs here: the script refuses anything but 207, and the fork's
   // local chain id is another, so the reader's and the signer's answers to that one question are replaced.
-  async function sendMode(env: Record<string, string> = {}) {
+  async function deployScript(env: Record<string, string>, loadSigner = true) {
     const lines: string[] = []
     const as207 = new StrictReader({ request: (method, params) => (method === 'eth_chainId' ? Promise.resolve('0xcf') : rd.transport.request(method, params)) })
     const signer = Object.assign(Object.create(Object.getPrototypeOf(deployer)), deployer, { getChainId: async () => 207 })
     await runDeploy({
-      env: { LO_DEPLOY_SEND: '1', LO_APPROVED_BYTECODE_HASH: approved, ...env },
-      signer: async () => signer, reader: () => as207, source: () => 'the fork', networkName: 'vinu', log: (line) => lines.push(line),
+      env: { LO_APPROVED_BYTECODE_HASH: approved, ...env },
+      signer: async () => (loadSigner ? signer : expect.fail('loaded a signer')), reader: () => as207, source: () => 'the fork', networkName: 'vinu', log: (line) => lines.push(line),
     })
-    const log = lines.join('\n')
+    return lines.join('\n')
+  }
+
+  async function sendMode(env: Record<string, string> = {}) {
+    const log = await deployScript({ LO_DEPLOY_SEND: '1', ...env })
     const [, nominated] = log.match(/^step 3: nominated 0x\w+ in (0x\w{64}) \(block \d+\)$/m)!
     const [, address, txHash] = log.match(/^next: .* LO_SETTLEMENT=(0x\w{40}) LO_DEPLOY_TX=(0x\w{64}) /m)!
     return { log, nominated, address, txHash }
@@ -246,8 +250,12 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     expect(early.problems[1]).to.equal('pendingOwner() != VinuSafe')
     expect(fs.existsSync(path.join(tmp, 'early.json')), 'a failed file is never written').to.equal(false)
 
-    // deploy.ts continues from that deployment, as after a failed read: it deploys nothing and nominates VinuSafe.
+    // Without send mode, deploy.ts only checks that deployment: it loads no signer and sends nothing.
     const deployerNonce = await ethers.provider.getTransactionCount(deployer.address)
+    expect(await deployScript({ LO_RESUME_DEPLOY_TX: d.txHash }, false)).to.match(new RegExp(`\\ncheck only: ${d.address}, deployed in ${d.txHash} \\(block \\d+\\), passes step 2 on this RPC\\. Nothing was sent, `))
+    expect(await ethers.provider.getTransactionCount(deployer.address)).to.equal(deployerNonce)
+
+    // In send mode it continues from that deployment, as after a failed read: it deploys nothing and nominates VinuSafe.
     const n = await sendMode({ LO_RESUME_DEPLOY_TX: d.txHash })
     expect([n.address, n.txHash]).to.deep.equal([d.address, d.txHash])
     expect(n.log).to.contain('nothing is deployed')

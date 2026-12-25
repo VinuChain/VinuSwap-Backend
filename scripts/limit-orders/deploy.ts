@@ -19,7 +19,8 @@
 // transaction still pending. LO_DEPLOY_NONCE is deployerNonce.latest from a dry run: a new deployment is sent at that
 // nonce or not at all, so repeating a command that already deployed cannot make a second contract. It is not used when
 // continuing from a deployment. LO_RPC_URL is only for the runs that send nothing: a dry run, a check of a deployment,
-// and repeating safe-acceptance.ts's validation (docs/limit-orders/handover/README.md).
+// and repeating safe-acceptance.ts's validation (docs/limit-orders/handover/README.md). A check, and a dry run with
+// LO_RPC_URL, load no signer: they depend neither on the network's own RPC nor on the key that is configured.
 //
 // Step 4 (the Safe's acceptOwnership) is scripts/limit-orders/safe-acceptance.ts. The rehearsal of all four steps on a
 // chain-207 fork is test/limit-orders/handover.fork.spec.ts.
@@ -73,13 +74,15 @@ export async function runDeploy(o: DeployRun): Promise<void> {
   const send = env.LO_DEPLOY_SEND === '1'
   const resume = env.LO_RESUME_DEPLOY_TX
   if (send) stopIf(refuseSend({ rpcUrl: env.LO_RPC_URL }))
-  const signer = await signerCall('loading the signer', o.signer)
+  // Loading a signer asks the network's own RPC, which may be the one in doubt.
+  const keyless = !send && (resume !== undefined || env.LO_RPC_URL !== undefined)
+  const signer = keyless ? undefined : await signerCall('loading the signer', o.signer)
   if (send && !signer) throw new Error('no signer configured for this network')
   const deployer = signer ? await signerCall("the signer's address", () => signer.getAddress()) : EXPECTED.deployer
   const reader = o.reader() // every check reads through strict-rpc.ts
   const nonces = async (): Promise<Nonces> => ({ latest: await reader.nonce(deployer, 'latest'), pending: await reader.nonce(deployer, 'pending') })
   const chainId = await reader.chainId()
-  log(`network ${o.networkName}, chainId ${chainId}, deployer ${deployer}${signer ? '' : ' (no signer configured: the expected Deployer EOA)'}, reading from ${o.source()}`)
+  log(`network ${o.networkName}, chainId ${chainId}, deployer ${deployer}${signer ? '' : ` (no signer ${keyless ? 'loaded' : 'configured'}: the expected Deployer EOA)`}, reading from ${o.source()}`)
 
   const cmp = await preDeployComparison(reader, deployer)
   const before = await nonces()
@@ -91,7 +94,7 @@ export async function runDeploy(o: DeployRun): Promise<void> {
     stopIf(refuseSend({ chainId, approved: env.LO_APPROVED_BYTECODE_HASH, bytecodeHash: cmp.bytecodeHash }), 'check')
     const found = await resumeDeployment(reader, resume)
     await checkDeployment(reader, found, EXPECTED.deployer, show)
-    log(`check only: ${found.address}, deployed in ${found.txHash} (block ${found.block}), passes step 2 on this RPC. Nothing was sent, and VinuSafe is not nominated yet.`)
+    log(`check only: ${found.address}, deployed in ${found.txHash} (block ${found.block}), passes step 2 on this RPC. Nothing was sent, and VinuSafe is not nominated yet. If another RPC found a problem, the two disagree: nominate nothing until an explorer or #45's own node shows which is right, then follow the row for a deployment hash in README step 1's table.`)
     return
   }
   if (!send || !signer) {

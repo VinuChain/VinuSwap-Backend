@@ -464,8 +464,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(d.message).to.equal(`the deployment of ${utils.getContractAddress({ from: real.address, nonce: 0 })} was sent in ${H(5)}, but waiting for its receipt failed (TIMEOUT: timed out). ${STEP2_NEXT}`)
     // A failed read never means deploying again: a deployment that is on chain is continued from.
     expect(STEP2_NEXT).to.match(/^This run sent no nomination\. Do not start a new deployment yet: send mode without LO_RESUME_DEPLOY_TX deploys another contract\./)
-    expect(STEP2_NEXT).to.contain(` Check the deployment on an explorer. ${UNDECIDED_SENT} If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, check the deployment again on another RPC, which sends nothing: set LO_RESUME_DEPLOY_TX and LO_RPC_URL, and leave LO_DEPLOY_SEND unset. If that run finds the problem too, abandon the contract`)
-    expect(STEP2_NEXT).to.contain('If the two disagree, or there is no other RPC, nominate nothing and abandon nothing until')
+    expect(STEP2_NEXT).to.contain(` Check the deployment on an explorer. ${UNDECIDED_SENT} If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, an RPC that contradicts itself about this transaction included, check the deployment again on another RPC, which sends nothing: set LO_RESUME_DEPLOY_TX and LO_RPC_URL, and leave LO_DEPLOY_SEND unset. If that run finds the problem too, abandon the contract`)
+    expect(STEP2_NEXT).to.contain("If the two disagree, or there is no other RPC, nominate nothing and abandon nothing until an explorer or #45's own node shows which is right. Then, if the problem is real, abandon the contract and restart from step 1; if it is not, run send mode with LO_RESUME_DEPLOY_TX, with VINUSWAP_RPC_URL set to the RPC that is right and LO_RPC_URL unset.")
     // It claims nothing about the deployment's state, which the problems report, and sends a used one to incident handling.
     expect(STEP2_NEXT).to.not.match(/paused and empty/)
     expect(STEP2_NEXT).to.match(/handle it as an incident first: the Deployer EOA pauses it and checks paused\(\) == true, and any order follows spec §9\.4 steps 2-3\. /)
@@ -574,7 +574,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
   // deploy.ts's whole behaviour against the scripted node, with a signer that records what it is asked to send. The
   // node shows VinuSafe nominated once a nomination was sent, and counts what was sent: from nonce 7 on, or from 8 when the
   // deployment at nonce 7 is already there.
-  async function script(env: Record<string, string>, over: Record<string, any> = {}, sig: { none?: boolean; address?: string; chainId?: number } = {}) {
+  async function script(env: Record<string, string>, over: Record<string, any> = {}, sig: { none?: boolean; fails?: boolean; address?: string; chainId?: number } = {}) {
     const [real] = await ethers.getSigners()
     const sent: { to?: string; data: string; nonce?: number; before: string }[] = []
     const lines: string[] = []
@@ -589,12 +589,17 @@ describe('LimitOrderSettlement handover artefacts', function () {
     })
     const c = await chain({ pendingOwner: () => (sent.some((x) => x.to) ? EXPECTED.vinuSafe : zero), txCount: () => (env.LO_RESUME_DEPLOY_TX === undefined ? 7 : 8) + sent.length, ...over })
     let readers = 0
+    let loads = 0
     const error: Error | undefined = await runDeploy({
       env, networkName: 'vinu', source: () => 'network vinu', log: (line) => lines.push(line),
-      signer: async () => (sig.none ? undefined : signer),
+      signer: async () => {
+        loads++
+        if (sig.fails) throw new Error('could not detect network')
+        return sig.none ? undefined : signer
+      },
       reader: () => { readers++; return c.r },
     }).then(() => undefined, (e) => e)
-    return { sent, lines, readers, error: error?.message, requests: c.seen.requests }
+    return { sent, lines, readers, loads, error: error?.message, requests: c.seen.requests }
   }
   const SEND = () => ({ LO_DEPLOY_SEND: '1', LO_DEPLOY_NONCE: '7', LO_APPROVED_BYTECODE_HASH: APPROVED })
   // As the runbook says, added to the command that deployed: its LO_DEPLOY_NONCE is still set, and not used.
@@ -632,6 +637,11 @@ describe('LimitOrderSettlement handover artefacts', function () {
       expect(JSON.parse(dry.lines[2])).to.deep.include({ bytecodeHash: APPROVED, deployerNonce: { latest: 7, pending: 9 } })
       expect(dry.lines[3]).to.match(/^dry run: nothing sent\. .*use the report's value as LO_APPROVED_BYTECODE_HASH/)
     }
+    // On a second RPC it loads no signer, which would ask the network's own RPC. Every other run needs that signer.
+    const second = await script({ LO_RPC_URL: 'http://second.example' }, {}, { fails: true })
+    expect([second.error, second.loads, second.sent.length]).to.deep.equal([undefined, 0, 0])
+    expect(second.lines[0]).to.contain(`deployer ${EXPECTED.deployer} (no signer loaded: the expected Deployer EOA)`)
+    for (const env of [{}, SEND(), RESUME()]) expect((await script(env, {}, { fails: true })).error).to.match(/^loading the signer failed/)
   })
 
   it('deploy.ts deploys and nominates once, naming each nonce and hash, and continues from a deployment without deploying again', async () => {
@@ -681,14 +691,17 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const behind = await script(RESUME(), { txCount: 7 })
     expect(behind.sent).to.deep.equal([])
     expect(behind.error).to.contain('the node is behind: it gives next nonce 7, and the deployment used 7')
-    // Without LO_DEPLOY_SEND it only checks the deployment: nothing is sent, with or without a key, on a second RPC too.
+    // Without LO_DEPLOY_SEND it only checks the deployment: nothing is sent, and no signer is loaded: neither the network's own
+    // RPC nor the configured key matters. On a second RPC or not.
     const check = { LO_RESUME_DEPLOY_TX: TX, LO_APPROVED_BYTECODE_HASH: APPROVED, LO_RPC_URL: 'http://second.example' }
-    for (const none of [true, false]) {
-      const checked = await script(check, {}, { none })
+    const { LO_RPC_URL: _second, ...own } = check
+    for (const [env, sig] of [[check, { fails: true }], [own, { fails: true }], [check, { address: EXPECTED.router }]] as const) {
+      const checked = await script(env, {}, sig)
       expect(checked.error).to.equal(undefined)
+      expect(checked.loads).to.equal(0)
       expect(checked.sent).to.deep.equal([])
-      expect(checked.lines[checked.lines.length - 1]).to.equal(`check only: ${AT}, deployed in ${TX} (block 100), passes step 2 on this RPC. Nothing was sent, and VinuSafe is not nominated yet.`)
-      const failing = await script(check, { code: '0x6000' }, { none })
+      expect(checked.lines[checked.lines.length - 1]).to.equal(`check only: ${AT}, deployed in ${TX} (block 100), passes step 2 on this RPC. Nothing was sent, and VinuSafe is not nominated yet. If another RPC found a problem, the two disagree: nominate nothing until an explorer or #45's own node shows which is right, then follow the row for a deployment hash in README step 1's table.`)
+      const failing = await script(env, { code: '0x6000' }, sig)
       expect(failing.sent).to.deep.equal([])
       expect(failing.error).to.match(/^step 2 checks failed for .*: runtime code differs from the artifact\. This run sent no nomination\./)
     }
@@ -696,13 +709,14 @@ describe('LimitOrderSettlement handover artefacts', function () {
 
     // It sends nothing unless that transaction is the audited, successful creation and the contract is as deployed.
     const receipt = { transactionHash: TX, contractAddress: AT, status: '0x1', blockNumber: '0x64', blockHash: H(100) }
+    const next = "Check on an explorer that this hash is the deployment's, then follow the row for a deployment hash in README step 1's table\\.$"
     const stops: [Record<string, any>, RegExp][] = [
-      [{ receipt: null }, /has no receipt: it is not mined, or the node is behind\. Nothing was sent\.$/],
-      [{ receipt: { ...receipt, contractAddress: null } }, /created no contract\. Nothing was sent\.$/],
-      [{ receipt: { ...receipt, status: '0x0' } }, /is not a deployment to continue from: deploy transaction reverted\. Nothing was sent\.$/],
+      [{ receipt: null }, new RegExp(`has no receipt: it is not mined, or the node is behind\\. Nothing was sent\\. ${next}`)],
+      [{ receipt: { ...receipt, contractAddress: null } }, new RegExp(`created no contract\\. Nothing was sent\\. ${next}`)],
+      [{ receipt: { ...receipt, status: '0x0' } }, new RegExp(`is not a deployment to continue from: deploy transaction reverted\\. Nothing was sent\\. ${next}`)],
       [{ tx: { hash: TX, from: EXPECTED.router, to: null, input: await creationData(), blockNumber: '0x64', blockHash: H(100) } }, /is not a deployment to continue from: deploy transaction sent by /],
-      [{ receipt: fail }, /^reading the deployment 0x0+7 failed: timeout\. Nothing was sent: run the same command again\.$/],
-      [{ tx: fail }, /^reading the deployment 0x0+7 failed: timeout\. Nothing was sent: run the same command again\.$/],
+      [{ receipt: fail }, new RegExp(`^reading the deployment 0x0+7 failed: timeout\\. Nothing was sent: run the same command again\\. If it fails again: ${next}`)],
+      [{ tx: fail }, new RegExp(`^reading the deployment 0x0+7 failed: timeout\\. Nothing was sent: run the same command again\\. If it fails again: ${next}`)],
       [{ paused: false, nextOrderId: 2 }, /^step 2 checks failed for .*: paused\(\) != true; nextOrderId\(\) != 1\. /],
       [{ pendingOwner: EXPECTED.vinuSafe }, /already has VinuSafe nominated\. Nothing more to send: continue with safe-acceptance\.ts \(step 4\)\.$/],
       // After the acceptance, before or after step 5: the contract is live, and never one to abandon.
