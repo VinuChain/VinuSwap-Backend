@@ -94,7 +94,9 @@ const provider = new ethers.providers.JsonRpcProvider(
 ```typescript
 // From private key
 const signer = new ethers.Wallet(PRIVATE_KEY, provider);
+```
 
+```typescript
 // From browser wallet
 const web3 = new ethers.providers.Web3Provider((globalThis as any).ethereum);
 await web3.send('eth_requestAccounts', []); // asks the user to connect
