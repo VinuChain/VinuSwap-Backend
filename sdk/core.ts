@@ -498,8 +498,9 @@ class VinuSwap {
    * @param amount0Desired The most token0 to provide. The transaction sends what the position needs at the price when mint runs
    * @param amount1Desired The most token1 to provide. The transaction sends what the position needs at the price when mint runs
    * @param slippageRatio A number between 0 and 1: the price move the minimum amounts allow for. The mint can revert after a
-   *   smaller move, about half this ratio mid-range and far less near a range edge. If a range end is closer to the
-   *   price than this ratio, a move past that end does not revert; if both are, no price move does
+   *   smaller move, about half this ratio mid-range and far less near a range edge. If the price is inside the
+   *   range and closer to an end than this ratio, a move past that end does not revert; if it is that close to both, no
+   *   price move does
    * @param recipient Who will receive the NFT
    * @param deadline Deadline for the transaction
    * @returns The mint transaction

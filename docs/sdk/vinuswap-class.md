@@ -380,7 +380,7 @@ const tx = await connected.mint(
 
 The mint can revert with `Price slippage check` after a price move smaller than `slippageRatio`. With 0.005, that is about 0.25% when the price is in the middle of the range, and far less when it is close to one end. Use a larger ratio if a mint keeps failing. The ratio is rounded to the nearest 0.01%.
 
-If an end of the range is closer to the price than `slippageRatio`, a move past that end does not revert. If both ends are, the mint never reverts because of the price.
+If the price is inside the range and closer to one end than `slippageRatio`, a move past that end does not revert. If it is that close to both ends, the mint never reverts because of the price.
 
 If the range excludes the current price, `mint` sends only one token. If the price then moves into the range before the transaction runs, the mint reverts without a message. Quote again and retry.
 
