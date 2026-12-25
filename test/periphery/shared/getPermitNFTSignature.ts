@@ -1,4 +1,4 @@
-import { BigNumber, BigNumberish, constants, Signature, Wallet } from 'ethers'
+import { BigNumberish, constants, Signature, Wallet } from 'ethers'
 import { splitSignature } from 'ethers/lib/utils'
 
 export default async function getPermitNFTSignature(

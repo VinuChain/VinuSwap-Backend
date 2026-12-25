@@ -9,7 +9,7 @@ import hre, { ethers } from 'hardhat'
 import { BigNumber, constants } from 'ethers'
 import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { encodePath } from './periphery/shared/path'
-import { encodePriceSqrt } from './periphery/shared/encodePriceSqrt'
+import { encodePriceSqrt } from './core/shared/utilities'
 import { extractJSONFromURI } from './periphery/shared/extractJSONFromURI'
 
 chai.use(chaiAsPromised)

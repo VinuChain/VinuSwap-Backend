@@ -2,17 +2,15 @@ import { constants, Wallet } from 'ethers'
 import { ethers } from 'hardhat'
 import { expect } from 'chai'
 import completeFixture from './shared/completeFixture'
-import { encodePriceSqrt } from './shared/encodePriceSqrt'
-import { FeeAmount, TICK_SPACINGS } from './shared/constants'
-import { getMaxTick, getMinTick } from './shared/ticks'
+import { encodePriceSqrt, FeeAmount, getMaxTick, getMinTick, TICK_SPACINGS } from '../core/shared/utilities'
 import { sortedTokens } from './shared/tokenSort'
 import { extractJSONFromURI } from './shared/extractJSONFromURI'
 
 describe('NonfungibleTokenPositionDescriptor', () => {
   let wallets: Wallet[]
 
-  const nftPositionDescriptorCompleteFixture = async (wallets) => {
-    const { factory, nft, router, nftDescriptor } = await completeFixture(wallets)
+  const nftPositionDescriptorCompleteFixture = async () => {
+    const { factory, nft, nftDescriptor } = await completeFixture()
     const tokenFactory = await ethers.getContractFactory('TestERC20')
     const tokens: [any, any, any] = [
       (await tokenFactory.deploy(constants.MaxUint256.div(2))) as any, // do not use maxu256 to avoid overflowing
@@ -59,7 +57,7 @@ describe('NonfungibleTokenPositionDescriptor', () => {
   })
 
   beforeEach('load fixture', async () => {
-    ;({ tokens, nft, nftPositionDescriptor, factory } = await nftPositionDescriptorCompleteFixture(wallets))
+    ;({ tokens, nft, nftPositionDescriptor, factory } = await nftPositionDescriptorCompleteFixture())
     const tokenFactory = await ethers.getContractFactory('TestERC20')
     weth9 = tokenFactory.attach(await nftPositionDescriptor.WETH9()) as any
   })

@@ -21,8 +21,8 @@ const tickSpacing = TICK_SPACINGS[feeAmount]
 
 type ThenArg<T> = T extends PromiseLike<infer U> ? U : T
 
-describe('UniswapV3Pool', () => {
-  let wallet: Wallet, other: Wallet
+describe('TestUniswapV3Router', () => {
+  let wallet: Wallet
 
   let token0: any
   let token1: any
@@ -43,8 +43,7 @@ describe('UniswapV3Pool', () => {
   let createPool: ThenArg<ReturnType<typeof poolFixture>>['createPool']
 
   before('create fixture loader', async () => {
-    ;[wallet, other] = await (ethers as any).getSigners()
-
+    ;[wallet] = await (ethers as any).getSigners()
   })
 
   beforeEach('deploy first fixture', async () => {

@@ -3,22 +3,26 @@ import { ethers } from 'hardhat'
 import { expect } from 'chai'
 
 import completeFixture from './shared/completeFixture'
-import { FeeAmount, MaxUint128, TICK_SPACINGS } from './shared/constants'
-import { encodePriceSqrt } from './shared/encodePriceSqrt'
-import { expandTo18Decimals } from './shared/expandTo18Decimals'
+import {
+  encodePriceSqrt,
+  expandTo18Decimals,
+  FeeAmount,
+  getMaxTick,
+  getMinTick,
+  MaxUint128,
+  TICK_SPACINGS,
+} from '../core/shared/utilities'
 import { extractJSONFromURI } from './shared/extractJSONFromURI'
 import getPermitNFTSignature from './shared/getPermitNFTSignature'
 import { encodePath } from './shared/path'
-import { getMaxTick, getMinTick } from './shared/ticks'
 import { sortedTokens } from './shared/tokenSort'
 
 
 describe('NonfungiblePositionManager', () => {
-  let wallets: Wallet[]
   let wallet: Wallet, other: Wallet
 
-  const nftFixture = async (wallets) => {
-    const { weth9, factory, tokens, nft, router } = await completeFixture(wallets)
+  const nftFixture = async () => {
+    const { weth9, factory, tokens, nft, router } = await completeFixture()
 
     // approve & fund wallets
     for (const token of tokens) {
@@ -61,8 +65,7 @@ describe('NonfungiblePositionManager', () => {
   }
 
   before('create fixture loader', async () => {
-    wallets = await (ethers as any).getSigners()
-    ;[wallet, other] = wallets
+    ;[wallet, other] = await (ethers as any).getSigners()
 
     const noDiscountFactory = await ethers.getContractFactory('NoDiscount')
     noDiscount = await noDiscountFactory.deploy()
@@ -70,7 +73,7 @@ describe('NonfungiblePositionManager', () => {
   })
 
   beforeEach('load fixture', async () => {
-    ;({ nft, factory, tokens, weth9, router } = await nftFixture(wallets))
+    ;({ nft, factory, tokens, weth9, router } = await nftFixture())
   })
 
   describe('#mint', () => {

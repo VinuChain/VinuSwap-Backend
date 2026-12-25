@@ -31,29 +31,6 @@ export function expandTo18Decimals(n: number): BigNumber {
   return BigNumber.from(n).mul(BigNumber.from(10).pow(18))
 }
 
-export function getCreate2Address(
-  factoryAddress: string,
-  [tokenA, tokenB]: [string, string],
-  fee: number,
-  bytecode: string
-): string {
-  const [token0, token1] = tokenA.toLowerCase() < tokenB.toLowerCase() ? [tokenA, tokenB] : [tokenB, tokenA]
-  const constructorArgumentsEncoded = utils.defaultAbiCoder.encode(
-    ['address', 'address', 'uint24'],
-    [token0, token1, fee]
-  )
-  const create2Inputs = [
-    '0xff',
-    factoryAddress,
-    // salt
-    utils.keccak256(constructorArgumentsEncoded),
-    // init code. bytecode + constructor arguments
-    utils.keccak256(bytecode),
-  ]
-  const sanitizedInputs = `0x${create2Inputs.map((i) => i.slice(2)).join('')}`
-  return utils.getAddress(`0x${utils.keccak256(sanitizedInputs).slice(-40)}`)
-}
-
 bn.config({ EXPONENTIAL_AT: 999999, DECIMAL_PLACES: 40 })
 
 // returns the sqrt price as a 64x96
@@ -78,13 +55,6 @@ export type SwapFunction = (
   sqrtPriceLimitX96?: BigNumberish
 ) => Promise<ContractTransaction>
 export type SwapToPriceFunction = (sqrtPriceX96: BigNumberish, to: Wallet | string) => Promise<ContractTransaction>
-export type FlashFunction = (
-  amount0: BigNumberish,
-  amount1: BigNumberish,
-  to: Wallet | string,
-  pay0?: BigNumberish,
-  pay1?: BigNumberish
-) => Promise<ContractTransaction>
 export type MintFunction = (
   recipient: string,
   tickLower: BigNumberish,
@@ -98,7 +68,6 @@ export interface PoolFunctions {
   swap0ForExact1: SwapFunction
   swapExact1For0: SwapFunction
   swap1ForExact0: SwapFunction
-  flash: FlashFunction
   mint: MintFunction
 }
 export function createPoolFunctions({
@@ -187,25 +156,6 @@ export function createPoolFunctions({
     return swapTarget.mint(pool.address, recipient, tickLower, tickUpper, liquidity)
   }
 
-  const flash: FlashFunction = async (amount0, amount1, to, pay0?: BigNumberish, pay1?: BigNumberish) => {
-    const fee = await pool.fee()
-    if (typeof pay0 === 'undefined') {
-      pay0 = BigNumber.from(amount0)
-        .mul(fee)
-        .add(1e6 - 1)
-        .div(1e6)
-        .add(amount0)
-    }
-    if (typeof pay1 === 'undefined') {
-      pay1 = BigNumber.from(amount1)
-        .mul(fee)
-        .add(1e6 - 1)
-        .div(1e6)
-        .add(amount1)
-    }
-    return swapTarget.flash(pool.address, typeof to === 'string' ? to : to.address, amount0, amount1, pay0, pay1)
-  }
-
   return {
     swapToLowerPrice,
     swapToHigherPrice,
@@ -214,7 +164,6 @@ export function createPoolFunctions({
     swapExact1For0,
     swap1ForExact0,
     mint,
-    flash,
   }
 }
 

@@ -1,7 +1,7 @@
 import { Wallet } from 'ethers'
 import { ethers } from 'hardhat'
 import { expect } from 'chai'
-import { FeeAmount, getCreate2Address, TICK_SPACINGS } from './shared/utilities'
+import { FeeAmount, TICK_SPACINGS } from './shared/utilities'
 
 const { constants } = ethers
 
@@ -16,10 +16,8 @@ describe('UniswapV3Factory', () => {
 
   let factory: any
   let noDiscount : any
-  let poolBytecode: string
 
-  before('load pool bytecode', async () => {
-    poolBytecode = (await ethers.getContractFactory('VinuSwapPool')).bytecode
+  before('deploy the NoDiscount fee manager', async () => {
     const noDiscountFactory = await ethers.getContractFactory('NoDiscount')
     noDiscount = await noDiscountFactory.deploy()
   })

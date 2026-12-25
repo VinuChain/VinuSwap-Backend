@@ -1,4 +1,4 @@
-export function compareToken(a: { address: string }, b: { address: string }): -1 | 1 {
+function compareToken(a: { address: string }, b: { address: string }): -1 | 1 {
   return a.address.toLowerCase() < b.address.toLowerCase() ? -1 : 1
 }
 
