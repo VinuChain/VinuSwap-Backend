@@ -38,7 +38,7 @@ const WEIGHTS = {
   // top-level suite line to the next file's (#91). The same file varies by up to ~40 s between runners.
   'test/limit-orders/fee-floor.spec.ts': 107,
   'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 104,
-  'test/core/UniswapV3Pool.swaps.spec.ts': 67,
+  'test/core/UniswapV3Pool.swaps.spec.ts': 44, // #89: was 67 before loadFixture; scaled from run 51799054048 (53.6 s; report-guard 86.9 s there, weight 71)
   'test/limit-orders/payout.spec.ts': 72,
   'test/limit-orders/report-guard.spec.ts': 71,
   'test/owner-actions/holder.spec.ts': 69,
