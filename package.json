@@ -94,7 +94,7 @@
     "typescript": "^4.6.2"
   },
   "scripts": {
-    "test": "node scripts/run_hardhat_with_ts_node_files.js test --trace",
+    "test": "node scripts/run_hardhat_with_ts_node_files.js test --disabletracer",
     "check:periphery-purity": "node scripts/check_periphery_purity.js",
     "audit:prod-known-residual": "node scripts/check_production_audit_residual.js",
     "configure:discount-defaults": "node scripts/run_hardhat_with_ts_node_files.js run scripts/main_scripts/set_default_discount_fee_manager.ts --network vinu"

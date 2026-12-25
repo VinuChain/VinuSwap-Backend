@@ -12,7 +12,6 @@ import { encodePath } from './periphery/shared/path'
 import { encodePriceSqrt } from './periphery/shared/encodePriceSqrt'
 import { extractJSONFromURI } from './periphery/shared/extractJSONFromURI'
 
-hre.tracer.enabled = false
 chai.use(chaiAsPromised)
 const expect = chai.expect
 

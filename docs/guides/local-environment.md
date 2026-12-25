@@ -43,6 +43,8 @@ This generates:
 npm run test
 ```
 
+`npm test` keeps call traces off (`--disabletracer`), even with `-- --trace`. To trace, run the spec directly as below.
+
 Or run specific tests:
 
 ```bash

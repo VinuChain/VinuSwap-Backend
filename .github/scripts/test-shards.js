@@ -5,7 +5,7 @@
 //   node .github/scripts/test-shards.js run <shard> <total> <report.json>
 //     Asks Hardhat for the files `npm test` would run (its own test-file discovery, so a new test file is picked up
 //     with no change here), assigns them to <total> shards, runs this shard's files with
-//     `npm test -- --disabletracer <files>` (the unsharded command; see SHARD_ARGS for the flag) and writes
+//     `npm test -- <files>` (the unsharded command, which turns hardhat-tracer off; see testScriptProblem) and writes
 //     <report.json>. Exits with the test run's exit code.
 //
 //   node .github/scripts/test-shards.js verify <reports-dir>
@@ -116,20 +116,21 @@ function counts(output) {
   return { passing: last('passing'), pending: last('pending') ?? 0, failing: last('failing') ?? 0 }
 }
 
-// The unsharded suite runs with hardhat-tracer off: `npm test` passes --trace, but test/pool.spec.ts, test/sdk.spec.ts
-// and test/vinuswap-deltas.spec.ts set `hre.tracer.enabled = false` when mocha loads them, and mocha loads every file
-// before running any test. A shard without one of those files would instead print a trace of every transaction
-// (several times slower, and enough log output to kill a runner). --disabletracer gives every shard the tracer state
-// the unsharded run has, and stays harmless if --trace or those lines are removed (#90).
-const SHARD_ARGS = ['--disabletracer']
-
 // `run` appends this shard's files to `npm test --`. That only runs exactly those files if the test script is one
 // Hardhat test invocation with flags only: no second command (`&& node x` would receive the files instead), no file
 // arguments of its own and no shell operators.
 const TEST_SCRIPT_RE = /^node scripts\/run_hardhat_with_ts_node_files\.js test(?:\s+--?[A-Za-z][\w-]*)*$/
 
+// It must also pass --disabletracer. With no flag, hardhat-tracer 3.4 is enabled at verbosity 0, which records and
+// prints nothing; but --disabletracer also overrides --trace and the -v flags, so a shard can't start tracing if one
+// of them is added to the script. A shard that traced every transaction ran several times slower, and its runner died
+// while tracing (shard 1 of run 51741546105, while sharding: #88 and #90).
 function testScriptProblem(script) {
-  if (typeof script === 'string' && TEST_SCRIPT_RE.test(script.trim())) return null
+  if (typeof script === 'string' && TEST_SCRIPT_RE.test(script.trim())) {
+    if (script.trim().split(/\s+/).includes('--disabletracer')) return null
+    return `package.json "test" is ${JSON.stringify(script)}; the test shards need it to pass --disabletracer, so ` +
+      'hardhat-tracer stays off (see the note above testScriptProblem).'
+  }
   return `package.json "test" is ${JSON.stringify(script)}; the test shards need it to be the single Hardhat command ` +
     `(node scripts/run_hardhat_with_ts_node_files.js test [--flags]). Update TEST_SCRIPT_RE in ${rel(__filename)} ` +
     'if the new command still runs exactly the files appended to it.'
@@ -144,7 +145,7 @@ function parseShardCount(arg) {
 function runFiles(files) {
   return new Promise((resolve) => {
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-    const child = spawn(npm, ['test', '--', ...SHARD_ARGS, ...files], {
+    const child = spawn(npm, ['test', '--', ...files], {
       cwd: ROOT,
       stdio: ['inherit', 'pipe', 'pipe'],
       shell: process.platform === 'win32',

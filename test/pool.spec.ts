@@ -6,7 +6,6 @@ import chaiAsPromised from "chai-as-promised"
 
 
 import hre from 'hardhat'
-hre.tracer.enabled = false
 
 import { ethers } from "hardhat"
 import type { Contract, ContractFactory } from "ethers"
