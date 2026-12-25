@@ -1,6 +1,7 @@
 import { Decimal } from 'decimal.js'
 import { BigNumber, BigNumberish, ContractTransaction, Wallet } from 'ethers'
 import { ethers } from 'hardhat'
+import { loadFixture } from '@nomicfoundation/hardhat-network-helpers'
 import { expect } from 'chai'
 import { poolFixture } from './shared/fixtures'
 import { formatPrice, formatTokenAmount } from './shared/format'
@@ -479,8 +480,11 @@ describe('UniswapV3Pool swap tests', () => {
       let swapTarget: any
       let poolFunctions: PoolFunctions
 
+      // loadFixture deploys and mints once per pool case, snapshots the chain, and reverts to that snapshot before
+      // every later test of the case (what upstream's createFixtureLoader did), instead of ~15 setup transactions
+      // per test. poolCaseFixture is one function per case, so each case gets its own snapshot.
       beforeEach('load fixture', async () => {
-        ;({ token0, token1, pool, poolFunctions, poolBalance0, poolBalance1, swapTarget } = await poolCaseFixture())
+        ;({ token0, token1, pool, poolFunctions, poolBalance0, poolBalance1, swapTarget } = await loadFixture(poolCaseFixture))
       })
 
       afterEach('check can burn positions', async () => {
