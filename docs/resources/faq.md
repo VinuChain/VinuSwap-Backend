@@ -43,7 +43,7 @@ Read `pool.tickSpacing()` rather than deriving it from the fee.
 Common reasons:
 
 1. **Insufficient allowance** - Approve tokens first
-2. **Slippage exceeded** - Increase `amountOutMinimum`
+2. **Slippage exceeded** (`Too little received`) - Get a new quote. If the price moves often, allow more slippage by lowering `amountOutMinimum`
 3. **Deadline passed** - Transaction took too long
 4. **Insufficient liquidity** - Pool may lack depth
 5. **Price moved** - Price changed beyond limit
@@ -72,11 +72,11 @@ A price limit for swaps in Q64.96 format. Set to `0` for no limit, or calculate:
 ```javascript
 // For zeroForOne (token0 → token1), price decreases
 // Set minimum acceptable price
-const limit = currentSqrtPrice.mul(995).div(1000); // ~0.5% below current
+const limit = currentSqrtPrice.mul(995).div(1000); // price ~1% below current (0.995² ≈ 0.990)
 
 // For !zeroForOne (token1 → token0), price increases
 // Set maximum acceptable price
-const limit = currentSqrtPrice.mul(1005).div(1000); // ~0.5% above current
+const limit = currentSqrtPrice.mul(1005).div(1000); // price ~1% above current (1.005² ≈ 1.010)
 ```
 
 ### How do multi-hop swaps work?
@@ -99,6 +99,11 @@ await router.exactInput({
 });
 ```
 
+Check the quote before you send this. If a later pool on the route cannot take
+the full amount, the rest of the intermediate token stays in the router, where
+anyone can withdraw it, and `amountOutMinimum` does not prevent that. See
+[Exact Input Multi-Hop](../guides/swapping.md#exact-input-multi-hop) for the check.
+
 ## Liquidity
 
 ### How do I choose a price range?
@@ -108,8 +113,8 @@ Consider:
 1. **Tight range** - Higher capital efficiency, more active management
 2. **Wide range** - Lower efficiency, less maintenance
 3. **Around current price** - Earns fees, both tokens deployed
-4. **Above current price** - Single-sided (token1), bet on price increase
-5. **Below current price** - Single-sided (token0), bet on price decrease
+4. **Above current price** - Single-sided (token0). It is sold for token1 as the price rises through the range
+5. **Below current price** - Single-sided (token1). It is spent on token0 as the price falls through the range
 
 ### Why is my position out of range?
 
@@ -156,10 +161,11 @@ await positionManager.increaseLiquidity({
 
 ### What happens when I burn a position?
 
-1. Liquidity is removed from the pool
-2. Tokens become claimable via `collect()`
-3. Position NFT remains until all tokens collected
-4. NFT is burned when liquidity and owed tokens are zero
+`burn(tokenId)` only deletes the NFT. It reverts with `Not cleared` while the
+position has liquidity or uncollected tokens, so first:
+
+1. Call `decreaseLiquidity()` for all of the liquidity
+2. Call `collect()` for all of the tokens
 
 ## Fees
 
@@ -180,9 +186,10 @@ Balance ≥ 100B VINU →  5% discount
 
 **However, it is not routed today:** the live `OverridableFeeManager` default is
 a `NoDiscount` contract (`0xb96178F0517A4E2268B85a76ccFeA7E8382Ca1be`), so
-every current-factory pool charges its base fee. Only the six legacy pools
-(which point at TieredDiscount directly) apply discounts. See
-[OWNERSHIP.md](../OWNERSHIP.md).
+every current-factory pool charges its base fee. Only the 15 legacy pools apply
+discounts: six through this TieredDiscount, and nine older ones through three
+earlier TieredDiscount contracts. See [OWNERSHIP.md](../OWNERSHIP.md) for the six,
+and the [discount pilot](../owner-actions/discount-pilot.md) for all 15.
 
 ### How do I check my fee discount?
 
@@ -252,9 +259,16 @@ const twapPrice = Math.pow(1.0001, twapTick);
 The number of price observations stored. Default is 1 (current only). Increase for longer TWAP periods:
 
 ```javascript
-// For 24-hour TWAP with ~12s blocks
-const needed = Math.ceil((24 * 3600) / 12); // 7200
-await pool.increaseObservationCardinalityNext(needed);
+// For a 24-hour TWAP. VinuChain blocks averaged about 8.85 s when last measured,
+// so re-measure before relying on this value
+const needed = Math.ceil((24 * 3600) / 8.85) + 1; // 9764
+
+// Each new slot costs about 22,000 gas, so grow in steps that fit one transaction
+let next = (await pool.slot0()).observationCardinalityNext;
+while (next < needed) {
+    next = Math.min(next + 400, needed);
+    await (await pool.increaseObservationCardinalityNext(next)).wait();
+}
 ```
 
 ### Why is my TWAP query reverting?
@@ -281,6 +295,8 @@ npx hardhat run scripts/deploy.ts --network localhost
 ```
 
 ### How do I get the pool init code hash?
+
+Deploy `PoolInitHelper` on your local network first, then:
 
 ```javascript
 const poolInitHelper = await ethers.getContractAt(
@@ -313,15 +329,17 @@ For provenance, use the deployment record
 
 ### "LOK" error
 
-The pool is locked (reentrancy guard). This shouldn't happen in normal usage. Check if you're calling pool functions from within a callback.
+The pool is locked (reentrancy guard) or not initialized yet. Check that the pool has a price, and that you're not calling pool functions from within a callback.
 
 ### "SPL" error
 
 `sqrtPriceLimitX96` is invalid. Ensure it's within the valid range for your swap direction.
 
-### "TLU" / "TLM" errors
+### "TLU" / "TLM" / "TUM" errors
 
-Tick out of bounds. Check your tick values are within MIN_TICK and MAX_TICK.
+- `TLU`: `tickLower` is not below `tickUpper`
+- `TLM`: `tickLower` is below MIN_TICK
+- `TUM`: `tickUpper` is above MAX_TICK
 
 ### "AS" error
 
@@ -329,13 +347,9 @@ Tick out of bounds. Check your tick values are within MIN_TICK and MAX_TICK.
 
 ### "IIA" error
 
-Insufficient input amount. The calculated input exceeds `amountInMaximum`.
-
-### Transaction stuck pending
-
-- Check gas price is sufficient
-- Verify nonce is correct
-- Consider speeding up or canceling
+The swap callback paid the pool less than the input it owes. This affects contracts
+that call the pool directly. When the router needs more than `amountInMaximum`, it
+reverts with `Too much requested` instead.
 
 ## Related
 
