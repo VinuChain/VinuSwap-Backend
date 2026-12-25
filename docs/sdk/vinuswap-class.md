@@ -360,6 +360,8 @@ async mint(
 
 **Example:**
 
+Prices and ranges here are illustrative. Read `sdk.price()` before you choose a range: one that excludes the current price takes only one of the two tokens.
+
 ```typescript
 // USDT is token0 (6 decimals) and WVC is token1 (18 decimals), so a price in
 // WVC per USDT becomes a raw ratio by multiplying by 10^(18 - 6).
@@ -374,9 +376,11 @@ const tx = await connected.mint(
 );
 ```
 
-`mint` reads the price again, works out new minimums, and sends only what the position needs at that price, never more than your two amounts. Passing the amounts from an earlier `quoteMint` caps what is spent, but `mint` does not fail because the price moved after that quote. If you need the quoted price, compare it with a fresh quote just before you mint, or call `positionManager.mint` with your own minimums.
+`mint` reads the price again, works out new minimums, and sends only what the position needs at that price, never more than your two amounts. Passing the amounts from an earlier `quoteMint` caps what is spent, but `mint` does not fail because the price moved after that quote. If you need the quoted amounts, compare them with a fresh `quoteMint` just before you mint, or call `positionManager.mint` with your own minimums.
 
-The mint can revert with `Price slippage check` after a price move smaller than `slippageRatio`. With 0.005, that is about 0.25% when the price is in the middle of the range, and far less when it is close to one end. Use a larger ratio if a mint keeps failing.
+The mint can revert with `Price slippage check` after a price move smaller than `slippageRatio`. With 0.005, that is about 0.25% when the price is in the middle of the range, and far less when it is close to one end. Use a larger ratio if a mint keeps failing. The ratio is rounded to the nearest 0.01%.
+
+If the range excludes the current price, `mint` sends only one token. If the price then moves into the range before the transaction runs, the mint reverts without a message. Quote again and retry.
 
 ### quoteMint
 
@@ -557,6 +561,8 @@ console.log('Swap completed:', receipt.transactionHash);
 ```
 
 ### Complete Liquidity Flow
+
+The prices and range are illustrative, as in the [`mint`](#mint) example.
 
 ```typescript
 // 1. Setup

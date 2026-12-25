@@ -8,16 +8,22 @@ Two SDKs exist; know which one you are using.
   from [npm](https://www.npmjs.com/package/vinuswap-sdk) (its source repository
   is not public; ethers v6, typechain ethers-v6). Its bundled ABIs match the deployed contracts (11-value
   `positions()`, `tokensOwed`, `quoteTokensOwed`, `lock`, IQuoterV2 quoter, no
-  `flash`).
+  `flash`). It also exposes extra public APIs (`positionInfo`,
+  `positionIdsOwnedBy`, and the exported `PositionInfo` type). It has two bugs that
+  can spend more than you expect:
+  - Its `mint` sends the amounts you pass, not the smaller amounts its slippage
+    minimums are worked out for, so a price move can take the extra and still pass.
+    Call `quoteMint` first and pass its amounts.
+  - Its `quoteIncreaseLiquidity` ignores the token1 limit: it joins that amount to the
+    position's token1 amount as text instead of adding it. The quote can be far above
+    what you asked to add. Don't use it. Call `quoteMint` with the position's own
+    price range instead, and never send more than the amounts you chose.
 - **Reference implementation:** `sdk/` in this repository (ethers v5). It is
   **not** the build source of the npm package, and the two differ in behaviour:
   the published package compares addresses case-sensitively (no normalisation
   in `create()` / `quoteExactInput`), has no `validateSlippageRatio`, and returns
   `protocolShare0/1 = Infinity` when `feeProtocol` is 0 (every current pool)
-  where `sdk/` returns 0. Its `mint` also sends the amounts you pass, not the smaller
-  amounts its slippage minimums are worked out for, so a price move can take the extra
-  and still pass. Call `quoteMint` first and pass its amounts. It also exposes extra public APIs (`positionInfo`,
-  `positionIdsOwnedBy`, and the exported `PositionInfo` type).
+  where `sdk/` returns 0. The two bugs above are not in `sdk/`.
 
 The rest of this section documents the reference implementation in `sdk/`.
 
@@ -43,7 +49,7 @@ a published SDK.
 Ensure these dependencies are installed:
 
 ```bash
-npm install ethers@^5.7.0
+npm install ethers@^5.8.0
 npm install @uniswap/v3-sdk@^3.11.0 @uniswap/sdk-core@^7.18.0 bignumber.js@^9.1.1 jsbi@^3.2.5
 ```
 

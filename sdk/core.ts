@@ -526,7 +526,7 @@ class VinuSwap {
       (position) => ({
         amounts: position.mintAmounts,
         minimums: position.mintAmountsWithSlippage(
-          new Percent(Math.floor(slippageRatio * 10_000), 10_000)
+          new Percent(Math.round(slippageRatio * 10_000), 10_000)
         ),
       })
     );

@@ -102,6 +102,8 @@ const position = await withCustomTickSpacing(25, 2, () => {
 });
 ```
 
+Calls for the same fee run one at a time. Inside `f`, don't call `withCustomTickSpacing` for that fee, or an SDK method that builds a position (such as `quoteMint`): each call would wait for the other forever.
+
 **Use Case:**
 
 VinuSwap allows custom tick spacing per pool, unlike Uniswap V3 which has fixed tick spacing per fee tier. This utility lets you use the Uniswap SDK with VinuSwap's custom configurations.

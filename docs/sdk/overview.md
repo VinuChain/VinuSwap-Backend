@@ -58,7 +58,9 @@ const tx = await connected.swapExactInput(
 
 - **ethers.js** - Ethereum interaction
 - **@uniswap/v3-sdk** - Price calculations and math
-- **@uniswap/sdk-core** - Token and pool utilities
+- **@uniswap/sdk-core** - Token, price and percentage types
+- **jsbi** - Big integers for the Uniswap SDK
+- **bignumber.js** - Decimal maths for price encoding
 
 ## Type Safety
 

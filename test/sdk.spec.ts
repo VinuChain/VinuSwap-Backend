@@ -190,6 +190,12 @@ describe('test SDK', function () {
                 expect(parseFloat((await sdk.price()))).to.be.approximately(342, 0.00000000001)
             })
 
+            it('keeps the chosen number of significant digits when a signer is connected', async function() {
+                const sdk = await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider)
+                sdk._significantDigits = 5
+                expect(sdk.connect(deployer)._significantDigits).to.be.equal(5)
+            })
+
             it('rejects creation with the same token address twice', async function() {
                 await poolContract.initialize(encodePriceSqrt(BigNumber.from(342)))
                 await poolContract.setFeeProtocol(4, 4)
@@ -266,6 +272,20 @@ describe('test SDK', function () {
 
                     expect(await sdk.positionAmount0('1')).to.be.equal('999999999999999999')
                     expect(await sdk.positionAmount1('1')).to.be.equal('714776854860176759')
+                })
+
+                it('rounds the slippage ratio to the nearest basis point', async function() {
+                    await poolContract.initialize(encodePriceSqrt(BigNumber.from(1)))
+                    await approvePositionManager()
+
+                    const sdk = (await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider.getSigner())).connect(deployer)
+                    const minimums = async (slippageRatio: number) => {
+                        const tx = await sdk.mint(0.5, 2, MONE, MONE, slippageRatio, deployer.address, await chainDeadline())
+                        const { params } = positionManagerContract.interface.parseTransaction(tx).args
+                        return [params.amount0Min.toString(), params.amount1Min.toString()]
+                    }
+                    // 0.0029 * 10_000 is 28.999999999999996 in floating point
+                    expect(await minimums(0.0029)).to.be.deep.equal(await minimums(0.00290001))
                 })
 
                 it('stops when the price moves, even if one amount was too large', async function() {
