@@ -190,8 +190,8 @@ await tieredDiscount.updateInfo(
 ### Live Configuration (VinuChain, `0x58818859dD0179498c530f549270F40fEB48579E`)
 
 There is no default table in the contract; tiers are whatever the owner last
-set. Read them with `token()`, `thresholds(i)` and `discounts(i)` (iterate
-until the call reverts). Snapshot at block 14680456 (2026-08-27), token = VINU:
+set. Read them with `token()`, `thresholds(i)` and `discounts(i)`. The contract
+has no getter for the number of tiers: it is in storage slot 2. Snapshot at block 14680456 (2026-08-27), token = VINU:
 
 | Tier | Balance Threshold | Discount |
 |------|-------------------|----------|
@@ -225,20 +225,8 @@ The function iterates through thresholds in ascending order and selects the high
 ### Checking Effective Discount
 
 ```javascript
-// Walk the tiers until one is out of reach or the getter reverts past the last tier
-const balance = await discountToken.balanceOf(userAddress);
-
-let discountBps = 0;
-for (let i = 0; ; i++) {
-    let threshold;
-    try {
-        threshold = await tieredDiscount.thresholds(i);
-    } catch {
-        break;
-    }
-    if (balance.lt(threshold)) break;
-    discountBps = await tieredDiscount.discounts(i);
-}
+// A fee of 10,000 loses exactly one unit per basis point of discount
+const discountBps = 10000 - await tieredDiscount.computeFeeFor(10000, userAddress);
 
 console.log(`User discount: ${discountBps / 100}%`);
 ```

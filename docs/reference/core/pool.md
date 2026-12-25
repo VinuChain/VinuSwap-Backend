@@ -337,6 +337,7 @@ function increaseObservationCardinalityNext(uint16 observationCardinalityNext)
     external
     override
     lock
+    noDelegateCall
 ```
 
 Increases the oracle's capacity to store more observations.
@@ -515,6 +516,7 @@ event CollectProtocol(
 | `LS` | Liquidity underflow, such as burning more than the position holds |
 | `LA` | Liquidity overflow |
 | `NP` | `burn` with a zero `amount` on a position without liquidity |
+| `I` | `observe` on a pool that is not initialized |
 | `OLD` | `observe` asked for a time before the oldest observation |
 | `R` | `initialize` price outside the valid range |
 | `TF` | Token transfer out of the pool failed |

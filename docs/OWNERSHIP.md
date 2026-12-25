@@ -247,11 +247,13 @@ Per-contract detail: [`docs/deployments/vinuchain-207.json`](deployments/vinucha
 The live `NonfungibleTokenPositionDescriptor`
 (`0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5`) was deployed with
 `nativeCurrencyLabel() == "VinuSwap Position"` instead of `VC`, its `tokenURI`
-names carry `Uniswap` branding, and `tokenURI` **reverts** for USDT/WVC
-positions (tokenIds 1 and 3). Root cause: the upstream
-`NFTDescriptor.fixedPointToDecimalString` reverts when rendering the price of
-a non-`MIN_TICK` lower tick for a 6/18-decimal pair; full-range (`MIN`/`MAX`)
-positions render. The defect is in the deployed generation's code, so the fix
+names carry `Uniswap` branding, and `tokenURI` **reverts** for some very wide
+positions (tokenIds 1, 3, 4 and 20). Root cause: for an 18-decimal base and a
+6-decimal quote token, the upstream `NFTDescriptor.adjustForDecimalPrecision`
+multiplies the square-root price by 10^6, and squaring the result in
+`fixedPointToDecimalString` overflows beyond about tick ±611,000. Exact full-range
+ends are printed as `MIN`/`MAX` without that calculation, so they render, and so do
+ordinary ranges. The defect is in the deployed generation's code, so the fix
 is a future-generation one: the NFPM's descriptor pointer is immutable and this
 can only be fixed with a new descriptor **and** a new NFPM. No on-chain funds
 are affected.

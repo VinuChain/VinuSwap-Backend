@@ -110,7 +110,7 @@ See [VinuSwapPool state variables](pool.md#state-variables).
 
 ### Reentrancy Protection
 
-All state-changing functions are protected:
+Every pool state change takes the lock, except the one-time `initialize`. `swap` does it inline; the other functions use this modifier:
 
 ```solidity
 modifier lock() {

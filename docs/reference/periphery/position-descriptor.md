@@ -49,7 +49,7 @@ The live descriptor `0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5` has three defec
 
 - `nativeCurrencyLabel()` is `VinuSwap Position` instead of `VC`, so WVC shows under that label.
 - Names and descriptions carry Uniswap branding.
-- `tokenURI` reverts for USDT/WVC positions whose lower tick is not the minimum tick. Handle the revert instead of assuming every position has metadata.
+- `tokenURI` reverts for some very wide ranges in pairs of an 18-decimal and a 6-decimal token, such as USDT/WVC and VIR/USDT: a range end beyond about tick ±611,000 that is not the exact full-range tick can overflow the price calculation. Live positions 1, 3, 4 and 20 are affected. Handle the revert instead of assuming every position has metadata.
 
 They cannot be fixed in place: the descriptor address is immutable in the live NonfungiblePositionManager, so a fix needs a new descriptor and a new position manager. The cause is in [OWNERSHIP.md](../../OWNERSHIP.md#known-immutable-defect-position-nft-descriptor).
 

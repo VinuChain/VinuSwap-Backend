@@ -47,7 +47,9 @@ function withSlippage(amount, slippagePercent = 0.5) {
 }
 ```
 
-The provider, signer and `erc20ABI` come from the [Executing Swaps setup](swapping.md#prerequisites).
+The minimums from a simulated mint protect against price changes after it, not against a pool whose price is already wrong. Anyone can move the price of a pool without liquidity for the cost of gas, so pass `expectedSqrtPriceX96` when you add the first liquidity.
+
+`provider`, `signer` and `erc20ABI` are defined in the [Executing Swaps setup](swapping.md#prerequisites). If you use both pages in one file, copy only those three lines from there: the other constants are repeated here.
 
 ## Creating Positions
 
@@ -88,7 +90,8 @@ async function createPosition(
     tickUpper,
     amount0Desired,
     amount1Desired,
-    slippagePercent = 0.5
+    slippagePercent = 0.5,
+    expectedSqrtPriceX96 = null  // set it for the first liquidity in a pool
 ) {
     // Ensure tokens are sorted. The ticks always refer to the sorted order.
     if (token0.toLowerCase() > token1.toLowerCase()) {
@@ -114,8 +117,16 @@ async function createPosition(
     };
 
     // The pool rarely takes both desired amounts in full, so take the minimums
-    // from a simulated mint
-    const preview = await positionManager.callStatic.mint(params);
+    // from a simulated mint. Check the price in the same block.
+    const blockTag = await provider.getBlockNumber();
+    if (expectedSqrtPriceX96) {
+        const pool = await getPoolContract(token0, token1, fee);
+        const { sqrtPriceX96 } = await pool.slot0({ blockTag });
+        if (!sqrtPriceX96.eq(expectedSqrtPriceX96)) {
+            throw new Error(`Pool price is ${sqrtPriceX96}, expected ${expectedSqrtPriceX96}`);
+        }
+    }
+    const preview = await positionManager.callStatic.mint(params, { blockTag });
     const tx = await positionManager.mint({
         ...params,
         amount0Min: withSlippage(preview.amount0, slippagePercent),
@@ -391,12 +402,14 @@ async function getTickSpacing(token0, token1, fee) {
     return pool.tickSpacing();
 }
 
-async function createFullRangePosition(token0, token1, fee, amount0, amount1) {
+async function createFullRangePosition(token0, token1, fee, amount0, amount1, expectedSqrtPriceX96 = null) {
     const tickSpacing = await getTickSpacing(token0, token1, fee);
     const tickLower = Math.ceil(MIN_TICK / tickSpacing) * tickSpacing;
     const tickUpper = Math.floor(MAX_TICK / tickSpacing) * tickSpacing;
 
-    return createPosition(token0, token1, fee, tickLower, tickUpper, amount0, amount1);
+    return createPosition(
+        token0, token1, fee, tickLower, tickUpper, amount0, amount1, 0.5, expectedSqrtPriceX96
+    );
 }
 ```
 

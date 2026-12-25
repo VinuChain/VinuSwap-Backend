@@ -171,7 +171,7 @@ async function safeDecreaseLiquidity(tokenId, liquidity) {
 
 ### Launch Liquidity Lock
 
-Lock initial DEX liquidity so holders can see it will stay in the pool. The [pool must already exist](../deployment/pool-creation.md). `createFullRangePosition` is defined in [Full Range Position](providing-liquidity.md#full-range-position).
+Lock initial DEX liquidity so holders can see it will stay in the pool. The [pool must already exist](../deployment/pool-creation.md). Always pass the price you intend: the position is locked for a year, and [someone else may have set another price](../deployment/pool-creation.md#adding-initial-liquidity). `createFullRangePosition` is defined in [Full Range Position](providing-liquidity.md#full-range-position).
 
 ```javascript
 // Lock liquidity for 1 year after launch
@@ -181,7 +181,8 @@ const { tokenId } = await createFullRangePosition(
     WVC,
     10000,  // 1% fee for new token
     totalProjectTokenSupply.mul(20).div(100),  // 20% of supply
-    launchWVCAmount  // wrap VC to WVC first
+    launchWVCAmount,  // wrap VC to WVC first
+    launchSqrtPriceX96  // stops if the pool has another price
 );
 await lockPosition(tokenId, oneYear);
 ```

@@ -196,7 +196,12 @@ async function verifyPool(
 
 ## Adding Initial Liquidity
 
-After creating pools, add initial liquidity. `token0` must be the lower address:
+Check the price first. Anyone can create a pool through `createStandardPool` at any
+price, and anyone can move the price of a pool without liquidity for the cost of gas.
+Liquidity added at a wrong price loses value to the first trader who corrects it.
+
+Pass the price you intend, from [Price Encoding](#price-encoding). The function stops if
+the pool has another one. `token0` must be the lower address:
 
 ```typescript
 async function addInitialLiquidity(
@@ -206,7 +211,8 @@ async function addInitialLiquidity(
         token1: string,
         fee: number,
         amount0: BigNumber,
-        amount1: BigNumber
+        amount1: BigNumber,
+        sqrtPriceX96: BigNumber  // the price you intend
     }
 ) {
     const deadline = Math.floor(Date.now() / 1000) + 3600;
@@ -214,7 +220,8 @@ async function addInitialLiquidity(
     // Full range for initial liquidity; tick spacing is per pool, not per fee
     const factory = await ethers.getContractAt('VinuSwapFactory', await positionManager.factory());
     const poolAddress = await factory.getPool(pool.token0, pool.token1, pool.fee);
-    const tickSpacing = await (await ethers.getContractAt('VinuSwapPool', poolAddress)).tickSpacing();
+    const poolContract = await ethers.getContractAt('VinuSwapPool', poolAddress);
+    const tickSpacing = await poolContract.tickSpacing();
     const tickLower = Math.ceil(-887272 / tickSpacing) * tickSpacing;
     const tickUpper = Math.floor(887272 / tickSpacing) * tickSpacing;
 
@@ -240,9 +247,17 @@ async function addInitialLiquidity(
         deadline
     };
 
+    // Read the price and simulate the mint in the same block, so the minimums below
+    // are taken at the price that was checked.
+    const blockTag = await ethers.provider.getBlockNumber();
+    const { sqrtPriceX96 } = await poolContract.slot0({ blockTag });
+    if (!sqrtPriceX96.eq(pool.sqrtPriceX96)) {
+        throw new Error(`Pool price is ${sqrtPriceX96}, expected ${pool.sqrtPriceX96}`);
+    }
+
     // The zero minimums above are only for this simulation; the transaction
     // accepts at most 0.5% less than the simulated amounts.
-    const preview = await positionManager.callStatic.mint(params);
+    const preview = await positionManager.callStatic.mint(params, { blockTag });
     const tx = await positionManager.mint({
         ...params,
         amount0Min: preview.amount0.mul(995).div(1000),

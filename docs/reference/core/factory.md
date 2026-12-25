@@ -44,7 +44,7 @@ function createPool(
     uint24 fee,
     int24 tickSpacing,
     address feeManager
-) external override returns (address pool)
+) external override noDelegateCall returns (address pool)
 ```
 
 Deploys a new pool for the given token pair.

@@ -433,7 +433,7 @@ const permit = await signPermit(token, router.address, amount, deadline);
 
 // Multicall permit + swap
 const calls = [
-    router.interface.encodeFunctionData('selfPermit', [
+    router.interface.encodeFunctionData('selfPermitIfNecessary', [
         token.address,
         amount,
         deadline,

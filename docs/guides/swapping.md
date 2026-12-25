@@ -317,9 +317,10 @@ async function swapWithPermit(tokenIn, tokenOut, fee, amountIn, slippagePercent 
     const signature = await signer._signTypedData(domain, types, value);
     const { v, r, s } = ethers.utils.splitSignature(signature);
 
-    // Multicall: permit + swap
+    // Multicall: permit + swap. selfPermitIfNecessary skips the permit if someone
+    // already submitted it; selfPermit would revert the whole call.
     const calls = [
-        router.interface.encodeFunctionData('selfPermit', [
+        router.interface.encodeFunctionData('selfPermitIfNecessary', [
             tokenIn, amountIn, deadline, v, r, s
         ]),
         router.interface.encodeFunctionData('exactInputSingle', [{

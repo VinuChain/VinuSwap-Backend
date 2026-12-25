@@ -139,7 +139,6 @@ async function quoteExactOutput(tokenPath, fees, amountOut) {
 async function findBestRoute(tokenIn, tokenOut, amountIn) {
     const routes = [
         // Direct routes with different fee tiers
-        { path: [tokenIn, tokenOut], fees: [100] },   // 0.01%
         { path: [tokenIn, tokenOut], fees: [500] },   // 0.05%
         { path: [tokenIn, tokenOut], fees: [3000] },  // 0.3%
         { path: [tokenIn, tokenOut], fees: [10000] }, // 1%

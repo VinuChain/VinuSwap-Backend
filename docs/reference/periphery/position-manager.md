@@ -184,6 +184,7 @@ function decreaseLiquidity(DecreaseLiquidityParams calldata params)
     external
     payable
     override
+    isAuthorizedForToken(params.tokenId)
     checkDeadline(params.deadline)
     returns (uint256 amount0, uint256 amount1)
 ```
@@ -224,6 +225,7 @@ function collect(CollectParams calldata params)
     external
     payable
     override
+    isAuthorizedForToken(params.tokenId)
     returns (uint256 amount0, uint256 amount1)
 ```
 
@@ -271,7 +273,7 @@ const { amount0, amount1 } = receipt.events.find((e) => e.event === 'Collect').a
 ### burn
 
 ```solidity
-function burn(uint256 tokenId) external payable override
+function burn(uint256 tokenId) external payable override isAuthorizedForToken(tokenId)
 ```
 
 Burns a position NFT.
@@ -290,7 +292,7 @@ function lock(
     uint256 tokenId,
     uint256 lockedUntil,
     uint256 deadline
-) external checkDeadline(deadline)
+) external override isAuthorizedForToken(tokenId) checkDeadline(deadline)
 ```
 
 **VinuSwap Extension**

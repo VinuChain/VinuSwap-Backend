@@ -15,10 +15,12 @@ live table with `accounts(i)` / `shares(account)` / `totalShares()`.
 ```typescript
 async function printFeeDistribution(controller: Contract) {
     const totalShares = await controller.totalShares();
-    for (let i = 0; ; i++) {
-        let account: string;
-        try { account = await controller.accounts(i); } catch { break; }
+    // There is no getter for the number of payees, so stop when all shares are found
+    let found = BigNumber.from(0);
+    for (let i = 0; found.lt(totalShares); i++) {
+        const account = await controller.accounts(i);
         const share = await controller.shares(account);
+        found = found.add(share);
         console.log(`  ${account}: ${share.mul(100).div(totalShares)}%`);
     }
 }
@@ -158,9 +160,10 @@ async function verifyConfiguration(addresses: {
     // TieredDiscount
     console.log('\nTieredDiscount:');
     console.log('  Discount Token:', await tieredDiscount.token());
-    for (let i = 0; ; i++) {
-        let threshold: BigNumber;
-        try { threshold = await tieredDiscount.thresholds(i); } catch { break; }
+    // No getter for the number of tiers: it is in storage slot 2
+    const tierCount = Number(await ethers.provider.getStorageAt(tieredDiscount.address, 2));
+    for (let i = 0; i < tierCount; i++) {
+        const threshold = await tieredDiscount.thresholds(i);
         const discount = await tieredDiscount.discounts(i);
         console.log(`  Tier ${i + 1}: ${ethers.utils.formatEther(threshold)} tokens → ${discount / 100}%`);
     }

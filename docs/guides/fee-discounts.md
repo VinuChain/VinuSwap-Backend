@@ -83,15 +83,13 @@ discount.
 async function readDiscountTiers(discountContract) {
     const tiers = [];
 
-    for (let i = 0; ; i++) {
-        try {
-            tiers.push({
-                threshold: await discountContract.thresholds(i),
-                discountBps: await discountContract.discounts(i)
-            });
-        } catch {
-            break;  // past the last tier; an RPC error also ends the list
-        }
+    // TieredDiscount has no getter for the number of tiers: it is in storage slot 2
+    const tierCount = Number(await provider.getStorageAt(discountContract.address, 2));
+    for (let i = 0; i < tierCount; i++) {
+        tiers.push({
+            threshold: await discountContract.thresholds(i),
+            discountBps: await discountContract.discounts(i)
+        });
     }
 
     return tiers;
