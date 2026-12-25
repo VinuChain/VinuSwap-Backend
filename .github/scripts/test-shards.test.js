@@ -192,6 +192,8 @@ test('parseShardCount rejects anything but a positive integer', () => {
 
 // The real reporter, run under Hardhat's Mocha in a fresh node process (the reporter reads TEST_SHARD_TIMES once, when
 // it is loaded). Needs node_modules (CI's shard 1 has it). Returns Mocha's failure count and the times file, if any.
+// The child fakes the clock: Date.now() (which only the reporter calls; Mocha uses new Date()) advances only when a
+// fixture calls tick(ms), so the times are exact and no pause on a slow runner can change them.
 const { spawnSync } = require('child_process')
 const ROOT = path.resolve(__dirname, '..', '..')
 const RUN_MOCHA = `
@@ -202,6 +204,9 @@ const RUN_MOCHA = `
   const mocha = new Mocha({ reporter })
   if (reporter !== 'spec' && 'TEST_SHARD_TIMES' in process.env) throw new Error('TEST_SHARD_TIMES left in the environment')
   for (const f of files) mocha.addFile(f)
+  let now = 0
+  Date.now = () => now
+  globalThis.tick = (ms) => { now += ms }
   Mocha.reporters.Base.consoleLog = () => {} // the spec reporter's output
   mocha.run((failures) => process.stdout.write(JSON.stringify({ failures })))
 `
@@ -223,14 +228,14 @@ const SPECS = {
   // Two top-level suites, one nested suite and a slow before hook: 0.6 + 0.2 + 0.5 + 0.3 = 1.6 s. Leaving the hook
   // out gives 1.0, counting the nested suite twice 2.1, keeping only the last suite 0.3, milliseconds 1600.
   'timed.spec.js': `
-    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
     describe('first', () => {
-      before(() => wait(600))
-      it('a', () => wait(200))
-      describe('nested', () => { it('b', () => wait(500)) })
+      before(() => tick(600))
+      it('a', () => tick(200))
+      describe('nested', () => { it('b', () => tick(500)) })
     })
-    describe('second', () => { it('c', () => wait(300)) })`,
-  'bare.spec.js': "it('bare', () => new Promise((resolve) => setTimeout(resolve, 300)))",
+    describe('second', () => { it('c', () => tick(300)) })`,
+  'bare.spec.js': "it('bare', () => tick(300))",
+  'bare-skipped.spec.js': "it.skip('bare and skipped', () => {})",
   'skipped.spec.js': "describe.skip('skipped', () => { it('never runs', () => {}) })",
   'empty.spec.js': "describe('empty', () => {})",
   // Specs that start a child Hardhat run pass process.env on (report-guard.spec.ts): the variable must be gone.
@@ -250,19 +255,21 @@ test('shard-reporter lists the files Mocha loaded and times each one that starte
     const relDir = path.relative(ROOT, dir).split(path.sep).join('/')
     const at = (f) => `${relDir}/${f}`
 
-    const passing = ['timed.spec.js', 'bare.spec.js', 'skipped.spec.js', 'empty.spec.js', 'env.spec.js', 'helper.js']
+    const passing = ['timed.spec.js', 'bare.spec.js', 'bare-skipped.spec.js', 'skipped.spec.js', 'empty.spec.js', 'env.spec.js', 'helper.js']
     const { failures, times } = runReporter(dir, passing)
     assert.equal(failures, 0)
     assert.ok(times, 'the reporter wrote no file')
     const { loaded, seconds } = times
     // helper.js defines no tests, so it is not loaded; empty.spec.js is loaded but none of its tests started.
-    assert.deepEqual([...loaded].sort(), ['timed.spec.js', 'bare.spec.js', 'skipped.spec.js', 'empty.spec.js', 'env.spec.js'].map(at).sort())
-    const timed = seconds[at('timed.spec.js')]
-    assert.ok(timed >= 1.5 && timed <= 2.05, `timed.spec.js took ${timed} s, expected about 1.6`)
-    const bare = seconds[at('bare.spec.js')]
-    assert.ok(bare >= 0.25 && bare <= 0.75, `bare.spec.js took ${bare} s, expected about 0.3`)
-    assert.equal(seconds[at('skipped.spec.js')], 0)
-    assert.deepEqual(Object.keys(seconds).sort(), ['timed.spec.js', 'bare.spec.js', 'skipped.spec.js', 'env.spec.js'].map(at).sort())
+    const specs = ['timed.spec.js', 'bare.spec.js', 'bare-skipped.spec.js', 'skipped.spec.js', 'empty.spec.js', 'env.spec.js']
+    assert.deepEqual([...loaded].sort(), specs.map(at).sort())
+    assert.deepEqual(seconds, {
+      [at('timed.spec.js')]: 1.6,
+      [at('bare.spec.js')]: 0.3,
+      [at('bare-skipped.spec.js')]: 0,
+      [at('skipped.spec.js')]: 0,
+      [at('env.spec.js')]: 0,
+    })
     // verify reports the file none of whose tests started
     assert.match(loadedProblems({ shard: 1, files: loaded, loaded, seconds }).join('\n'), /reported no time for .*empty\.spec\.js/)
 

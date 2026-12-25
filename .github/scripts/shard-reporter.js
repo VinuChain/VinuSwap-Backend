@@ -40,10 +40,13 @@ class ShardReporter extends Mocha.reporters.Spec {
     const begin = (x) => {
       if (topLevel(x)) started.set(x, Date.now())
     }
+    // A skipped bare it() ends without beginning: it counts as 0 s, like a describe.skip. (An empty describe sends
+    // no end at all, so its file still gets no time.)
     const end = (x) => {
-      if (!topLevel(x) || !started.has(x)) return
+      if (!topLevel(x)) return
+      const now = Date.now()
       const f = rel(x.file)
-      ms.set(f, (ms.get(f) ?? 0) + Date.now() - started.get(x))
+      ms.set(f, (ms.get(f) ?? 0) + now - (started.get(x) ?? now))
     }
     runner.once(EVENT_RUN_BEGIN, () => {
       const root = runner.suite
