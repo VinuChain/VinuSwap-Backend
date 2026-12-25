@@ -15,6 +15,7 @@ const MAX_FILL_GAS = 1_000_000
 
 const isInt = (v) => Number.isSafeInteger(v) && v >= 0
 const isHash = (v) => typeof v === 'string' && /^0x[0-9a-f]{64}$/.test(v)
+const isWei = (v) => typeof v === 'string' && /^[0-9]+$/.test(v)
 
 // §8.1 in integer arithmetic: L = min(ceil(1.25 est), MAX_FILL_GAS), charged = x + floor((L - x) / 10), and
 // FILL_GAS = ceil(1.1 × max charged) rounded up to the next 1,000, which is ceil(11 × max / 10,000) × 1,000.
@@ -84,7 +85,7 @@ function gasProblems(report) {
   const upstreamProblem = (kind, r, synthetic) => {
     if (synthetic) return r.upstream === null ? null : `${kind}: synthetic "${r.name}" must have no upstream block`
     if (!r.upstream || !isInt(r.upstream.number) || !isHash(r.upstream.hash)) return `${kind}: "${r.name}" lacks an upstream block number and hash`
-    if (typeof r.upstream.routerVc !== 'string' || !/^[0-9]+$/.test(r.upstream.routerVc)) return `${kind}: "${r.name}" lacks the router's VC balance at its upstream block`
+    if (!isWei(r.upstream.routerVc)) return `${kind}: "${r.name}" lacks the router's VC balance at its upstream block`
     return null
   }
   for (const f of report.fills) {
@@ -115,7 +116,7 @@ function gasProblems(report) {
   }
   const blocks = new Map()
   for (const r of [...report.fills, ...report.others]) {
-    if (!r.upstream || !isInt(r.upstream.number) || !isHash(r.upstream.hash) || typeof r.upstream.routerVc !== 'string') continue // reported above
+    if (!r.upstream || !isInt(r.upstream.number) || !isHash(r.upstream.hash) || !isWei(r.upstream.routerVc)) continue // reported above
     const first = blocks.get(r.upstream.number)
     if (!first) blocks.set(r.upstream.number, r)
     else if (first.upstream.hash !== r.upstream.hash || first.upstream.routerVc !== r.upstream.routerVc)

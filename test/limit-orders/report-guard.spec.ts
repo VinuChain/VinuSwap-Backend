@@ -74,6 +74,15 @@ describe('Gas report evidence guard', () => {
       const want = `gas: "${pair[0]}" and "${pair[1]}" record upstream block ${second.upstream.number} with different hashes or router balances`
       expect(renderer.problems(bad, payout, parity), field).to.deep.equal([want])
     }
+    // A malformed balance is reported once, for its own row: it is never compared with the block's other rows.
+    for (const name of pair)
+      for (const value of ['0x0', '']) {
+        const bad = clone(fills)
+        const row = [...bad.fills, ...bad.others].find((r: any) => r.name === name)
+        row.upstream.routerVc = value
+        const kind = bad.fills.includes(row) ? 'gas fills' : 'gas others'
+        expect(renderer.problems(bad, payout, parity), `${name} "${value}"`).to.deep.equal([`${kind}: "${name}" lacks the router's VC balance at its upstream block`])
+      }
   })
 
   it('derives FILL_GAS from real-token rows only and refuses a real-token fill at the cap, a missing hop class, a missing synthetic flag or stale constants', () => {
