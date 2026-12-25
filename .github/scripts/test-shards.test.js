@@ -196,13 +196,22 @@ test('tracerRequested loads hardhat-tracer only for its flags and tasks, never f
   const { TRACER_FLAGS, TRACER_TASKS, tracerRequested } = require('../../scripts/tracer-request')
   for (const flag of TRACER_FLAGS) assert.equal(tracerRequested(['test', 'test/a.spec.ts', flag]), true, flag)
   assert.equal(tracerRequested(['test', '--opcodes', 'SSTORE']), true)
-  assert.equal(tracerRequested(['test', '--print=json']), true)
+  // global options before the task: their values are skipped, so the task is still found
+  assert.equal(tracerRequested(['--network', 'vinu', 'trace', '--hash', '0x01']), true)
+  assert.equal(tracerRequested(['--config', 'hardhat.config.ts', '--verbose', 'decode', '--data', '0x01']), true)
   for (const task of TRACER_TASKS) assert.equal(tracerRequested([task, '--hash', '0x01']), true, task)
   for (const argv of [
     [],
     ['test'],
     ['test', '--no-compile', '--bail', 'test/trace.spec.ts'],
     ['test', '--grep', 'VC payouts'],
+    // a task's name as a value, not in the task position (test titles contain both words)
+    ['test', '--grep', 'trace'],
+    ['test', '--grep', 'decode'],
+    ['--network', 'trace', 'test'],
+    ['run', 'scripts/decode', '--network', 'vinu'],
+    // Hardhat has no --flag=value form and rejects this; it loads nothing
+    ['test', '--print=json'],
     ['compile'],
     ['run', 'scripts/limit-orders/deploy.ts', '--network', 'vinu'],
     ['verify', '--network', 'vinu', '0x01'],

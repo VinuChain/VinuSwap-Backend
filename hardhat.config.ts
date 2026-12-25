@@ -4,11 +4,10 @@ require('solidity-docgen');
 import { HardhatUserConfig, subtask } from "hardhat/config";
 import { TASK_COMPILE_SOLIDITY_COMPILE_JOBS } from "hardhat/builtin-tasks/task-names";
 import "@nomiclabs/hardhat-ethers"
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const { tracerRequested } = require("./scripts/tracer-request")
-// hardhat-tracer (with its provider start guarded, #72) loads only when the command asks for tracing (--trace, -v
-// flags, its tasks: see scripts/tracer-request.js). Loaded, its VM hooks slow every test 2.6-2.9x even when switched
-// off (#121), so `npm test` and the CI shards run without it.
+// hardhat-tracer (with its provider start guarded, #72) loads only when the command asks for tracing (--trace,
+// --v to --vvvv, its tasks: see scripts/tracer-request.js). Loaded, its VM hooks make the full suite take 2.6-2.9x as
+// long even when switched off (#121), so `npm test` and the CI shards run without it.
 if (tracerRequested(process.argv.slice(2))) require("./scripts/hardhat-tracer-guarded")
 import "@nomicfoundation/hardhat-toolbox"
 

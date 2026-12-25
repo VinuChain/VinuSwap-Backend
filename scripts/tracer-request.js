@@ -27,16 +27,31 @@ const TRACER_FLAGS = [
   '--gascost',
   '--opcodes',
   '--print',
-  // Loads the plugin switched off, for a spec that turns it on inline (hre.tracer.enabled = true).
+  // Starts the plugin switched off. Alone it leaves verbosity at 0, so nothing prints even after a spec sets
+  // hre.tracer.enabled = true: pair it with a verbosity flag (--trace --disabletracer).
   '--disabletracer',
 ]
 
 // The plugin's own tasks (dist/src/tasks): `npx hardhat trace --hash 0x...` and the decoders.
 const TRACER_TASKS = ['trace', 'tracecall', 'tracedecode', 'decode', 'decodelog']
 
-// argv: the Hardhat process's arguments after the node binary and script (process.argv.slice(2)).
+// Hardhat 2.26's global options that take a value (internal/core/params/hardhat-params.js, isFlag: false).
+const GLOBAL_VALUE_OPTIONS = ['--network', '--config', '--max-memory', '--tsconfig']
+
+// The task name, found the way Hardhat's ArgumentsParser.parseHardhatArguments finds it: the first argument that
+// isn't an option, after skipping each global option's value. A task word anywhere else (`--grep trace`) is a value.
+function taskName(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    if (!argv[i].startsWith('--')) return argv[i]
+    if (GLOBAL_VALUE_OPTIONS.includes(argv[i])) i++
+  }
+  return undefined
+}
+
+// argv: the Hardhat process's arguments after the node binary and script (process.argv.slice(2)). Hardhat has no
+// --flag=value form, so only the exact spelling counts (Hardhat rejects `--print=json`).
 function tracerRequested(argv) {
-  return argv.some((a) => TRACER_FLAGS.includes(a.split('=')[0]) || TRACER_TASKS.includes(a))
+  return argv.some((a) => TRACER_FLAGS.includes(a)) || TRACER_TASKS.includes(taskName(argv))
 }
 
 module.exports = { TRACER_FLAGS, TRACER_TASKS, tracerRequested }

@@ -38,7 +38,7 @@ const os = require('os')
 const WEIGHTS = {
   // Median seconds per file over three single-job runs of the whole suite without hardhat-tracer (#121): jobs
   // 160169108211, 160169108544 and 160169108572 of run 51808912471, timed by the shard reporter (#122). Files under
-  // 1 s get 0.5. The same file varies by ~30% between runners (holder: 61-93 s).
+  // 1 s get 0.5. The same file varies by about half between runners (holder: 61-93 s).
   'test/owner-actions/holder.spec.ts': 66,
   'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 29.5,
   'test/core/UniswapV3Pool.spec.ts': 16,
@@ -68,6 +68,9 @@ const WEIGHTS = {
   'test/limit-orders/gas-report.fork.spec.ts': 0.5,
   'test/limit-orders/handover.fork.spec.ts': 0.5,
   'test/limit-orders/strict-rpc.spec.ts': 0.5,
+  // #93 deletes this spec. Kept until then: only files that exist are looked up, so the entry is harmless after it,
+  // and without it the 0 s file would get the 15 s default.
+  'test/periphery/shared/formatSqrtRatioX96.spec.ts': 0.5,
 }
 const DEFAULT_SPEC_WEIGHT = 15 // an unknown file that looks like a test file
 const DEFAULT_OTHER_WEIGHT = 0.1 // helpers under test/ that Hardhat also loads (shared/, fixtures)
@@ -126,7 +129,7 @@ function counts(output) {
 const TEST_SCRIPT_RE = /^node scripts\/run_hardhat_with_ts_node_files\.js test(?:\s+--?[A-Za-z][\w-]*)*$/
 
 // It must also pass no flag that loads hardhat-tracer (scripts/tracer-request.js): hardhat.config.ts loads the plugin
-// only for those, and loaded, even switched off with --disabletracer, its hooks slow every test 2.6-2.9x (#121). A
+// only for those, and loaded, even switched off with --disabletracer, its hooks make the full suite take 2.6-2.9x as long (#121). A
 // shard that traced every transaction ran several times slower still, and its runner died while tracing (shard 1 of
 // run 51741546105, while sharding: #88 and #90). The shard reporter also checks, inside the test process, that the
 // plugin wasn't loaded, so verify catches it however it got loaded.
@@ -134,7 +137,7 @@ function testScriptProblem(script) {
   if (typeof script === 'string' && TEST_SCRIPT_RE.test(script.trim())) {
     // Required here, not at the top: the "Compile & test" job checks out only .github/scripts to run verify.
     const { TRACER_FLAGS } = require('../../scripts/tracer-request')
-    const flags = script.trim().split(/\s+/).filter((a) => TRACER_FLAGS.includes(a.split('=')[0]))
+    const flags = script.trim().split(/\s+/).filter((a) => TRACER_FLAGS.includes(a))
     if (flags.length === 0) return null
     return `package.json "test" is ${JSON.stringify(script)}; ${flags.join(' ')} would load hardhat-tracer, and the ` +
       'test shards must run without it (see the note above testScriptProblem).'
