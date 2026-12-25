@@ -91,7 +91,7 @@ async function swapWithPriceLimit() {
 
     const amountIn = ethers.utils.parseEther('1');
 
-    // Stop once 1 WVC buys less than 0.45 USDT. The pool price is raw WVC (token1,
+    // Stop once 1 WVC buys less than 0.45 USDT, before the pool fee. The pool price is raw WVC (token1,
     // 18 decimals) per raw USDT (token0, 6 decimals) and rises as WVC is sold, so
     // the limit is 1 / 0.45 WVC per USDT and must be above the current price.
     const sqrtPriceLimitX96 = encodePrice(

@@ -143,7 +143,7 @@ async protocolShare1(): Promise<number>
 
 ### availableProtocolFees
 
-Gets collected protocol fees.
+Gets the protocol fees that have accrued and not yet been collected.
 
 ```typescript
 async availableProtocolFees(): Promise<[BigNumber, BigNumber]>
@@ -332,7 +332,7 @@ async positionTokenURI(nftId: BigNumberish): Promise<string>
 
 ### mint
 
-Creates a new liquidity position using price ratios (requires signer).
+Creates a new liquidity position using price ratios (requires signer). Approve the position manager to spend both tokens first.
 
 ```typescript
 async mint(
@@ -380,6 +380,8 @@ const tx = await connected.mint(
 
 The mint can revert with `Price slippage check` after a price move smaller than `slippageRatio`. With 0.005, that is about 0.25% when the price is in the middle of the range, and far less when it is close to one end. Use a larger ratio if a mint keeps failing. The ratio is rounded to the nearest 0.01%.
 
+If an end of the range is closer to the price than `slippageRatio`, a move past that end does not revert. If both ends are, the mint never reverts because of the price.
+
 If the range excludes the current price, `mint` sends only one token. If the price then moves into the range before the transaction runs, the mint reverts without a message. Quote again and retry.
 
 ### quoteMint
@@ -397,7 +399,7 @@ async quoteMint(
 
 ### increaseLiquidity
 
-Adds liquidity to an existing position (requires signer).
+Adds liquidity to an existing position (requires signer). Approve the position manager to spend both tokens first.
 
 ```typescript
 async increaseLiquidity(
