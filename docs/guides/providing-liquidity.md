@@ -47,7 +47,7 @@ function withSlippage(amount, slippagePercent = 0.5) {
 }
 ```
 
-Each example below simulates the call, then sends the simulated amounts as the desired amounts, with minimums slightly below them. Both are needed: with a larger desired amount, a price move toward that token takes more of it and still passes the minimums.
+Each example below that adds liquidity simulates the call, then sends the simulated amounts as the desired amounts, with minimums slightly below them. Both are needed: with a larger desired amount, a price move toward that token takes more of it and still passes the minimums. The tolerance applies to the amounts: the narrower the range, the smaller the price move that stops the call.
 
 This does not help if the price is already wrong. Anyone can move the price of a pool without liquidity for the cost of gas, so pass `expectedSqrtPriceX96` when you add the first liquidity.
 
@@ -428,7 +428,8 @@ async function createNarrowPosition(
     fee,
     rangePercent,  // e.g., 5 for ±5%
     amount0,
-    amount1
+    amount1,
+    slippagePercent = 0.5
 ) {
     const pool = await getPoolContract(token0, token1, fee);
     const tickSpacing = await pool.tickSpacing();
@@ -441,7 +442,9 @@ async function createNarrowPosition(
     const tickLower = nearestUsableTick(currentTick - ticksFromCurrent, tickSpacing);
     const tickUpper = nearestUsableTick(currentTick + ticksFromCurrent, tickSpacing);
 
-    return createPosition(token0, token1, fee, tickLower, tickUpper, amount0, amount1);
+    return createPosition(
+        token0, token1, fee, tickLower, tickUpper, amount0, amount1, slippagePercent
+    );
 }
 ```
 
