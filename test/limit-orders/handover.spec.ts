@@ -9,7 +9,7 @@ import path from 'path'
 import { expect } from 'chai'
 import { artifacts, ethers, network } from 'hardhat'
 import { utils } from 'ethers'
-import { TEMPLATE_PATH, SELECTORS, EXPECTED, MAYBE_SENT, STEP2_ABANDON, STEP2_NOT_SENT, STEP3_CHECK, artifactInfo, errorText, sendStep, signerCall, step3NotSent, checkDeployment, deploy, waitSent, creationData, deployTxChecks, nominate, postDeployReads, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
+import { TEMPLATE_PATH, SELECTORS, EXPECTED, MAYBE_SENT, STEP2_ABANDON, STEP2_NOT_SENT, STEP3_CHECK, UNDECIDED_SENT, artifactInfo, errorText, sendStep, signerCall, step3NotSent, checkDeployment, deploy, waitSent, creationData, deployTxChecks, nominate, postDeployReads, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
 import { advice, errorAdvice, runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
 import { HANG_BEFORE_HASH, refuseSend } from '../../scripts/limit-orders/deploy'
 import { StrictReader, Transport, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
@@ -421,7 +421,13 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(STEP2_ABANDON).to.not.match(/paused and empty/)
     expect(STEP2_ABANDON).to.match(/handle it as an incident first: the Deployer EOA pauses it and checks paused\(\) == true, and any order follows spec §9\.4 steps 2-3\.$/)
     // A deployment that may still be pending is undecided, and one that reverted or was replaced created nothing.
-    expect(STEP2_ABANDON).to.match(/ Check the deployment on an explorer\. If it is still pending or not yet visible, it is undecided: wait until it is mined, or until the Deployer EOA's nonce is used by another transaction\. If it reverted or was replaced, this run created no contract: restart from step 1\. Once it has created the contract, abandon this deployment/)
+    expect(STEP2_ABANDON).to.contain(` Check the deployment on an explorer. ${UNDECIDED_SENT} If it reverted or was replaced, this run created no contract: restart from step 1. Once it has created the contract, abandon this deployment`)
+    expect(STEP3_CHECK).to.contain(` Check this nomination on an explorer. ${UNDECIDED_SENT} If it succeeded, continue with safe-acceptance.ts (step 4)`)
+    // A dropped transaction has a way out (a self-transfer at its nonce), and both hash rows of README step 1 say the same.
+    expect(UNDECIDED_SENT).to.match(/after 10 minutes, the Deployer EOA may settle it by sending a zero-value transfer to itself at that same nonce with a higher gas price: whichever of the two is mined decides, and a mined self-transfer counts as a replacement\.$/)
+    const readme = fs.readFileSync(path.join(__dirname, '../../docs/limit-orders/handover/README.md'), 'utf8')
+    expect(readme.split(UNDECIDED_SENT).length - 1, 'README step 1 hash rows').to.equal(2)
+    expect(readme).to.not.contain('wait as above')
     // Step 3's receipt: the nomination is sent, its receipt request fails.
     const sender = { sendTransaction: async () => ({ hash: H(6), wait: async () => { throw timeout() } }) } as any
     const nominated: unknown[] = []
@@ -439,7 +445,8 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(noHash.message).to.equal(`the deployment failed (SERVER_ERROR: message not shown). ${MAYBE_SENT} If it was broadcast: ${STEP2_ABANDON} ${STEP2_NOT_SENT}`)
     expect(STEP2_NOT_SENT).to.equal('If it was not broadcast, nothing is on chain: restart from step 1.')
     // A sent nomination that is still pending is undecided: wait, never abandon or continue on it yet.
-    expect(STEP3_CHECK).to.match(/If it is still pending or not yet visible, it is undecided: wait until it is mined, or until the Deployer EOA's nonce is used by another transaction\./)
+    expect(UNDECIDED_SENT).to.match(/^If it is still pending or not yet visible, it is undecided: wait until it is mined, or until another transaction from the Deployer EOA uses its nonce \(a replacement\)\./)
+    expect(STEP3_CHECK).to.contain(UNDECIDED_SENT)
     // A replaced nomination means the Deployer EOA sent something else, so the deployment is paused first if unpaused.
     expect(STEP3_CHECK).to.match(/if it reverted or was replaced, abandon this deployment \(pause it first if it is unpaused: a replacement means the Deployer EOA sent something else\) and restart from step 1\.$/)
     const nominateSend = (extra: object) => ({ sendTransaction: async () => { throw leaky(extra) } }) as any
