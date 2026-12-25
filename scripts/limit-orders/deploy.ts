@@ -14,8 +14,7 @@
 // Step 4 (the Safe's acceptOwnership) is scripts/limit-orders/safe-acceptance.ts. The rehearsal of all four steps on a
 // chain-207 fork is test/limit-orders/handover.fork.spec.ts.
 import { ethers, network } from 'hardhat'
-import { CHAIN_ID, EXPECTED, checkDeployment, deploy, networkReader, nominate, preDeployComparison, signerCall } from './handover-lib'
-import { safeCode } from './strict-rpc'
+import { CHAIN_ID, EXPECTED, checkDeployment, deploy, errorText, networkReader, nominate, preDeployComparison, signerCall } from './handover-lib'
 
 /// Why send mode must not broadcast, or undefined to go on. Called as each value becomes known; a value not yet known
 /// is left out.
@@ -61,21 +60,21 @@ async function main() {
     })
   )
 
-  const d = await deploy(signer)
+  // Each hash is printed as soon as its transaction is sent, before its receipt (README step 1).
+  const d = await deploy(signer, (s) => console.log(`step 2: sent the deployment of ${s.address} in ${s.txHash}; record this hash now`))
   console.log(`step 2: deployed ${d.address} in ${d.txHash} (block ${d.block})`)
   // Any failure from here on names the transaction it follows and what to do next (STEP2_ABANDON, STEP3_CHECK).
   await checkDeployment(reader, d, deployer, (reads) => console.log(JSON.stringify(reads, null, 2)))
 
-  const n = await nominate(signer, d.address, reader)
+  const n = await nominate(signer, d.address, reader, (s) => console.log(`step 3: sent the nomination in ${s.txHash}; record this hash now`))
   console.log(`step 3: nominated ${EXPECTED.vinuSafe} in ${n.txHash} (block ${n.block})`)
-  console.log(`next: npx hardhat run scripts/limit-orders/safe-acceptance.ts --network ${network.name} with LO_SETTLEMENT=${d.address} LO_DEPLOY_TX=${d.txHash}`)
+  console.log(`next: LO_APPROVED_BYTECODE_HASH=${process.env.LO_APPROVED_BYTECODE_HASH} LO_SETTLEMENT=${d.address} LO_DEPLOY_TX=${d.txHash} npx hardhat run scripts/limit-orders/safe-acceptance.ts --network ${network.name}`)
 }
 
 if (require.main === module) {
   main().catch((e) => {
     // The message only, never the error object and its cause chain: signer-path errors are made safe in handover-lib.
-    const code = safeCode(e)
-    console.error(`${e?.message ?? String(e)}${code !== undefined ? ` (code ${code})` : ''}`)
+    console.error(errorText(e))
     process.exitCode = 1
   })
 }

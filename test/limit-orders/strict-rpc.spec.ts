@@ -123,7 +123,7 @@ describe('Strict JSON-RPC reader (scripts/limit-orders/strict-rpc.ts)', function
       // A transport failure (nothing listens on port 9) names neither the host nor the key.
       const down = 'http://user:s3cret@127.0.0.1:9/key-abc123?token=t0k3n'
       await leakFree(httpTransport(down).request('eth_blockNumber', []), /^eth_blockNumber: request failed \(ECONNREFUSED: message not shown\)$/, 'refused')
-      // Forms of a key that a node can echo other than as written (Opus B4): a query value with + or %2B, the Basic
+      // Forms of a key that a node can echo other than as written: a query value with + or %2B, the Basic
       // credentials in base64, a path in another case. The node's message is never shown, so none can appear.
       const forms = [
         [`${url}/x?key=AAbb+CCdd`, /AAbb|CCdd/i],

@@ -9,7 +9,7 @@ import path from 'path'
 import { expect } from 'chai'
 import { artifacts, ethers, network } from 'hardhat'
 import { utils } from 'ethers'
-import { TEMPLATE_PATH, SELECTORS, EXPECTED, MAYBE_SENT, STEP2_ABANDON, STEP3_CHECK, artifactInfo, sendStep, checkDeployment, deploy, waitSent, creationData, deployTxChecks, nominate, postDeployReads, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
+import { TEMPLATE_PATH, SELECTORS, EXPECTED, MAYBE_SENT, STEP2_ABANDON, STEP2_NOT_SENT, STEP3_CHECK, artifactInfo, errorText, sendStep, signerCall, step3NotSent, checkDeployment, deploy, waitSent, creationData, deployTxChecks, nominate, postDeployReads, simulateAcceptance, stateChecks, validateSafeTx } from '../../scripts/limit-orders/handover-lib'
 import { advice, errorAdvice, runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
 import { refuseSend } from '../../scripts/limit-orders/deploy'
 import { StrictReader, Transport, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
@@ -62,9 +62,11 @@ describe('LimitOrderSettlement handover artefacts', function () {
     return utils.hexlify(code)
   }
   let CODE: string
+  let APPROVED: string // this checkout's creation bytecode hash, as an approved one
   before(async () => {
     lo = new utils.Interface((await artifacts.readArtifact('LimitOrderSettlement')).abi)
     CODE = await runtime(IMMUTABLES())
+    APPROVED = (await artifactInfo()).bytecodeHash
     const info = await artifactInfo()
     expect(Object.values(info.immutableNames).sort()).to.deep.equal(['DEPLOY_BLOCK', 'FACTORY', 'ROUTER', 'WVC'])
   })
@@ -188,7 +190,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(advice({ ok: true, problems: [] }, true)).to.equal(undefined)
     const pre = advice({ ok: false, problems: ['x'] }, false)!
     expect(pre).to.match(/^STOP: a pre-accept check failed\. Do not sign or execute\. Only if every reason is a wrong input, a stale file, a failed request, a node that is behind or a step not yet run, /)
-    // An unpaused contract or a placed order is an incident first, as at step 2 (Opus B7).
+    // An unpaused contract or a placed order is an incident first, as at step 2.
     expect(pre).to.match(/Otherwise follow §9\.3 step 4: if the reasons show the contract unpaused or an order placed, the Deployer EOA first pauses it and checks paused\(\) == true, and any order follows §9\.4 steps 2-3; then abandon this deployment and restart from step 1\.$/)
     const post = advice({ ok: false, problems: ['x'] }, true)!
     expect(post).to.match(/^STOP: a post-acceptance check failed\. Do not publish and do not unpause\. Only if every reason is a wrong input, a failed request or a node that is behind, /)
@@ -259,7 +261,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
       const c = await chain(over)
       same((await stateChecks(c.r, AT, TX, 'post-accept')).problems, problems, JSON.stringify(over).slice(0, 300))
       // The CLI's post-accept run is the same checks, and it stops on them.
-      const cli = await runSafeAcceptance((await chain(over)).r, { settlement: AT, deployTx: TX, phase: 'post-accept' })
+      const cli = await runSafeAcceptance((await chain(over)).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, phase: 'post-accept' })
       expect(cli).to.deep.include({ ok: false, mode: 'post-accept' })
       same(cli.problems, problems, 'cli')
       expect(advice(cli, true)).to.match(/^STOP/)
@@ -282,7 +284,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
     for (const k of reads) {
       const over = { [k]: fail }
       await stateChecks((await chain(over)).r, AT, TX, 'pre-accept').then(() => expect.fail(`${k}: passed`), (e) => expect(e.code, k).to.equal('TIMEOUT'))
-      await runSafeAcceptance((await chain({ ...ACCEPTED, ...over })).r, { settlement: AT, deployTx: TX, phase: 'post-accept' })
+      await runSafeAcceptance((await chain({ ...ACCEPTED, ...over })).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, phase: 'post-accept' })
         .then(() => expect.fail(`${k}: post-accept passed`), (e) => expect(e.code, k).to.equal('TIMEOUT'))
       await validateSafeTx((await chain(over)).r, file(), template(), AT, { deployTx: TX }).then(() => expect.fail(`${k}: validation passed`), (e) => expect(e.code, k).to.equal('TIMEOUT'))
     }
@@ -290,7 +292,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
       await validateSafeTx((await chain({ [k]: fail })).r, file(), template(), AT, { deployTx: TX }).then(() => expect.fail(`${k}: passed`), (e) => expect(e.code, k).to.equal('TIMEOUT'))
     }
     // An unpaused contract seen after acceptance, then a failed read: the STOP still names what was seen.
-    const seenThenFail = await runSafeAcceptance((await chain({ ...ACCEPTED, paused: false, nextOrderId: fail })).r, { settlement: AT, deployTx: TX, phase: 'post-accept' }).catch((e) => e)
+    const seenThenFail = await runSafeAcceptance((await chain({ ...ACCEPTED, paused: false, nextOrderId: fail })).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, phase: 'post-accept' }).catch((e) => e)
     expect(seenThenFail).to.be.instanceOf(Error)
     expect(seenThenFail.code).to.equal('TIMEOUT')
     expect(seenThenFail.message).to.equal('timeout [problems found before this failure: paused() != true]')
@@ -328,7 +330,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
       expect(pre.problems, problem).to.deep.equal([problem])
       const v = await validateSafeTx((await chain(over)).r, file(), template(), AT, { deployTx: TX })
       expect(v, problem).to.deep.include({ ok: false, problems: [problem] })
-      const post = await runSafeAcceptance((await chain({ ...ACCEPTED, ...over })).r, { settlement: AT, deployTx: TX, phase: 'post-accept' })
+      const post = await runSafeAcceptance((await chain({ ...ACCEPTED, ...over })).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, phase: 'post-accept' })
       expect(post, problem).to.deep.include({ ok: false, problems: [problem] })
       expect(advice(post, true)).to.match(/^STOP/)
     }
@@ -408,7 +410,10 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const flaky = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
       sendTransaction: async () => ({ hash: H(5), from: real.address, nonce: 0, wait: async () => { throw timeout() } }),
     })
-    const d = await fail(deploy(flaky))
+    const reported: unknown[] = []
+    const d = await fail(deploy(flaky, (x) => reported.push(x)))
+    // The hash was reported as soon as the send returned, before waiting for the receipt failed.
+    expect(reported).to.deep.equal([{ txHash: H(5), address: utils.getContractAddress({ from: real.address, nonce: 0 }) }])
     expect(d.code).to.equal('TIMEOUT')
     expect(d.message).to.equal(`deployed ${utils.getContractAddress({ from: real.address, nonce: 0 })} in ${H(5)}, but waiting for its receipt failed (TIMEOUT: timed out). ${STEP2_ABANDON}`)
     expect(STEP2_ABANDON).to.match(/^This run sent no nomination\. Do not run send mode again to retry: it deploys a new contract\./)
@@ -417,7 +422,9 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(STEP2_ABANDON).to.match(/handle it as an incident first: the Deployer EOA pauses it and checks paused\(\) == true, and any order follows spec §9\.4 steps 2-3\.$/)
     // Step 3's receipt: the nomination is sent, its receipt request fails.
     const sender = { sendTransaction: async () => ({ hash: H(6), wait: async () => { throw timeout() } }) } as any
-    const n = await fail(nominate(sender, AT, (await chain()).r))
+    const nominated: unknown[] = []
+    const n = await fail(nominate(sender, AT, (await chain()).r, (x) => nominated.push(x)))
+    expect(nominated).to.deep.equal([{ txHash: H(6) }])
     expect(n.message).to.equal(`nominated ${EXPECTED.vinuSafe} in ${H(6)}, but waiting for its receipt failed (TIMEOUT: timed out). ${STEP3_CHECK}`)
     // The send itself fails. ethers broadcasts, then looks the transaction up: a failed lookup carries the hash in
     // transactionHash, and a lost broadcast reply carries none. Each names what to do next; a node message, which can
@@ -427,17 +434,30 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const withHash = await fail(deploy(deploySend({ transactionHash: H(8) })))
     expect(withHash.message).to.equal(`the deployment was sent in ${H(8)}, but the send did not complete (SERVER_ERROR: message not shown). ${STEP2_ABANDON}`)
     const noHash = await fail(deploy(deploySend({})))
-    expect(noHash.message).to.equal(`the deployment failed (SERVER_ERROR: message not shown). ${MAYBE_SENT} If it was broadcast: ${STEP2_ABANDON}`)
+    expect(noHash.message).to.equal(`the deployment failed (SERVER_ERROR: message not shown). ${MAYBE_SENT} If it was broadcast: ${STEP2_ABANDON} ${STEP2_NOT_SENT}`)
+    expect(STEP2_NOT_SENT).to.equal('If it was not broadcast, nothing is on chain: restart from step 1.')
     const nominateSend = (extra: object) => ({ sendTransaction: async () => { throw leaky(extra) } }) as any
     const nHash = await fail(nominate(nominateSend({ transactionHash: H(9) }), AT, (await chain()).r))
     expect(nHash.message).to.equal(`the nomination of ${EXPECTED.vinuSafe} was sent in ${H(9)}, but the send did not complete (SERVER_ERROR: message not shown). ${STEP3_CHECK}`)
     const nNoHash = await fail(nominate(nominateSend({}), AT, (await chain()).r))
-    expect(nNoHash.message).to.equal(`the nomination of ${EXPECTED.vinuSafe} failed (SERVER_ERROR: message not shown). ${MAYBE_SENT} If it was broadcast: ${STEP3_CHECK}`)
+    expect(nNoHash.message).to.equal(`the nomination of ${EXPECTED.vinuSafe} failed (SERVER_ERROR: message not shown). ${MAYBE_SENT} If it was broadcast: ${STEP3_CHECK} ${step3NotSent(AT)}`)
+    // Not broadcast, the nomination leaves a live deployment: it is named, abandoned, and send mode is never rerun for it.
+    expect(step3NotSent(AT)).to.match(new RegExp(`^If it was not broadcast, the deployment at ${AT} is live, not nominated and still owned by the Deployer EOA: abandon it \\(pause it first if it is unpaused\\) and restart from step 1\\. Never run send mode again`))
     for (const x of [withHash, noHash, nHash, nNoHash]) {
       expect(x.message).to.not.match(/s3cret|KEY123|AAbb|rpc\.example/i)
       expect(x.cause).to.equal(undefined)
     }
-    expect(await sendStep(async () => 'sent', 'x', 'next')).to.equal('sent')
+    expect(await sendStep(async () => 'sent', 'x', 'next', 'not sent')).to.equal('sent')
+    // The signer's own calls (its address, its chain id) are made safe the same way, and the CLIs print an error as its
+    // message and code only.
+    const sc = await fail(signerCall("the signer's chain id", async () => { throw leaky({}) }))
+    expect(sc.message).to.equal("the signer's chain id failed (SERVER_ERROR: message not shown)")
+    expect(sc.code).to.equal('SERVER_ERROR')
+    expect(sc.cause).to.equal(undefined)
+    expect(await signerCall('x', async () => 7)).to.equal(7)
+    expect(errorText(sc)).to.equal("the signer's chain id failed (SERVER_ERROR: message not shown) (code SERVER_ERROR)")
+    expect(errorText(new Error('plain'))).to.equal('plain')
+    expect(errorText(Object.assign(new Error('x'), { code: 'https://k3y@rpc' }))).to.equal('x')
     expect(await waitSent({ hash: H(7), wait: async () => 'receipt' }, 'sent', 'next')).to.equal('receipt')
     // Step 2's checks: a failed read, and a problem, both name the deployment; the reads are shown first.
     const dep = { address: AT, txHash: TX, block: 100 }
@@ -485,31 +505,37 @@ describe('LimitOrderSettlement handover artefacts', function () {
         [{ settlement: AT, deployTx: TX, safeTx: path.join(tmp, 'missing.json') }, /ENOENT/],
       ]
       for (const [opts, re] of refused) {
-        await runSafeAcceptance(r, { ...opts, requireChainId: 207 } as any).then(() => expect.fail(JSON.stringify(opts)), (e) => expect(e.message).to.match(re))
+        await runSafeAcceptance(r, { approvedBytecodeHash: APPROVED, ...opts, requireChainId: 207 } as any).then(() => expect.fail(JSON.stringify(opts)), (e) => expect(e.message).to.match(re))
       }
-      const schema = await runSafeAcceptance(r, { settlement: AT, deployTx: TX, safeTx: badFile, requireChainId: 207 })
+      const schema = await runSafeAcceptance(r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, safeTx: badFile, requireChainId: 207 })
       expect(schema).to.deep.include({ ok: false, mode: 'validated', problems: ['operation 1 != 0 (CALL)'] })
       expect(requests).to.equal(0)
       // Then the chain id, before anything else is read.
       const other = await chain({ chainId: 1 })
-      await runSafeAcceptance(other.r, { settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207 }).then(
+      await runSafeAcceptance(other.r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207 }).then(
         () => expect.fail('ran on chain 1'),
         (e) => expect(e.message).to.equal('connected to chain 1; this script runs against chain 207 only')
       )
       expect(other.seen.requests).to.equal(1)
-      const right = await runSafeAcceptance((await chain()).r, { settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207 })
+      const right = await runSafeAcceptance((await chain()).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207 })
       expect(right).to.deep.include({ ok: true, mode: 'validated' })
       // The approved creation bytecode hash (#28): a checkout whose compiled hash differs is refused before any request,
       // in every phase, and the hash every check compared with is printed.
       const { bytecodeHash } = await artifactInfo()
       expect(right.bytecodeHash).to.equal(bytecodeHash)
       for (const phase of ['pre-accept', 'post-accept'] as const) {
-        for (const approved of ['', utils.hexZeroPad('0x01', 32)]) {
-          await runSafeAcceptance(r, { settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207, phase, approvedBytecodeHash: approved }).then(
-            () => expect.fail(`${phase} ran with ${approved || 'an empty hash'}`),
-            (e) => expect(e.message).to.equal(`this checkout's creation bytecode hash ${bytecodeHash} != LO_APPROVED_BYTECODE_HASH ${approved || '(empty)'}: check out and compile the audited commit`)
+        // Unset or empty: refused, so no caller can skip the comparison.
+        for (const approved of [undefined, '']) {
+          await runSafeAcceptance(r, { settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207, phase, approvedBytecodeHash: approved as unknown as string }).then(
+            () => expect.fail(`${phase} ran with ${JSON.stringify(approved)}`),
+            (e) => expect(e.message).to.equal('set LO_APPROVED_BYTECODE_HASH to the creation bytecode hash the audit (#28) approved, as deploy.ts requires')
           )
         }
+        const other = utils.hexZeroPad('0x01', 32)
+        await runSafeAcceptance(r, { settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207, phase, approvedBytecodeHash: other }).then(
+          () => expect.fail(`${phase} ran with another hash`),
+          (e) => expect(e.message).to.equal(`this checkout's creation bytecode hash ${bytecodeHash} != LO_APPROVED_BYTECODE_HASH ${other}: check out and compile the audited commit`)
+        )
       }
       expect(requests).to.equal(0)
       const approved = await runSafeAcceptance((await chain()).r, { settlement: AT, deployTx: TX, safeTx: goodFile, requireChainId: 207, approvedBytecodeHash: bytecodeHash.toUpperCase().replace('0X', '0x') })
@@ -547,7 +573,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
     let genHeads = 0
     const tmpGen = fs.mkdtempSync(path.join(os.tmpdir(), 'lo-gen-'))
     try {
-      const gen = await runSafeAcceptance((await chain({ blockNumber: () => (genHeads++ < 1 ? 151 : 150) })).r, { settlement: AT, deployTx: TX, out: path.join(tmpGen, 'f.json') })
+      const gen = await runSafeAcceptance((await chain({ blockNumber: () => (genHeads++ < 1 ? 151 : 150) })).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, out: path.join(tmpGen, 'f.json') })
       expect(gen).to.deep.include({ ok: false, mode: 'generated', problems: ['the node went back: its latest block 150 precedes the snapshot block 151'] })
       expect(fs.existsSync(path.join(tmpGen, 'f.json'))).to.equal(false)
     } finally {
@@ -607,9 +633,9 @@ describe('LimitOrderSettlement handover artefacts', function () {
       return (read as any)(p, ...rest)
     }
     try {
-      const post = await runSafeAcceptance((await chain(ACCEPTED)).r, { settlement: AT, deployTx: TX, phase: 'post-accept' })
+      const post = await runSafeAcceptance((await chain(ACCEPTED)).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, phase: 'post-accept' })
       expect(post).to.deep.include({ ok: true, mode: 'post-accept', problems: [] })
-      await runSafeAcceptance((await chain()).r, { settlement: AT, deployTx: TX }).then(() => expect.fail('generated without the template'), (e) => expect(e.message).to.equal('template unreadable'))
+      await runSafeAcceptance((await chain()).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX }).then(() => expect.fail('generated without the template'), (e) => expect(e.message).to.equal('template unreadable'))
     } finally {
       ;(fs as any).readFileSync = read
     }
@@ -619,14 +645,14 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lo-cli-'))
     try {
       const out = path.join(tmp, 'gen.json')
-      await runSafeAcceptance((await chain()).r, { settlement: AT, deployTx: TX, safeTx: '', out }).then(
+      await runSafeAcceptance((await chain()).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, safeTx: '', out }).then(
         () => expect.fail('accepted an empty LO_SAFE_TX'),
         (e) => expect(e.message).to.match(/LO_SAFE_TX is set but empty/)
       )
       expect(fs.existsSync(out)).to.equal(false)
-      const gen = await runSafeAcceptance((await chain()).r, { settlement: AT, deployTx: TX, out })
+      const gen = await runSafeAcceptance((await chain()).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, out })
       expect(gen).to.deep.include({ ok: true, mode: 'generated', file: out })
-      const val = await runSafeAcceptance((await chain()).r, { settlement: AT, deployTx: TX, safeTx: out })
+      const val = await runSafeAcceptance((await chain()).r, { approvedBytecodeHash: APPROVED, settlement: AT, deployTx: TX, safeTx: out })
       expect(val).to.deep.include({ ok: true, mode: 'validated', file: out })
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })

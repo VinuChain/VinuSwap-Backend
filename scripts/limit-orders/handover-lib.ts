@@ -117,7 +117,13 @@ export const STEP2_ABANDON = 'This run sent no nomination. Do not run send mode 
 export const STEP3_CHECK = 'Do not run send mode again: it deploys a new contract. Check this nomination on an explorer: if it succeeded, continue with safe-acceptance.ts (step 4), whose checks require it; if not, abandon this deployment and restart from step 1.'
 
 /// When a send fails without a hash, the transaction may still be on chain.
-export const MAYBE_SENT = "It may have been broadcast: before anything else, check the Deployer EOA's latest nonce and transactions on an explorer, and never run send mode again until you know."
+export const MAYBE_SENT = "It may have been broadcast: before anything else, check the Deployer EOA's latest nonce and transactions on an explorer, and do not run send mode again until you know which."
+/// A deployment that was not broadcast left nothing on chain.
+export const STEP2_NOT_SENT = 'If it was not broadcast, nothing is on chain: restart from step 1.'
+/// A nomination that was not broadcast leaves the deployment live and un-nominated.
+export function step3NotSent(settlement: string) {
+  return `If it was not broadcast, the deployment at ${settlement} is live, not nominated and still owned by the Deployer EOA: abandon it (pause it first if it is unpaused) and restart from step 1. Never run send mode again to nominate it: send mode deploys a new contract.`
+}
 
 // Errors on the signer's path come from Hardhat's provider and ethers, whose messages can carry the RPC URL, so they
 // show only their code and a fixed label (describeError) and carry no cause.
@@ -133,15 +139,15 @@ export async function signerCall<T>(what: string, call: () => Promise<T>): Promi
 
 /// Sends a transaction. ethers broadcasts and then looks the transaction up: a failed lookup rejects with the hash in
 /// transactionHash, and a lost reply to the broadcast rejects with no hash. Either failure names what to do next: with
-/// a hash, the step's guidance; without one, MAYBE_SENT first.
-export async function sendStep<T>(send: () => Promise<T>, what: string, next: string): Promise<T> {
+/// a hash, the step's guidance; without one, MAYBE_SENT first, then what to do in each case.
+export async function sendStep<T>(send: () => Promise<T>, what: string, next: string, notSent: string): Promise<T> {
   try {
     return await send()
   } catch (e: any) {
     const hash = isTxHash(e?.transactionHash) ? e.transactionHash : undefined
     const message = hash
       ? `${what} was sent in ${hash}, but the send did not complete (${describeError(e)}). ${next}`
-      : `${what} failed (${describeError(e)}). ${MAYBE_SENT} If it was broadcast: ${next}`
+      : `${what} failed (${describeError(e)}). ${MAYBE_SENT} If it was broadcast: ${next} ${notSent}`
     throw Object.assign(new Error(message), { code: safeCode(e) })
   }
 }
@@ -155,10 +161,21 @@ export async function waitSent<T>(tx: { hash: string; wait(): Promise<T> }, sent
   }
 }
 
-export async function deploy(deployer: Signer) {
+/// The hash of a transaction just sent, before its receipt: the operator records it at once, since waiting for a receipt
+/// has no time limit and an interrupted run would otherwise lose it.
+export type OnSent = (sent: { txHash: string; address?: string }) => void
+
+/// A message and its code, never an error object and its cause chain: what the CLIs print for an error.
+export function errorText(e: any): string {
+  const code = safeCode(e)
+  return `${e?.message ?? String(e)}${code !== undefined ? ` (code ${code})` : ''}`
+}
+
+export async function deploy(deployer: Signer, onSent: OnSent = () => undefined) {
   const from = await signerCall("the deployer's address", () => deployer.getAddress())
   const Settlement = await ethers.getContractFactory('LimitOrderSettlement', deployer)
-  const c = await sendStep(() => Settlement.deploy(EXPECTED.router, EXPECTED.wvc, EXPECTED.factory, from), 'the deployment', STEP2_ABANDON)
+  const c = await sendStep(() => Settlement.deploy(EXPECTED.router, EXPECTED.wvc, EXPECTED.factory, from), 'the deployment', STEP2_ABANDON, STEP2_NOT_SENT)
+  onSent({ txHash: c.deployTransaction.hash, address: c.address })
   const receipt = await waitSent(c.deployTransaction, `deployed ${c.address}`, STEP2_ABANDON)
   return { address: c.address, txHash: receipt.transactionHash, block: receipt.blockNumber }
 }
@@ -297,11 +314,12 @@ export async function postDeployReads(r: StrictReader, address: string, deployer
 
 // ------------------------------------------------------------------------------------------- step 3: nominate
 
-export async function nominate(deployer: Signer, address: string, r: StrictReader) {
+export async function nominate(deployer: Signer, address: string, r: StrictReader, onSent: OnSent = () => undefined) {
   const data = (await settlementInterface()).encodeFunctionData('transferOwnership', [EXPECTED.vinuSafe])
   if (data.slice(0, 10) !== SELECTORS.transferOwnership) throw new Error('transferOwnership selector')
   checkAddress('nominee', utils.getAddress('0x' + data.slice(34, 74)), EXPECTED.vinuSafe)
-  const tx = await sendStep(() => deployer.sendTransaction({ to: address, data }), `the nomination of ${EXPECTED.vinuSafe}`, STEP3_CHECK)
+  const tx = await sendStep(() => deployer.sendTransaction({ to: address, data }), `the nomination of ${EXPECTED.vinuSafe}`, STEP3_CHECK, step3NotSent(address))
+  onSent({ txHash: tx.hash })
   const receipt = await waitSent(tx, `nominated ${EXPECTED.vinuSafe}`, STEP3_CHECK)
   try {
     const at = await r.block(receipt.blockNumber)
