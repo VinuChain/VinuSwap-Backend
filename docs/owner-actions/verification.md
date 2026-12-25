@@ -5,7 +5,7 @@ API `/api/v2`). This doc gives the git commit whose compile reproduces each
 deployed runtime, the solc standard-JSON inputs, and what is verified on the
 explorer.
 
-**Explorer status (read 2026-12-23T03:46Z by `explorer.ts`, recorded in `verification/explorer-status.json` → `readAt`; this PR's submissions 2026-12-22 15:50 UTC, recorded in [`verification/explorer-submissions.json`](verification/explorer-submissions.json)):**
+**Explorer status (read 2026-12-23T03:46Z by `explorer.ts`, recorded in `verification/explorer-status.json` → `readAt`; [#65](https://github.com/VinuChain/VinuSwap-Backend/pull/65)'s submissions 2026-12-22 15:50 UTC, recorded in [`verification/explorer-submissions.json`](verification/explorer-submissions.json)):**
 
 - **7 contracts are fully verified**: every contract that reproduces exactly
   (metadata hash included). With the owner's approval they were submitted on
@@ -20,7 +20,7 @@ explorer.
   keeps those earlier dates as their `verifiedAt` in `explorer-status.json`, so
   only the other four show 2026-12-22.
 - **3 contracts are partially verified**, by those earlier submissions:
-  VinuSwapFactory `0xd74d…3EEe`, NonfungibleTokenPositionDescriptor `0xCA04…E4B5` and
+  VinuSwapFactory `0xd74d…3EEe`, NonfungibleTokenPositionDescriptor `0xCA04…e4B5` and
   VinuSwapQuoter `0xEed6…E65C`. No source in git reproduces their metadata
   hash (below), so a full match isn't possible from this repo.
 - **12 legacy-generation contracts are unverified.** None reproduces exactly; see
@@ -195,4 +195,22 @@ The factories' 32-byte difference sits in the embedded pool's metadata, and the
 explorer already accepted the current factory as a partial match, so its
 verifier treats nested CBOR as metadata. An exact match for the partial and
 mismatching contracts needs the deploy-time sources or `build-info`; that is
-tracked as an issue (see the PR's gap list).
+tracked in [#39](https://github.com/VinuChain/VinuSwap-Backend/issues/39).
+
+## Verifying a new contract
+
+`reproduce.ts` covers only the 22 contracts above. For a new deployment, take the
+standard JSON from the Hardhat build you deployed, before you compile anything else:
+
+1. `artifacts/<source path>/<Name>.dbg.json` names the contract's `buildInfo` file.
+   Save that file's `input` object as its own JSON file: it is the standard-JSON
+   input. The compiler version is the same file's `solcLongVersion` with a `v` in
+   front. If the contract links libraries, add their deployed addresses to the input
+   under `settings.libraries`.
+2. Submit it through the explorer's API or its Verify & Publish page, with the same
+   fields as [above](#how-the-exact-ones-were-verified). `constructorArgs` is the
+   ABI-encoded constructor arguments.
+
+`LimitOrderSettlement` has its input committed already, with the compiler version and
+contract name beside it: the `input` object in
+[`LimitOrderSettlement.standard-input.json`](../limit-orders/LimitOrderSettlement.standard-input.json).

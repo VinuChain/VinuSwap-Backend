@@ -297,7 +297,11 @@ This returns the hash of the **locally compiled** pool
 
 ### How do I verify contracts?
 
-You cannot with `hardhat verify`: no verifier is configured for chain 207.
+Use the explorer itself: submit the contract's standard-JSON input through its
+API or its Verify & Publish page, as described in
+[Verifying a new contract](../owner-actions/verification.md#verifying-a-new-contract).
+`hardhat verify` does not work, because `hardhat.config.ts` has no verifier for
+chain 207.
 Which contracts are already source-verified on the explorer, fully or partially,
 is tracked in [`docs/owner-actions/verification.md`](../owner-actions/verification.md).
 For provenance, use the deployment record
