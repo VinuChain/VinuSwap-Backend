@@ -7,6 +7,7 @@ import { poolFixture } from './shared/fixtures'
 import { formatPrice, formatTokenAmount } from './shared/format'
 import {
   createPoolFunctions,
+  PoolFunctions,
   encodePriceSqrt,
   expandTo18Decimals,
   FeeAmount,
@@ -31,25 +32,21 @@ interface SwapExact0For1TestCase extends BaseSwapTestCase {
   zeroForOne: true
   exactOut: false
   amount0: BigNumberish
-  sqrtPriceLimit?: BigNumber
 }
 interface SwapExact1For0TestCase extends BaseSwapTestCase {
   zeroForOne: false
   exactOut: false
   amount1: BigNumberish
-  sqrtPriceLimit?: BigNumber
 }
 interface Swap0ForExact1TestCase extends BaseSwapTestCase {
   zeroForOne: true
   exactOut: true
   amount1: BigNumberish
-  sqrtPriceLimit?: BigNumber
 }
 interface Swap1ForExact0TestCase extends BaseSwapTestCase {
   zeroForOne: false
   exactOut: true
   amount0: BigNumberish
-  sqrtPriceLimit?: BigNumber
 }
 interface SwapToHigherPrice extends BaseSwapTestCase {
   zeroForOne: false
@@ -68,7 +65,7 @@ type SwapTestCase =
   | SwapToLowerPrice
 
 function swapCaseToDescription(testCase: any): string {
-  const priceClause = testCase?.sqrtPriceLimit ? ` to price ${formatPrice(testCase.sqrtPriceLimit)}` : ''
+  const priceClause = testCase.sqrtPriceLimit ? ` to price ${formatPrice(testCase.sqrtPriceLimit)}` : ''
   if ('exactOut' in testCase) {
     if (testCase.exactOut) {
       if (testCase.zeroForOne) {
@@ -92,14 +89,11 @@ function swapCaseToDescription(testCase: any): string {
   }
 }
 
-type PoolFunctions = ReturnType<typeof createPoolFunctions>
-
 // can't use address zero because the ERC20 token does not allow it
 const SWAP_RECIPIENT_ADDRESS = constants.AddressZero.slice(0, -1) + '1'
 const POSITION_PROCEEDS_OUTPUT_ADDRESS = constants.AddressZero.slice(0, -1) + '2'
 
 async function executeSwap(
-  pool: any,
   testCase: any,
   poolFunctions: PoolFunctions
 ): Promise<ContractTransaction> {
@@ -227,7 +221,6 @@ interface PoolTestCase {
   tickSpacing: number
   startingPrice: BigNumber
   positions: Position[]
-  swapTests?: SwapTestCase[]
 }
 
 const TEST_POOLS: PoolTestCase[] = [
@@ -444,10 +437,10 @@ const TEST_POOLS: PoolTestCase[] = [
 ]
 
 describe('UniswapV3Pool swap tests', () => {
-  let wallet: Wallet, other: Wallet
+  let wallet: Wallet
 
   before('create fixture loader', async () => {
-    ;[wallet, other] = await (ethers as any).getSigners()
+    ;[wallet] = await (ethers as any).getSigners()
   })
 
   for (const poolCase of TEST_POOLS) {
@@ -494,10 +487,10 @@ describe('UniswapV3Pool swap tests', () => {
         }
       })
 
-      for (const testCase of poolCase.swapTests ?? DEFAULT_POOL_SWAP_TESTS) {
+      for (const testCase of DEFAULT_POOL_SWAP_TESTS) {
         it(swapCaseToDescription(testCase), async () => {
           const slot0 = await pool.slot0()
-          const tx = executeSwap(pool, testCase, poolFunctions)
+          const tx = executeSwap(testCase, poolFunctions)
           try {
             await tx
           } catch (error) {

@@ -9,14 +9,13 @@ import hre, { ethers } from 'hardhat'
 import { BigNumber, constants } from 'ethers'
 import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { encodePath } from './periphery/shared/path'
-import { encodePriceSqrt } from './periphery/shared/encodePriceSqrt'
+import { encodePriceSqrt, MaxUint128 } from './core/shared/utilities'
 import { extractJSONFromURI } from './periphery/shared/extractJSONFromURI'
 
 chai.use(chaiAsPromised)
 const expect = chai.expect
 
 const MONE = BigNumber.from(10).pow(18)
-const MAX_UINT128 = BigNumber.from(2).pow(128).sub(1)
 const FEE = 100000 // 10%, so LP fee amounts are easy to read
 const TICK_SPACING = 1
 const MIN_TICK = -887272
@@ -106,7 +105,7 @@ async function deployStack() {
     const collect = async (signer, tokenId, recipient = signer.address) => {
         const token0Before = await tokens[0].balanceOf(recipient)
         const token1Before = await tokens[1].balanceOf(recipient)
-        await nft.connect(signer).collect({ tokenId, recipient, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 })
+        await nft.connect(signer).collect({ tokenId, recipient, amount0Max: MaxUint128, amount1Max: MaxUint128 })
         return [
             (await tokens[0].balanceOf(recipient)).sub(token0Before),
             (await tokens[1].balanceOf(recipient)).sub(token1Before),

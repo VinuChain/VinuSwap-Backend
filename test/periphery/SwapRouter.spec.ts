@@ -1,26 +1,24 @@
 import { BigNumber, constants, Contract, ContractTransaction, Wallet } from 'ethers'
 import { ethers } from 'hardhat'
 import { expect } from 'chai'
-import completeFixture, { Fixture } from './shared/completeFixture'
-import { FeeAmount, TICK_SPACINGS } from './shared/constants'
-import { encodePriceSqrt } from './shared/encodePriceSqrt'
-import { expandTo18Decimals } from './shared/expandTo18Decimals'
+import completeFixture from './shared/completeFixture'
+import {
+  encodePriceSqrt,
+  expandTo18Decimals,
+  FeeAmount,
+  getMaxTick,
+  getMinTick,
+  TICK_SPACINGS,
+} from '../core/shared/utilities'
 import { encodePath } from './shared/path'
-import { getMaxTick, getMinTick } from './shared/ticks'
 
 describe('SwapRouter', function () {
   this.timeout(40000)
   let wallet: Wallet
   let trader: Wallet
 
-  const swapRouterFixture: Fixture<{
-    weth9: any
-    factory: Contract
-    router: any
-    nft: any
-    tokens: [any, any, any]
-  }> = async (wallets) => {
-    const { weth9, factory, router, tokens, nft } = await completeFixture(wallets)
+  const swapRouterFixture = async () => {
+    const { weth9, factory, router, tokens, nft } = await completeFixture()
 
     // approve & fund wallets
     for (const token of tokens) {
@@ -78,7 +76,7 @@ describe('SwapRouter', function () {
 
   // helper for getting weth and token balances
   beforeEach('load fixture', async () => {
-    ;({ router, weth9, factory, tokens, nft } = await swapRouterFixture([wallet, trader]))
+    ;({ router, weth9, factory, tokens, nft } = await swapRouterFixture())
 
     getBalances = async (who: string) => {
       const balances = await Promise.all([
