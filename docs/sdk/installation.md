@@ -42,7 +42,7 @@ Ensure these dependencies are installed:
 
 ```bash
 npm install ethers@^5.7.0
-npm install @uniswap/v3-sdk @uniswap/sdk-core bignumber.js jsbi
+npm install @uniswap/v3-sdk@^3.11.0 @uniswap/sdk-core@^7.18.0 bignumber.js@^9.1.1 jsbi@^3.2.5
 ```
 
 ## TypeScript Configuration
