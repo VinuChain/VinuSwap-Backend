@@ -9,7 +9,7 @@ const os = require('os')
 const path = require('path')
 
 delete process.env.GITHUB_STEP_SUMMARY // keep verify's table out of the CI job summary
-const { SHARD1_EXTRA, assign, weightOf, counts, verify, loadedProblems, readTimes, testScriptProblem, parseShardCount } = require('./test-shards.js')
+const { WEIGHTS, SHARD1_EXTRA, assign, weightOf, counts, verify, loadedProblems, readTimes, testScriptProblem, parseShardCount } = require('./test-shards.js')
 
 const FILES = [
   'test/a.spec.ts',
@@ -65,12 +65,13 @@ test('assign puts every file in exactly one shard, deterministically', () => {
 test('assign keeps Hardhat order inside a shard and balances by weight', () => {
   const plan = assign(FILES, 2)
   for (const s of plan) assert.deepEqual(s.files, FILES.filter((f) => s.files.includes(f)))
-  // The 44 s swaps file goes to the empty shard 2 and the three 15 s default specs to shard 1 (which starts at
-  // SHARD1_EXTRA); the near-zero helper then joins the lighter shard 2.
+  // Heaviest first onto the lighter shard: the three 15 s default specs go to shard 2, shard 1 (which starts at
+  // SHARD1_EXTRA = 7), shard 2; then the 7.5 s swaps file and the near-zero helper join the lighter shard 1.
   assert.deepEqual(plan.map((s) => s.files), [
-    ['test/a.spec.ts', 'test/b.spec.ts', 'test/c.spec.ts'],
-    ['test/core/UniswapV3Pool.swaps.spec.ts', 'test/shared/utilities.ts'],
+    ['test/b.spec.ts', 'test/core/UniswapV3Pool.swaps.spec.ts', 'test/shared/utilities.ts'],
+    ['test/a.spec.ts', 'test/c.spec.ts'],
   ])
+  assert.deepEqual(plan.map((s) => s.load), [SHARD1_EXTRA + 15 + weightOf('test/core/UniswapV3Pool.swaps.spec.ts') + weightOf('test/shared/utilities.ts'), 30])
 })
 
 test('shard 1 starts with the static checks it also runs', () => {
@@ -83,7 +84,8 @@ test('shard 1 starts with the static checks it also runs', () => {
 })
 
 test('weightOf gives unknown spec files a default weight and helpers a tiny one', () => {
-  assert.equal(weightOf('test/core/UniswapV3Pool.swaps.spec.ts'), 44)
+  assert.equal(weightOf('test/core/UniswapV3Pool.swaps.spec.ts'), WEIGHTS['test/core/UniswapV3Pool.swaps.spec.ts'])
+  assert.equal(typeof WEIGHTS['test/core/UniswapV3Pool.swaps.spec.ts'], 'number')
   assert.equal(weightOf('test/new-thing.spec.ts'), 15)
   assert.equal(weightOf('test/new-thing.test.js'), 15)
   assert.ok(weightOf('test/shared/fixtures.ts') < 1)

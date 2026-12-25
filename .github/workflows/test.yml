@@ -24,7 +24,7 @@ jobs:
     # exactly one shard, and the "Compile & test" job below fails unless all shards reported and covered every file.
     # Shard 1 (only) also runs the static checks, after its tests and the report upload: they add ~7 s, while a
     # separate job would need another runner and repeat the ~31 s install and compile (#108). The trade-off: a static
-    # failure now shows when shard 1 ends (~3 min) instead of ~45 s in. They run whether or not the tests passed, but
+    # failure now shows when shard 1 ends (~2 min) instead of ~45 s in. They run whether or not the tests passed, but
     # only if this job's install and compile succeeded and the job wasn't cancelled. If shard 1 is cancelled, times out
     # or its setup fails, the static checks don't run and the job doesn't succeed, so "Compile & test" fails. The last
     # step also fails shard 1 unless all five static checks ran and passed, so a skipped check (for example after a
@@ -34,12 +34,12 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-shard-${{ matrix.shard }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    # A shard job takes ~2-3.5 min (install, compile, ~100-175 s of tests); a hung runner (seen once: shard 1 of run 51741546105) fails here, not at 6 h.
+    # A shard job takes ~1.5-2.5 min (install, compile, ~45-95 s of tests); a hung runner (seen once: shard 1 of run 51741546105) fails here, not at 6 h.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@v7

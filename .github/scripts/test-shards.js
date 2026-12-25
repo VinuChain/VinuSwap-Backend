@@ -37,40 +37,39 @@ const os = require('os')
 const { TRACER_FLAGS } = require('../../scripts/tracer-request')
 
 const WEIGHTS = {
-  // Median seconds per file over five green sharded runs: 51766940790, 51767970562, 51773985745 and 51778149901 on
-  // 6319d41, and main's 51786080761 on 9ecf2b1 (after #86). Measured from the shard logs: a file runs from its first
-  // top-level suite line to the next file's (#91). The same file varies by up to ~40 s between runners.
-  'test/limit-orders/fee-floor.spec.ts': 107,
-  'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 104,
-  'test/core/UniswapV3Pool.swaps.spec.ts': 44, // #89: was 67 before loadFixture; scaled from run 51799054048 (53.6 s; report-guard 86.9 s there, weight 71)
-  'test/limit-orders/payout.spec.ts': 72,
-  'test/limit-orders/report-guard.spec.ts': 71,
-  'test/owner-actions/holder.spec.ts': 69,
-  'test/sdk.spec.ts': 27,
-  'test/core/UniswapV3Pool.spec.ts': 24,
-  'test/periphery/NonfungiblePositionManager.spec.ts': 21,
-  'test/periphery/SwapRouter.spec.ts': 16,
-  'test/pool.spec.ts': 16,
-  'test/owner-actions/states.spec.ts': 9,
-  'test/limit-orders/LimitOrderSettlement.spec.ts': 9,
-  'test/periphery/NonfungibleTokenPositionDescriptor.spec.ts': 11,
-  'test/limit-orders/LimitOrderSettlement.threats.spec.ts': 9,
-  'test/vinuswap-deltas.spec.ts': 8,
+  // Median seconds per file over three single-job runs of the whole suite without hardhat-tracer (#121): jobs
+  // 160169108211, 160169108544 and 160169108572 of run 51808912471, timed by the shard reporter (#122). Files under
+  // 1 s get 0.5. The same file varies by ~30% between runners (holder: 61-93 s).
+  'test/owner-actions/holder.spec.ts': 66,
+  'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 29.5,
+  'test/core/UniswapV3Pool.spec.ts': 16,
+  'test/limit-orders/report-guard.spec.ts': 13,
+  'test/pool.spec.ts': 11.5,
+  'test/owner-actions/states.spec.ts': 10.5,
+  'test/periphery/NonfungiblePositionManager.spec.ts': 9,
+  'test/limit-orders/payout.spec.ts': 8.5,
+  'test/core/UniswapV3Pool.swaps.spec.ts': 7.5,
+  'test/limit-orders/fee-floor.spec.ts': 7.5,
+  'test/limit-orders/handover.spec.ts': 6.5,
+  'test/periphery/SwapRouter.spec.ts': 5.5,
+  'test/limit-orders/LimitOrderSettlement.spec.ts': 4,
+  'test/vinuswap-deltas.spec.ts': 3.5,
+  'test/limit-orders/LimitOrderSettlement.threats.spec.ts': 3,
+  'test/sdk.spec.ts': 3,
   'test/limit-orders/verify-input.spec.ts': 2,
-  'test/scripts.spec.ts': 2,
+  'test/core/UniswapV3Factory.spec.ts': 1.5,
+  'test/scripts.spec.ts': 1.5,
   'test/limit-orders/rpc-proxy.spec.ts': 1,
-  'test/core/UniswapV3Factory.spec.ts': 0.5,
+  'test/periphery/NonfungibleTokenPositionDescriptor.spec.ts': 1,
   'test/core/UniswapV3Router.spec.ts': 0.5,
   'test/deployment-records.spec.ts': 0.5,
   'test/limit-orders/LimitOrderSettlement.abi.spec.ts': 0.5,
+  'test/limit-orders/LimitOrderSettlement.fork.spec.ts': 0.5,
   'test/limit-orders/fork-helpers.spec.ts': 0.5,
-  'test/periphery/shared/formatSqrtRatioX96.spec.ts': 0.5,
-  'test/limit-orders/LimitOrderSettlement.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
-  'test/limit-orders/gas-report.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
-  // Added by #92 (times from its run 51760593939). Absent files are ignored.
-  'test/limit-orders/handover.spec.ts': 5,
+  'test/limit-orders/gas-report.fork.spec.ts': 0.5,
+  'test/limit-orders/handover.fork.spec.ts': 0.5,
   'test/limit-orders/strict-rpc.spec.ts': 0.5,
-  'test/limit-orders/handover.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
+  'test/periphery/shared/formatSqrtRatioX96.spec.ts': 0.5,
 }
 const DEFAULT_SPEC_WEIGHT = 15 // an unknown file that looks like a test file
 const DEFAULT_OTHER_WEIGHT = 0.1 // helpers under test/ that Hardhat also loads (shared/, fixtures)
@@ -332,7 +331,7 @@ async function main() {
   return 2
 }
 
-module.exports = { SHARD1_EXTRA, assign, weightOf, counts, verify, loadedProblems, readTimes, testScriptProblem, parseShardCount }
+module.exports = { WEIGHTS, SHARD1_EXTRA, assign, weightOf, counts, verify, loadedProblems, readTimes, testScriptProblem, parseShardCount }
 
 if (require.main === module) {
   main().then(
