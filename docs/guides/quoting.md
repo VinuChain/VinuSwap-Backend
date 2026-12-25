@@ -136,6 +136,10 @@ async function quoteExactOutput(tokenPath, fees, amountOut) {
 ### Find Best Route
 
 ```javascript
+// MIN_SQRT_RATIO + 1 and MAX_SQRT_RATIO - 1: a pool stops here when it runs out of liquidity
+const PRICE_ENDS = ['4295128740', '1461446703485210103287273052203988822378723970341'];
+const ranOut = (prices) => prices.some((price) => PRICE_ENDS.includes(price.toString()));
+
 async function findBestRoute(tokenIn, tokenOut, amountIn) {
     const routes = [
         // Direct routes with different fee tiers
@@ -154,22 +158,27 @@ async function findBestRoute(tokenIn, tokenOut, amountIn) {
 
     for (const route of routes) {
         try {
-            let amountOut, gasEstimate;
+            let amountOut, prices, gasEstimate;
 
             if (route.path.length === 2) {
-                [amountOut, , , gasEstimate] = await quoter.callStatic.quoteExactInputSingle({
+                let price;
+                [amountOut, price, , gasEstimate] = await quoter.callStatic.quoteExactInputSingle({
                     tokenIn: route.path[0],
                     tokenOut: route.path[1],
                     amountIn,
                     fee: route.fees[0],
                     sqrtPriceLimitX96: 0
                 });
+                prices = [price];
             } else {
                 const path = encodePath(route.path, route.fees);
-                [amountOut, , , gasEstimate] = await quoter.callStatic.quoteExactInput(
+                [amountOut, prices, , gasEstimate] = await quoter.callStatic.quoteExactInput(
                     path, amountIn
                 );
             }
+
+            // Skip a route that cannot take all of amountIn
+            if (ranOut(prices)) continue;
 
             results.push({
                 route,
@@ -193,7 +202,7 @@ async function findBestRoute(tokenIn, tokenOut, amountIn) {
 }
 ```
 
-A pool that runs out of liquidity partway does not make an exact-input quote fail. The quote then covers only [part of `amountIn`](../reference/periphery/quoter.md#partial-quotes).
+A pool that runs out of liquidity partway does not make an exact-input quote fail. Without the `ranOut` check, this function could return a route that [cannot take the full amount](../reference/periphery/quoter.md#partial-quotes).
 
 ### Compare Gas Costs
 

@@ -153,6 +153,8 @@ const tx = await router.exactInput(params);
 await tx.wait();
 ```
 
+**Warning:** if a pool after the first runs out of liquidity, the tokens it could not take stay in the router, where anyone can withdraw them. Check the quote for this before you send the swap. See [Partial Quotes](quoter.md#partial-quotes).
+
 ---
 
 ### exactOutputSingle

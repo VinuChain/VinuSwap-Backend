@@ -166,6 +166,10 @@ const path = encodePath(
 ### Exact Input Multi-Hop
 
 ```javascript
+// MIN_SQRT_RATIO + 1 and MAX_SQRT_RATIO - 1: a pool stops here when it runs out of liquidity
+const PRICE_ENDS = ['4295128740', '1461446703485210103287273052203988822378723970341'];
+const ranOut = (prices) => prices.some((price) => PRICE_ENDS.includes(price.toString()));
+
 async function swapExactInput(
     tokens,
     fees,
@@ -175,10 +179,14 @@ async function swapExactInput(
     const path = encodePath(tokens, fees);
 
     // 1. Get quote
-    const [quotedAmountOut] = await quoter.callStatic.quoteExactInput(
+    const [quotedAmountOut, prices] = await quoter.callStatic.quoteExactInput(
         path,
         amountIn
     );
+
+    // Without this check, tokens a later pool cannot take stay in the router,
+    // where anyone can withdraw them. amountOutMinimum does not prevent it.
+    if (ranOut(prices)) throw new Error('A pool on this route cannot take the full amount');
 
     // 2. Calculate minimum output
     const slippageBps = Math.round(slippagePercent * 100);

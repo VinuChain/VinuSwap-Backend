@@ -338,7 +338,9 @@ const tx = await quoter.quoteExactInputSingle(params);
 
 ### Partial Quotes
 
-If a pool runs out of liquidity partway, an exact-input quote does not revert. It returns the output for the part of `amountIn` the pool could take. When you pass no price limit, you can tell from `sqrtPriceX96After`: it is at the end of the price range, `MIN_SQRT_RATIO + 1` when `tokenIn` is token0 and `MAX_SQRT_RATIO - 1` when it is token1. For a multi-hop quote, check every entry of `sqrtPriceX96AfterList`.
+If a pool runs out of liquidity partway, an exact-input quote does not revert. It returns the output for the part of `amountIn` the pool could take. When you pass no price limit, you can tell from `sqrtPriceX96After`: it is at the end of the price range, `MIN_SQRT_RATIO + 1` when `tokenIn` is token0 and `MAX_SQRT_RATIO - 1` when it is token1.
+
+**On a multi-hop route this can lose tokens.** If a pool after the first runs out, the router has already received the full output of the pool before it. It keeps what the next pool cannot take, and anyone can then withdraw that with `sweepToken`. `amountOutMinimum` does not stop the swap if you took it from the same quote. Do not send the swap if any entry of `sqrtPriceX96AfterList` is at an end of the range. [`swapExactInput`](../../guides/swapping.md#exact-input-multi-hop) shows the check.
 
 An exact-output quote with no price limit reverts instead.
 
