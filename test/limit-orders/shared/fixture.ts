@@ -7,8 +7,8 @@ import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, BigNumberish, Contract, constants, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 
-export const FEE = 3000
-export const TICK_SPACING = 60
+const FEE = 3000
+const TICK_SPACING = 60
 export const DAY = 24 * 60 * 60
 export const MAX_LIFETIME = 180 * DAY
 export const E18 = BigNumber.from(10).pow(18)
@@ -85,7 +85,7 @@ export async function deploySettlement(router: string, wvc: string, factory: str
 }
 
 // Funds `who` with `amount` of `token`: WETH9 is wrapped from VC, test tokens are minted.
-export async function fund(s: Stack, token: Contract, who: SignerWithAddress, amount: BigNumberish) {
+async function fund(s: Stack, token: Contract, who: SignerWithAddress, amount: BigNumberish) {
   if (token.address === s.wvc.address) {
     await s.wvc.connect(who).deposit({ value: amount })
   } else {
@@ -147,7 +147,7 @@ export async function defaultParams(s: Stack, overrides: Partial<PlaceParams> = 
   }
 }
 
-// Funds `from` and places an order from it (approving exactly amountIn for ERC-20 input) and returns its id.
+// For ERC-20 input, funds `from` and approves exactly amountIn. Places the order and returns its id.
 export async function place(s: Stack, params: PlaceParams, from: SignerWithAddress = s.trader): Promise<BigNumber> {
   const value = params.nativeIn
     ? BigNumber.from(params.amountIn).add(params.keeperFee)

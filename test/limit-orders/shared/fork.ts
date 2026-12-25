@@ -10,7 +10,7 @@ import { KEEPER_FEE, encodePath } from './fixture'
 import { Tx, sendExact } from './gas'
 
 export const RPC = process.env.VINUSWAP_RPC_URL || 'https://rpc.vinuchain.org'
-export const FORK_ENABLED = process.env.LO_FORK === '1'
+const FORK_ENABLED = process.env.LO_FORK === '1'
 // A function, so that scripts outside mocha can import this file.
 export const describeFork = (title: string, fn: (this: Mocha.Suite) => void) => (FORK_ENABLED ? describe : describe.skip)(title, fn)
 
@@ -38,7 +38,7 @@ export const P2 = () => encodePath([LIVE.USDT, LIVE.WVC, LIVE.VINU], [3000, 1000
 export const P3 = (vir: string) => encodePath([LIVE.VINU, LIVE.WVC, LIVE.USDT, vir], [10000, 3000, 3000])
 export const P_WVC_VINU = () => encodePath([LIVE.WVC, LIVE.VINU], [10000])
 
-export interface Upstream {
+interface Upstream {
   number: number
   hash: string
 }
