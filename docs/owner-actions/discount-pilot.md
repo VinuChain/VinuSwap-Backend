@@ -150,7 +150,7 @@ valued at on-chain VC spot prices; TVL at the head block):
 | `0xd93f…7a2A` | VINU/VIR 0.3% | **none** | 0 | 84 | 8,122 | 24.4 | 4 |
 | `0xD0Ee…7498` | USDT/ETH 0.3% | none | 0 | 4 | 4,688 | 14.1 | 2 |
 | **`0x5174…B9cC`** | **VINU/WVC 1%** | **yes** | **1,649** | **61** | **2,146** | **21.5** | **5** |
-| `0xD83B…5D70` | VIN/WVC 1% | yes | 165,806 | 7 | 1,340 | 13.4 | 3 |
+| `0xD83B…5D70` | VIN/WVC 1% | none: withdrawn during the survey, not yet collected | 165,806 | 7 | 1,340 | 13.4 | 3 |
 | `0xDD5f…7762` | VIN/VIR 1% | none | 0 | 13 | 1,052 | 10.5 | 5 |
 | `0x2f50…7112` | USDT/WVC 0.3% | yes | 888 | 24 | 410 | 1.2 | 4 |
 | `0x4820…748a` | BTC/USDT 0.3% | none | 0 | 1 | 185 | 0.6 | 1 |

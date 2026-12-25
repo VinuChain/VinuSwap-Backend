@@ -45,15 +45,6 @@ VinuSwap is based on Uniswap V3. These resources provide additional context:
 - [Concentrated Liquidity Math](https://atiselsts.github.io/pdfs/uniswap-v3-liquidity-math.pdf)
 - [Tick Math Deep Dive](https://blog.uniswap.org/uniswap-v3-math-primer)
 
-### Development Tools
-
-| Tool | Purpose |
-|------|---------|
-| [Hardhat](https://hardhat.org/) | Development framework |
-| [Ethers.js](https://docs.ethers.org/) | Ethereum library |
-| [OpenZeppelin](https://openzeppelin.com/) | Security standards |
-| [Foundry](https://book.getfoundry.sh/) | Testing toolkit |
-
 ## Contract Addresses
 
 ### VinuChain Mainnet
@@ -74,14 +65,7 @@ Deploy blocks, transaction hashes and legacy deployments:
 [`docs/deployments/vinuchain-207.json`](../deployments/vinuchain-207.json).
 Explorer: `https://vinuexplorer.org/address/<address>`.
 
-### VinuChain Testnet
-
-| Contract | Address |
-|----------|---------|
-| Factory | *Not yet deployed* |
-| SwapRouter | *Not yet deployed* |
-| NonfungiblePositionManager | *Not yet deployed* |
-| VinuSwapQuoter | *Not yet deployed* |
+There is no testnet deployment.
 
 ## Common Token Addresses
 
@@ -95,33 +79,6 @@ Explorer: `https://vinuexplorer.org/address/<address>`.
 | BTC@VinuChain | BTC | 8 | `0x69120197b77b51d32fFA5eAfe16b3d78115640c6` |
 | Vita Inu | VINU | 18 | `0x00c1E515EA9579856304198EFb15f525A0bb50f6` |
 
-## Support Channels
+## Support
 
-- **GitHub Issues** - Bug reports and feature requests
-- **Discord** - Community discussions
-- **Twitter** - Announcements
-
-## Contributing
-
-Contributions to VinuSwap are welcome:
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Submit a pull request
-
-### Development Guidelines
-
-- Follow existing code style
-- Write comprehensive tests
-- Document new features
-- Update relevant documentation
-
-## License
-
-VinuSwap contracts are licensed under:
-- Core contracts: BUSL-1.1
-- Periphery contracts: GPL-2.0-or-later
-- Custom extensions: MIT
-
-See individual contract files for specific licenses.
+Report bugs and request features in [GitHub Issues](https://github.com/VinuChain/VinuSwap-Backend/issues).

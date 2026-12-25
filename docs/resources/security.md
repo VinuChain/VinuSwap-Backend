@@ -14,7 +14,9 @@ A [Security Companion Document](https://github.com/VinuChain/VinuSwap-Backend/bl
 
 #### 1. Reentrancy Protection
 
-All state-changing functions use the lock modifier:
+Every pool state change takes the reentrancy lock: `swap` does it inline, the
+other functions use the `lock` modifier. The one exception is `initialize`,
+which can run only once and only for the factory owner:
 
 ```solidity
 modifier lock() {
@@ -37,11 +39,11 @@ CallbackValidation.verifyCallback(factory, poolKey);
 
 - Core contracts use Solidity 0.7.6 with explicit overflow checks
 - Critical math operations use safe math libraries
-- Q64.96 fixed-point arithmetic prevents precision loss
+- Prices use Q64.96 fixed point, and rounding favours the pool
 
 #### 4. Access Control
 
-- Factory ownership is transferable but protected
+- `setOwner` on the factory takes effect at once: there is no accept step or delay
 - Pool owner actions are restricted to factory owner
 - Fee manager changes require owner authorization
 
@@ -186,11 +188,11 @@ await positionManager.lock(tokenId, lockedUntil, deadline);
 // Any approved operator can also extend the lock.
 ```
 
-### NFT Safety
+### NFT Approvals
 
-- Store position NFTs in secure wallets
-- Consider multi-sig for high-value positions
-- Be cautious with NFT approvals
+An approved operator can transfer the position NFT and collect to any address at
+any time, and withdraw the liquidity whenever the position is not locked. Approve
+a position NFT only to a contract you trust.
 
 ## Deployment Security
 
@@ -224,21 +226,9 @@ assert(slot0.sqrtPriceX96.gt(0), "Pool not initialized");
 3. Contact the VinuSwap security team
 4. Allow time for mitigation before disclosure
 
-### Incident Response
-
-- Monitor for unusual activity
-- Have emergency contacts ready
-- Prepare withdrawal procedures
-- Document all actions taken
+For VinuSwap's own incident runbook, see [OWNERSHIP.md](../OWNERSHIP.md).
 
 ## Security Resources
-
-### Tools
-
-- **Slither** - Static analysis
-- **Mythril** - Symbolic execution
-- **Echidna** - Fuzzing
-- **Foundry** - Testing framework
 
 ### References
 

@@ -25,7 +25,7 @@ VinuSwap follows a layered architecture separating core AMM logic from user-faci
 │  │  Controller          │  │ PositionDescriptor    │                   │
 │  │ - createPool         │  │ - tokenURI            │                   │
 │  │ - collectProtocolFees│  │ - SVG generation      │                   │
-│  │ - distribute         │  │                       │                   │
+│  │ - withdraw           │  │                       │                   │
 │  └──────────────────────┘  └───────────────────────┘                   │
 └─────────────────────────────────────────────────────────────────────────┘
                                     │
@@ -150,7 +150,7 @@ Wraps liquidity positions as ERC721 NFTs for easier management.
 - `increaseLiquidity` - Add liquidity to position
 - `decreaseLiquidity` - Remove liquidity (blocked if locked)
 - `collect` - Claim accumulated fees
-- `burn` - Destroy position NFT (blocked if locked)
+- `burn` - Destroy position NFT (needs zero liquidity and no owed tokens)
 - `lock` - Lock position until timestamp (VinuSwap extension)
 
 ### VinuSwapQuoter
@@ -261,7 +261,8 @@ Allows per-pool fee manager customization while maintaining a default.
       │                                      │
       │◀──── transfer protocol fees ─────────┘
       │
-      │  distribute to shareholders
+      │  credited to each account's balance by share;
+      │  each account then calls withdraw()
       ▼
 ┌───────────────────────────────────────────────────┐
 │  Account 1 (share: 1)                             │
@@ -304,16 +305,13 @@ Allows per-pool fee manager customization while maintaining a default.
 
 ### Access Control
 
-| Contract | Owner Functions |
-|----------|-----------------|
-| VinuSwapFactory | createPool, setOwner |
-| VinuSwapPool | setFeeProtocol, collectProtocol (factory owner) |
-| Controller | createPool, setFeeProtocol, collectProtocolFees |
-| TieredDiscount | updateInfo |
+Every privileged function of the deployed contracts and who can call it is listed in
+[OWNERSHIP.md](../OWNERSHIP.md). The limit-order contract, which is not deployed yet,
+has its own [ownership section](../limit-orders/limit-order-settlement.md#91-owner-and-ownership-model).
 
 ### Protection Mechanisms
 
-1. **Reentrancy Guard** - `lock` modifier on all pool state changes
+1. **Reentrancy Guard** - Every pool state change takes the lock, except the one-time `initialize`
 2. **Delegatecall Prevention** - `noDelegateCall` modifier on core functions
 3. **Callback Validation** - Verifies callbacks originate from legitimate pools
 4. **Deadline Checks** - Prevents stale transactions

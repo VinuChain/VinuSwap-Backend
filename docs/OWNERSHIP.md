@@ -16,15 +16,16 @@ documented emergency procedures below, not additional smart-contract machinery.
 
 ## Ownership chain
 
-Privilege flows top-down from a single owner key through the Controller:
+One owner key holds the current Controller and its fee managers directly, and the
+pools through the Controller. It also owns a second `TieredDiscount`, the old
+Controller and contracts from abandoned generations: the
+[ownership migration plan](owner-actions/multisig-migration.md) lists all of them.
 
 ```
 Owner key (EOA)
-   │  owns
-   ▼
-Controller ──(owns via factory.setOwner)──► VinuSwapFactory ──► every pool
-   │
-   └── also owns: OverridableFeeManager ──► TieredDiscount (fee policy)
+   ├── owns Controller ──(owns via factory.setOwner)──► VinuSwapFactory ──► every pool
+   ├── owns OverridableFeeManager   (fee routing)
+   └── owns TieredDiscount          (discount table)
 ```
 
 - The **Controller** is the hub. It owns the **VinuSwapFactory**, and the factory
@@ -101,6 +102,10 @@ defaults to `0x5881…579E`.
 - `transferFactoryOwnership` — reassign the factory's owner. This can **detach the
   factory from the Controller entirely**; treat it as a high-consequence action.
   Read `owner()` of the target and confirm it is a known key **before** calling.
+- `transferOwnership` (inherited from OpenZeppelin `Ownable` on Controller,
+  OverridableFeeManager and TieredDiscount) — give that contract to a new owner
+  in one step. The new owner does not have to accept, so a wrong address loses the
+  contract for good. Check the address before calling, and `owner()` after.
 - `renounceOwnership` (inherited from OpenZeppelin `Ownable` on Controller,
   OverridableFeeManager and TieredDiscount) — **never call it**. Renouncing the
   Controller leaves the factory owned by an ownerless contract: no more
@@ -202,6 +207,8 @@ from `.env.example`):
 | `VINUSWAP_ALLOW_BYTECODE_MISMATCH=<addr[,addr]>` | Proceed against a target whose live bytecode differs from the named HEAD artifact. Set it only after establishing which source revision the live contract was built from. |
 | `VINUSWAP_POOL_FEE_MANAGER` | `deploy_next_pool.ts`: fee manager for the new pool instead of `Controller.defaultFeeManager(factory)`. The zero address is refused either way. |
 | `VINUSWAP_DEFAULT_DISCOUNT=tiered` | `deploy_core.ts`: route the fresh `OverridableFeeManager` at `TieredDiscount` instead of `NoDiscount`. |
+| `VINUSWAP_CONTROLLER_ADDRESS`, `VINUSWAP_FACTORY_ADDRESS`, `VINUSWAP_OVERRIDABLE_FEE_MANAGER_ADDRESS`, `VINUSWAP_TIERED_DISCOUNT_ADDRESS` | `set_default_discount_fee_manager.ts`: the contracts to use instead of the live ones. |
+| `VINUSWAP_SET_CONTROLLER_DEFAULT=false` | `set_default_discount_fee_manager.ts`: leave `Controller.defaultFeeManager` as it is. |
 | `COINGECKO_DEMO_API_KEY` | `deploy_next_pool.ts`: required for the initial-price lookup; export it, never commit it. |
 
 Every run writes `deployments/<network>-<timestamp>.json` with the chain ID,
