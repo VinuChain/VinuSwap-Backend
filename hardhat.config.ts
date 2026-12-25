@@ -195,6 +195,9 @@ export default{
         // every other test; the CI test shards would otherwise pass with most of their tests unrun. Merged over
         // Hardhat's default Mocha options (the 40 s timeout stays).
         forbidOnly: !!process.env.CI,
+        // The CI test shards set TEST_SHARD_TIMES: the same spec output, plus a file listing which test files Mocha
+        // loaded and how long each took (.github/scripts/shard-reporter.js, read by .github/scripts/test-shards.js).
+        ...(process.env.TEST_SHARD_TIMES ? { reporter: require.resolve('./.github/scripts/shard-reporter.js') } : {}),
     },
     contractSizer: {
         // Run with `npx hardhat size-contracts` on demand instead of every compile.

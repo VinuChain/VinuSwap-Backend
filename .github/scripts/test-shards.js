@@ -6,19 +6,24 @@
 //     Asks Hardhat for the files `npm test` would run (its own test-file discovery, so a new test file is picked up
 //     with no change here), assigns them to <total> shards, runs this shard's files with
 //     `npm test -- <files>` (the unsharded command, which turns hardhat-tracer off; see testScriptProblem) and writes
-//     <report.json>. Exits with the test run's exit code.
+//     <report.json>. Mocha runs with .github/scripts/shard-reporter.js (same output as the spec reporter), so the
+//     report also lists the files Mocha actually loaded and each file's time. Exits with the test run's exit code,
+//     or 1 if the run exited 0 without printing Mocha's summary or without writing the reporter's file.
 //
 //   node .github/scripts/test-shards.js verify <reports-dir>
 //     Reads every shard's report and fails unless each shard 1..total reported, all saw the same file list, every
 //     file was assigned to exactly one shard, no shard failed, and every shard given spec files ran (passed or
-//     marked pending) at least one test. Prints the per-shard and summed test counts.
+//     marked pending) at least one test. Each shard's Mocha must have loaded exactly its assigned spec files (and no
+//     file it wasn't assigned), with a time for each. Prints the per-shard counts and times, and every file's time.
 //
 //   node .github/scripts/test-shards.js plan <total>
 //     Prints the split into <total> shards with estimated runtimes, without running anything (for tuning WEIGHTS).
 //
-// "Assigned" stands in for "ran" because `run` refuses to start unless package.json's test script is the single
-// Hardhat test command (see testScriptProblem): then the files appended to `npm test --` are exactly the files Mocha
-// loads. Unit tests: .github/scripts/test-shards.test.js (run in shard 1's static checks).
+// For spec files, `verify` checks what Mocha loaded and ran, from the reporter's file. For the other files a shard is
+// assigned (helpers such as test/shared/utilities.ts, which hold no tests), "assigned" stands in for "ran" because
+// `run` refuses to start unless package.json's test script is the single Hardhat test command (see
+// testScriptProblem): then the files appended to `npm test --` are exactly the files Mocha loads. Unit tests:
+// .github/scripts/test-shards.test.js (run in shard 1's static checks).
 //
 // The split is longest-file-first onto the least-loaded shard, using the runtimes below (seconds, measured from CI
 // logs). They only balance the shards: a file missing from the table gets a default weight and still runs, so a
@@ -28,6 +33,7 @@
 const fs = require('fs')
 const path = require('path')
 const { spawn } = require('child_process')
+const os = require('os')
 
 const WEIGHTS = {
   // Median seconds per file over five green sharded runs: 51766940790, 51767970562, 51773985745 and 51778149901 on
@@ -142,11 +148,13 @@ function parseShardCount(arg) {
   return n
 }
 
-function runFiles(files) {
+function runFiles(files, timesFile) {
   return new Promise((resolve) => {
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
     const child = spawn(npm, ['test', '--', ...files], {
       cwd: ROOT,
+      // hardhat.config.ts selects .github/scripts/shard-reporter.js when this is set.
+      env: { ...process.env, TEST_SHARD_TIMES: timesFile },
       stdio: ['inherit', 'pipe', 'pipe'],
       shell: process.platform === 'win32',
     })
@@ -177,20 +185,60 @@ async function run(shardArg, totalArg, reportFile) {
   plan.forEach((s, i) => console.log(`  shard ${i + 1}: ~${Math.round(s.load)} s, ${s.files.length} files`))
   for (const f of mine.files) console.log(`  - ${f}`)
 
-  const report = { shard, total, allFiles, files: mine.files, passing: 0, pending: 0, failing: 0, exitCode: 0 }
+  const report = {
+    shard, total, allFiles, files: mine.files, estimate: mine.load,
+    passing: 0, pending: 0, failing: 0, exitCode: 0, loaded: [], seconds: {},
+  }
   // `npm test --` with no files would run the whole suite, so an empty shard runs nothing.
   if (mine.files.length > 0) {
-    const { exitCode, out } = await runFiles(mine.files)
+    const timesFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'test-shard-')), 'times.json')
+    const { exitCode, out } = await runFiles(mine.files, timesFile)
     const c = counts(out)
     Object.assign(report, c, { exitCode })
     if (exitCode === 0 && c.passing === null) {
       console.error('The test run exited 0 but printed no "N passing" summary')
       report.exitCode = 1
     }
+    const times = readTimes(timesFile)
+    if (times) Object.assign(report, times)
+    else {
+      // Without the list of loaded files, verify can't tell which files ran: never report success.
+      console.error(`The test run wrote no per-file times to ${timesFile} (was the shard reporter replaced?)`)
+      report.loaded = null
+      if (report.exitCode === 0) report.exitCode = 1
+    }
+    fs.rmSync(path.dirname(timesFile), { recursive: true, force: true })
   }
   fs.writeFileSync(path.resolve(reportFile), JSON.stringify(report, null, 2) + '\n')
   return report.exitCode
 }
+
+function readTimes(file) {
+  try {
+    const t = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return Array.isArray(t.loaded) && t.seconds && typeof t.seconds === 'object' ? { loaded: t.loaded, seconds: t.seconds } : null
+  } catch {
+    return null
+  }
+}
+
+// Checks one shard's record of what Mocha actually ran against what it was assigned.
+function loadedProblems(r) {
+  if (!Array.isArray(r.loaded)) return [`shard ${r.shard} did not report which files Mocha loaded`]
+  const problems = []
+  for (const f of r.loaded) if (!r.files.includes(f)) problems.push(`shard ${r.shard} loaded ${f}, which it was not assigned`)
+  for (const f of r.files) {
+    if (SPEC_RE.test(f) && !r.loaded.includes(f)) {
+      problems.push(`shard ${r.shard} was assigned ${f}, but Mocha loaded no tests from it (no top-level describe or it)`)
+    }
+  }
+  for (const f of r.loaded) {
+    if (typeof r.seconds?.[f] !== 'number') problems.push(`shard ${r.shard} reported no time for ${f} (none of its tests started)`)
+  }
+  return problems
+}
+
+const shardSeconds = (r) => Object.values(r.seconds ?? {}).reduce((n, s) => n + s, 0)
 
 function verify(dir) {
   const reports = fs
@@ -213,6 +261,7 @@ function verify(dir) {
     if (r.files.some((f) => SPEC_RE.test(f)) && (r.passing ?? 0) + (r.pending ?? 0) === 0) {
       problems.push(`shard ${r.shard} was given spec files but ran no tests`)
     }
+    problems.push(...loadedProblems(r))
   }
   for (let i = 1; i <= (total ?? 0); i++) if (!seen.has(i)) problems.push(`shard ${i} did not report`)
   const ran = new Map()
@@ -228,13 +277,33 @@ function verify(dir) {
   const rows = [...seen.values()].sort((a, b) => a.shard - b.shard)
   const sum = (k) => rows.reduce((n, r) => n + (r[k] ?? 0), 0)
   if (sum('passing') === 0) problems.push('no test passed')
+  const secs = rows.map(shardSeconds)
+  const est = rows.map((r) => r.estimate ?? 0)
+  const spread = (xs) => (xs.length ? Math.max(...xs) - Math.min(...xs) : 0)
   const lines = [
-    '| Shard | Files | Passing | Pending | Failing |',
-    '| --- | --- | --- | --- | --- |',
-    ...rows.map((r) => `| ${r.shard}/${r.total} | ${r.files.length} | ${r.passing} | ${r.pending} | ${r.failing} |`),
-    `| **All** | **${ran.size} of ${all.length} (${specCount} spec files)** | **${sum('passing')}** | **${sum('pending')}** | **${sum('failing')}** |`,
+    '| Shard | Files | Planned s | Measured s | Passing | Pending | Failing |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    ...rows.map((r, i) => `| ${r.shard}/${r.total} | ${r.files.length} | ${Math.round(est[i])} | ${Math.round(secs[i])} | ${r.passing} | ${r.pending} | ${r.failing} |`),
+    `| **All** | **${ran.size} of ${all.length} (${specCount} spec files)** | **${Math.round(est.reduce((a, b) => a + b, 0))}** | **${Math.round(secs.reduce((a, b) => a + b, 0))}** | **${sum('passing')}** | **${sum('pending')}** | **${sum('failing')}** |`,
+    '',
+    `Spread between shards: ${Math.round(spread(secs))} s measured, ${Math.round(spread(est))} s planned. ` +
+      '(Measured: time Mocha spent in each shard\'s files. Planned: WEIGHTS, plus SHARD1_EXTRA in shard 1 for its static checks.)',
   ]
-  const summary = lines.join('\n') + '\n' + (problems.length ? '\nProblems:\n' + problems.map((p) => `- ${p}`).join('\n') + '\n' : '')
+  const perFile = rows
+    .flatMap((r) => Object.entries(r.seconds ?? {}).map(([f, s]) => ({ f, s, w: weightOf(f) })))
+    .sort((a, b) => b.s - a.s || (a.f < b.f ? -1 : 1))
+  const fileTable = [
+    '<details><summary>Per-file times (seconds; compare with WEIGHTS when retuning)</summary>',
+    '',
+    '| File | Measured | Weight |',
+    '| --- | --- | --- |',
+    ...perFile.map(({ f, s, w }) => `| ${f} | ${s} | ${w} |`),
+    '',
+    '</details>',
+  ]
+  const summary =
+    lines.join('\n') + '\n\n' + fileTable.join('\n') + '\n' +
+    (problems.length ? '\nProblems:\n' + problems.map((p) => `- ${p}`).join('\n') + '\n' : '')
   console.log(summary)
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## Test shards\n\n' + summary)
   return problems.length ? 1 : 0
@@ -253,7 +322,7 @@ async function main() {
   return 2
 }
 
-module.exports = { SHARD1_EXTRA, assign, weightOf, counts, verify, testScriptProblem, parseShardCount }
+module.exports = { SHARD1_EXTRA, assign, weightOf, counts, verify, loadedProblems, readTimes, testScriptProblem, parseShardCount }
 
 if (require.main === module) {
   main().then(
