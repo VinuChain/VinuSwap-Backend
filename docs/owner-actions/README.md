@@ -3,8 +3,8 @@
 These are read-only findings and prepared, **unsigned** owner transactions for
 VinuSwap on VinuChain (chain 207). No transaction in this folder has been signed
 or sent. The one outward action taken is source verification on the explorer,
-approved by the owner: the seven contracts that reproduce exactly are now fully
-verified (see verification.md).
+approved by the owner: seven contracts are fully verified. Twelve more now reproduce
+exactly and haven't been submitted yet (see verification.md).
 
 **Owner decision (2026-12-23): nothing here is signed now.** The ownership
 transfer ([#20](https://github.com/VinuChain/VinuSwap-Backend/issues/20)) and the
