@@ -51,7 +51,7 @@ jobs:
           npx hardhat compile || { fix_solc_perms; npx hardhat compile; }
 
       - name: Typecheck
-        # The tsconfig project (tests, hardhat.config.ts and what they import). After
+        # The tsconfig project (tests, scripts, hardhat.config.ts and what they import). After
         # compile: sdk/core.ts imports the typechain-types that compile generates.
         run: npx tsc --noEmit -p .
 
