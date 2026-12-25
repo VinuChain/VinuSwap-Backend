@@ -16,6 +16,7 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
   let proxy: ChildProcess
   let url: string
   const seen: string[] = []
+  const bodies: any[] = [] // what reached the upstream, whole
 
   before(async () => {
     upstream = http.createServer((req, res) => {
@@ -24,6 +25,7 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
       req.on('end', () => {
         const body = JSON.parse(raw)
         seen.push(body.method)
+        bodies.push(body)
         handler(body, res)
       })
     })
@@ -46,7 +48,10 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
     upstream?.close()
   })
 
-  beforeEach(() => (seen.length = 0))
+  beforeEach(() => {
+    seen.length = 0
+    bodies.length = 0
+  })
 
   const answer = (res: http.ServerResponse, id: unknown, result: unknown) => {
     res.writeHead(200, { 'content-type': 'application/json' })
@@ -148,6 +153,56 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
       expect((await call(m, ['0x00'])).error, m).to.deep.include({ code: -32601 })
     }
     expect(seen).to.deep.equal([])
+  })
+
+  it('forwards a request rebuilt from the checked fields only, whatever else the caller sent, in a batch too', async () => {
+    // A node that matches keys case-insensitively (Go's encoding/json does) would act on a second key such as "Method".
+    handler = (body, res) => answer(res, body.id, '0x1')
+    const send = async (raw: string) => (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: raw })).json()
+    const hidden = [
+      '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","Method":"eth_sendRawTransaction","params":["0xdead"]}',
+      '{"jsonrpc":"2.0","id":1,"METHOD":"eth_sendRawTransaction","method":"eth_blockNumber","params":["0xdead"]}',
+      '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":["0xdead"],"Params":["0xbeef"],"ID":2,"extra":{"method":"eth_sendRawTransaction"}}',
+      // JSON.parse keeps the last of two equal keys: the one checked is the one forwarded.
+      '{"jsonrpc":"2.0","id":1,"method":"eth_sendRawTransaction","method":"eth_blockNumber","params":["0xdead"]}',
+    ]
+    const clean = { jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: ['0xdead'] }
+    for (const raw of hidden) {
+      bodies.length = 0
+      expect(await send(raw), raw).to.deep.equal({ jsonrpc: '2.0', id: 1, result: '0x1' })
+      expect(bodies, raw).to.deep.equal([clean])
+    }
+    bodies.length = 0
+    expect(await send(`[${hidden.join(',')}]`)).to.have.length(hidden.length)
+    expect(bodies).to.deep.equal(hidden.map(() => clean))
+    // A write by its own name is refused in a batch, next to a read that goes through, and in any other shape.
+    bodies.length = 0
+    const write = '{"jsonrpc":"2.0","id":2,"method":"eth_sendRawTransaction","params":["0xdead"]}'
+    const mixed = await send(`[${write},${hidden[0]}]`)
+    expect(mixed[0].error.code).to.equal(-32601)
+    expect(mixed[1].result).to.equal('0x1')
+    expect(bodies).to.deep.equal([clean])
+    bodies.length = 0
+    for (const raw of [
+      '{"jsonrpc":"2.0","id":2,"method":"eth_blockNumber","method":"eth_sendRawTransaction","params":["0xdead"]}',
+      '{"jsonrpc":"2.0","id":2,"method":["eth_blockNumber"],"params":["0xdead"]}',
+      '{"jsonrpc":"2.0","id":2,"method":"eth_sendrawtransaction","params":["0xdead"]}',
+      '{"jsonrpc":"2.0","id":2,"method":"eth_blockNumber ","params":["0xdead"]}',
+      '{"jsonrpc":"2.0","id":2,"Method":"eth_blockNumber","params":["0xdead"]}',
+      `[[${write}]]`,
+    ]) {
+      const out = await send(raw)
+      expect((Array.isArray(out) ? out[0] : out).error.code, raw).to.equal(-32601)
+    }
+    expect(bodies).to.deep.equal([])
+  })
+
+  it('never shows the body of an upstream HTTP error: it can repeat a URL that holds a key', async () => {
+    handler = (_body, res) => {
+      res.writeHead(403, { 'content-type': 'text/html' })
+      res.end('denied: https://rpc.example/v1/SECRETKEY')
+    }
+    expect(await call('eth_chainId')).to.deep.equal({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'upstream HTTP 403 (40-byte body not shown)' } })
   })
 
   it('caches only state reads pinned to a block number, never eth_call, lookups, logs or null results', async () => {
