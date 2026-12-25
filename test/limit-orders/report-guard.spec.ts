@@ -188,6 +188,33 @@ describe('Gas report evidence guard', () => {
     expect(renderer.problems(fills, payout, partial)).to.deep.equal([`parity: missing case "${gone}"`])
   })
 
+  it('the spec\'s §8.1 constants and the figures it quotes match the committed gas report', () => {
+    const fills = read('gas-report.json')
+    const spec = fs.readFileSync(path.join(DOCS, 'limit-order-settlement.md'), 'utf8')
+    const num = (x: number) => x.toLocaleString('en-US')
+    // Each pattern must match exactly once, so rewording the spec cannot silently skip a check.
+    const once = (re: RegExp, what: string): RegExpMatchArray => {
+      const all = [...spec.matchAll(new RegExp(re.source, 'g'))]
+      expect(all.length, `${what}: matches in the spec`).to.equal(1)
+      return all[0]
+    }
+    const parse = (s: string) => Number(s.replace(/,/g, ''))
+    const fg = once(/`FILL_GAS\(1\) = ([0-9,]+)`, `FILL_GAS\(2\) = ([0-9,]+)` and `FILL_GAS\(3\) = ([0-9,]+)`, measured by #27/, 'FILL_GAS')
+    expect([1, 2, 3].map((h) => parse(fg[h])), 'FILL_GAS(1..3)').to.deep.equal([1, 2, 3].map((h) => fills.derived.FILL_GAS[String(h)]))
+    expect(parse(once(/`PAYOUT_SLACK = ([0-9,]+)`, measured by #27/, 'PAYOUT_SLACK')[1])).to.equal(fills.derived.PAYOUT_SLACK)
+    const slack = once(/`PAYOUT_SLACK` is the \*\*smallest\*\* `est − x`, ([0-9,]+) \(an EOA payee; a contract payee with a plain `receive\(\)` measured ([0-9,]+)\)/, 'slack range')
+    expect([parse(slack[1]), parse(slack[2])]).to.deep.equal([fills.derived.PAYOUT_SLACK, fills.derived.PAYOUT_SLACK_MAX])
+    const maxEst = Math.max(...fills.fills.filter((f: any) => !f.synthetic).map((f: any) => f.est))
+    expect(parse(once(/the largest measured estimate is ([0-9,]+)\)/, 'largest estimate')[1])).to.equal(maxEst)
+    // The UI fee rule's worked example: 2 × BASE_GAS(2) × 40.98 gwei, without and with the provisional BATCH_GAS.
+    const ui = once(/At today's ([0-9.]+) gwei, with #27's measured `FILL_GAS\(2\) = ([0-9,]+)`, that is about ([0-9.]+) VC \(([0-9.]+) VC when `tokenIn` is WVC, with the provisional `BATCH_GAS`\)/, 'UI example')
+    const batch = parse(once(/`BATCH_GAS = ([0-9,]+)` \(\*\*provisional\*\*/, 'BATCH_GAS')[1])
+    const fill2 = fills.derived.FILL_GAS['2']
+    expect(parse(ui[2]), 'UI example FILL_GAS(2)').to.equal(fill2)
+    const vc = (gas: number) => ((2 * gas * Number(ui[1])) / 1e9).toFixed(3)
+    expect([ui[3], ui[4]], `UI example at ${num(fill2)} and ${num(fill2 + batch)} gas`).to.deep.equal([vc(fill2), vc(fill2 + batch)])
+  })
+
   it('renders the committed report exactly as committed', () => {
     const md = renderer.render(read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json'))
     expect(md).to.equal(fs.readFileSync(path.join(DOCS, 'gas-report.md'), 'utf8').replace(/\r\n/g, '\n'))
