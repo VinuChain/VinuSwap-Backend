@@ -10,6 +10,7 @@ export interface Tx {
   to: string
   data: string
   value?: BigNumber
+  gasPrice?: string // a hex quantity
 }
 
 const hexValue = (tx: Tx) => (tx.value ? utils.hexValue(tx.value) : undefined)
@@ -23,7 +24,7 @@ const hexValue = (tx: Tx) => (tx.value ? utils.hexValue(tx.value) : undefined)
 // counts only on an error with no code (a SolidityError), so a gateway's coded "revert: ..." never moves a bound.
 const NODE_EXECUTION = /^(execution reverted|out of gas|gas required exceeds allowance|intrinsic gas too low|contract creation code storage out of gas|invalid opcode|stack (underflow|overflow)|Transaction ran out of gas)/i
 const LOCAL_VM = /^(VM Exception while processing transaction|Transaction reverted|reverted\b|revert\b|invalid opcode)/i
-export function isExecutionFailure(e: any): boolean {
+function isExecutionFailure(e: any): boolean {
   // ethers v5's fetchJson wraps a node's JSON-RPC error answer as SERVER_ERROR "processing response error" with the
   // answer in `error`; a transport failure (an HTTP status, a timeout) carries no such numeric answer.
   if (e?.code === 'SERVER_ERROR' && typeof e?.error?.code === 'number') e = e.error
@@ -62,11 +63,11 @@ export async function lowestBy(ok: (gas: number) => Promise<boolean>, cap: numbe
 
 // eth_call against the pending block, so the simulated block context (timestamp, and with it any pool oracle write)
 // is the one the next mined transaction gets.
-export async function callOk(tx: Tx, gas: number): Promise<boolean> {
+async function callOk(tx: Tx, gas: number): Promise<boolean> {
   return probe(() => network.provider.send('eth_call', [{ ...tx, gas: utils.hexValue(gas), value: hexValue(tx) }, 'pending']))
 }
 
-export async function revertData(tx: Tx, gas: number): Promise<string> {
+async function revertData(tx: Tx, gas: number): Promise<string> {
   try {
     await network.provider.send('eth_call', [{ ...tx, gas: utils.hexValue(gas), value: hexValue(tx) }, 'pending'])
     return '0x'

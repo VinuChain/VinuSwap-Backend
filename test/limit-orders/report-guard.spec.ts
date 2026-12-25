@@ -16,6 +16,9 @@ const read = (f: string) => JSON.parse(fs.readFileSync(path.join(DOCS, f), 'utf8
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 
 describe('Gas report evidence guard', () => {
+  // The committed measurement files. Tests change only a clone() of them.
+  const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
+
   it('flags missing, duplicate and unexpected cases', () => {
     expect(reportCheck.caseProblems('k', ['a', 'b'], ['a', 'b'])).to.deep.equal([])
     expect(reportCheck.caseProblems('k', ['a', 'a', 'c'], ['a', 'b'])).to.deep.equal([
@@ -26,7 +29,6 @@ describe('Gas report evidence guard', () => {
   })
 
   it('accepts the committed measurement files, which hold every listed case', () => {
-    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     expect(renderer.problems(fills, payout, parity)).to.deep.equal([])
     expect(Object.keys(payout)).to.have.members(CASES.payout)
     expect(fills.fills.map((f: any) => f.name)).to.have.members(CASES.fills.map((c: any) => c.name))
@@ -34,7 +36,6 @@ describe('Gas report evidence guard', () => {
   })
 
   it('refuses a payout file without its lowest-spare case, so the published margin cannot grow', () => {
-    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     const lowest = Object.entries(payout).sort((a: any, b: any) => a[1].settlementSpare - b[1].settlementSpare)[0][0]
     const partial = clone(payout)
     delete partial[lowest]
@@ -42,7 +43,6 @@ describe('Gas report evidence guard', () => {
   })
 
   it('refuses a gas file with a dropped fill or a fork row without its upstream block', () => {
-    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     const dropped = clone(fills)
     const gone = dropped.fills.splice(0, 1)[0].name
     expect(renderer.problems(dropped, payout, parity)).to.deep.equal([`gas fills: missing case "${gone}"`])
@@ -61,7 +61,6 @@ describe('Gas report evidence guard', () => {
   })
 
   it('refuses two rows that record one upstream block with different hashes or router balances', () => {
-    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     const rows = [...fills.fills, ...fills.others].filter((r: any) => r.upstream)
     const pair = rows.flatMap((a: any, i: number) => rows.slice(i + 1).filter((b: any) => b.upstream.number === a.upstream.number).map((b: any) => [a.name, b.name]))[0]
     expect(pair, 'the committed report has two rows on one upstream block').to.not.equal(undefined)
@@ -84,7 +83,6 @@ describe('Gas report evidence guard', () => {
   })
 
   it('derives FILL_GAS from real-token rows only and refuses a real-token fill at the cap, a missing hop class, a missing synthetic flag or stale constants', () => {
-    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     const again = reportCheck.deriveConstants(fills.fills)
     expect(again.problems).to.deep.equal([])
     expect(again.derived).to.deep.equal(fills.derived)
@@ -117,7 +115,6 @@ describe('Gas report evidence guard', () => {
   })
 
   it('binds each fill to its manifest hop count and synthetic status, so a live row cannot drop out of FILL_GAS', () => {
-    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     for (const c of CASES.fills) expect(fills.fills.find((f: any) => f.name === c.name)).to.include({ hops: c.hops, synthetic: c.synthetic })
     // A live 1-hop row marked synthetic would leave FILL_GAS(1) to the other rows: refused.
     const relabelled = clone(fills)
@@ -139,7 +136,6 @@ describe('Gas report evidence guard', () => {
   })
 
   it('refuses numbers that contradict the report: a spare below 10,000, x differing at est and L, and broken §8.1 arithmetic', () => {
-    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     const low = clone(payout)
     const k = Object.keys(low)[0]
     low[k].settlementSpare = 9_999
@@ -177,10 +173,9 @@ describe('Gas report evidence guard', () => {
   })
 
   it('computes FILL_GAS in integers: 1.1 × 350,000 lands exactly on 385,000, where floating point gave 386,000', () => {
-    expect(Math.ceil((350_000 * 1.1) / 1000) * 1000, 'the old floating-point expression').to.equal(386_000)
     expect(reportCheck.fillGas(350_000)).to.equal(385_000)
     expect(reportCheck.fillGas(350_001)).to.equal(386_000)
-    // The reviewers' vectors: floating point gave 430,000 and 441,000.
+    // Floating point gives 430,000 and 441,000 for these two.
     expect(reportCheck.fillGas(390_000)).to.equal(429_000)
     expect(reportCheck.fillGas(400_000)).to.equal(440_000)
     expect(reportCheck.fillGas(267_615)).to.equal(295_000) // the committed FILL_GAS(1)
@@ -193,7 +188,6 @@ describe('Gas report evidence guard', () => {
   })
 
   it('refuses a parity file without its block hash or with a wrong difference', () => {
-    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     const noHash = clone(parity)
     delete noHash.hash
     expect(renderer.problems(fills, payout, noHash)).to.deep.equal(['parity: the block hash is missing'])
@@ -203,14 +197,12 @@ describe('Gas report evidence guard', () => {
   })
 
   it('refuses a parity file missing a row', () => {
-    const [fills, payout, parity] = [read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json')]
     const partial = clone(parity)
     const gone = partial.rows.pop().name
     expect(renderer.problems(fills, payout, partial)).to.deep.equal([`parity: missing case "${gone}"`])
   })
 
   it('the spec\'s §8.1 constants and the figures it quotes (§3, §5.9, §8.1) match the committed gas and payout reports', () => {
-    const fills = read('gas-report.json')
     const spec = fs.readFileSync(path.join(DOCS, 'limit-order-settlement.md'), 'utf8')
     const num = (x: number) => x.toLocaleString('en-US')
     // Each pattern must match exactly once, so rewording the spec cannot silently skip a check.
@@ -245,20 +237,18 @@ describe('Gas report evidence guard', () => {
     const why = once(/Placement costs a measured ([0-9.]+) to ([0-9.]+) VC \(§3\)/, '"Why C" placement cost')
     expect([why[1], why[2]], '"Why C" placement VC range').to.deep.equal([pvc(Math.min(...placed)), pvc(Math.max(...placed))])
     // §5.9 reserve: the smallest spare over the payout report's cases, and the case the spec names for it.
-    const payout = read('gas-report-payout.json')
     const [lowestCase, lowest] = Object.entries(payout).sort((x: any, y: any) => x[1].settlementSpare - y[1].settlementSpare)[0] as [string, any]
     const reserve = once(/every §11 payout case at its lowest passing gas leaves at least ([0-9,]+), the smallest being an ERC-20 cancel paying a gas-burning EIP-7702 delegated EOA/, '§5.9 smallest spare')
     expect(parse(reserve[1]), '§5.9 smallest spare').to.equal(lowest.settlementSpare)
     expect(lowestCase, 'the case §5.9 names').to.equal('cancel/ERC-20/7702-burner')
     // §8.1 claims the Hardhat fork's lowest passing limits equal chain 207's own: evm-parity.json must show that.
     once(/the lowest passing gas limit on the Hardhat fork matches chain 207's own node exactly \(\[`evm-parity\.json`\]\(evm-parity\.json\)\)/, 'exact EVM parity')
-    const parity = read('evm-parity.json')
     expect(parity.rows.length, 'parity rows').to.be.gt(0)
     for (const r of parity.rows) expect([r.hardhatFork, r.diff], `parity "${r.name}"`).to.deep.equal([r.chain207, 0])
   })
 
   it('renders the committed report exactly as committed', () => {
-    const md = renderer.render(read('gas-report.json'), read('gas-report-payout.json'), read('evm-parity.json'))
+    const md = renderer.render(fills, payout, parity)
     expect(md).to.equal(fs.readFileSync(path.join(DOCS, 'gas-report.md'), 'utf8').replace(/\r\n/g, '\n'))
   })
 

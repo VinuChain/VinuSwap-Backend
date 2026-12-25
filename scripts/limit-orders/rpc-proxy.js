@@ -50,7 +50,7 @@ function cacheable(req) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-// Upstream slots: post() waits for a free one, so bursts from the fork queue here instead of tripping the rate limit.
+// Upstream slots: each request waits for a free one, so bursts from the fork queue here instead of tripping the rate limit.
 let inFlight = 0
 const waiting = []
 async function withSlot(fn) {
@@ -67,10 +67,6 @@ async function withSlot(fn) {
 }
 
 function post(body) {
-  return withSlot(() => postNow(body))
-}
-
-function postNow(body) {
   return new Promise((resolve, reject) => {
     const req = (UPSTREAM.protocol === 'http:' ? http : https).request(
       { hostname: UPSTREAM.hostname, port: UPSTREAM.port || (UPSTREAM.protocol === 'http:' ? 80 : 443), path: UPSTREAM.pathname + UPSTREAM.search, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }, timeout: 30_000 },
@@ -98,7 +94,7 @@ async function forward(single) {
   for (let attempt = 1; ; attempt++) {
     let res
     try {
-      res = await post(body)
+      res = await withSlot(() => post(body))
     } catch (e) {
       res = { status: 0, data: '', retryAfter: 0 }
     }
@@ -145,11 +141,11 @@ function envelope(single, data) {
   try {
     out = JSON.parse(data)
   } catch (e) {
-    out = undefined
+    // Not JSON: out stays undefined and is refused below.
   }
   const has = (k) => out && Object.prototype.hasOwnProperty.call(out, k)
   const ok =
-    out && typeof out === 'object' && !Array.isArray(out) && out.jsonrpc === '2.0' && has('id') && out.id === single.id && has('result') !== has('error') && (!has('result') || out.result !== undefined)
+    out && typeof out === 'object' && !Array.isArray(out) && out.jsonrpc === '2.0' && has('id') && out.id === single.id && has('result') !== has('error')
   if (ok) return out
   stats.failures++
   return { jsonrpc: '2.0', id: single.id, error: { code: -32603, message: 'upstream returned a malformed JSON-RPC response' } }
@@ -167,7 +163,7 @@ http
         res.end(JSON.stringify(out))
       } catch (e) {
         res.writeHead(400, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: String(e && e.message) } }))
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: e.message } }))
       }
     })
   })

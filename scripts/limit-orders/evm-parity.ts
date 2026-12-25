@@ -12,8 +12,10 @@
 // (docs/limit-orders/evm-parity.json, rendered into gas-report.md by gas-report-md.js).
 import fs from 'fs'
 import { ethers, network } from 'hardhat'
+import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { utils } from 'ethers'
-import { CHAIN_ID, LIVE, RPC, forkAt, path, upstreamBlock } from '../../test/limit-orders/shared/fork'
+import { CHAIN_ID, LIVE, RPC, forkAt, upstreamBlock } from '../../test/limit-orders/shared/fork'
+import { encodePath } from '../../test/limit-orders/shared/fixture'
 import { lowestBy, probe } from '../../test/limit-orders/shared/gas'
 
 const FROM = LIVE.DEPLOYER_EOA // any account holding a little VC; eth_call needs no signature
@@ -34,8 +36,8 @@ async function main() {
   const router = await ethers.getContractAt('SwapRouter', LIVE.ROUTER)
   const value = utils.parseEther('0.01')
   const cases = [
-    { name: 'router exactInput VC->USDT (1 hop), native VC', path: path([LIVE.WVC, LIVE.USDT], [3000]) },
-    { name: 'router exactInput VC->VINU (1 hop, fee 10000), native VC', path: path([LIVE.WVC, LIVE.VINU], [10000]) },
+    { name: 'router exactInput VC->USDT (1 hop), native VC', path: encodePath([LIVE.WVC, LIVE.USDT], [3000]) },
+    { name: 'router exactInput VC->VINU (1 hop, fee 10000), native VC', path: encodePath([LIVE.WVC, LIVE.VINU], [10000]) },
   ]
   const txs: { name: string; to?: string; data: string; value: typeof value }[] = cases.map((c) => ({
     name: c.name,
@@ -65,8 +67,7 @@ async function main() {
   // 207's own blocks) one second later. The pools' oracle write happens in both unless a swap already wrote an
   // observation in block N itself; `lastObservationAtN` reports that per pool.
   await forkAt(up)
-  await network.provider.send('evm_setNextBlockTimestamp', [ts + 1])
-  await network.provider.send('evm_mine', [])
+  await time.increaseTo(ts + 1)
   // State at N+1 is N's state (an empty block), so these reads describe block N.
   const lastObservationAtN: Record<string, boolean> = {}
   for (const pa of [LIVE.POOL_USDT_WVC, LIVE.POOL_VINU_WVC]) {

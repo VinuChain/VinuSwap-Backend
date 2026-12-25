@@ -39,7 +39,6 @@ export async function standardInput() {
 
 async function main() {
   const out = await standardInput()
-  fs.mkdirSync(path.dirname(OUT), { recursive: true })
   fs.writeFileSync(OUT, JSON.stringify(out, null, 2) + '\n')
   console.log(`wrote ${OUT}: ${Object.keys(out.input.sources).length} sources, ${out.compilerVersion}`)
 }

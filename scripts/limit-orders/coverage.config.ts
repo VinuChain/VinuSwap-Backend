@@ -12,6 +12,7 @@
 import path from 'path'
 import { subtask } from 'hardhat/config'
 import { TASK_COMPILE_SOLIDITY_GET_COMPILATION_JOB_FOR_FILE } from 'hardhat/builtin-tasks/task-names'
+import { createCompilationJobFromFile } from 'hardhat/internal/solidity/compilation-job'
 import base from '../../hardhat.config'
 
 let original: any // the resolved solidity config, cloned before solidity-coverage changes it
@@ -19,9 +20,13 @@ const restored = new Map<string, any>() // one object per original config, so fi
 
 subtask(TASK_COMPILE_SOLIDITY_GET_COMPILATION_JOB_FOR_FILE).setAction(async (args: any, hre, runSuper) => {
   if (!original) original = JSON.parse(JSON.stringify(hre.config.solidity))
+  // solidity-coverage's own override throws a TypeError on a failed job ({ reason, file }). Return that job before
+  // it runs, so Hardhat reports its own compile error.
+  const plain = await createCompilationJobFromFile(args.dependencyGraph, args.file, hre.config.solidity)
+  if ('reason' in plain) return plain
   const job = await runSuper(args)
   const sourceName: string = args.file.sourceName
-  if (typeof job !== 'object' || job === null || sourceName.startsWith('contracts/limit-orders/')) return job
+  if (sourceName.startsWith('contracts/limit-orders/')) return job
   const key = original.overrides[sourceName] ? `override:${sourceName}` : `compiler:${job.solidityConfig.version}`
   if (!restored.has(key)) {
     const cfg = original.overrides[sourceName] ?? original.compilers.find((c: any) => c.version === job.solidityConfig.version)
@@ -32,4 +37,4 @@ subtask(TASK_COMPILE_SOLIDITY_GET_COMPILATION_JOB_FOR_FILE).setAction(async (arg
   return job
 })
 
-export default { ...base, paths: { ...(base as any).paths, root: path.join(__dirname, '../..') } }
+export default { ...base, paths: { root: path.join(__dirname, '../..') } }

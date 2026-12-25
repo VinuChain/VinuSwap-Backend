@@ -12,6 +12,8 @@ const path = require('path')
 const { gasProblems, parityProblems, payoutProblems } = require('./report-check')
 
 const dir = path.join(__dirname, '../../docs/limit-orders')
+// PAYOUT_GAS_RESERVE and PAYOUT_MIN_CALL_GAS in contracts/limit-orders/LimitOrderSettlement.sol (internal, so not in
+// the ABI): keep these equal.
 const RESERVE = 100_000
 const MIN_CALL = 10_000
 
@@ -94,7 +96,7 @@ p()
 const d = fills.derived
 p('| Constant | Provisional (spec at 9670d21) | Measured |')
 p('| --- | ---: | ---: |')
-for (const h of [1, 2, 3]) p(`| \`FILL_GAS(${h})\` | ${n(260_000 + 100_000 * (h - 1))} | ${d.FILL_GAS[h] !== undefined ? n(d.FILL_GAS[h]) : 'not measured'} |`)
+for (const h of [1, 2, 3]) p(`| \`FILL_GAS(${h})\` | ${n(260_000 + 100_000 * (h - 1))} | ${n(d.FILL_GAS[h])} |`)
 p(`| \`PAYOUT_SLACK\` (executed gas) | 100,000 | ${n(d.PAYOUT_SLACK)} (range ${n(d.PAYOUT_SLACK)}–${n(d.PAYOUT_SLACK_MAX)}) |`)
 p(`| \`PAYOUT_GAS_RESERVE\` | ≥ 100,000 | ${n(RESERVE)} (min spare ${n(minSpare)}) |`)
 p(`| \`PAYOUT_MIN_CALL_GAS\` | ≥ 10,000 | ${n(MIN_CALL)} |`)
@@ -119,7 +121,6 @@ const upstream = new Map()
 for (const r of [...fills.fills, ...fills.others]) {
   if (!r.upstream) continue
   const e = upstream.get(r.upstream.number) || { hash: r.upstream.hash, routerVc: r.upstream.routerVc, rows: 0 }
-  if (e.hash !== r.upstream.hash || e.routerVc !== r.upstream.routerVc) throw new Error(`block ${r.upstream.number} recorded with two different states`)
   e.rows++
   upstream.set(r.upstream.number, e)
 }

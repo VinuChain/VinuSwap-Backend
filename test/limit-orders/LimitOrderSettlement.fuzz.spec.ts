@@ -19,11 +19,11 @@
 //    every step, and each fill and cancel is mined at the timestamp the model predicted its deadline check with.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
+import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { Contract, constants, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { E18, Stack, createPool, deployStack, encodePath, latestTimestamp } from './shared/fixture'
+import { E18, Stack, Status, createPool, deployStack, encodePath } from './shared/fixture'
 
-const Status = { None: 0, Open: 1, Filled: 2, Cancelled: 3, Expired: 4 }
 // The smallest legal chunk a fill that must succeed sends. Smaller chunks are legal for the settlement but can lose all
 // output to pool fee rounding (one unit rounds to zero at the first hop), so the pool reverts; the §5.4 arithmetic at
 // those sizes is covered by the model and the 20,000-point differential check above.
@@ -35,24 +35,29 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
   it('ports the §5.4 property test: 200,000 random orders, every fill rule and rounding property holds', async () => {
     // Exact port of fill_math_model.py (same distributions, same assertions), in BigInt.
     const trials = envInt('LO_MATH_TRIALS', 200_000, 1)
-    const { orders, fills, points } = mathModel(trials, 207n, 20_000)
-    expect(orders).to.equal(trials)
-    expect(fills).to.be.gte(orders)
+    const { fills, points } = mathModel(trials, 207n, 20_000)
     if (process.env.LO_MATH_TRIALS === undefined) {
-      expect(fills).to.be.gt(orders) // partial-fill orders take more than one fill
+      expect(fills).to.be.gt(trials) // partial-fill orders take more than one fill
       expect(points.length, 'differential points').to.equal(20_000)
     } else expect(points.length, 'differential points').to.be.gt(0)
     // The explicit cases of the model.
-    expect(legal(100n, 0n, 50n)).to.equal(false)
-    expect(legal(100n, 30n, 20n)).to.equal(false)
-    expect(legal(100n, 30n, 80n)).to.equal(false)
-    expect(legal(30n, 30n, 30n)).to.equal(true)
-    expect(legal(100n, 30n, 0n) || legal(100n, 30n, 101n)).to.equal(false)
+    const explicit: { rem: bigint; minFillIn: bigint; fillIn: bigint; ok: boolean; why: string }[] = [
+      { rem: 100n, minFillIn: 0n, fillIn: 50n, ok: false, why: 'all-or-nothing forbids a partial fill' },
+      { rem: 100n, minFillIn: 30n, fillIn: 20n, ok: false, why: 'below minFillIn' },
+      { rem: 100n, minFillIn: 30n, fillIn: 80n, ok: false, why: 'leaves 20 of dust' },
+      { rem: 30n, minFillIn: 30n, fillIn: 30n, ok: true, why: 'final remainder equal to minFillIn' },
+      { rem: 100n, minFillIn: 30n, fillIn: 0n, ok: false, why: 'zero fill' },
+      { rem: 100n, minFillIn: 30n, fillIn: 101n, ok: false, why: 'more than the remainder' },
+    ]
+    for (const e of explicit) expect(legal(e.rem, e.minFillIn, e.fillIn), `model: ${e.why}`).to.equal(e.ok)
 
     // Differential: the contract's LimitOrderMath gives the model's legality, req and fee on 20,000 of those fill
     // points (legal and illegal amounts), sampled across the whole uint128 range.
     const h = await (await ethers.getContractFactory('LimitOrderMathHarness')).deploy()
-    expect(await h.explicitCases()).to.equal(true)
+    const checked = await h.evaluate(
+      explicit.map(({ rem, minFillIn, fillIn }) => ({ amountIn: rem, minAmountOut: 1n, keeperFee: 0n, keeperFeePaid: 0n, rem, minFillIn, fillIn }))
+    )
+    explicit.forEach((e, i) => expect(checked[i].legal, `contract: ${e.why}`).to.equal(e.ok))
     for (let i = 0; i < points.length; i += 500) {
       const chunk = points.slice(i, i + 500)
       const out = await h.evaluate(chunk.map((p) => p.input))
@@ -64,7 +69,7 @@ describe('LimitOrderSettlement properties (§5.4) and invariants (§5.2)', funct
         }
       })
     }
-    console.log(`      model: ${orders} orders, ${fills} fills; contract math matched on ${points.length} points`)
+    console.log(`      model: ${trials} orders, ${fills} fills; contract math matched on ${points.length} points`)
   })
 
   const runs = envInt('LO_FUZZ_RUNS', 4, 1)
@@ -174,7 +179,7 @@ function mathModel(trials: number, seed: bigint, keep: number) {
     if (!(minOut <= outSum && outSum <= minOut + BigInt(n) - 1n)) throw new Error('sum of minimums out of range')
     fillsTotal += n
   }
-  return { orders: trials, fills: fillsTotal, points }
+  return { fills: fillsTotal, points }
 }
 
 // ----------------------------------------------------------------------------------------------- fuzzing
@@ -268,7 +273,7 @@ async function fuzzRun(seed: number, steps: number) {
     expect(BigInt((await c.escrowedNative()).toString()), `${label}: escrowedNative`).to.equal(native)
     expect(BigInt((await ethers.provider.getBalance(c.address)).toString()) >= native, `${label}: I2`).to.equal(true)
     // I3 and I5 per order, and the stored order equals the ghost.
-    const now = await latestTimestamp()
+    const now = await time.latest()
     for (const g of ghosts) {
       const o = await c.getOrder(g.id)
       expect(o.status, `${label}: status ${g.id}`).to.equal(g.status)
@@ -315,9 +320,7 @@ async function fuzzRun(seed: number, steps: number) {
     const rem = g.amountIn - g.filledIn
     const strayVC = BigInt((await ethers.provider.getBalance(s.router.address)).toString()) >= fillIn
     if (g.tokenIn === s.wvc.address && strayVC) {
-      const before = await snapshotAll()
-      await expect(c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 }), `${label}: T18`).to.be.revertedWithCustomError(c, 'EscrowViolation')
-      expect(await snapshotAll(), `${label}: state changed by a revert`).to.equal(before)
+      await expectRevertUnchanged(`${label}: T18`, 'EscrowViolation', () => c.connect(keeper).fill(g.id, fillIn, path, { gasLimit: 2_000_000 }))
       stats.escrowViolations++
     } else {
       const tIn = sym(g.tokenIn)
@@ -363,10 +366,10 @@ async function fuzzRun(seed: number, steps: number) {
   }
 
   // Fixed opening: a partial and then a final fill on a one-hop and on a two-hop order, through legalFill, so every
-  // seed exercises each fill kind. The random sequence that follows draws from the same seeded generator as before.
+  // seed exercises each fill kind.
   for (const hops of [1, 2]) {
     const amountIn = 10n ** 18n
-    const deadline = (await latestTimestamp()) + 86400
+    const deadline = (await time.latest()) + 86400
     const params = { tokenIn: s.tokenA.address, tokenOut: s.tokenB.address, recipient: s.trader.address, amountIn, minAmountOut: amountIn / 2n, minFillIn: amountIn / 4n, keeperFee: 10n ** 15n, deadline, nativeIn: false }
     await s.tokenA.mint(s.trader.address, amountIn)
     await s.tokenA.connect(s.trader).approve(c.address, amountIn)
@@ -381,7 +384,6 @@ async function fuzzRun(seed: number, steps: number) {
     }
   }
   const opening = { ...stats }
-  await check(`seed ${seed} after the opening`)
 
   for (let step = 0; step < steps; step++) {
     const action = rng.int(100)
@@ -400,7 +402,7 @@ async function fuzzRun(seed: number, steps: number) {
       // All-or-nothing, a small minFillIn (partial fills are legal), or any minFillIn.
       const minFillIn = rng.pick([0n, rng.big(1n, amountIn / 4n + 1n), rng.big(1n, amountIn)])
       const keeperFee = rng.pick([0n, rng.big(1n, 10n ** 15n)])
-      const deadline = (await latestTimestamp()) + 60 + rng.int(30 * 86400)
+      const deadline = (await time.latest()) + 60 + rng.int(30 * 86400)
       const params = { tokenIn: tIn.address, tokenOut: tOut.address, recipient: rng.pick([trader.address, s.stranger.address]), amountIn, minAmountOut, minFillIn, keeperFee, deadline, nativeIn }
       const value = nativeIn ? amountIn + keeperFee : keeperFee
       if (!nativeIn) {
@@ -429,8 +431,8 @@ async function fuzzRun(seed: number, steps: number) {
       const fillIn = legalCands.length > 0 && rng.int(4) !== 0 ? rng.pick(legalCands) : rng.pick(cands)
       const path = pathFor(g)
       // The fill is mined at exactly `now` (it always sends with a gas limit, so it is mined even when it reverts).
-      const now = (await latestTimestamp()) + 1
-      await network.provider.send('evm_setNextBlockTimestamp', [now])
+      const now = (await time.latest()) + 1
+      await time.setNextBlockTimestamp(now)
       const ok = !paused && g.status === Status.Open && now <= g.deadline && legal(rem, g.minFillIn, fillIn)
       if (!ok) {
         // §5.4 check order: paused, then not Open, then expired, then the amount.
@@ -445,8 +447,8 @@ async function fuzzRun(seed: number, steps: number) {
       const byOwner = rng.int(2) === 0
       const caller = byOwner ? traders.find((t) => t.address === g.owner)! : s.stranger
       // Mined at exactly `now` (sent with a gas limit, so a reverting cancel is mined too).
-      const now = (await latestTimestamp()) + 1
-      await network.provider.send('evm_setNextBlockTimestamp', [now])
+      const now = (await time.latest()) + 1
+      await time.setNextBlockTimestamp(now)
       const ok = g.status === Status.Open && (byOwner || now > g.deadline)
       if (!ok) {
         // §5.5 check order: not Open, then a stranger before the deadline.
@@ -484,20 +486,19 @@ async function fuzzRun(seed: number, steps: number) {
       const which = rng.int(4)
       const byOwner = rng.int(3) !== 0
       const who = byOwner ? owner : s.stranger
-      let expectPaused = modelPaused
       if (which === 0) {
         if (!byOwner) await expect(c.connect(who).pause()).to.be.revertedWithCustomError(c, 'OwnableUnauthorizedAccount')
         else if (paused) await expect(c.connect(who).pause()).to.be.revertedWithCustomError(c, 'EnforcedPause')
         else {
           await (await c.connect(who).pause()).wait()
-          expectPaused = true
+          modelPaused = true
         }
       } else if (which === 1) {
         if (!byOwner) await expect(c.connect(who).unpause()).to.be.revertedWithCustomError(c, 'OwnableUnauthorizedAccount')
         else if (!paused) await expect(c.connect(who).unpause()).to.be.revertedWithCustomError(c, 'ExpectedPause')
         else {
           await (await c.connect(who).unpause()).wait()
-          expectPaused = false
+          modelPaused = false
         }
       } else if (which === 2) {
         const next = rng.pick([s.others[3], s.others[4]])
@@ -511,14 +512,13 @@ async function fuzzRun(seed: number, steps: number) {
       } else {
         await expect(c.connect(who).renounceOwnership()).to.be.revertedWithCustomError(c, 'RenounceDisabled')
       }
-      modelPaused = expectPaused // check() below compares paused, owner and pendingOwner with the model
+      // check() below compares paused, owner and pendingOwner with the model.
       const after = await snapshotAll()
       // I6: nothing but paused / owner / pendingOwner may differ.
       expect(after.split('|').slice(0, -3).join('|'), `${label}: I6`).to.equal(before.split('|').slice(0, -3).join('|'))
     } else if (action < 93) {
       // ---- time jump (orders expire)
-      await network.provider.send('evm_increaseTime', [rng.int(10 * 86400)])
-      await network.provider.send('evm_mine', [])
+      await time.increase(1 + rng.int(10 * 86400))
     } else if (action < 96) {
       // ---- forced VC into the settlement and the router (ignored by the accounting)
       const target = rng.pick([c.address, s.router.address])

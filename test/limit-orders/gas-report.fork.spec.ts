@@ -19,15 +19,30 @@
 // present (shared/report-guard.ts).
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { BigNumber, utils } from 'ethers'
-import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { FORK_ENABLED, ForkedUpstream, LIVE, Live, buy, freshLive, now, path, quote, unfork } from './shared/fork'
+import { takeSnapshot, time } from '@nomicfoundation/hardhat-network-helpers'
+import { BigNumber } from 'ethers'
+import {
+  ForkedUpstream,
+  LIVE,
+  Live,
+  P1,
+  P2,
+  P3,
+  P_WVC_VINU,
+  VC,
+  buy,
+  describeFork,
+  freshLive,
+  nativeOrder,
+  placeLive,
+  placeTx,
+  quote,
+  unfork,
+} from './shared/fork'
 import { PassTracker, reportCheck, writeReport } from './shared/report-guard'
 import { Tx, charged, executedGas, keeperLimit, lowestPassingGas, sendExact } from './shared/gas'
-import { createPool, defaultParams, deployStack, place } from './shared/fixture'
+import { KEEPER_FEE, createPool, defaultParams, deployStack, encodePath, place } from './shared/fixture'
 
-const FEE = utils.parseEther('0.03')
-const VC = (n: number | string) => utils.parseEther(String(n))
 const MAX_FILL_GAS = 1_000_000
 
 interface FillRow {
@@ -56,22 +71,15 @@ const others: OtherRow[] = []
 const tracker = new PassTracker()
 let upstream: ForkedUpstream | null = null
 
-async function snapshot(): Promise<string> {
-  return network.provider.send('evm_snapshot', [])
-}
-async function revert(id: string) {
-  await network.provider.send('evm_revert', [id])
-}
-
 // Measures one plain fill transaction as the keeper would send it.
 async function measureFill(name: string, hops: number, payee: string, tx: Tx, synthetic = false): Promise<FillRow> {
   const est = await lowestPassingGas(tx, 1_500_000)
   const L = keeperLimit(est)
-  const s0 = await snapshot()
+  const s0 = await takeSnapshot()
   const atEst = await sendExact(tx, est)
   expect(atEst.status, `${name}: mined at est`).to.equal(1)
   const xAtEst = await executedGas(atEst.hash)
-  await revert(s0)
+  await s0.restore()
   const atL = await sendExact(tx, L)
   expect(atL.status, `${name}: mined at L`).to.equal(1)
   const x = await executedGas(atL.hash)
@@ -91,34 +99,11 @@ async function measureOther(name: string, tx: Tx) {
   others.push({ name, est, x: await executedGas(r.hash), upstream })
 }
 
-async function placeTx(l: Live, from: SignerWithAddress, p: any): Promise<Tx> {
-  const value = p.nativeIn ? BigNumber.from(p.amountIn).add(p.keeperFee) : BigNumber.from(p.keeperFee)
-  if (!p.nativeIn) {
-    const t = await ethers.getContractAt('LOTestToken', p.tokenIn)
-    await (await t.connect(from).approve(l.settlement.address, p.amountIn)).wait()
-  }
-  return { from: from.address, to: l.settlement.address, data: l.settlement.interface.encodeFunctionData('placeOrder', [p]), value }
-}
-
-async function placeLive(l: Live, from: SignerWithAddress, p: any): Promise<BigNumber> {
-  const id = await l.settlement.nextOrderId()
-  const tx = await placeTx(l, from, p)
-  const r = await sendExact(tx, 1_000_000)
-  expect(r.status).to.equal(1)
-  return id
-}
-
 function fillTx(l: Live, from: string, id: BigNumber, amount: BigNumber, p: string): Tx {
   return { from, to: l.settlement.address, data: l.settlement.interface.encodeFunctionData('fill', [id, amount, p]) }
 }
 
-const P1 = () => path([LIVE.WVC, LIVE.USDT], [3000])
-const P1R = () => path([LIVE.USDT, LIVE.WVC], [3000])
-const P2 = () => path([LIVE.USDT, LIVE.WVC, LIVE.VINU], [3000, 10000])
-const P3 = (vir: string) => path([LIVE.VINU, LIVE.WVC, LIVE.USDT, vir], [10000, 3000, 3000])
-const P_WVC_VINU = () => path([LIVE.WVC, LIVE.VINU], [10000])
-
-const describeFork = FORK_ENABLED ? describe : describe.skip
+const P1R = () => encodePath([LIVE.USDT, LIVE.WVC], [3000])
 
 describeFork('Gas report: fills on a chain-207 fork (§8.1)', function () {
   this.timeout(900_000)
@@ -127,119 +112,87 @@ describeFork('Gas report: fills on a chain-207 fork (§8.1)', function () {
   let l: Live
 
   // One fresh fork per scenario (test); the rows of one scenario are measured in order on that fork and share its
-  // state. Setup failures are retried inside freshLive (mocha does not retry a failed hook); a retried test removes
-  // its partial rows (the catch blocks below).
+  // state. Setup failures are retried inside freshLive (mocha does not retry a failed hook). A test that did not pass
+  // removes its rows, so a retry does not add them twice.
+  let rowsBefore: { fills: number; others: number }
   beforeEach(async () => {
+    rowsBefore = { fills: fills.length, others: others.length }
     ;({ upstream, l } = await freshLive())
   })
-
-  async function nativeOrder(vc: BigNumber, overrides: any = {}) {
-    const q = await quote(l, l.others[8], P1(), LIVE.WVC, vc)
-    const p = {
-      tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient: l.trader.address, amountIn: vc, minAmountOut: q.mul(90).div(100),
-      minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: true, ...overrides,
-    }
-    return { id: await placeLive(l, l.trader, p), p }
-  }
+  afterEach(function () {
+    if (this.currentTest!.state === 'passed') return
+    fills.splice(rowsBefore.fills)
+    others.splice(rowsBefore.others)
+  })
 
   it('h = 1: native WVC -> USDT, full fills of 1 and 50 VC, a partial first chunk, and a contract payee', async () => {
-    const before = fills.length
-    try {
-      const small = await nativeOrder(VC(1))
-      await measureFill('h1 native WVC->USDT, 1 VC, full', 1, 'EOA', fillTx(l, l.keeper.address, small.id, VC(1), P1()))
-      const big = await nativeOrder(VC(50))
-      await measureFill('h1 native WVC->USDT, 50 VC, full', 1, 'EOA', fillTx(l, l.keeper.address, big.id, VC(50), P1()))
-      const part = await nativeOrder(VC(10), { minFillIn: VC(1) }) // minFillIn 0 would make it all-or-nothing
-      await measureFill('h1 native WVC->USDT, 4 of 10 VC, partial', 1, 'EOA', fillTx(l, l.keeper.address, part.id, VC(4), P1()))
-      // A contract payee with a plain receive() (the KeeperBatch stand-in until #29 measures the real one).
-      const actor = await (await ethers.getContractFactory('LOActor')).deploy()
-      const c = await nativeOrder(VC(1))
-      const data = l.settlement.interface.encodeFunctionData('fill', [c.id, VC(1), P1()])
-      await measureFill('h1 native WVC->USDT, 1 VC, full, contract payee', 1, 'contract', {
-        from: l.keeper.address, to: actor.address, data: actor.interface.encodeFunctionData('exec', [l.settlement.address, data]),
-      })
-    } catch (e) {
-      fills.splice(before)
-      throw e
-    }
+    const small = await nativeOrder(l, VC(1), {}, 90)
+    await measureFill('h1 native WVC->USDT, 1 VC, full', 1, 'EOA', fillTx(l, l.keeper.address, small.id, VC(1), P1()))
+    const big = await nativeOrder(l, VC(50), {}, 90)
+    await measureFill('h1 native WVC->USDT, 50 VC, full', 1, 'EOA', fillTx(l, l.keeper.address, big.id, VC(50), P1()))
+    const part = await nativeOrder(l, VC(10), { minFillIn: VC(1) }, 90) // minFillIn 0 would make it all-or-nothing
+    await measureFill('h1 native WVC->USDT, 4 of 10 VC, partial', 1, 'EOA', fillTx(l, l.keeper.address, part.id, VC(4), P1()))
+    // A contract payee with a plain receive() (the KeeperBatch stand-in until #29 measures the real one).
+    const actor = await (await ethers.getContractFactory('LOActor')).deploy()
+    const c = await nativeOrder(l, VC(1), {}, 90)
+    const data = l.settlement.interface.encodeFunctionData('fill', [c.id, VC(1), P1()])
+    await measureFill('h1 native WVC->USDT, 1 VC, full, contract payee', 1, 'contract', {
+      from: l.keeper.address, to: actor.address, data: actor.interface.encodeFunctionData('exec', [l.settlement.address, data]),
+    })
   })
 
   it('h = 1: ERC-20 USDT -> WVC, full fill', async () => {
-    const before = fills.length
-    try {
-      await buy(l, l.trader, P1(), VC(2))
-      const amountIn = await l.usdt.balanceOf(l.trader.address)
-      const q = await quote(l, l.trader, P1R(), LIVE.USDT, amountIn)
-      const p = {
-        tokenIn: LIVE.USDT, tokenOut: LIVE.WVC, recipient: l.trader.address, amountIn, minAmountOut: q.mul(90).div(100),
-        minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: false,
-      }
-      const id = await placeLive(l, l.trader, p)
-      await measureFill('h1 ERC-20 USDT->WVC, full', 1, 'EOA', fillTx(l, l.keeper.address, id, amountIn, P1R()))
-    } catch (e) {
-      fills.splice(before)
-      throw e
+    await buy(l, l.trader, P1(), VC(2))
+    const amountIn = await l.usdt.balanceOf(l.trader.address)
+    const q = await quote(l, l.trader, P1R(), LIVE.USDT, amountIn)
+    const p = {
+      tokenIn: LIVE.USDT, tokenOut: LIVE.WVC, recipient: l.trader.address, amountIn, minAmountOut: q.mul(90).div(100),
+      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false,
     }
+    const id = await placeLive(l, p, l.trader)
+    await measureFill('h1 ERC-20 USDT->WVC, full', 1, 'EOA', fillTx(l, l.keeper.address, id, amountIn, P1R()))
   })
 
   it('h = 2: ERC-20 USDT -> WVC -> VINU, partial then final fill', async () => {
-    const before = fills.length
-    try {
-      await buy(l, l.trader, P1(), VC(5))
-      const amountIn = (await l.usdt.balanceOf(l.trader.address)).div(2)
-      const q = await quote(l, l.trader, P2(), LIVE.USDT, amountIn)
-      const p = {
-        tokenIn: LIVE.USDT, tokenOut: LIVE.VINU, recipient: l.trader.address, amountIn, minAmountOut: q.mul(85).div(100),
-        minFillIn: amountIn.div(4), keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: false, // partial fills need minFillIn > 0
-      }
-      const id = await placeLive(l, l.trader, p)
-      const half = amountIn.div(2)
-      await measureFill('h2 ERC-20 USDT->WVC->VINU, first half', 2, 'EOA', fillTx(l, l.keeper.address, id, half, P2()))
-      await measureFill('h2 ERC-20 USDT->WVC->VINU, final half', 2, 'EOA', fillTx(l, l.keeper.address, id, amountIn.sub(half), P2()))
-    } catch (e) {
-      fills.splice(before)
-      throw e
+    await buy(l, l.trader, P1(), VC(5))
+    const amountIn = (await l.usdt.balanceOf(l.trader.address)).div(2)
+    const q = await quote(l, l.trader, P2(), LIVE.USDT, amountIn)
+    const p = {
+      tokenIn: LIVE.USDT, tokenOut: LIVE.VINU, recipient: l.trader.address, amountIn, minAmountOut: q.mul(85).div(100),
+      minFillIn: amountIn.div(4), keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false, // partial fills need minFillIn > 0
     }
+    const id = await placeLive(l, p, l.trader)
+    const half = amountIn.div(2)
+    await measureFill('h2 ERC-20 USDT->WVC->VINU, first half', 2, 'EOA', fillTx(l, l.keeper.address, id, half, P2()))
+    await measureFill('h2 ERC-20 USDT->WVC->VINU, final half', 2, 'EOA', fillTx(l, l.keeper.address, id, amountIn.sub(half), P2()))
   })
 
   it('h = 3: ERC-20 VINU -> WVC -> USDT -> VIR, full fill', async () => {
-    const before = fills.length
-    try {
-      await buy(l, l.trader, P_WVC_VINU(), VC(10))
-      const amountIn = (await l.vinu.balanceOf(l.trader.address)).div(2)
-      const q = await quote(l, l.trader, P3(l.vir), LIVE.VINU, amountIn)
-      const p = {
-        tokenIn: LIVE.VINU, tokenOut: l.vir, recipient: l.trader.address, amountIn, minAmountOut: q.mul(90).div(100),
-        minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: false,
-      }
-      const id = await placeLive(l, l.trader, p)
-      await measureFill('h3 ERC-20 VINU->WVC->USDT->VIR, full', 3, 'EOA', fillTx(l, l.keeper.address, id, amountIn, P3(l.vir)))
-    } catch (e) {
-      fills.splice(before)
-      throw e
+    await buy(l, l.trader, P_WVC_VINU(), VC(10))
+    const amountIn = (await l.vinu.balanceOf(l.trader.address)).div(2)
+    const q = await quote(l, l.trader, P3(l.vir), LIVE.VINU, amountIn)
+    const p = {
+      tokenIn: LIVE.VINU, tokenOut: l.vir, recipient: l.trader.address, amountIn, minAmountOut: q.mul(90).div(100),
+      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false,
     }
+    const id = await placeLive(l, p, l.trader)
+    await measureFill('h3 ERC-20 VINU->WVC->USDT->VIR, full', 3, 'EOA', fillTx(l, l.keeper.address, id, amountIn, P3(l.vir)))
   })
 
   it('placement and cancellation (informational)', async () => {
-    const before = others.length
-    try {
-      const pn = {
-        tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient: l.trader.address, amountIn: VC(1), minAmountOut: 1,
-        minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: true,
-      }
-      await measureOther('placeOrder, native VC (first order: cold escrow slots)', await placeTx(l, l.trader, pn))
-      await measureOther('placeOrder, native VC (second order)', await placeTx(l, l.trader, pn))
-      await buy(l, l.trader, P1(), VC(1))
-      const amt = await l.usdt.balanceOf(l.trader.address)
-      const pe = { ...pn, tokenIn: LIVE.USDT, tokenOut: LIVE.WVC, amountIn: amt, nativeIn: false }
-      await measureOther('placeOrder, ERC-20 USDT', await placeTx(l, l.trader, pe))
-      const cancel = (id: number): Tx => ({ from: l.trader.address, to: l.settlement.address, data: l.settlement.interface.encodeFunctionData('cancelOrder', [id]) })
-      await measureOther('cancelOrder, native VC (one payout of amountIn + fee)', cancel(1))
-      await measureOther('cancelOrder, ERC-20 USDT (token refund + VC fee payout)', cancel(3))
-    } catch (e) {
-      others.splice(before)
-      throw e
+    const pn = {
+      tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient: l.trader.address, amountIn: VC(1), minAmountOut: 1,
+      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: true,
     }
+    await measureOther('placeOrder, native VC (first order: cold escrow slots)', await placeTx(l, pn, l.trader))
+    await measureOther('placeOrder, native VC (second order)', await placeTx(l, pn, l.trader))
+    await buy(l, l.trader, P1(), VC(1))
+    const amt = await l.usdt.balanceOf(l.trader.address)
+    const pe = { ...pn, tokenIn: LIVE.USDT, tokenOut: LIVE.WVC, amountIn: amt, nativeIn: false }
+    await measureOther('placeOrder, ERC-20 USDT', await placeTx(l, pe, l.trader))
+    const cancel = (id: number): Tx => ({ from: l.trader.address, to: l.settlement.address, data: l.settlement.interface.encodeFunctionData('cancelOrder', [id]) })
+    await measureOther('cancelOrder, native VC (one payout of amountIn + fee)', cancel(1))
+    await measureOther('cancelOrder, ERC-20 USDT (token refund + VC fee payout)', cancel(3))
   })
 
   after(async () => unfork())
@@ -258,19 +211,13 @@ describeFork('Gas report: a fill whose limit is capped at MAX_FILL_GAS (§8.1)',
     await createPool(s, s.tokenA, exp)
     const p = await defaultParams(s, { tokenOut: exp.address, minAmountOut: 1 })
     const id = await place(s, p)
-    const row = await measureFillLocal(s, id, BigNumber.from(p.amountIn), [s.tokenA.address, exp.address])
+    const data = s.settlement.interface.encodeFunctionData('fill', [id, p.amountIn, encodePath([s.tokenA.address, exp.address])])
+    const row = await measureFill('capped: expensive tokenOut balanceOf, h1, local pool', 1, 'EOA', { from: s.keeper.address, to: s.settlement.address, data }, true)
     expect(row.est).to.be.gt(800_000)
     expect(row.est).to.be.lte(MAX_FILL_GAS)
     expect(row.L).to.equal(MAX_FILL_GAS)
     expect(row.capped).to.equal(true)
   })
-
-  async function measureFillLocal(s: any, id: BigNumber, amount: BigNumber, tokens: string[]) {
-    const pth = utils.solidityPack(['address', 'uint24', 'address'], [tokens[0], 3000, tokens[1]])
-    return measureFill('capped: expensive tokenOut balanceOf, h1, local pool', 1, 'EOA', {
-      from: s.keeper.address, to: s.settlement.address, data: s.settlement.interface.encodeFunctionData('fill', [id, amount, pth]),
-    }, true)
-  }
 })
 
 // Root-level, so it runs after both suites (and only when the run selected some test of this file).

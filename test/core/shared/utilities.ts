@@ -167,7 +167,7 @@ export function createPoolFunctions({
   }
 }
 
-export interface MultiPoolFunctions {
+interface MultiPoolFunctions {
   swapForExact0Multi: SwapFunction
   swapForExact1Multi: SwapFunction
 }
