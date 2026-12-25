@@ -214,3 +214,15 @@ jobs:
           path: full-run.log
           if-no-files-found: error
           retention-days: 30
+
+  report-failure:
+    # Scheduled runs only: GitHub notifies one user about a failed scheduled run, so this opens or updates an issue
+    # (#135). Only the called job gets issues: write; it checks out no code. Skipped on pull requests and pushes.
+    name: Report a failed scheduled run
+    needs: [shard, test, full-run]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      needs: ${{ toJSON(needs) }}
