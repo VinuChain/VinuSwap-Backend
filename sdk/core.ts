@@ -15,9 +15,7 @@ import ERC20Abi from "./abi/ERC20.json";
 import { encodePrice, decodePrice, withCustomTickSpacing } from "./utils";
 import { BigNumber } from "@ethersproject/bignumber";
 
-// @ts-ignore
 import { Percent, Token } from "@uniswap/sdk-core";
-// @ts-ignore
 import { TickMath, nearestUsableTick, Position, Pool } from "@uniswap/v3-sdk";
 import JSBI from "jsbi";
 
@@ -35,6 +33,12 @@ function validateSlippageRatio(slippageRatio: number): void {
     throw new Error("slippageRatio must be a finite number between 0 and 1");
   }
 }
+
+type PoolState = {
+  sqrtPriceX96: string;
+  tick: number;
+  liquidity: string;
+};
 
 class VinuSwap {
   public pool: VinuSwapPool;
@@ -79,9 +83,10 @@ class VinuSwap {
   }
 
   /**
-   * Connects the signer to the VinuSwap instance
+   * Creates a copy of this VinuSwap instance that uses the given signer.
+   * This instance is left unchanged.
    * @param signer Signer to connect
-   * @returns The same VinuSwap instance with the signer connected
+   * @returns A new VinuSwap instance with the signer connected
    */
   public connect(signer: ethers.Signer): VinuSwap {
     return new VinuSwap(
@@ -120,23 +125,9 @@ class VinuSwap {
     positionManagerAddress: string,
     signerOrProvider: ethers.providers.Provider | ethers.Signer
   ): Promise<VinuSwap> {
-    const router = new ethers.Contract(
-      routerAddress,
-      SwapRouter__factory.abi,
-      signerOrProvider
-    ) as SwapRouter;
-
-    const pool = new ethers.Contract(
-      poolAddress,
-      VinuSwapPool__factory.abi,
-      signerOrProvider
-    ) as VinuSwapPool;
-
-    const quoter = new ethers.Contract(
-      quoterAddress,
-      VinuSwapQuoter__factory.abi,
-      signerOrProvider
-    ) as VinuSwapQuoter;
+    const router = SwapRouter__factory.connect(routerAddress, signerOrProvider);
+    const pool = VinuSwapPool__factory.connect(poolAddress, signerOrProvider);
+    const quoter = VinuSwapQuoter__factory.connect(quoterAddress, signerOrProvider);
 
     const [token0Address, token1Address, fee, tickSpacing] = await Promise.all([
       pool.token0(),
@@ -157,11 +148,10 @@ class VinuSwap {
       throw new Error("TokenA and TokenB addresses are the same");
     }
 
-    const positionManager = new ethers.Contract(
+    const positionManager = NonfungiblePositionManager__factory.connect(
       positionManagerAddress,
-      NonfungiblePositionManager__factory.abi,
       signerOrProvider
-    ) as NonfungiblePositionManager;
+    );
 
     const token0Contract = new ethers.Contract(
       token0Address,
@@ -217,7 +207,7 @@ class VinuSwap {
   }
 
   /**
-   * A floating point number representing the share of the token0 protocol fees that go to the protocol.
+   * A floating point number representing the share of the token0 swap fees that go to the protocol.
    */
   public async protocolShare0(): Promise<number> {
     const feeProtocol0 = (await this.pool.slot0()).feeProtocol % 16;
@@ -225,7 +215,7 @@ class VinuSwap {
   }
 
   /**
-   * A floating point number representing the share of the token1 protocol fees that go to the protocol.
+   * A floating point number representing the share of the token1 swap fees that go to the protocol.
    */
   public async protocolShare1(): Promise<number> {
     const feeProtocol1 = (await this.pool.slot0()).feeProtocol >> 4;
@@ -247,7 +237,7 @@ class VinuSwap {
   }
 
   /**
-   * The fee of the pool, expressed in bips (0.01%).
+   * The swap fee of the pool, in hundredths of a bip (3000 = 0.3%).
    */
   public async poolFee(): Promise<number> {
     return this.fee;
@@ -268,11 +258,7 @@ class VinuSwap {
     return [protocolFees.token0, protocolFees.token1];
   }
 
-  private async fetchPoolState(): Promise<{
-    sqrtPriceX96: string;
-    tick: number;
-    liquidity: string;
-  }> {
+  private async fetchPoolState(): Promise<PoolState> {
     const [slot0, liquidity] = await Promise.all([
       this.pool.slot0(),
       this.pool.liquidity(),
@@ -284,15 +270,11 @@ class VinuSwap {
     };
   }
 
-  // Synchronous Pool construction. Must run inside withCustomTickSpacing
-  // because @uniswap/v3-sdk's Pool constructor reads TICK_SPACINGS[fee]; once
-  // built, the resulting Pool stores tickSpacing as a field so subsequent
-  // Position math is safe outside the lock.
-  private buildUniswapPool(state: {
-    sqrtPriceX96: string;
-    tick: number;
-    liquidity: string;
-  }): Pool {
+  // @uniswap/v3-sdk's Pool.tickSpacing is a getter over the global
+  // TICK_SPACINGS[fee], so the Pool itself can be built anywhere, but every
+  // Position on it must be built, and have its slippage amounts computed,
+  // inside withCustomTickSpacing.
+  private buildUniswapPool(state: PoolState): Pool {
     const chainId = 0; // We don't care about chainId for math
     return new Pool(
       new Token(chainId, this.token0Contract.address, this.token0Decimals, "Token0"),
@@ -304,25 +286,15 @@ class VinuSwap {
     );
   }
 
-  protected async asUniswapPool(): Promise<Pool> {
-    const state = await this.fetchPoolState();
-    return await withCustomTickSpacing(this.fee, this.tickSpacing, () =>
-      this.buildUniswapPool(state)
-    );
-  }
-
   private validateSwapTokens(tokenIn: string, tokenOut: string): [string, string] {
     const normalizedTokenIn = normalizeAddress(tokenIn);
     const normalizedTokenOut = normalizeAddress(tokenOut);
-    const poolTokenAddresses = [
-      normalizeAddress(this.token0Contract.address),
-      normalizeAddress(this.token1Contract.address),
-    ];
+    const poolTokenAddresses = [this.token0Address, this.token1Address];
 
-    if (!poolTokenAddresses.includes(normalizedTokenIn)) {
+    if (!addressMatches(tokenIn, poolTokenAddresses)) {
       throw new Error("TokenIn address does not match");
     }
-    if (!poolTokenAddresses.includes(normalizedTokenOut)) {
+    if (!addressMatches(tokenOut, poolTokenAddresses)) {
       throw new Error("TokenOut address does not match");
     }
     if (normalizedTokenIn === normalizedTokenOut) {
@@ -333,12 +305,8 @@ class VinuSwap {
   }
 
   // Fetches everything needed to build a Position for `nftId` in parallel,
-  // then constructs Pool + Position inside the tick-spacing lock. liquidity
-  // override is supported for "what-if" quotes (decreaseLiquidity).
-  private async loadPosition(
-    nftId: BigNumberish,
-    liquidityOverride?: BigNumberish
-  ): Promise<{
+  // then constructs Pool + Position inside the tick-spacing lock.
+  private async loadPosition(nftId: BigNumberish): Promise<{
     pool: Pool;
     position: Position;
     raw: Awaited<ReturnType<NonfungiblePositionManager["positions"]>>;
@@ -351,7 +319,7 @@ class VinuSwap {
       const pool = this.buildUniswapPool(poolState);
       const position = new Position({
         pool,
-        liquidity: (liquidityOverride ?? raw.liquidity).toString(),
+        liquidity: raw.liquidity.toString(),
         tickLower: raw.tickLower,
         tickUpper: raw.tickUpper,
       });
@@ -481,8 +449,43 @@ class VinuSwap {
     return await this.positionManager.ownerOf(nftId);
   }
 
+  // Builds the Position that minting with these inputs would create and passes
+  // it to `f`, which runs inside the tick-spacing lock.
+  private async withNewPosition<T>(
+    ratioLower: number,
+    ratioUpper: number,
+    amount0Desired: BigNumberish,
+    amount1Desired: BigNumberish,
+    f: (position: Position) => T
+  ): Promise<{ tickLower: number; tickUpper: number; result: T }> {
+    const [tickLower, tickUpper] = [ratioLower, ratioUpper].map((ratio) =>
+      nearestUsableTick(
+        TickMath.getTickAtSqrtRatio(
+          JSBI.BigInt(encodePrice(ratio.toString()).toString())
+        ),
+        this.tickSpacing
+      )
+    );
+
+    const poolState = await this.fetchPoolState();
+    const result = await withCustomTickSpacing(this.fee, this.tickSpacing, () =>
+      f(
+        Position.fromAmounts({
+          pool: this.buildUniswapPool(poolState),
+          tickLower,
+          tickUpper,
+          amount0: amount0Desired.toString(),
+          amount1: amount1Desired.toString(),
+          useFullPrecision: true,
+        })
+      )
+    );
+    return { tickLower, tickUpper, result };
+  }
+
   /**
    * Mint a new position in the pool.
+   * Price ratios are raw token1/token0 amounts, not adjusted for token decimals.
    * @param ratioLower The lowest price ratio at which the position will provide liquidity
    * @param ratioUpper The highest price ratio at which the position will provide liquidity
    * @param amount0Desired How much token0 to provide. Note: this is not the final amount of token0 in the position
@@ -503,60 +506,39 @@ class VinuSwap {
   ): Promise<ethers.ContractTransaction> {
     validateSlippageRatio(slippageRatio);
 
-    const sqrtRatioX96Lower = encodePrice(ratioLower.toString());
-    const sqrtRatioX96Upper = encodePrice(ratioUpper.toString());
-
-    let tickLower = TickMath.getTickAtSqrtRatio(
-      JSBI.BigInt(sqrtRatioX96Lower.toString())
+    const {
+      tickLower,
+      tickUpper,
+      result: slippageBounds,
+    } = await this.withNewPosition(
+      ratioLower,
+      ratioUpper,
+      amount0Desired,
+      amount1Desired,
+      (position) =>
+        position.mintAmountsWithSlippage(
+          new Percent(Math.floor(slippageRatio * 10_000), 10_000)
+        )
     );
-    let tickUpper = TickMath.getTickAtSqrtRatio(
-      JSBI.BigInt(sqrtRatioX96Upper.toString())
-    );
 
-    tickLower = nearestUsableTick(tickLower, this.tickSpacing);
-    tickUpper = nearestUsableTick(tickUpper, this.tickSpacing);
-
-    if (tickLower < TickMath.MIN_TICK || tickUpper > TickMath.MAX_TICK) {
-      throw new Error("Invalid tick range");
-    }
-
-    const poolState = await this.fetchPoolState();
-    const slippageBounds = await withCustomTickSpacing(this.fee, this.tickSpacing, () => {
-      const pool = this.buildUniswapPool(poolState);
-      const position = Position.fromAmounts({
-        pool,
-        tickLower,
-        tickUpper,
-        amount0: amount0Desired.toString(),
-        amount1: amount1Desired.toString(),
-        useFullPrecision: true,
-      });
-      return position.mintAmountsWithSlippage(
-        new Percent(Math.floor(slippageRatio * 10_000), 10_000)
-      );
+    return await this.positionManager.mint({
+      token0: this.token0Contract.address,
+      token1: this.token1Contract.address,
+      fee: this.fee,
+      tickLower,
+      tickUpper,
+      amount0Desired,
+      amount1Desired,
+      amount0Min: slippageBounds.amount0.toString(),
+      amount1Min: slippageBounds.amount1.toString(),
+      recipient,
+      deadline: Math.ceil(deadline.getTime() / 1000),
     });
-
-    const tx = await this.positionManager.mint(
-      {
-        token0: this.token0Contract.address,
-        token1: this.token1Contract.address,
-        fee: this.fee,
-        tickLower,
-        tickUpper,
-        amount0Desired,
-        amount1Desired,
-        amount0Min: slippageBounds.amount0.toString(),
-        amount1Min: slippageBounds.amount1.toString(),
-        recipient,
-        deadline: Math.ceil(deadline.getTime() / 1000),
-      }
-      //{ gasLimit: 1000000 }
-    );
-    return tx;
   }
 
   /**
    * Quote the amount of token0 and token1 that will be minted in a new position.
+   * Price ratios are raw token1/token0 amounts, not adjusted for token decimals.
    * @param ratioLower The lowest price ratio at which the position will provide liquidity
    * @param ratioUpper The highest price ratio at which the position will provide liquidity
    * @param amount0Desired How much token0 to provide. Note: this is not the final amount of token0 in the position
@@ -569,40 +551,17 @@ class VinuSwap {
     amount0Desired: BigNumberish,
     amount1Desired: BigNumberish
   ): Promise<[BigNumber, BigNumber]> {
-    const sqrtRatioX96Lower = encodePrice(ratioLower.toString());
-    const sqrtRatioX96Upper = encodePrice(ratioUpper.toString());
-
-    let tickLower = TickMath.getTickAtSqrtRatio(
-      JSBI.BigInt(sqrtRatioX96Lower.toString())
+    const { result } = await this.withNewPosition<[BigNumber, BigNumber]>(
+      ratioLower,
+      ratioUpper,
+      amount0Desired,
+      amount1Desired,
+      (position) => [
+        BigNumber.from(position.amount0.numerator.toString()),
+        BigNumber.from(position.amount1.numerator.toString()),
+      ]
     );
-    let tickUpper = TickMath.getTickAtSqrtRatio(
-      JSBI.BigInt(sqrtRatioX96Upper.toString())
-    );
-
-    tickLower = nearestUsableTick(tickLower, this.tickSpacing);
-    tickUpper = nearestUsableTick(tickUpper, this.tickSpacing);
-
-    if (tickLower < TickMath.MIN_TICK || tickUpper > TickMath.MAX_TICK) {
-      throw new Error("Invalid tick range");
-    }
-
-    const poolState = await this.fetchPoolState();
-    const position = await withCustomTickSpacing(this.fee, this.tickSpacing, () => {
-      const pool = this.buildUniswapPool(poolState);
-      return Position.fromAmounts({
-        pool,
-        tickLower,
-        tickUpper,
-        amount0: amount0Desired.toString(),
-        amount1: amount1Desired.toString(),
-        useFullPrecision: true,
-      });
-    });
-
-    return [
-      BigNumber.from(position.amount0.numerator.toString()),
-      BigNumber.from(position.amount1.numerator.toString()),
-    ];
+    return result;
   }
 
   /**
@@ -650,7 +609,7 @@ class VinuSwap {
   ): Promise<ethers.ContractTransaction> {
     const [normalizedTokenIn, normalizedTokenOut] = this.validateSwapTokens(tokenIn, tokenOut);
 
-    const tx = await this.router.exactInputSingle({
+    return await this.router.exactInputSingle({
       tokenIn: normalizedTokenIn,
       tokenOut: normalizedTokenOut,
       fee: this.fee,
@@ -660,7 +619,6 @@ class VinuSwap {
       deadline: Math.ceil(deadline.getTime() / 1000),
       sqrtPriceLimitX96: 0, // We don't use this, since amountOutMinimum is enough for slippage management
     });
-    return tx;
   }
 
   /**
@@ -708,7 +666,7 @@ class VinuSwap {
   ): Promise<ethers.ContractTransaction> {
     const [normalizedTokenIn, normalizedTokenOut] = this.validateSwapTokens(tokenIn, tokenOut);
 
-    const tx = await this.router.exactOutputSingle({
+    return await this.router.exactOutputSingle({
       tokenIn: normalizedTokenIn,
       tokenOut: normalizedTokenOut,
       fee: this.fee,
@@ -718,7 +676,6 @@ class VinuSwap {
       deadline: Math.ceil(deadline.getTime() / 1000),
       sqrtPriceLimitX96: 0, // We don't use this, since amountInMaximum is enough for slippage management
     });
-    return tx;
   }
 
   /**
@@ -728,7 +685,7 @@ class VinuSwap {
    * @param nftId The NFT ID of the position
    * @returns The burn transaction
    */
-  public async burn(nftId: BigNumberish): Promise<ethers.Transaction> {
+  public async burn(nftId: BigNumberish): Promise<ethers.ContractTransaction> {
     return await this.positionManager.burn(nftId);
   }
 
@@ -746,14 +703,12 @@ class VinuSwap {
     amount0Max: BigNumberish,
     amount1Max: BigNumberish
   ): Promise<ethers.ContractTransaction> {
-    const tx = await this.positionManager.collect({
+    return await this.positionManager.collect({
       tokenId: nftId,
       recipient,
       amount0Max,
       amount1Max,
     });
-
-    return tx;
   }
 
   /**
@@ -768,13 +723,11 @@ class VinuSwap {
     amount0Requested: BigNumberish,
     amount1Requested: BigNumberish
   ): Promise<ethers.ContractTransaction> {
-    const tx = await this.pool.collectProtocol(
+    return await this.pool.collectProtocol(
       recipient,
       amount0Requested,
       amount1Requested
     );
-
-    return tx;
   }
 
   /**
@@ -795,7 +748,7 @@ class VinuSwap {
     amount1Min: BigNumberish,
     deadline: Date
   ): Promise<ethers.ContractTransaction> {
-    const tx = await this.positionManager.increaseLiquidity({
+    return await this.positionManager.increaseLiquidity({
       tokenId: nftId,
       amount0Desired,
       amount1Desired,
@@ -803,8 +756,6 @@ class VinuSwap {
       amount1Min,
       deadline: Math.ceil(deadline.getTime() / 1000),
     });
-
-    return tx;
   }
 
   /**
@@ -867,15 +818,13 @@ class VinuSwap {
     amount1Min: BigNumberish,
     deadline: Date
   ): Promise<ethers.ContractTransaction> {
-    const tx = await this.positionManager.decreaseLiquidity({
+    return await this.positionManager.decreaseLiquidity({
       tokenId: nftId,
       liquidity,
       amount0Min,
       amount1Min,
       deadline: Math.ceil(deadline.getTime() / 1000),
     });
-
-    return tx;
   }
 
   /**
@@ -920,12 +869,11 @@ class VinuSwap {
     lockedUntil: Date,
     deadline: Date
   ): Promise<ethers.ContractTransaction> {
-    const tx = await this.positionManager.lock(
+    return await this.positionManager.lock(
       nftId,
       Math.floor(lockedUntil.getTime() / 1000),
       Math.ceil(deadline.getTime() / 1000)
     );
-    return tx;
   }
 }
 

@@ -5,8 +5,8 @@
 Two SDKs exist; know which one you are using.
 
 - **Published package:** the VinuSwap frontend runs `vinuswap-sdk@0.0.21-development`
-  from npm (source: https://github.com/samuelemarro/vinuswap-sdk, ethers v6,
-  typechain ethers-v6). Its bundled ABIs match the deployed contracts (11-value
+  from [npm](https://www.npmjs.com/package/vinuswap-sdk) (its source repository
+  is not public; ethers v6, typechain ethers-v6). Its bundled ABIs match the deployed contracts (11-value
   `positions()`, `tokensOwed`, `quoteTokensOwed`, `lock`, IQuoterV2 quoter, no
   `flash`).
 - **Reference implementation:** `sdk/` in this repository (ethers v5). It is
@@ -62,19 +62,14 @@ The SDK requires TypeScript with ES2020 target:
 }
 ```
 
-## Contract ABIs
+## Contract Types
 
-The SDK needs contract ABIs. These are generated during compilation:
+`sdk/core.ts` imports the contract types and ABIs from `typechain-types/`, which is
+generated during compilation and not committed:
 
 ```bash
 npx hardhat compile
 ```
-
-ABIs are located in:
-- `artifacts/contracts/core/VinuSwapPool.sol/VinuSwapPool.json`
-- `artifacts/contracts/periphery/SwapRouter.sol/SwapRouter.json`
-- `artifacts/contracts/periphery/NonfungiblePositionManager.sol/NonfungiblePositionManager.json`
-- `artifacts/contracts/periphery/VinuSwapQuoter.sol/VinuSwapQuoter.json`
 
 ## Provider Setup
 
@@ -126,8 +121,8 @@ async function main() {
 
     // Create SDK instance
     const sdk = await VinuSwap.create(
-        ADDRESSES.token0,
-        ADDRESSES.token1,
+        ADDRESSES.wvc,
+        ADDRESSES.usdt,
         ADDRESSES.pool,
         ADDRESSES.quoter,
         ADDRESSES.router,
@@ -157,17 +152,17 @@ async function verifySetup(sdk: VinuSwap) {
 
     // Check quoter
     const quote = await sdk.quoter.callStatic.quoteExactInputSingle({
-        tokenIn: sdk.token0,
-        tokenOut: sdk.token1,
-        fee: 3000,
-        amountIn: ethers.utils.parseEther('1'),
+        tokenIn: sdk.token0Address,
+        tokenOut: sdk.token1Address,
+        fee: sdk.fee,
+        amountIn: ethers.utils.parseUnits('1', sdk.token0Decimals),
         sqrtPriceLimitX96: 0
     });
     console.log('Quote works:', quote[0].toString());
 
     // Check signer (if connected)
     if (sdk.signerOrProvider instanceof ethers.Signer) {
-        const address = await (sdk.signerOrProvider as ethers.Signer).getAddress();
+        const address = await sdk.signerOrProvider.getAddress();
         console.log('Signer address:', address);
     }
 

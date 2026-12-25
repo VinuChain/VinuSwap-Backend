@@ -58,7 +58,7 @@ token1Contract: ethers.Contract // Token1 ERC20 contract
 signerOrProvider: Signer | Provider // Connected signer or provider
 
 // Immutable pool/token data (fetched once in create())
-fee: number             // Pool fee in bips
+fee: number             // Pool fee in hundredths of a bip (3000 = 0.3%)
 tickSpacing: number     // Pool tick spacing
 token0Decimals: number  // Token0 decimals
 token1Decimals: number  // Token1 decimals
@@ -93,7 +93,7 @@ const connected = sdk.connect(signer);
 
 ### price
 
-Gets the current price ratio (token1/token0).
+Gets the current price ratio: raw token1 units per raw token0 unit, not adjusted for token decimals.
 
 ```typescript
 async price(): Promise<string>
@@ -101,7 +101,7 @@ async price(): Promise<string>
 
 ### poolFee
 
-Gets the pool fee in bips (0.01%).
+Gets the pool fee in hundredths of a bip (3000 = 0.3%).
 
 ```typescript
 async poolFee(): Promise<number>
@@ -134,7 +134,7 @@ async balance1(): Promise<BigNumber>
 
 ### protocolShare0 / protocolShare1
 
-Gets the protocol fee share for each token.
+Gets the share of swap fees that goes to the protocol, for each token (0 when protocol fees are off).
 
 ```typescript
 async protocolShare0(): Promise<number>
@@ -347,8 +347,8 @@ async mint(
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `ratioLower` | `number` | Lower price ratio (token1/token0) |
-| `ratioUpper` | `number` | Upper price ratio (token1/token0) |
+| `ratioLower` | `number` | Lower price ratio (raw token1 units per raw token0 unit) |
+| `ratioUpper` | `number` | Upper price ratio (raw token1 units per raw token0 unit) |
 | `amount0Desired` | `BigNumberish` | Desired token0 amount |
 | `amount1Desired` | `BigNumberish` | Desired token1 amount |
 | `slippageRatio` | `number` | Slippage tolerance. Must be a finite number in [0, 1] (e.g., 0.005 = 0.5%). Throws `"slippageRatio must be a finite number between 0 and 1"` if out of range or non-finite. |
@@ -358,12 +358,13 @@ async mint(
 **Example:**
 
 ```typescript
-// Create position with price range 1800-2200
+// USDT is token0 (6 decimals) and WVC is token1 (18 decimals), so a price in
+// WVC per USDT becomes a raw ratio by multiplying by 10^(18 - 6).
 const tx = await connected.mint(
-    1800,  // lower price ratio
-    2200,  // upper price ratio
+    1.8e12,  // 1.8 WVC per USDT
+    2.2e12,  // 2.2 WVC per USDT
     ethers.utils.parseUnits('1000', 6),  // 1000 USDT
-    ethers.utils.parseEther('0.5'),       // 0.5 WVC
+    ethers.utils.parseEther('2000'),     // 2000 WVC
     0.005,  // 0.5% slippage
     recipientAddress,
     new Date(Date.now() + 30 * 60 * 1000)
@@ -455,7 +456,7 @@ async collect(
 Burns a position NFT (requires signer).
 
 ```typescript
-async burn(nftId: BigNumberish): Promise<ethers.Transaction>
+async burn(nftId: BigNumberish): Promise<ethers.ContractTransaction>
 ```
 
 **Note:** Position must have zero liquidity and zero tokens owed.
@@ -545,22 +546,22 @@ const connected = sdk.connect(signer);
 
 // 2. Approve tokens
 const amount0 = ethers.utils.parseUnits('1000', 6);
-const amount1 = ethers.utils.parseEther('0.5');
+const amount1 = ethers.utils.parseEther('2000');
 
-await connected.token0Contract.approve(
+await (await connected.token0Contract.approve(
     connected.positionManager.address,
     amount0
-);
-await connected.token1Contract.approve(
+)).wait();
+await (await connected.token1Contract.approve(
     connected.positionManager.address,
     amount1
-);
+)).wait();
 
 // 3. Mint position with price range
 const deadline = new Date(Date.now() + 30 * 60 * 1000);
 const tx = await connected.mint(
-    1800,   // lower price ratio
-    2200,   // upper price ratio
+    1.8e12, // 1.8 WVC per USDT, as a raw token1/token0 ratio
+    2.2e12, // 2.2 WVC per USDT
     amount0,
     amount1,
     0.005,  // 0.5% slippage
@@ -587,11 +588,12 @@ console.log('Token0 in position:', amount0InPosition.toString());
 console.log('Token1 in position:', amount1InPosition.toString());
 
 // 6. Later: collect fees
+const MAX_UINT128 = BigNumber.from(2).pow(128).sub(1);
 const collectTx = await connected.collect(
     tokenId,
     await signer.getAddress(),
-    ethers.constants.MaxUint128,
-    ethers.constants.MaxUint128
+    MAX_UINT128,
+    MAX_UINT128
 );
 await collectTx.wait();
 ```

@@ -7,7 +7,7 @@ Complete examples for common VinuSwap operations.
 ```typescript
 import { ethers, BigNumber } from 'ethers';
 import VinuSwap from './sdk/core';
-import { encodePrice, decodePrice } from './sdk/utils';
+import { encodePrice, FixedMathBN } from './sdk/utils';
 
 // Configuration
 const config = {
@@ -20,6 +20,8 @@ const config = {
     usdt: '0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41',     // USDT on VinuChain
     pool: '0x...'       // Pool address (depends on token pair)
 };
+
+const MAX_UINT128 = BigNumber.from(2).pow(128).sub(1);
 
 // Setup
 const provider = new ethers.providers.JsonRpcProvider(config.rpcUrl);
@@ -81,21 +83,25 @@ async function swapWithPriceLimit() {
 
     const amountIn = ethers.utils.parseEther('1');
 
-    // Set price limit (won't swap beyond this price)
-    const maxPrice = '0.5'; // Max 0.5 USDT per WVC
-    const sqrtPriceLimitX96 = encodePrice(maxPrice);
+    // Stop once 1 WVC buys less than 0.45 USDT. The pool price is raw WVC (token1,
+    // 18 decimals) per raw USDT (token0, 6 decimals) and rises as WVC is sold, so
+    // the limit is 1 / 0.45 WVC per USDT and must be above the current price.
+    const sqrtPriceLimitX96 = encodePrice(
+        new FixedMathBN(1).dividedBy('0.45').multipliedBy(1e12).toString()
+    );
 
-    const result = await sdk.router.exactInputSingle({
+    const tx = await sdk.router.exactInputSingle({
         tokenIn: config.wvc,
         tokenOut: config.usdt,
-        fee: 3000,
+        fee: sdk.fee,
         recipient: await signer.getAddress(),
         deadline: Math.floor(Date.now() / 1000) + 1800,
         amountIn,
-        amountOutMinimum: 0,
+        amountOutMinimum: 0, // the limit bounds the price; the swap may fill only part of amountIn
         sqrtPriceLimitX96
     });
 
+    await tx.wait();
     console.log('Swap executed with price limit');
 }
 ```
@@ -108,9 +114,9 @@ async function multiHopSwap() {
     const TOKEN_C = '0x...';  // Third token in the path
 
     // Swap WVC → USDT → TOKEN_C
-    const path = encodePath(
-        [config.wvc, config.usdt, TOKEN_C],
-        [3000, 500]
+    const path = ethers.utils.solidityPack(
+        ['address', 'uint24', 'address', 'uint24', 'address'],
+        [config.wvc, 3000, config.usdt, 500, TOKEN_C] // tokens and the fee of the pool between them
     );
 
     const amountIn = ethers.utils.parseEther('0.5');
@@ -143,19 +149,19 @@ async function multiHopSwap() {
 async function createPosition() {
     const sdk = await getSDK();
 
-    // Define price range using price ratios (token1/token0): 1900 to 2100
     // Amounts to add
     const amount0 = ethers.utils.parseUnits('1000', 6);  // 1000 USDT
-    const amount1 = ethers.utils.parseEther('0.5');       // 0.5 WVC
+    const amount1 = ethers.utils.parseEther('2000');     // 2000 WVC
 
     // Approve tokens
-    await sdk.token0Contract.approve(config.positionManager, amount0);
-    await sdk.token1Contract.approve(config.positionManager, amount1);
+    await (await sdk.token0Contract.approve(config.positionManager, amount0)).wait();
+    await (await sdk.token1Contract.approve(config.positionManager, amount1)).wait();
 
-    // Mint position (ratioLower, ratioUpper are price ratios, not ticks)
+    // The range is given as raw token1/token0 ratios, not ticks. A price in WVC
+    // (18 decimals) per USDT (6 decimals) is multiplied by 10^(18 - 6).
     const tx = await sdk.mint(
-        1900,    // lower price ratio (token1/token0)
-        2100,    // upper price ratio
+        1.9e12,  // 1.9 WVC per USDT
+        2.1e12,  // 2.1 WVC per USDT
         amount0,
         amount1,
         0.005,   // 0.5% slippage — must be a finite number in [0, 1]
@@ -175,19 +181,26 @@ async function addLiquidity(tokenId: ethers.BigNumber) {
     const sdk = await getSDK();
 
     const additionalAmount0 = ethers.utils.parseUnits('500', 6);
-    const additionalAmount1 = ethers.utils.parseEther('0.25');
+    const additionalAmount1 = ethers.utils.parseEther('1000');
 
     // Approve
-    await sdk.token0Contract.approve(config.positionManager, additionalAmount0);
-    await sdk.token1Contract.approve(config.positionManager, additionalAmount1);
+    await (await sdk.token0Contract.approve(config.positionManager, additionalAmount0)).wait();
+    await (await sdk.token1Contract.approve(config.positionManager, additionalAmount1)).wait();
+
+    // Accept 0.5% less than the amounts quoted at the current price
+    const [quote0, quote1] = await sdk.quoteIncreaseLiquidity(
+        tokenId,
+        additionalAmount0,
+        additionalAmount1
+    );
 
     // Increase liquidity
     const result = await sdk.increaseLiquidity(
         tokenId,
         additionalAmount0,
         additionalAmount1,
-        0,
-        0,
+        quote0.mul(9950).div(10000),
+        quote1.mul(9950).div(10000),
         new Date(Date.now() + 1800_000)
     );
 
@@ -206,8 +219,8 @@ async function collectFees(tokenId: ethers.BigNumber) {
     const result = await sdk.collect(
         tokenId,
         recipient,
-        ethers.constants.MaxUint128,
-        ethers.constants.MaxUint128
+        MAX_UINT128,
+        MAX_UINT128
     );
 
     await result.wait();
@@ -221,30 +234,33 @@ async function collectFees(tokenId: ethers.BigNumber) {
 async function closePosition(tokenId: ethers.BigNumber) {
     const sdk = await getSDK();
 
-    // Get position info
-    const position = await sdk.positionManager.positions(tokenId);
+    const liquidity = await sdk.positionLiquidity(tokenId);
 
-    // 1. Remove all liquidity
-    if (position.liquidity.gt(0)) {
-        await sdk.decreaseLiquidity(
+    // 1. Remove all liquidity, accepting 0.5% less than quoted
+    if (liquidity.gt(0)) {
+        const [quote0, quote1] = await sdk.quoteDecreaseLiquidity(tokenId, liquidity);
+        const decreaseTx = await sdk.decreaseLiquidity(
             tokenId,
-            position.liquidity,
-            0,
-            0,
+            liquidity,
+            quote0.mul(9950).div(10000),
+            quote1.mul(9950).div(10000),
             new Date(Date.now() + 1800_000)
         );
+        await decreaseTx.wait();
     }
 
     // 2. Collect all tokens
-    await sdk.collect(
+    const collectTx = await sdk.collect(
         tokenId,
         await signer.getAddress(),
-        ethers.constants.MaxUint128,
-        ethers.constants.MaxUint128
+        MAX_UINT128,
+        MAX_UINT128
     );
+    await collectTx.wait();
 
     // 3. Burn the NFT
-    await sdk.burn(tokenId);
+    const burnTx = await sdk.burn(tokenId);
+    await burnTx.wait();
 
     console.log('Position closed and burned');
 }
@@ -282,23 +298,17 @@ async function monitorPool() {
 async function getPositionValue(tokenId: ethers.BigNumber) {
     const sdk = await getSDK();
 
-    const position = await sdk.positionManager.positions(tokenId);
-    const slot0 = await sdk.pool.slot0();
+    const [amount0, amount1, price] = await Promise.all([
+        sdk.positionAmount0(tokenId),
+        sdk.positionAmount1(tokenId),
+        sdk.price() // raw token1 units per raw token0 unit
+    ]);
 
-    // Calculate token amounts
-    const { amount0, amount1 } = getAmountsForLiquidity(
-        slot0.sqrtPriceX96,
-        getSqrtRatioAtTick(position.tickLower),
-        getSqrtRatioAtTick(position.tickUpper),
-        position.liquidity
-    );
-
-    // Get token prices
-    const price = decodePrice(slot0.sqrtPriceX96);
-
-    // Calculate total value in token1
-    const value0InToken1 = amount0.mul(Math.floor(price * 1e6)).div(1e6);
-    const totalValue = value0InToken1.add(amount1);
+    // Total value in raw token1 units
+    const totalValue = new FixedMathBN(amount0.toString())
+        .multipliedBy(price)
+        .plus(amount1.toString())
+        .toFixed(0);
 
     console.log('Position value:');
     console.log('  Token0:', ethers.utils.formatUnits(amount0, 6));
@@ -341,16 +351,15 @@ class VinuSwapDApp {
     private sdk: VinuSwap | null = null;
 
     async connect(signer: ethers.Signer) {
-        const base = await VinuSwap.create(
+        this.sdk = await VinuSwap.create(
             config.wvc,
             config.usdt,
             config.pool,
             config.quoter,
             config.router,
             config.positionManager,
-            signer.provider!
+            signer
         );
-        this.sdk = base.connect(signer);
         return this.getAddress();
     }
 
@@ -379,7 +388,7 @@ class VinuSwapDApp {
         if (!this.sdk) throw new Error('Not connected');
 
         const quote = await this.getQuote(amountIn);
-        const minOut = quote.mul(10000 - slippage * 100).div(10000);
+        const minOut = quote.mul(10000 - Math.round(slippage * 100)).div(10000);
 
         return this.sdk.swapExactInput(
             config.wvc,
@@ -395,16 +404,14 @@ class VinuSwapDApp {
         if (!this.sdk) throw new Error('Not connected');
         const address = await this.getAddress();
 
-        const balance = await this.sdk.positionManager.balanceOf(address);
-        const positions = [];
-
-        for (let i = 0; i < balance.toNumber(); i++) {
-            const tokenId = await this.sdk.positionManager.tokenOfOwnerByIndex(address, i);
-            const position = await this.sdk.positionManager.positions(tokenId);
-            positions.push({ tokenId, ...position });
-        }
-
-        return positions;
+        const { positionManager } = this.sdk;
+        const tokenIds = await this.sdk.positionIdsByOwner(address!);
+        return Promise.all(
+            tokenIds.map(async (tokenId) => ({
+                tokenId,
+                ...(await positionManager.positions(tokenId))
+            }))
+        );
     }
 }
 
