@@ -87,7 +87,7 @@ const newUsers = async (...tokenInfos : Array<Array<[string, BigNumberish]>>) =>
         const user = await nextUser()
 
         for (const [token, amount] of tokenInfo) {
-            const tokenContract = token == TOKEN_0 ? token0Contract : token1Contract
+            const tokenContract = [token0Contract, token1Contract].find((contract) => contract.address == token)
             await tokenContract.connect(user).mint(amount)
         }
 
@@ -345,6 +345,7 @@ describe('test VinuSwapPool', function () {
                     await checkQuery('balanceOf', [deployer.address], [initialToken1Balance.sub(1)], token1Contract)
 
                     await positionManagerContract.connect(deployer).burn(1)
+                    await expect(positionManagerContract.positions(1)).to.be.eventually.rejectedWith('Invalid token ID')
                 })
             })
 
@@ -453,6 +454,7 @@ describe('test VinuSwapPool', function () {
                     expect(await lockedUntil()).to.eq(unlockTime)
 
                     await positionManagerContract.connect(deployer).burn(1)
+                    await expect(positionManagerContract.positions(1)).to.be.eventually.rejectedWith('Invalid token ID')
                 })
                 it('increases liquidity while locked', async function () {
                     await lock(unlockTime)
@@ -737,6 +739,11 @@ describe('test VinuSwapPool', function () {
                             controllerContract.connect(eric).initialize(poolContract.address, PRICE_2)
                         ).to.be.eventually.rejectedWith('Ownable: caller is not the owner')
                     })
+                    it('initializes a pool', async function () {
+                        await controllerContract.connect(dan).initialize(poolContract.address, PRICE_2)
+
+                        expect((await poolContract.slot0()).sqrtPriceX96).to.equal(PRICE_2)
+                    })
                     it('sets protocol fees', async function () {
                         await controllerContract.connect(dan).initialize(poolContract.address, PRICE_2)
 
@@ -838,6 +845,8 @@ describe('test VinuSwapPool', function () {
                         })
 
                         const invalidSetups : Array<[string, string, () => Promise<any>]> = [
+                            // The fee manager is checked first
+                            ['neither default is set', 'Fee manager not set', async () => {}],
                             ['the default fee manager is not set', 'Fee manager not set', async () => {
                                 await setTickSpacing(200, 60)
                             }],
@@ -899,21 +908,21 @@ describe('test VinuSwapPool', function () {
 
         it('fails to deploy with a fee too high', async function () {
             // 100.0001% fee
-            await expect(createPool(noDiscountContract.address, 1000001)).to.be.eventually.rejected
+            await expect(createPool(noDiscountContract.address, 1000001)).to.be.reverted
         })
 
         it('fails to deploy with a zero tick spacing', async function () {
-            await expect(createPool(noDiscountContract.address, FEE, 0)).to.be.eventually.rejected
+            await expect(createPool(noDiscountContract.address, FEE, 0)).to.be.reverted
         })
 
         it('fails to deploy with a tick spacing too high', async function () {
-            await expect(createPool(noDiscountContract.address, FEE, 16384 + 1)).to.be.eventually.rejected
+            await expect(createPool(noDiscountContract.address, FEE, 16384 + 1)).to.be.reverted
         })
 
         it('fails to deploy without being the owner', async function () {
             const [alice] = await newUsers([])
             factoryContract = factoryContract.connect(alice)
-            await expect(createPool(noDiscountContract.address)).to.be.eventually.rejected
+            await expect(createPool(noDiscountContract.address)).to.be.reverted
         })
     })
 
