@@ -1,42 +1,33 @@
 // Local end-to-end rehearsal: deploys the full topology on the hardhat network, creates and
 // initializes a pool via Controller.createPool, mints, swaps and collects. Exercised by
 // test/scripts.spec.ts so Controller/NFPM ABI drift fails CI.
-import { BigNumber } from "@ethersproject/bignumber"
+import { BigNumber } from "ethers"
 import hre from 'hardhat'
 import { ethers } from "hardhat"
-import bn from 'bignumber.js'
 import { expect } from "chai"
+import { encodePrice } from '../sdk/utils'
+import { tieredByDefault } from './main_scripts/deploy_core'
 
 const MONE = BigNumber.from('1000000000000000000') //10**18
 
-export const FEE = 2500 // 0.25%
-export const TICK_SPACING = 2
-export const PROTOCOL_FEE = 5 // Corresponding to 20% of the entire fee (20% of 0.25% = 0.05%). The rest (0.20%) goes to LPs
-export const SHARES = [1, 2, 2] // DAO treasury: 0.01%, $VINU Buy & Burns: 0.02%, $VINUCHAIN Buy & Burns: 0.02%
-export const NATIVE_CURRENCY_LABEL = 'VC'
+const FEE = 2500 // 0.25%
+const TICK_SPACING = 2
+const PROTOCOL_FEE = 5 // Corresponding to 20% of the entire fee (20% of 0.25% = 0.05%). The rest (0.20%) goes to LPs
+const SHARES = [1, 2, 2] // DAO treasury: 0.01%, $VINU Buy & Burns: 0.02%, $VINUCHAIN Buy & Burns: 0.02%
+const NATIVE_CURRENCY_LABEL = 'VC'
 
 // Example thresholds and discounts
 // Keep in mind that VinuSwap fees are in hundredths of a bip (1/1e6), while
 // the discounts are in basis points (1/1e4)
-export const THRESHOLDS = [MONE.mul(1000), MONE.mul(10000), MONE.mul(100000), MONE.mul(1000000)]
+const THRESHOLDS = [MONE.mul(1000), MONE.mul(10000), MONE.mul(100000), MONE.mul(1000000)]
 // 1%, 2%, 3%, 4%
-export const DISCOUNTS = [100, 200, 300, 400]
-
-bn.config({ EXPONENTIAL_AT: 999999, DECIMAL_PLACES: 40 })
-export function encodePriceSqrt(ratio : BigNumber){
-  return BigNumber.from(
-    new bn(ratio.toString()).sqrt()
-      .multipliedBy(new bn(2).pow(96))
-      .integerValue(3)
-      .toString()
-  )
-}
+const DISCOUNTS = [100, 200, 300, 400]
 
 async function chainDeadline() {
     return (await ethers.provider.getBlock('latest')).timestamp + 1000000
 }
 
-export interface Deployment {
+interface Deployment {
     deployer: any
     token0Contract: any
     token1Contract: any
@@ -53,11 +44,10 @@ export interface Deployment {
     poolContract?: any
 }
 
-export async function basicSetup(useMockErc20s : boolean) {
+async function basicSetup() {
     const [deployer] = await ethers.getSigners()
 
-    const erc20ContractName = useMockErc20s ? 'MockERC20' : 'ERC20'
-    const erc20Blueprint = await hre.ethers.getContractFactory(erc20ContractName)
+    const erc20Blueprint = await hre.ethers.getContractFactory('MockERC20')
 
     let token0Contract = await erc20Blueprint.deploy()
     let token1Contract = await erc20Blueprint.deploy()
@@ -67,7 +57,6 @@ export async function basicSetup(useMockErc20s : boolean) {
     if (token0Contract.address.toLowerCase() > token1Contract.address.toLowerCase()) {
         [token0Contract, token1Contract] = [token1Contract, token0Contract]
     }
-    expect(token0Contract.address.toLowerCase() < token1Contract.address.toLowerCase(), 'token0 < token1').to.be.true
 
     await token0Contract.connect(deployer).mint(MONE.mul(MONE))
     await token1Contract.connect(deployer).mint(MONE.mul(MONE))
@@ -81,22 +70,17 @@ export async function basicSetup(useMockErc20s : boolean) {
     return { deployer, token0Contract, token1Contract, discountTokenContract, weth9Contract }
 }
 
-export async function deployCommonContracts(accounts, shares, discountToken : string, discountThresholds, discounts, WETH : string) {
+async function deployCommonContracts(accounts, shares, discountToken : string, discountThresholds, discounts, WETH : string, tieredDefault: boolean) {
     const [deployer] = await ethers.getSigners()
 
-    // 1. Deploy Controller
     const controllerContract = await (await hre.ethers.getContractFactory('Controller')).deploy(accounts, shares)
 
-    // 2. Deploy VinuSwapFactory
     const factoryContract = await (await hre.ethers.getContractFactory('VinuSwapFactory')).deploy()
 
-    // 3. Transfer ownership of VinuSwapFactory to Controller
     await factoryContract.connect(deployer).setOwner(controllerContract.address)
 
-    // 4. Deploy SwapRouter
     const routerContract = await (await hre.ethers.getContractFactory('SwapRouter')).deploy(factoryContract.address, WETH)
 
-    // 5. Deploy NFTDescriptor library + NonfungibleTokenPositionDescriptor
     const nftDescriptorLibraryContract = await (await hre.ethers.getContractFactory('NFTDescriptor')).deploy()
     const positionDescriptorBlueprint = await hre.ethers.getContractFactory('NonfungibleTokenPositionDescriptor', {
         libraries: {
@@ -108,14 +92,13 @@ export async function deployCommonContracts(accounts, shares, discountToken : st
         hre.ethers.utils.formatBytes32String(NATIVE_CURRENCY_LABEL)
     )
 
-    // 6. Deploy NonfungiblePositionManager
     const positionManagerContract = await (await hre.ethers.getContractFactory('NonfungiblePositionManager')).deploy(
         factoryContract.address,
         WETH,
         positionDescriptorContract.address
     )
 
-    // 7. Fee policy: NoDiscount + TieredDiscount behind OverridableFeeManager (live topology)
+    // Fee policy: NoDiscount + TieredDiscount behind OverridableFeeManager (live topology)
     const noDiscountContract = await (await hre.ethers.getContractFactory('NoDiscount')).deploy()
     const tieredDiscountContract = await (await hre.ethers.getContractFactory('TieredDiscount')).deploy(
         discountToken,
@@ -124,7 +107,6 @@ export async function deployCommonContracts(accounts, shares, discountToken : st
     )
     // Live topology: the OverridableFeeManager routes to NoDiscount by default; tiered
     // discounts are an explicit opt-in (VINUSWAP_DEFAULT_DISCOUNT=tiered), as in deploy_core.ts.
-    const tieredDefault = process.env.VINUSWAP_DEFAULT_DISCOUNT === 'tiered'
     const overridableFeeManagerContract = await (await hre.ethers.getContractFactory('OverridableFeeManager')).deploy(
         tieredDefault ? tieredDiscountContract.address : noDiscountContract.address
     )
@@ -143,7 +125,7 @@ export async function deployCommonContracts(accounts, shares, discountToken : st
     }
 }
 
-export async function deployPool (d : Deployment, fee, tickSpacing, feeManagerAddress : string, initialPrice) {
+async function deployPool (d : Deployment, fee, tickSpacing, feeManagerAddress : string, initialPrice) {
     // Controller.createPool creates AND initializes; a separate initialize() would revert 'AI'.
     const tx = await d.controllerContract.createPool(
         d.factoryContract.address, d.token0Contract.address, d.token1Contract.address, fee, tickSpacing, feeManagerAddress, initialPrice
@@ -160,7 +142,7 @@ export async function deployPool (d : Deployment, fee, tickSpacing, feeManagerAd
     return poolContract
 }
 
-export async function testContract (d : Deployment, minter, swapper, fee, controllerPayees) {
+async function testContract (d : Deployment, minter, swapper, fee, controllerPayees) {
     // 1. Mint a position, 2. swap, 3. collect LP fees, 4. collect protocol fees
     const { token0Contract, token1Contract, positionManagerContract, routerContract, controllerContract, poolContract, deployer } = d
 
@@ -223,19 +205,20 @@ export async function testContract (d : Deployment, minter, swapper, fee, contro
     expect(payeeBalances.some(b => b.gt(0)), 'protocol fees distributed').to.be.true
 
     console.log('Tested contracts.')
-    return payeeBalances
 }
 
 export async function deployAll() : Promise<Deployment> {
+    const tieredDefault = tieredByDefault() // before the first deploy
     const [, alice, bob, charlie, dan] = await ethers.getSigners()
     const payeeAddresses = [alice.address, bob.address, charlie.address]
 
-    const setup = await basicSetup(true)
+    const setup = await basicSetup()
     const common = await deployCommonContracts(
-        payeeAddresses, SHARES, setup.discountTokenContract.address, THRESHOLDS, DISCOUNTS, setup.weth9Contract.address
+        payeeAddresses, SHARES, setup.discountTokenContract.address, THRESHOLDS, DISCOUNTS, setup.weth9Contract.address,
+        tieredDefault
     )
     const d : Deployment = { ...setup, ...common }
-    d.poolContract = await deployPool(d, FEE, TICK_SPACING, common.overridableFeeManagerContract.address, encodePriceSqrt(BigNumber.from(2)))
+    d.poolContract = await deployPool(d, FEE, TICK_SPACING, common.overridableFeeManagerContract.address, encodePrice('2'))
     await setup.token0Contract.connect(setup.deployer).transfer(dan.address, MONE)
     await testContract(d, setup.deployer, dan, FEE, payeeAddresses)
     return d

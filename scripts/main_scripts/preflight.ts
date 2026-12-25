@@ -29,7 +29,7 @@ export const KNOWN_FACTORY_INIT_CODE_HASHES: Record<string, string> = {
 // Periphery artifacts that embed PoolAddress.POOL_INIT_CODE_HASH.
 const PERIPHERY_ARTIFACTS = ['SwapRouter', 'NonfungiblePositionManager', 'VinuSwapQuoter']
 
-export interface MutationRecord {
+interface MutationRecord {
     label: string
     to: string
     method: string
@@ -40,14 +40,14 @@ export interface MutationRecord {
     after: unknown
 }
 
-export interface DeployRecord {
+interface DeployRecord {
     address: string
     txHash: string
     blockNumber: number
     args: string[]
 }
 
-export interface DeploymentRecord {
+interface DeploymentRecord {
     network: string
     chainId: number
     signer: string
@@ -57,7 +57,6 @@ export interface DeploymentRecord {
 }
 
 export class Preflight {
-    readonly network: string
     readonly chainId: number
     readonly signer: Signer
     readonly signerAddress: string
@@ -65,7 +64,6 @@ export class Preflight {
     readonly recordPath: string
 
     private constructor(network: string, chainId: number, signer: Signer, signerAddress: string) {
-        this.network = network
         this.chainId = chainId
         this.signer = signer
         this.signerAddress = signerAddress
@@ -230,7 +228,7 @@ function serialize(value: unknown): string {
 }
 
 /// Drops the trailing CBOR metadata (its last two bytes encode its length).
-export function stripMetadata(bytecode: string): string {
+function stripMetadata(bytecode: string): string {
     const hex = bytecode.toLowerCase().replace(/^0x/, '')
     const cborLength = parseInt(hex.slice(-4), 16)
     const bodyLength = hex.length - (cborLength + 2) * 2
