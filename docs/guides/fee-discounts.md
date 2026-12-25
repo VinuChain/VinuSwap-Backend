@@ -209,7 +209,8 @@ const projection = projectAnnualSavings(10000, 20, 0.3, 3);
 Use `swapExactOutputSingle` from [Executing Swaps](swapping.md#exact-output-single). It quotes the input, caps it with a slippage limit and approves the router:
 
 ```javascript
-await swapExactOutputSingle(WVC, DISCOUNT_TOKEN, 3000, amountToBuy);
+// The live discount token is VINU, and its WVC pool has the 1% fee
+await swapExactOutputSingle(WVC, DISCOUNT_TOKEN, 10000, amountToBuy);
 ```
 
 ### Calculate Breakeven

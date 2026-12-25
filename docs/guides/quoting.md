@@ -177,7 +177,7 @@ async function findBestRoute(tokenIn, tokenOut, amountIn) {
                 gasEstimate
             });
         } catch (e) {
-            // No such pool, not enough liquidity, or an RPC failure
+            // No such pool, no liquidity, or an RPC failure
             lastError = e;
         }
     }
@@ -192,6 +192,8 @@ async function findBestRoute(tokenIn, tokenOut, amountIn) {
     return results;
 }
 ```
+
+A pool that runs out of liquidity partway does not make an exact-input quote fail. The quote then covers only [part of `amountIn`](../reference/periphery/quoter.md#partial-quotes).
 
 ### Compare Gas Costs
 
