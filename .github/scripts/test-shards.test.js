@@ -1,5 +1,5 @@
 // Unit tests for test-shards.js: the split (`assign`) and the coverage check the "Compile & test" job relies on
-// (`verify`). Run with `node --test .github/scripts/test-shards.test.js`; the Static checks job runs them on every PR.
+// (`verify`). Run with `node --test .github/scripts/test-shards.test.js`; shard 1's static checks run them on every PR.
 'use strict'
 
 const { test } = require('node:test')

@@ -18,7 +18,7 @@
 //
 // "Assigned" stands in for "ran" because `run` refuses to start unless package.json's test script is the single
 // Hardhat test command (see testScriptProblem): then the files appended to `npm test --` are exactly the files Mocha
-// loads. Unit tests: .github/scripts/test-shards.test.js (run in the Static checks job).
+// loads. Unit tests: .github/scripts/test-shards.test.js (run in shard 1's static checks).
 //
 // The split is longest-file-first onto the least-loaded shard, using the runtimes below (seconds, measured from CI
 // logs). They only balance the shards: a file missing from the table gets a default weight and still runs, so a

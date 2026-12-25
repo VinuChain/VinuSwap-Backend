@@ -112,8 +112,9 @@ describe('test SDK', function () {
         token0Contract = await erc20Blueprint.deploy()
         token1Contract = await erc20Blueprint.deploy()
 
-        // token1Contract.address is always greater than token0Contract.address
-        if (token0Contract.address > token1Contract.address) {
+        // token1Contract.address is always greater than token0Contract.address. Compare as numbers: checksummed
+        // addresses are mixed-case, so string order differs from the pool's order for some deploy nonces.
+        if (BigInt(token0Contract.address) > BigInt(token1Contract.address)) {
             [token0Contract, token1Contract] = [token1Contract, token0Contract]
         }
 
