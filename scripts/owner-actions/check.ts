@@ -277,13 +277,13 @@ async function td2() {
  * the OFM default (NoDiscount) and the Controller's default for the current factory (the OFM). Any
  * failed read aborts with exit 1 (fail-closed).
  */
-async function pools() {
+export async function pools(poolList = factoryPoolList) {
     if (process.env.PILOT_TD2_UNREFERENCED && !['yes', 'no'].includes(process.env.PILOT_TD2_UNREFERENCED)) throw new Error('PILOT_TD2_UNREFERENCED must be yes, no or unset')
     const strict = process.env.PILOT_TD2_UNREFERENCED === 'yes'
     if (strict) console.log('PILOT_TD2_UNREFERENCED=yes: no pool may route through TieredDiscount #2, approved pilot pools included (a table change would move their fees)')
     const head = await provider.getBlockNumber()
     // the same rules migration.ts and audit.ts apply (plan-constants poolGate)
-    const g = await poolGate(await factoryPoolList(head), strict)
+    const g = await poolGate(await poolList(head), strict)
     check(g.ofmDefault === ADDR.noDiscount, `OFM.defaultFeeManager() is NoDiscount (live: ${g.ofmDefault})`)
     console.log(`     ${g.current} current-factory pools and ${g.legacy} legacy-factory pools found from PoolCreated logs up to block ${head} (${FACTORY_CONTROLLERS.length} factories, each scan matching the factory's nonce; ${Object.values(KNOWN_POOLS.factories).flat().length} required from the block-${KNOWN_POOLS.block} baseline)`)
     for (const p of g.pilotOn) console.log(`     pilot ON: ${p}${PILOT_POOLS.includes(p) ? '' : ' (approved, not in this PILOT_POOLS selection)'}`)
@@ -293,10 +293,17 @@ async function pools() {
     else check(true, `every pinned-baseline pool found; Controller.defaultFeeManager(current factory) is the OFM and every other createStandardPool Controller's default is 0x0; every one of the ${g.current} current-factory pools routes through the OFM with override 0x0${g.pilotOn.length && !strict ? `, except ${g.pilotOn.length} pilot pool(s) on TieredDiscount #2` : ''}; none of the ${g.legacy} legacy pools references TieredDiscount #2 or has an OFM override`)
 }
 
-async function ownership(expect: 'pre' | 'progress' | 'post') {
+/** The chain reads of `ownership`, in the order it makes them (the tests pass synthetic ones). */
+export const ownershipReads = {
+    verifySafe: () => verifySafe(SAFE),
+    owner: (contract: string) => must(contract, ABI.ownable, 'owner'),
+    factoryOwner: (factory: string) => must(factory, ABI.factory, 'owner'),
+    unplanned: async () => eoaOwnedOutsidePlan(await provider.getBlockNumber()),
+}
+export async function ownership(expect: 'pre' | 'progress' | 'post', reads = ownershipReads) {
     const inv = require('../../docs/owner-actions/migration-inventory.json')
     const steps = require('../../docs/owner-actions/safe-tx-batch.json').eoaTransactions.steps
-    const { live, problems } = await verifySafe(SAFE)
+    const { live, problems } = await reads.verifySafe()
     check(problems.length === 0, `target Safe ${SAFE.address} matches the approved identity (proxy code, masterCopy, VERSION, ${SAFE.threshold}-of-${SAFE.owners.length} owners, no modules, no guard, fallback handler)${problems.length ? ': ' + problems.join('; ') : ''}`)
     check(inv.targetSafe.address === SAFE.address, `inventory was generated for ${inv.targetSafe.address}, this run targets ${SAFE.address}`)
     console.log(`Safe nonce ${live.nonce}`)
@@ -307,7 +314,7 @@ async function ownership(expect: 'pre' | 'progress' | 'post') {
         const decoded = ABI.ofm.parseTransaction({ data: s.data })
         check(decoded.name === 'transferOwnership' && decoded.args.newOwner === SAFE.address, `step ${s.step} calldata is transferOwnership(${decoded.args.newOwner})`)
         check(s.from === ADDR.deployer && s.value === '0', `step ${s.step} is sent by the deployer EOA with value 0`)
-        const o = await must(s.to, ABI.ownable, 'owner')
+        const o = await reads.owner(s.to)
         const state = o === SAFE.address ? 'SAFE' : o === ADDR.deployer ? 'EOA' : 'OTHER'
         states.push(state)
         const want = expect === 'pre' ? state === 'EOA' : expect === 'post' ? state === 'SAFE' : state !== 'OTHER'
@@ -320,9 +327,9 @@ async function ownership(expect: 'pre' | 'progress' | 'post') {
     const pairs = inv.factoriesControlledViaControllers.map((f: any) => [f.factory, f.owner] as [string, string])
     const pairProblems = factoryPairProblems(pairs)
     check(pairProblems.length === 0, `the inventory's ${pairs.length} factory → Controller pairs are exactly the ${FACTORY_CONTROLLERS.length} pinned in plan-constants.ts${pairProblems.length ? ': ' + pairProblems.join('; ') : ''}`)
-    for (const [f, c] of FACTORY_CONTROLLERS) check((await must(f, ABI.factory, 'owner')) === c, `factory ${f} still owned by its Controller ${c}`)
+    for (const [f, c] of FACTORY_CONTROLLERS) check((await reads.factoryOwner(f)) === c, `factory ${f} still owned by its Controller ${c}`)
     // live discovery: anything the EOA owns that the plan does not classify (created or received since the survey)
-    const unplanned = await eoaOwnedOutsidePlan(await provider.getBlockNumber())
+    const unplanned = await reads.unplanned()
     check(unplanned.length === 0, unplanned.length ? `the EOA owns contracts the plan does not classify: ${unplanned.map(u => `${u.address} (${u.how})`).join('; ')}` : 'the EOA owns no contract outside the plan (snapshot contracts, deployer nonces since the snapshot, ownership events since the snapshot block)')
 }
 
@@ -341,4 +348,4 @@ async function main() {
     if (failed) process.exit(1)
 }
 
-main().catch(e => { console.error(e); process.exit(1) })
+if (require.main === module) main().catch(e => { console.error(e); process.exit(1) })
