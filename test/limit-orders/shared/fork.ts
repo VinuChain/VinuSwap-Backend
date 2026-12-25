@@ -6,9 +6,13 @@
 import { ethers, network } from 'hardhat'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
+import { KEEPER_FEE, encodePath } from './fixture'
+import { Tx, sendExact } from './gas'
 
 export const RPC = process.env.VINUSWAP_RPC_URL || 'https://rpc.vinuchain.org'
 export const FORK_ENABLED = process.env.LO_FORK === '1'
+// A function, so that scripts outside mocha can import this file.
+export const describeFork = (title: string, fn: (this: Mocha.Suite) => void) => (FORK_ENABLED ? describe : describe.skip)(title, fn)
 
 export const LIVE = {
   ROUTER: '0x48f450475a8b501A7480C1Fd02935a7327F713Ad',
@@ -26,6 +30,14 @@ export const LIVE = {
 
 export const CHAIN_ID = 207
 
+export const VC = (n: number | string) => utils.parseEther(String(n))
+export const P1 = () => encodePath([LIVE.WVC, LIVE.USDT], [3000]) // single hop, USDT/WVC 0x2f50...
+export const P2 = () => encodePath([LIVE.USDT, LIVE.WVC, LIVE.VINU], [3000, 10000]) // two hops via WVC
+// Three hops through pools with live liquidity. VINU/VIR 0xd93f… has zero in-range liquidity on chain 207, so the
+// three-hop route runs VINU -> WVC -> USDT -> VIR.
+export const P3 = (vir: string) => encodePath([LIVE.VINU, LIVE.WVC, LIVE.USDT, vir], [10000, 3000, 3000])
+export const P_WVC_VINU = () => encodePath([LIVE.WVC, LIVE.VINU], [10000])
+
 export interface Upstream {
   number: number
   hash: string
@@ -40,9 +52,9 @@ export interface Rpc {
 }
 
 // Stops unless `rpc` reports chain id 207, so nothing measured elsewhere is attributed to chain 207.
-export async function requireChain207(rpc: Rpc, label = 'the upstream RPC') {
+async function requireChain207(rpc: Rpc) {
   const id = Number(await rpc.send('eth_chainId', []))
-  if (id !== CHAIN_ID) throw new ForkCheckError(`${label} reports chain id ${id}, not ${CHAIN_ID}`)
+  if (id !== CHAIN_ID) throw new ForkCheckError(`the upstream RPC reports chain id ${id}, not ${CHAIN_ID}`)
 }
 
 // The upstream chain-207 block to measure at: LO_FORK_BLOCK if set (an archive node is needed for anything older than
@@ -106,17 +118,18 @@ export async function unfork() {
   await network.provider.request({ method: 'hardhat_reset', params: [] })
 }
 
+export async function snapshot(): Promise<string> {
+  return network.provider.send('evm_snapshot', [])
+}
+
+export async function revert(id: string) {
+  await network.provider.send('evm_revert', [id])
+}
+
 export async function impersonate(addr: string, fund = utils.parseEther('100')): Promise<SignerWithAddress> {
   await network.provider.send('hardhat_impersonateAccount', [addr])
   await network.provider.send('hardhat_setBalance', [addr, utils.hexValue(fund)])
   return ethers.getSigner(addr)
-}
-
-export function path(tokens: string[], fees: number[]): string {
-  return utils.solidityPack(
-    tokens.flatMap((_, i) => (i < fees.length ? ['address', 'uint24'] : ['address'])),
-    tokens.flatMap((t, i) => (i < fees.length ? [t, fees[i]] : [t]))
-  ).toLowerCase()
 }
 
 export interface Live {
@@ -139,7 +152,7 @@ export interface Live {
 // and makes a plain fill revert EscrowViolation (T18), so the ordinary measurements start from a clean router whatever
 // the upstream block holds. `routerVcAtFork` records what it held (freshLive passes it on, and the gas report records
 // and renders it per row); the T18 scenarios put VC back explicitly.
-export async function liveStack(): Promise<Live> {
+async function liveStack(): Promise<Live> {
   const [owner, trader, keeper, stranger, ...others] = await ethers.getSigners()
   const routerVcAtFork = await ethers.provider.getBalance(LIVE.ROUTER)
   await network.provider.send('hardhat_setBalance', [LIVE.ROUTER, '0x0'])
@@ -176,4 +189,32 @@ export async function quote(l: Live, who: SignerWithAddress, p: string, tokenIn:
   const out = await l.router.connect(who).callStatic.exactInput({ path: p, recipient: who.address, deadline: (await now()) + 600, amountIn, amountOutMinimum: 0 })
   await token.connect(who).approve(l.router.address, 0)
   return out
+}
+
+// The placeOrder transaction of `p` from `from`, which first approves exactly amountIn for ERC-20 input.
+export async function placeTx(l: Live, p: any, from: SignerWithAddress): Promise<Tx> {
+  const value = p.nativeIn ? BigNumber.from(p.amountIn).add(p.keeperFee) : BigNumber.from(p.keeperFee)
+  if (!p.nativeIn) {
+    const t = await ethers.getContractAt('LOTestToken', p.tokenIn)
+    await (await t.connect(from).approve(l.settlement.address, p.amountIn)).wait()
+  }
+  return { from: from.address, to: l.settlement.address, data: l.settlement.interface.encodeFunctionData('placeOrder', [p]), value }
+}
+
+// Places `p` from `from` and returns the order id.
+export async function placeLive(l: Live, p: any, from: SignerWithAddress): Promise<BigNumber> {
+  const id = await l.settlement.nextOrderId()
+  const { hash, status } = await sendExact(await placeTx(l, p, from), 1_000_000)
+  if (status !== 1) throw new Error(`placeOrder reverted: ${hash}`)
+  return id
+}
+
+// Places a native-VC order from the trader selling `vc` VC for USDT at `limitPercent`% of the current quote.
+export async function nativeOrder(l: Live, vc: BigNumber, overrides: any = {}, limitPercent = 95) {
+  const q = await quote(l, l.others[8], P1(), LIVE.WVC, vc)
+  const p = {
+    tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient: l.trader.address, amountIn: vc, minAmountOut: q.mul(limitPercent).div(100),
+    minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await now()) + 86400, nativeIn: true, ...overrides,
+  }
+  return { id: await placeLive(l, p, l.trader), p }
 }

@@ -13,7 +13,8 @@
 import fs from 'fs'
 import { ethers, network } from 'hardhat'
 import { utils } from 'ethers'
-import { CHAIN_ID, LIVE, RPC, forkAt, path, upstreamBlock } from '../../test/limit-orders/shared/fork'
+import { CHAIN_ID, LIVE, RPC, forkAt, upstreamBlock } from '../../test/limit-orders/shared/fork'
+import { encodePath } from '../../test/limit-orders/shared/fixture'
 import { lowestBy, probe } from '../../test/limit-orders/shared/gas'
 
 const FROM = LIVE.DEPLOYER_EOA // any account holding a little VC; eth_call needs no signature
@@ -34,8 +35,8 @@ async function main() {
   const router = await ethers.getContractAt('SwapRouter', LIVE.ROUTER)
   const value = utils.parseEther('0.01')
   const cases = [
-    { name: 'router exactInput VC->USDT (1 hop), native VC', path: path([LIVE.WVC, LIVE.USDT], [3000]) },
-    { name: 'router exactInput VC->VINU (1 hop, fee 10000), native VC', path: path([LIVE.WVC, LIVE.VINU], [10000]) },
+    { name: 'router exactInput VC->USDT (1 hop), native VC', path: encodePath([LIVE.WVC, LIVE.USDT], [3000]) },
+    { name: 'router exactInput VC->VINU (1 hop, fee 10000), native VC', path: encodePath([LIVE.WVC, LIVE.VINU], [10000]) },
   ]
   const txs: { name: string; to?: string; data: string; value: typeof value }[] = cases.map((c) => ({
     name: c.name,

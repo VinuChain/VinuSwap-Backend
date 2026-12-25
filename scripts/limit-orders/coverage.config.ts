@@ -21,7 +21,8 @@ subtask(TASK_COMPILE_SOLIDITY_GET_COMPILATION_JOB_FOR_FILE).setAction(async (arg
   if (!original) original = JSON.parse(JSON.stringify(hre.config.solidity))
   const job = await runSuper(args)
   const sourceName: string = args.file.sourceName
-  if (typeof job !== 'object' || job === null || sourceName.startsWith('contracts/limit-orders/')) return job
+  // Hardhat returns a failed job as { reason, file }: pass it on, so its own compile error is reported.
+  if ('reason' in job || sourceName.startsWith('contracts/limit-orders/')) return job
   const key = original.overrides[sourceName] ? `override:${sourceName}` : `compiler:${job.solidityConfig.version}`
   if (!restored.has(key)) {
     const cfg = original.overrides[sourceName] ?? original.compilers.find((c: any) => c.version === job.solidityConfig.version)
@@ -32,4 +33,4 @@ subtask(TASK_COMPILE_SOLIDITY_GET_COMPILATION_JOB_FOR_FILE).setAction(async (arg
   return job
 })
 
-export default { ...base, paths: { ...(base as any).paths, root: path.join(__dirname, '../..') } }
+export default { ...base, paths: { root: path.join(__dirname, '../..') } }

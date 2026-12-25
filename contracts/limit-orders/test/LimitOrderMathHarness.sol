@@ -23,8 +23,7 @@ contract LimitOrderMathHarness {
         uint128 fee;
     }
 
-    /// @notice LimitOrderMath on a batch of fill points, for a differential check against an off-chain model.
-    ///         req and fee are computed only for legal fills (fee needs fillIn <= rem).
+    /// @notice req and fee are computed only for legal fills (fee needs fillIn <= rem).
     function evaluate(Case[] calldata cases) external pure returns (Result[] memory out) {
         out = new Result[](cases.length);
         for (uint256 i = 0; i < cases.length; ++i) {
@@ -36,16 +35,5 @@ contract LimitOrderMathHarness {
                 out[i].fee = LimitOrderMath.fee(c.keeperFee, c.keeperFeePaid, c.amountIn, c.rem, c.fillIn);
             }
         }
-    }
-
-    /// @notice The Python model's explicit legality cases.
-    function explicitCases() external pure returns (bool) {
-        require(!LimitOrderMath.isLegalFill(100, 0, 50), "all-or-nothing forbids partial");
-        require(!LimitOrderMath.isLegalFill(100, 30, 20), "below minFillIn");
-        require(!LimitOrderMath.isLegalFill(100, 30, 80), "leaves dust 20 < 30");
-        require(LimitOrderMath.isLegalFill(30, 30, 30), "final remainder equal to minFillIn");
-        require(!LimitOrderMath.isLegalFill(100, 30, 0), "zero fill");
-        require(!LimitOrderMath.isLegalFill(100, 30, 101), "more than remaining");
-        return true;
     }
 }

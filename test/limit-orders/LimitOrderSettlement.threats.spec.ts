@@ -2,25 +2,20 @@
 // The chain-207 fork versions live in LimitOrderSettlement.fork.spec.ts; the payout cases (T10) in payout.spec.ts.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { loadFixture } from '@nomicfoundation/hardhat-network-helpers'
+import { loadFixture, time } from '@nomicfoundation/hardhat-network-helpers'
+import { anyUint } from '@nomicfoundation/hardhat-chai-matchers/withArgs'
 import { BigNumber, Contract, constants, utils } from 'ethers'
 import {
   E18,
   Stack,
+  Status,
   createPool,
   defaultParams,
   deployStack,
   encodePath,
-  latestTimestamp,
+  errorSelector,
   place,
 } from './shared/fixture'
-
-const Status = { None: 0, Open: 1, Filled: 2, Cancelled: 3, Expired: 4 }
-
-async function errorSelector(name: string): Promise<string> {
-  const f = await ethers.getContractFactory('LimitOrderSettlement')
-  return f.interface.getSighash(f.interface.getError(name))
-}
 
 async function escrowIntact(s: Stack, token: Contract) {
   const held = await token.balanceOf(s.settlement.address)
@@ -41,7 +36,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
 
     it('blocks re-entry from a hooked input token during fill, cancel and placement (nonReentrant)', async () => {
       const s = await loadFixture(hookStack)
-      const reentrant = await errorSelector('ReentrancyGuardReentrantCall')
+      const reentrant = errorSelector(s.settlement, 'ReentrancyGuardReentrantCall')
       const p = await defaultParams(s, { tokenIn: s.hook.address, minAmountOut: 1 })
       await place(s, p)
       await place(s, p)
@@ -63,7 +58,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
       expect(await s.hook.lastHookOk()).to.equal(false)
       expect((await s.hook.lastHookReturn()).slice(0, 10)).to.equal(reentrant)
       expect(await s.settlement.statusOf(3)).to.equal(Status.Open)
-      // During fill(1) of a fresh order, the hook tries placeOrder.
+      // During fill(4) of a fresh order, the hook tries placeOrder.
       await place(s, p)
       await s.hook.setHook(s.settlement.address, s.settlement.interface.encodeFunctionData('placeOrder', [p]))
       await s.settlement.connect(s.keeper).fill(4, E18, path)
@@ -77,7 +72,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
     it('a malicious intermediate token can neither re-enter nor pull other orders\' escrow', async () => {
       const s = await loadFixture(hookStack)
       await createPool(s, s.tokenA, s.hook)
-      const reentrant = await errorSelector('ReentrancyGuardReentrantCall')
+      const reentrant = errorSelector(s.settlement, 'ReentrancyGuardReentrantCall')
       const p = await defaultParams(s, { minAmountOut: 1 })
       await place(s, p)
       await place(s, p)
@@ -148,9 +143,9 @@ describe('LimitOrderSettlement threats (§10)', function () {
     async function hostileStack() {
       const s = await deployStack()
       const hostile = await (await ethers.getContractFactory('LOHostileToken')).deploy()
-      const poolIn = await createPool(s, hostile, s.tokenB) // hostile as tokenIn
+      await createPool(s, hostile, s.tokenB) // hostile as tokenIn
       const poolOut = await createPool(s, s.tokenA, hostile) // hostile as tokenOut
-      return { ...s, hostile, poolIn, poolOut }
+      return { ...s, hostile, poolOut }
     }
     const pathIn = (s: any) => encodePath([s.hostile.address, s.tokenB.address])
     const pathOut = (s: any) => encodePath([s.tokenA.address, s.hostile.address])
@@ -263,7 +258,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
         s.router.connect(s.stranger).exactInput({
           path,
           recipient: s.stranger.address,
-          deadline: (await latestTimestamp()) + 100,
+          deadline: (await time.latest()) + 100,
           amountIn: amount,
           amountOutMinimum: 0,
         })
@@ -495,13 +490,13 @@ describe('LimitOrderSettlement threats (§10)', function () {
   describe('T19 hostile fee manager on the fee path', () => {
     it('a reverting fee manager blocks fills on that pool but cancel still works', async () => {
       const s = await loadFixture(deployStack)
-      const bad = await (await ethers.getContractFactory('LORevertingFeeManager')).deploy()
+      const bad = await (await ethers.getContractFactory('RevertingFee')).deploy()
       // Minting liquidity does not call the fee manager, so the pool exists and holds liquidity; swaps revert.
       const pool = await createPool(s, s.tokenA, s.tokenB, { feeManager: bad.address, liquidity: E18.mul(100) })
       expect(await pool.liquidity()).to.be.gt(0)
       await place(s, await defaultParams(s, { minAmountOut: 1 }))
       await expect(s.settlement.connect(s.keeper).fill(1, E18, encodePath([s.tokenA.address, s.tokenB.address])))
-        .to.be.revertedWith('fee manager down')
+        .to.be.revertedWith('RevertingFee')
       await expect(s.settlement.connect(s.trader).cancelOrder(1)).to.emit(s.settlement, 'OrderCancelled')
       expect(await s.tokenA.balanceOf(s.trader.address)).to.equal(E18)
     })
@@ -516,7 +511,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
       await s.settlement.connect(s.keeper).fill(1, E18, encodePath([s.tokenA.address, s.tokenB.address]))
       expect(await fm.attempted()).to.equal(true)
       expect(await fm.lastOk()).to.equal(false)
-      expect((await fm.lastReturn()).slice(0, 10)).to.equal(await errorSelector('ReentrancyGuardReentrantCall'))
+      expect((await fm.lastReturn()).slice(0, 10)).to.equal(errorSelector(s.settlement, 'ReentrancyGuardReentrantCall'))
       expect(await s.settlement.statusOf(2)).to.equal(Status.Open)
       expect(await s.tokenA.balanceOf(s.settlement.address)).to.equal(E18)
       await escrowIntact(s, s.tokenA)
@@ -558,7 +553,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
         const before = await s.tokenB.balanceOf(s.trader.address)
         const fwdBefore = await ethers.provider.getBalance(s.forwarder.address)
         const tx = await s.forwarder.connect(eoa).exec(s.settlement.address, call)
-        await expect(tx).to.emit(s.settlement, 'OrderFilled').withArgs(1, s.forwarder.address, E18, (x: any) => true, p.keeperFee, 0)
+        await expect(tx).to.emit(s.settlement, 'OrderFilled').withArgs(1, s.forwarder.address, E18, anyUint, p.keeperFee, 0)
         const out = (await s.tokenB.balanceOf(s.trader.address)).sub(before)
         const fee = (await ethers.provider.getBalance(s.forwarder.address)).sub(fwdBefore)
         await network.provider.send('evm_revert', [snap])
@@ -580,7 +575,7 @@ describe('LimitOrderSettlement threats (§10)', function () {
       const fillBy = async (who: any) => {
         const snap = await network.provider.send('evm_snapshot', [])
         const before = await s.tokenB.balanceOf(s.trader.address)
-        await expect(s.settlement.connect(who).fill(1, E18, path)).to.emit(s.settlement, 'OrderFilled').withArgs(1, who.address, E18, (x: any) => true, p.keeperFee, 0)
+        await expect(s.settlement.connect(who).fill(1, E18, path)).to.emit(s.settlement, 'OrderFilled').withArgs(1, who.address, E18, anyUint, p.keeperFee, 0)
         const out = (await s.tokenB.balanceOf(s.trader.address)).sub(before)
         await network.provider.send('evm_revert', [snap])
         return out

@@ -3,10 +3,7 @@
 // gas-report-md.js runs them before rendering. So a failed, retried-away or --grep-filtered run can never drop a case
 // (for example the lowest-spare payout) from the published figures, and the report can never state something its
 // numbers contradict. The expected cases, with each fill's hop count and synthetic status, are in report-cases.json.
-const fs = require('fs')
-const path = require('path')
-
-const CASES = JSON.parse(fs.readFileSync(path.join(__dirname, 'report-cases.json'), 'utf8'))
+const CASES = require('./report-cases.json')
 
 // Spec §5.9: the settlement keeps at least this much gas when a payout returns.
 const MIN_SPARE = 10_000
@@ -146,4 +143,4 @@ function parityProblems(parity) {
   return problems
 }
 
-module.exports = { CASES, MIN_SPARE, caseProblems, chargedGas, deriveConstants, fillGas, gasProblems, keeperLimit, parityProblems, payoutProblems }
+module.exports = { caseProblems, chargedGas, deriveConstants, fillGas, gasProblems, keeperLimit, parityProblems, payoutProblems }

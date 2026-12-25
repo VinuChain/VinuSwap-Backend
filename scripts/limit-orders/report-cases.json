@@ -1,5 +1,5 @@
 {
-  "comment": "The complete case sets of the three gas-report measurement files, with each fill's hop count and whether its token is synthetic (a test token, measured on a local pool with no upstream block). The spec hooks write a report only when every test in their suites passed and the rows match these exactly, scripts/limit-orders/write-report.js publishes a report only from a successful run, and scripts/limit-orders/gas-report-md.js refuses to render from files that do not match (scripts/limit-orders/report-check.js). Change this file together with the code that produces the cases.",
+  "comment": "Complete case sets of the gas-report files, checked by report-check.js. Change together with the code that produces the cases.",
   "payout": [
     "cancel/ERC-20/expensive-balanceOf-burner",
     "cancel/ERC-20/reject",

@@ -2,10 +2,10 @@
 // that costs more is priced by the floor's `charged` term, from its own estimate. These cases use a token whose
 // balanceOf burns gas, so a one-hop fill reaches the capped limit L = MAX_FILL_GAS = 1,000,000.
 import { expect } from 'chai'
-import { ethers, network } from 'hardhat'
+import { ethers } from 'hardhat'
 import { BigNumber, utils } from 'ethers'
-import { createPool, defaultParams, deployStack, encodePath, place } from './shared/fixture'
-import { Tx, charged, executedGas, keeperLimit, lowestPassingGas } from './shared/gas'
+import { Status, createPool, defaultParams, deployStack, encodePath, place } from './shared/fixture'
+import { Tx, charged, executedGas, keeperLimit, lowestPassingGas, sendExact } from './shared/gas'
 import report from '../../docs/limit-orders/gas-report.json'
 
 const MAX_FILL_GAS = 1_000_000
@@ -38,7 +38,7 @@ async function expensiveStack(burn: number) {
 describe('LimitOrderSettlement keeper fee floor for expensive tokens (§8.1)', function () {
   this.timeout(300_000)
 
-  it('charged() and keeperLimit() match hand-computed §8.1 vectors, and every committed gas-report row satisfies them', () => {
+  it('charged() and keeperLimit() match hand-computed §8.1 vectors', () => {
     // charged = x + floor((L - x) / 10), worked by hand.
     expect(charged(762_551, 1_000_000)).to.equal(786_295) // 762,551 + floor(237,449 / 10) = 762,551 + 23,744
     expect(charged(100, 100)).to.equal(100)
@@ -51,16 +51,6 @@ describe('LimitOrderSettlement keeper fee floor for expensive tokens (§8.1)', f
     expect(keeperLimit(799_999)).to.equal(999_999) // ceil(999,998.75)
     expect(keeperLimit(800_000)).to.equal(1_000_000)
     expect(keeperLimit(800_001)).to.equal(1_000_000) // capped
-    // The committed rows, checked in integer arithmetic independent of the helpers.
-    for (const f of report.fills) {
-      const x = BigInt(f.x)
-      const L = BigInt(f.L)
-      expect(BigInt(f.charged), `${f.name}: charged`).to.equal(x + (L - x) / 10n)
-      const est = BigInt(f.est)
-      const ceil125 = (est * 125n + 99n) / 100n
-      expect(BigInt(f.L), `${f.name}: L`).to.equal(ceil125 < 1_000_000n ? ceil125 : 1_000_000n)
-      expect(BigInt(f.slack), `${f.name}: slack`).to.equal(est - x)
-    }
   })
 
   it('prices a capped fill by its charged gas, so a fee at the floor covers the keeper and the FILL_GAS baseline would not', async () => {
@@ -82,7 +72,7 @@ describe('LimitOrderSettlement keeper fee floor for expensive tokens (§8.1)', f
     const before = await ethers.provider.getBalance(s.keeper.address)
     const sent = await s.keeper.sendTransaction({ to: tx.to, data: tx.data, gasLimit: f.L, gasPrice: GAS_PRICE })
     const r = await sent.wait()
-    expect(await s.settlement.statusOf(id)).to.equal(2) // Filled
+    expect(await s.settlement.statusOf(id)).to.equal(Status.Filled)
 
     // The keeper is never paid below cost: the fee covers chain 207's charged gas (x from the trace, the 10% penalty
     // on the unused limit, no refunds), and the keeper's VC balance on this network did not fall.
@@ -110,16 +100,13 @@ describe('LimitOrderSettlement keeper fee floor for expensive tokens (§8.1)', f
     const escrowedVC = await s.settlement.escrowedNative()
     const out = await exp.balanceOf(s.trader.address)
     const keeperVC = await ethers.provider.getBalance(s.keeper.address)
-    // Hardhat mines the reverted transaction and reports its hash in the error.
-    const hash: string = await network.provider
-      .send('eth_sendTransaction', [{ ...tx, gas: utils.hexValue(L), gasPrice: utils.hexValue(GAS_PRICE) }])
-      .catch((e: any) => e?.data?.txHash ?? e?.transactionHash)
+    const { hash, status } = await sendExact({ ...tx, gasPrice: utils.hexValue(GAS_PRICE) }, L)
+    expect(status, 'out of gas: the whole fill reverts').to.equal(0)
     const r = await ethers.provider.getTransactionReceipt(hash)
-    expect(r.status, 'out of gas: the whole fill reverts').to.equal(0)
 
     // Nothing settled: the order, the escrow and the recipient are untouched, and the keeper received no fee (it only
     // paid for the reverted transaction).
-    expect(await s.settlement.statusOf(id)).to.equal(1) // Open
+    expect(await s.settlement.statusOf(id)).to.equal(Status.Open)
     expect(await s.settlement.getOrder(id)).to.deep.equal(orderBefore)
     expect(await s.settlement.remainingIn(id)).to.equal(utils.parseEther('1'))
     expect(await s.settlement.escrowedToken(s.tokenA.address)).to.equal(escrowed)
