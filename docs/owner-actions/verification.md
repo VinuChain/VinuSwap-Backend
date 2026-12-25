@@ -166,8 +166,8 @@ source tree, and that tree includes the pool sources.
 | Factory | Live embedded pool metadata hash | Built (`cfba163` / `d6e3f1e`) | keccak(pool init code), live | keccak(pool init code), built |
 |---|---|---|---|---|
 | `0xd74d…3EEe` (current) | `a4aaf5fc5adb6922ca8379647454b1488274444ca220f6f78ee48818dfa75a6a` | `ce742a13acb2a0dbe7c8e6a2571099e5e0abb22dffd0a10b1f638b332aef395e` | `0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e` | `0xabbbd0d15b71abfbaad4b7a124f1070d10b298946137a0f9178c1a8d09b9ea3f` |
-| `0x822F…5939` (legacy 1) | differs (see `results.json`) | same as above | `0x21129fe2f5e0814a1bf0c6f700d9bdb92a673e24e7e0ca8d2ac85eb94362052e` | `0xabbb…ea3f` |
-| `0x9070…54C5` (legacy 2) | differs | same as above | `0x874bcfe44dae21f829cadfec2e5f9ad62e3b7c1f3a8d32f3c244a297fe608164` | `0xabbb…ea3f` |
+| `0x822F…5939` (legacy 1) | `4ac5a4fd6d8f952f5d76d5ddcf86a455d9e7f596331b407a148d95404f049f05` | same as above | `0x21129fe2f5e0814a1bf0c6f700d9bdb92a673e24e7e0ca8d2ac85eb94362052e` | `0xabbb…ea3f` |
+| `0x9070…54C5` (legacy 2) | `7c524fb1ec67c995f675620defbf9e9f89be1e94f54eefca64170fd6593f963d` | same as above | `0x874bcfe44dae21f829cadfec2e5f9ad62e3b7c1f3a8d32f3c244a297fe608164` | `0xabbb…ea3f` |
 
 This is why each generation's pools sit at addresses that only that generation's
 periphery can derive. It also explains the `0xabbb…` "local build" value in

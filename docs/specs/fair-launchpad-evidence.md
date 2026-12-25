@@ -66,8 +66,6 @@ const I = new ethers.utils.Interface([
   'function getThreshold() view returns (uint256)',
   'function VERSION() view returns (string)',
   'function nonce() view returns (uint256)',
-  'function transferOwnership(address)',
-  'function acceptOwnership()',
   'function pendingOwner() view returns (address)',
 ]);
 async function call(to, fn, args = [], from) {
@@ -141,10 +139,9 @@ let BLOCK;
   // vc_getRules takes an epoch, not a block, so this reads the current epoch's rules
   const rules = await p.send('vc_getRules', ['latest']);
   console.log('[current epoch] vc_getRules MaxBlockGas', rules.Blocks.MaxBlockGas, 'MaxEventGas', rules.Economy.Gas.MaxEventGas, 'Upgrades.Shanghai', rules.Upgrades.Shanghai);
-  const cs = new ethers.utils.Interface(['function createStandardPool(address,address,address,uint24,uint160) returns (address)']);
   for (let k = 0; k < 3; k++) {
     const a = ethers.Wallet.createRandom().address, c = ethers.Wallet.createRandom().address;
-    const g = ethers.BigNumber.from(await p.send('eth_estimateGas', [{ from: rnd, to: A.controller, data: cs.encodeFunctionData('createStandardPool', [A.factory, a, c, 10000, price1]) }, ethers.utils.hexValue(BLOCK)]));
+    const g = ethers.BigNumber.from(await p.send('eth_estimateGas', [{ from: rnd, to: A.controller, data: I.encodeFunctionData('createStandardPool', [A.factory, a, c, 10000, price1]) }, ethers.utils.hexValue(BLOCK)]));
     console.log('estimateGas createStandardPool(new,new,10000) from random', g.toString(), '(an estimate; corroboration only)');
   }
   const poolCode = await p.getCode('0x5174703D6Ae67c044459bC41E55019A03b52B9cC', BLOCK);
@@ -190,10 +187,7 @@ no block, and the latest-block read selects this block; every other contract,
 storage, code and gas-estimate read is pinned to it. The pool address a
 simulated `createStandardPool` returns differs between runs, because each run
 uses fresh random token addresses, and the `eth_estimateGas` figures are only
-corroboration: section 5.5's bound rests on the pool's runtime size. Earlier
-runs, at blocks 15,716,285, 15,716,879, 15,717,147 and 15,720,162, read the
-same configuration values with earlier versions of the script; the file keeps
-only this one.
+corroboration: section 5.5's bound rests on the pool's runtime size.
 
 ```text
 self-test: 10 and 12 words refused, 11 accepted

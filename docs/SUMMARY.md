@@ -33,6 +33,8 @@
 * [VinuSwapQuoter](reference/periphery/quoter.md)
 * [NonfungibleTokenPositionDescriptor](reference/periphery/position-descriptor.md)
 * [Limit-Order Settlement (spec)](limit-orders/limit-order-settlement.md)
+  * [Gas Report](limit-orders/gas-report.md)
+  * [Coverage Report](limit-orders/coverage-report.md)
 
 ## Fee Management
 
