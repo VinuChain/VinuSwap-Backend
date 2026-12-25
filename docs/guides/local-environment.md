@@ -199,26 +199,6 @@ npx hardhat clean
 npx hardhat compile
 ```
 
-## IDE Setup
-
-### VS Code
-
-Recommended extensions:
-- Solidity (Juan Blanco)
-- Hardhat Solidity
-- ESLint
-- Prettier
-
-Settings (`.vscode/settings.json`):
-
-```json
-{
-  "solidity.packageDefaultDependenciesContractsDirectory": "contracts",
-  "solidity.packageDefaultDependenciesDirectory": "node_modules",
-  "editor.formatOnSave": true
-}
-```
-
 ## Next Steps
 
 - [Executing Swaps](swapping.md) - Implement token swaps

@@ -56,7 +56,8 @@ hashes and the legacy sets are recorded in
 ## Live state (VinuChain 207, block 14680456, 2026-08-27)
 
 Read-only `eth_call` snapshot. Re-read before acting; nothing below is enforced
-by the contracts.
+by the contracts. For the later survey of every pool, with its fee manager and
+override, see [`state-snapshot.json`](owner-actions/state-snapshot.json).
 
 | Item | Live value |
 |------|-----------|
@@ -77,12 +78,9 @@ Running `scripts/main_scripts/set_default_discount_fee_manager.ts` against this
 state would flip every current pool from NoDiscount to the 5–75% tier table
 above. It changes live economics and requires explicit confirmation.
 
-**Owner decision item.** A second, unreferenced `TieredDiscount` exists at
-`0xE86FA507cb7E4E16DA7377baf70845D0016F65E3` (deployer nonce 258, deployed with
-the current generation; `token()` = VINU, owned by the same EOA, first tier
-1e29 wei → 5%). No script, doc or fee manager points at it. Decide whether it
-is the intended policy contract for the current generation or dead weight, and
-record the decision here; until then, `set_default_discount_fee_manager.ts`
+A second `TieredDiscount`, `0xE86FA507cb7E4E16DA7377baf70845D0016F65E3`, is the one
+the [discount pilot](owner-actions/discount-pilot.md) will use. No pool routes
+through it until the pilot is on. `set_default_discount_fee_manager.ts` still
 defaults to `0x5881…579E`.
 
 ## What each owner can do
