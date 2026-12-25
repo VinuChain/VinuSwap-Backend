@@ -221,6 +221,23 @@ test('tracerRequested loads hardhat-tracer only for its flags and tasks, never f
   }
 })
 
+// The "Compile & test" job checks out only .github/scripts (sparse checkout) and runs verify there.
+test('verify runs from a checkout of .github/scripts alone', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-shards-sparse-'))
+  try {
+    fs.cpSync(__dirname, path.join(dir, '.github', 'scripts'), { recursive: true })
+    const reports = path.join(dir, 'reports')
+    fs.mkdirSync(reports)
+    goodReports().forEach((r, i) => fs.writeFileSync(path.join(reports, `r${i}.json`), JSON.stringify(r)))
+    const env = { ...process.env }
+    delete env.GITHUB_STEP_SUMMARY
+    const r = require('child_process').spawnSync(process.execPath, [path.join(dir, '.github', 'scripts', 'test-shards.js'), 'verify', reports], { encoding: 'utf8', env })
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('parseShardCount rejects anything but a positive integer', () => {
   assert.equal(parseShardCount('5'), 5)
   for (const bad of ['0', '-1', '2.5', 'abc', '']) assert.throws(() => parseShardCount(bad), /bad shard count/)

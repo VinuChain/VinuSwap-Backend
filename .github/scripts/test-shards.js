@@ -34,7 +34,6 @@ const fs = require('fs')
 const path = require('path')
 const { spawn } = require('child_process')
 const os = require('os')
-const { TRACER_FLAGS } = require('../../scripts/tracer-request')
 
 const WEIGHTS = {
   // Median seconds per file over three single-job runs of the whole suite without hardhat-tracer (#121): jobs
@@ -134,6 +133,8 @@ const TEST_SCRIPT_RE = /^node scripts\/run_hardhat_with_ts_node_files\.js test(?
 // plugin wasn't loaded, so verify catches it however it got loaded.
 function testScriptProblem(script) {
   if (typeof script === 'string' && TEST_SCRIPT_RE.test(script.trim())) {
+    // Required here, not at the top: the "Compile & test" job checks out only .github/scripts to run verify.
+    const { TRACER_FLAGS } = require('../../scripts/tracer-request')
     const flags = script.trim().split(/\s+/).filter((a) => TRACER_FLAGS.includes(a.split('=')[0]))
     if (flags.length === 0) return null
     return `package.json "test" is ${JSON.stringify(script)}; ${flags.join(' ')} would load hardhat-tracer, and the ` +
