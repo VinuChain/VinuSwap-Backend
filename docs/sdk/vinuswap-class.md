@@ -180,7 +180,8 @@ console.log('Expected output:', amountOut);
 
 ### swapExactInput
 
-Swaps an exact input amount for a minimum output (requires signer).
+Swaps an exact input amount for a minimum output (requires signer). Approve the router
+to spend `amountIn` of `tokenIn` first.
 
 ```typescript
 async swapExactInput(
@@ -223,7 +224,8 @@ Returns the required input amount as a string.
 
 ### swapExactOutput
 
-Swaps up to a maximum input for an exact output amount (requires signer).
+Swaps up to a maximum input for an exact output amount (requires signer). Approve the
+router to spend `amountInMaximum` of `tokenIn` first.
 
 ```typescript
 async swapExactOutput(
@@ -289,7 +291,8 @@ Gets the price range bounds of a position.
 async positionPriceBounds(nftId: BigNumberish): Promise<[string, string]>
 ```
 
-Returns `[lowerPriceBound, upperPriceBound]` as strings.
+Returns `[lowerPriceBound, upperPriceBound]` as strings, in token1 per token0. They are
+adjusted for token decimals, unlike `price()` and the ratios `mint` takes.
 
 ### positionTokensOwed
 
@@ -522,7 +525,13 @@ console.log('Expected output:', expectedOutput);
 // 4. Calculate slippage (0.5%)
 const minOut = BigNumber.from(expectedOutput).mul(9950).div(10000);
 
-// 5. Execute swap
+// 5. Approve the router to pull the input token (WVC is token1)
+await (await connected.token1Contract.approve(
+    connected.router.address,
+    ethers.utils.parseEther('1')
+)).wait();
+
+// 6. Execute swap
 const deadline = new Date(Date.now() + 30 * 60 * 1000);
 const tx = await connected.swapExactInput(
     WVC_ADDRESS,

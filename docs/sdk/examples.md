@@ -41,7 +41,13 @@ async function getSDK() {
 }
 ```
 
+The prices and ranges below are illustrative. Read `sdk.price()` before you choose a
+limit or a range: a price limit on the wrong side of the current price reverts with
+`SPL`, and a range that excludes it takes only one of the two tokens.
+
 ## Swap Examples
+
+The router pulls the input token, so each example approves it first. WVC is token1.
 
 ### Simple Swap
 
@@ -60,6 +66,8 @@ async function simpleSwap() {
 
     // Calculate minimum with 0.5% slippage
     const minOut = amountOut.mul(9950).div(10000);
+
+    await (await sdk.token1Contract.approve(config.router, amountIn)).wait();
 
     // Execute swap
     const tx = await sdk.swapExactInput(
@@ -90,6 +98,7 @@ async function swapWithPriceLimit() {
         new FixedMathBN(1).dividedBy('0.45').multipliedBy(1e12).toString()
     );
 
+    await (await sdk.token1Contract.approve(config.router, amountIn)).wait();
     const tx = await sdk.router.exactInputSingle({
         tokenIn: config.wvc,
         tokenOut: config.usdt,
@@ -126,6 +135,8 @@ async function multiHopSwap() {
         path,
         amountIn
     );
+
+    await (await sdk.token1Contract.approve(config.router, amountIn)).wait();
 
     // Execute multi-hop swap
     const tx = await sdk.router.exactInput({
@@ -390,6 +401,7 @@ class VinuSwapDApp {
         const quote = await this.getQuote(amountIn);
         const minOut = quote.mul(10000 - Math.round(slippage * 100)).div(10000);
 
+        await (await this.sdk.token1Contract.approve(config.router, amountIn)).wait();
         return this.sdk.swapExactInput(
             config.wvc,
             config.usdt,

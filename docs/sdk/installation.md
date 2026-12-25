@@ -42,7 +42,7 @@ Ensure these dependencies are installed:
 
 ```bash
 npm install ethers@^5.7.0
-npm install @uniswap/v3-sdk @uniswap/sdk-core
+npm install @uniswap/v3-sdk @uniswap/sdk-core bignumber.js
 ```
 
 ## TypeScript Configuration
@@ -94,7 +94,7 @@ const provider = new ethers.providers.JsonRpcProvider(
 const signer = new ethers.Wallet(PRIVATE_KEY, provider);
 
 // From browser wallet
-const signer = provider.getSigner();
+const signer = new ethers.providers.Web3Provider((window as any).ethereum).getSigner();
 ```
 
 ## Initialization Example

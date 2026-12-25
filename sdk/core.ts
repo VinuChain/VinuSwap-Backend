@@ -89,7 +89,7 @@ class VinuSwap {
    * @returns A new VinuSwap instance with the signer connected
    */
   public connect(signer: ethers.Signer): VinuSwap {
-    return new VinuSwap(
+    const connected = new VinuSwap(
       this.pool.connect(signer),
       this.token0Contract.connect(signer),
       this.token1Contract.connect(signer),
@@ -102,6 +102,8 @@ class VinuSwap {
       this.token0Decimals,
       this.token1Decimals
     );
+    connected._significantDigits = this._significantDigits;
+    return connected;
   }
 
   /**
@@ -353,6 +355,12 @@ class VinuSwap {
     return (await this.positionManager.positions(nftId)).operator;
   }
 
+  /**
+   * The price range of a given position, in token1 per token0.
+   * The prices are adjusted for token decimals, unlike price() and the ratios mint() takes.
+   * @param nftId The NFT ID of the position
+   * @returns The lower and upper price bounds
+   */
   public async positionPriceBounds(
     nftId: BigNumberish
   ): Promise<[string, string]> {

@@ -43,7 +43,7 @@ const vinuSwap = await VinuSwap.create(
 // Connect signer for transactions
 const connected = vinuSwap.connect(signer);
 
-// Execute swap
+// Execute swap (the router must already be approved to spend tokenIn)
 const tx = await connected.swapExactInput(
     tokenIn,
     tokenOut,

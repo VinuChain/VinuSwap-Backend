@@ -219,8 +219,9 @@ The VinuSwap SDK utilities are designed to work alongside the Uniswap V3 SDK. Fo
 - Liquidity calculations
 - Position management
 
-Use the `@uniswap/v3-sdk` package directly. Only code that builds or reads a
-`Position` needs `withCustomTickSpacing`; functions that take the tick spacing as
+Use the `@uniswap/v3-sdk` package directly. Code that builds a
+`Position`, computes its slippage amounts, simulates swaps on a `Pool` or builds a `Pool`
+from a tick list needs `withCustomTickSpacing`; functions that take the tick spacing as
 an argument, such as `nearestUsableTick`, do not.
 
 ## Related
