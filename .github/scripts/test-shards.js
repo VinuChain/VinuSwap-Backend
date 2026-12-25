@@ -34,7 +34,8 @@ const WEIGHTS = {
   'test/vinuswap-deltas.spec.ts': 7,
   'test/scripts.spec.ts': 2,
   'test/deployment-records.spec.ts': 1,
-  // Open PRs #85 and #79 (holder.spec.ts grows to ~58 s in #85). Absent files are ignored.
+  'test/periphery/shared/formatSqrtRatioX96.spec.ts': 0.5,
+  // Added by #85 and #79 (times from their CI logs; re-measure on main, see #91). Absent files are ignored.
   'test/owner-actions/holder.spec.ts': 58,
   'test/owner-actions/states.spec.ts': 9,
   'test/limit-orders/LimitOrderSettlement.fuzz.spec.ts': 85,
@@ -45,16 +46,21 @@ const WEIGHTS = {
   'test/limit-orders/LimitOrderSettlement.threats.spec.ts': 7,
   'test/limit-orders/verify-input.spec.ts': 2,
   'test/limit-orders/rpc-proxy.spec.ts': 1,
+  'test/limit-orders/LimitOrderSettlement.abi.spec.ts': 0.5,
+  'test/limit-orders/LimitOrderSettlement.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
+  'test/limit-orders/fork-helpers.spec.ts': 0.5,
+  'test/limit-orders/gas-report.fork.spec.ts': 0.5, // skipped (pending) unless a fork RPC is configured
 }
 const DEFAULT_SPEC_WEIGHT = 15 // an unknown file that looks like a test file
 const DEFAULT_OTHER_WEIGHT = 0.1 // helpers under test/ that Hardhat also loads (shared/, fixtures)
 
 const ROOT = path.resolve(__dirname, '..', '..')
+const SPEC_RE = /\.(spec|test)\.[cm]?[jt]s$/
 const rel = (file) => path.relative(ROOT, file).split(path.sep).join('/')
 
 function weightOf(file) {
   if (Object.prototype.hasOwnProperty.call(WEIGHTS, file)) return WEIGHTS[file]
-  return /\.(spec|test)\.[cm]?[jt]s$/.test(file) ? DEFAULT_SPEC_WEIGHT : DEFAULT_OTHER_WEIGHT
+  return SPEC_RE.test(file) ? DEFAULT_SPEC_WEIGHT : DEFAULT_OTHER_WEIGHT
 }
 
 // Deterministic: the same file list always gives the same split, so every shard computes it independently.
@@ -167,11 +173,16 @@ function verify(dir) {
     seen.set(r.shard, r)
     if (r.exitCode !== 0) problems.push(`shard ${r.shard} exited ${r.exitCode}`)
     if (r.failing !== 0) problems.push(`shard ${r.shard} has ${r.failing} failing`)
+    // A shard given spec files must have run tests from them (fork-only specs count as pending, so pending is allowed).
+    if (r.files.some((f) => SPEC_RE.test(f)) && (r.passing ?? 0) + (r.pending ?? 0) === 0) {
+      problems.push(`shard ${r.shard} was given spec files but ran no tests`)
+    }
   }
   for (let i = 1; i <= (total ?? 0); i++) if (!seen.has(i)) problems.push(`shard ${i} did not report`)
   const ran = new Map()
   for (const r of reports) for (const f of r.files) ran.set(f, [...(ran.get(f) ?? []), r.shard])
   const all = reports[0]?.allFiles ?? []
+  const specCount = all.filter((f) => SPEC_RE.test(f)).length
   for (const f of all) {
     const where = ran.get(f) ?? []
     if (where.length !== 1) problems.push(`${f} ran in ${where.length} shards (${where.join(', ') || 'none'})`)
@@ -185,7 +196,7 @@ function verify(dir) {
     '| Shard | Files | Passing | Pending | Failing |',
     '| --- | --- | --- | --- | --- |',
     ...rows.map((r) => `| ${r.shard}/${r.total} | ${r.files.length} | ${r.passing} | ${r.pending} | ${r.failing} |`),
-    `| **All** | **${ran.size} of ${all.length}** | **${sum('passing')}** | **${sum('pending')}** | **${sum('failing')}** |`,
+    `| **All** | **${ran.size} of ${all.length} (${specCount} spec files)** | **${sum('passing')}** | **${sum('pending')}** | **${sum('failing')}** |`,
   ]
   const summary = lines.join('\n') + '\n' + (problems.length ? '\nProblems:\n' + problems.map((p) => `- ${p}`).join('\n') + '\n' : '')
   console.log(summary)

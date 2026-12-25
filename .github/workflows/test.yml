@@ -12,15 +12,17 @@ on:
 permissions:
   contents: read
 
-# A new push to a PR cancels that PR's older run; runs on main are never cancelled.
+# A new push to a PR cancels that PR's older run. Every other run (push to main, the weekly schedule) gets its own
+# group, so it is never cancelled, never dropped while pending, and never queued behind another run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
     name: Static checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -30,6 +32,14 @@ jobs:
 
       - name: Production audit residual guard
         run: npm run audit:prod-known-residual
+
+      - name: No exclusive tests (.only)
+        # A stray describe.only / it.only would make mocha skip every other test in that shard while still passing.
+        run: |
+          if grep -rnE '\b(describe|context|it)\.only\(' test; then
+            echo "::error::Remove .only from the test files above"
+            exit 1
+          fi
 
       - name: Typecheck
         # The tsconfig project (tests, scripts, hardhat.config.ts and what they import). After
@@ -53,6 +63,8 @@ jobs:
     # exactly one shard, and the "Compile & test" job below fails unless all shards reported and covered every file.
     name: Test shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
+    # The slowest shard takes ~2.5 min; a hung runner (seen once: shard 1 of run 51741546105) fails here, not at 6 h.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +94,7 @@ jobs:
     if: ${{ !cancelled() }}
     needs: [checks, shard]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
