@@ -2,12 +2,13 @@
 // Fee policy matches the live deployment: Controller.defaultFeeManager -> OverridableFeeManager
 // -> NoDiscount by default; VINUSWAP_DEFAULT_DISCOUNT=tiered routes the default to
 // TieredDiscount instead.
+import { BigNumber } from 'ethers'
 import { ethers } from 'hardhat'
 import { Preflight, assertPeripheryInitCodeHash, loadJsonFile, saveJsonFile } from './preflight'
 
-export const NATIVE_CURRENCY_LABEL = 'VC'
+const NATIVE_CURRENCY_LABEL = 'VC'
 
-export interface CoreAddresses {
+interface CoreAddresses {
     controller: string
     factory: string
     router: string
@@ -19,6 +20,16 @@ export interface CoreAddresses {
     quoter: string
 }
 
+/// Whether VINUSWAP_DEFAULT_DISCOUNT asks for TieredDiscount as the default. A typo stops the run instead of deploying
+/// with NoDiscount.
+export function tieredByDefault(): boolean {
+    const value = process.env.VINUSWAP_DEFAULT_DISCOUNT
+    if (value && value !== 'tiered') {
+        throw new Error(`VINUSWAP_DEFAULT_DISCOUNT must be "tiered" or unset, got "${value}"`)
+    }
+    return value === 'tiered'
+}
+
 export async function deployCommonContracts(
     pre: Preflight,
     accounts: string[],
@@ -27,9 +38,9 @@ export async function deployCommonContracts(
     discountThresholds: string[],
     discounts: string[],
     WETH: string,
-    defaultTickSpacings: Record<string, number> = {},
-    tieredDefault: boolean = process.env.VINUSWAP_DEFAULT_DISCOUNT === 'tiered'
+    defaultTickSpacings: Record<string, number> = {}
 ): Promise<CoreAddresses> {
+    const tieredDefault = tieredByDefault() // before the first deploy, so a typo costs nothing
     const controller = await pre.deploy('Controller', await ethers.getContractFactory('Controller'), [accounts, shares])
     const factory = await pre.deploy('VinuSwapFactory', await ethers.getContractFactory('VinuSwapFactory'))
 
@@ -108,8 +119,18 @@ export async function deployCommonContracts(
     }
 }
 
-export function parseLetterNumber(str: string): string {
-    return str.replace('k', '000').replace('M', '000000').replace('B', '000000000').replace('T', '000000000000')
+const SUFFIX_DECIMALS: Record<string, number> = { k: 3, M: 6, B: 9, T: 12 }
+
+/// Parses a token amount with an optional k/M/B/T suffix, such as '100B' or '1.5T'.
+export function parseAmount(amount: string, decimals: number): BigNumber {
+    // `decimals` comes from hand-written JSON, and "18" + 9 would be 189.
+    if (!Number.isInteger(decimals) || decimals < 0) {
+        throw new Error(`Token decimals must be a whole number, got ${JSON.stringify(decimals)}`)
+    }
+    const suffixDecimals = SUFFIX_DECIMALS[amount.slice(-1)]
+    return suffixDecimals
+        ? ethers.utils.parseUnits(amount.slice(0, -1), decimals + suffixDecimals)
+        : ethers.utils.parseUnits(amount, decimals)
 }
 
 async function main() {
@@ -120,7 +141,7 @@ async function main() {
     const controllerShares = config.controllers.map((pair) => pair[1])
     const discountTokenInfo = config.tokens[config.discountToken]
     const discountThresholds = config.discounts.map((pair) =>
-        ethers.utils.parseUnits(parseLetterNumber(pair[0]), discountTokenInfo.decimals).toString()
+        parseAmount(pair[0], discountTokenInfo.decimals).toString()
     )
     const discounts = config.discounts.map((pair) => Math.round(pair[1] * 10000).toString())
 

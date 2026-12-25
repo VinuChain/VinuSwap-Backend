@@ -13,13 +13,16 @@ function envAddress(name: string, fallback: string) {
     return ethers.utils.getAddress(process.env[name] || fallback)
 }
 
-function envFlag(name: string, fallback: boolean) {
+export function envFlag(name: string, fallback: boolean) {
     const value = process.env[name]
     if (value === undefined || value === "") {
         return fallback
     }
 
-    return !["0", "false", "no", "off"].includes(value.toLowerCase())
+    // Unset means "write it" for the only caller, so a typo must stop the run rather than count as true.
+    if (["1", "true", "yes", "on"].includes(value.toLowerCase())) return true
+    if (["0", "false", "no", "off"].includes(value.toLowerCase())) return false
+    throw new Error(`${name} must be true or false, got "${value}"`)
 }
 
 export async function configureDiscountDefaults(
@@ -49,13 +52,15 @@ export async function configureDiscountDefaults(
     }
 
     const discountToken = await tieredDiscount.token()
+    // The contract has no length getter, and probing until a read fails would let an RPC error cut the table
+    // short, so read the length of `thresholds` from its storage slot (_owner 0, token 1, thresholds 2).
+    const tierCount = Number(await ethers.provider.getStorageAt(tieredDiscountAddress, 2))
+    if (!(tierCount > 0)) {
+        throw new Error(`TieredDiscount at ${tieredDiscountAddress} reports no discount tiers`)
+    }
     const tiers: string[] = []
-    for (let i = 0; ; i++) {
-        try {
-            tiers.push(`${(await tieredDiscount.thresholds(i)).toString()} -> ${await tieredDiscount.discounts(i)} bps`)
-        } catch {
-            break
-        }
+    for (let i = 0; i < tierCount; i++) {
+        tiers.push(`${await tieredDiscount.thresholds(i)} -> ${await tieredDiscount.discounts(i)} bps`)
     }
     await tieredDiscount.callStatic.computeFeeFor(2500, pre.signerAddress)
     console.log("Discount token:", discountToken)
