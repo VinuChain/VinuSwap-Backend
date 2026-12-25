@@ -111,9 +111,9 @@ export async function preDeployComparison(r: StrictReader, deployer: string) {
 
 // ------------------------------------------------------------------------------------------- step 2: deploy
 
-/// Once the deployment is sent, send mode cannot resume: a rerun deploys a new contract (README step 1).
 /// A sent transaction that is not yet mined: when to wait, and how to settle one the network dropped (README step 1).
 export const UNDECIDED_SENT = "If it is still pending or not yet visible, it is undecided: wait until it is mined, or until another transaction from the Deployer EOA uses its nonce (a replacement). If neither has happened after 10 minutes, the Deployer EOA may settle it by sending a zero-value transfer to itself at that same nonce with a higher gas price: whichever of the two is mined decides, and a mined self-transfer counts as a replacement."
+/// Once the deployment is sent, send mode cannot resume: a rerun deploys a new contract (README step 1).
 export const STEP2_ABANDON = "This run sent no nomination. Do not run send mode again to retry: it deploys a new contract. Check the deployment on an explorer. " + UNDECIDED_SENT + " If it reverted or was replaced, this run created no contract: restart from step 1. Once it has created the contract, abandon this deployment, which the Deployer EOA still owns, and restart from step 1. If the contract exists and its state is unknown, or the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks paused() == true, and any order follows spec §9.4 steps 2-3."
 /// Once the nomination is sent.
 export const STEP3_CHECK = "Do not run send mode again: it deploys a new contract. Check this nomination on an explorer. " + UNDECIDED_SENT + " If it succeeded, continue with safe-acceptance.ts (step 4), whose checks require it; if it reverted or was replaced, abandon this deployment (pause it first if it is unpaused: a replacement means the Deployer EOA sent something else) and restart from step 1."
