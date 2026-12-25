@@ -34,7 +34,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-shard-${{ matrix.shard }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    # A shard job takes ~3-5 min (install, compile, ~110-150 s of tests); a hung runner (seen once: shard 1 of run 51741546105) fails here, not at 6 h.
+    # A shard job takes ~2-3.5 min (install, compile, ~100-175 s of tests); a hung runner (seen once: shard 1 of run 51741546105) fails here, not at 6 h.
     timeout-minutes: 20
     strategy:
       fail-fast: false
