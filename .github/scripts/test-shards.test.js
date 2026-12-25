@@ -97,7 +97,12 @@ test('verify accepts a complete, passing set of reports', () => {
   assert.match(out, /\*\*5 of 5 \(4 spec files\)\*\* \| \*\*120\*\* \| \*\*112\*\* \| \*\*255\*\*/)
   assert.match(out, /Spread between shards: 58 s measured, 59 s planned/)
   // every loaded file's time, longest first, next to its weight
-  assert.match(out, /\| test\/core\/UniswapV3Pool\.swaps\.spec\.ts \| 70\.2 \| 67 \|\n\| test\/b\.spec\.ts \| 20\.4 \| 15 \|/)
+  // (the weight column comes from WEIGHTS, so build it with weightOf rather than hard-coding a value that retuning moves)
+  const swapsWeight = weightOf('test/core/UniswapV3Pool.swaps.spec.ts')
+  assert.ok(
+    out.includes(`| test/core/UniswapV3Pool.swaps.spec.ts | 70.2 | ${swapsWeight} |\n| test/b.spec.ts | 20.4 | ${weightOf('test/b.spec.ts')} |`),
+    out
+  )
 })
 
 test('loadedProblems accepts an empty shard and a helper that defines no suite', () => {
