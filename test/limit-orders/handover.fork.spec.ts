@@ -90,8 +90,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   afterEach(() => tmp && fs.rmSync(tmp, { recursive: true, force: true }))
   after(async () => unfork())
 
-  // §9.3 steps 1-3 as #45 runs them.
-  // deploy.ts's send mode, whole. Only the chain id differs here: the script refuses anything but 207, and the fork's
+  // deploy.ts's send mode, whole, as #45 runs it. Only the chain id differs here: the script refuses anything but 207, and the fork's
   // local chain id is another, so the reader's and the signer's answers to that one question are replaced.
   async function sendMode(env: Record<string, string> = {}) {
     const lines: string[] = []
@@ -107,8 +106,9 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     return { log, nominated, address, txHash }
   }
 
+  // §9.3 steps 1-3.
   async function stepsOneToThree() {
-    const d = await sendMode()
+    const d = await sendMode({ LO_DEPLOY_NONCE: String(await ethers.provider.getTransactionCount(deployer.address)) })
     // The transaction on chain is the audited creation with the live wiring.
     expect((await ethers.provider.getTransaction(d.txHash)).data).to.equal(await creationData())
     expect([EXPECTED.router, EXPECTED.wvc, EXPECTED.factory]).to.deep.equal([LIVE.ROUTER, LIVE.WVC, LIVE.FACTORY])
@@ -252,6 +252,8 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
     expect([n.address, n.txHash]).to.deep.equal([d.address, d.txHash])
     expect(n.log).to.contain('nothing is deployed')
     expect(await ethers.provider.getTransactionCount(deployer.address), 'one transaction: the nomination').to.equal(deployerNonce + 1)
+    // Repeating a new deployment at a nonce already used is refused.
+    await sendMode({ LO_DEPLOY_NONCE: String(deployerNonce) }).then(() => expect.fail('deployed twice'), (e) => expect(e.message).to.match(/^refusing to send: LO_DEPLOY_NONCE \d+ is not the Deployer EOA's next nonce/))
     // Continuing once more sends nothing: VinuSafe is already nominated.
     await sendMode({ LO_RESUME_DEPLOY_TX: d.txHash }).then(() => expect.fail('nominated twice'), (e) => expect(e.message).to.match(/already has VinuSafe nominated/))
     expect(await ethers.provider.getTransactionCount(deployer.address)).to.equal(deployerNonce + 1)

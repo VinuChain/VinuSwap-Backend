@@ -49,7 +49,8 @@ type Env = Record<string, string | undefined>
 
 /// The RPC a script reads from: the network's JSON-RPC URL (undefined for the in-process Hardhat network), or LO_RPC_URL,
 /// which repeats a check against a second, independently run RPC (handover README). `source` says which, without the URL.
-/// An LO_RPC_URL on the network's own host is refused: it would only ask the same node twice.
+/// An LO_RPC_URL on the network's own host is refused: it would only ask the same node twice. Another host can still be
+/// the same node (a local proxy in front of it, an alias), which only the operator can know.
 export function rpcSource(env: Env = process.env, net: { name: string; config: unknown } = network): { url?: string; source: string; second: boolean } {
   const own = (net.config as { url?: unknown }).url
   const url = typeof own === 'string' ? own : undefined
@@ -64,7 +65,7 @@ export function rpcSource(env: Env = process.env, net: { name: string; config: u
     }
   }
   if (url !== undefined && host(override) !== undefined && host(override) === host(url)) throw new Error("LO_RPC_URL is on the same host as the network's own RPC: name a second, independently run RPC or unset it")
-  return { url: override, source: 'LO_RPC_URL (the second RPC)', second: true }
+  return { url: override, source: 'LO_RPC_URL (another host)', second: true }
 }
 
 /// The reader for the network a script runs on (rpcSource). A request that gets no answer is asked again a few times.
@@ -134,10 +135,10 @@ export async function preDeployComparison(r: StrictReader, deployer: string) {
 export const UNDECIDED_SENT = "If it is still pending or not yet visible, it is undecided: wait until it is mined, or until another transaction from the Deployer EOA uses its nonce (a replacement). If neither has happened after 10 minutes, the Deployer EOA may settle it by sending a zero-value transfer to itself at that same nonce, which the run printed, with a gas price at least 10% higher (nodes usually refuse a smaller increase as underpriced): whichever of the two is mined decides, and a mined self-transfer counts as a different transaction that your team sent."
 /// An unpause, an order or a replacement that the team cannot explain: the key is no longer the team's alone, and a new
 /// deployment from the same key would be open to the same person.
-export const KEY_COMPROMISE = "If nobody on the team sent that unpause or that replacement, treat the Deployer EOA's key as compromised: after any pause, stop, and do not deploy again until a new Deployer EOA is in the spec and in handover-lib.ts's EXPECTED."
+export const KEY_COMPROMISE = "If nobody on the team can explain an unpause, an order placed or a transaction that replaced one of these, treat the Deployer EOA's key as compromised: after any pause, stop, and do not deploy again until a new Deployer EOA is in the spec and in handover-lib.ts's EXPECTED."
 /// Once the deployment is sent. A failed read never means deploying again: LO_RESUME_DEPLOY_TX continues from the
 /// deployment that is on chain (README step 1).
-export const STEP2_NEXT = "This run sent no nomination. Do not start a new deployment yet: send mode without LO_RESUME_DEPLOY_TX deploys another contract. Check the deployment on an explorer. " + UNDECIDED_SENT + " If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, abandon the contract, which the Deployer EOA still owns, and restart from step 1. If the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks paused() == true, and any order follows spec §9.4 steps 2-3. " + KEY_COMPROMISE
+export const STEP2_NEXT = "This run sent no nomination. Do not start a new deployment yet: send mode without LO_RESUME_DEPLOY_TX deploys another contract. Check the deployment on an explorer. " + UNDECIDED_SENT + " If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, run them once more on another RPC; if the problem is still there, abandon the contract, which the Deployer EOA still owns, and restart from step 1. If the problems show it unpaused or with an order placed, handle it as an incident first: the Deployer EOA pauses it and checks paused() == true, and any order follows spec §9.4 steps 2-3. " + KEY_COMPROMISE
 /// Once the nomination is sent.
 export const STEP3_CHECK = "Do not start a new deployment. Check this nomination on an explorer. " + UNDECIDED_SENT + " If it succeeded, or a replacement with the same input did, continue with safe-acceptance.ts (step 4), whose checks require it. If it reverted, or a different transaction that your team sent replaced it, run send mode with LO_RESUME_DEPLOY_TX set to the deployment's hash: it deploys nothing, checks the deployment again and nominates VinuSafe. " + KEY_COMPROMISE
 
@@ -206,13 +207,14 @@ export function errorText(e: any): string {
   return `${e?.message ?? String(e)}${code !== undefined ? ` (code ${code})` : ''}`
 }
 
-export async function deploy(deployer: Signer, onSent: OnSent = () => undefined) {
+/// `nonce`, when given, is the only nonce this can deploy at, so repeating the call cannot make a second contract.
+export async function deploy(deployer: Signer, onSent: OnSent = () => undefined, nonce?: number) {
   const from = await signerCall("the deployer's address", () => deployer.getAddress())
   const Settlement = await ethers.getContractFactory('LimitOrderSettlement', deployer)
-  const c = await sendStep(() => Settlement.deploy(EXPECTED.router, EXPECTED.wvc, EXPECTED.factory, from), 'the deployment', STEP2_NEXT, STEP2_NOT_SENT)
+  const c = await sendStep(() => Settlement.deploy(EXPECTED.router, EXPECTED.wvc, EXPECTED.factory, from, nonce === undefined ? {} : { nonce }), 'the deployment', STEP2_NEXT, STEP2_NOT_SENT)
   onSent({ txHash: c.deployTransaction.hash, nonce: c.deployTransaction.nonce, address: c.address })
   const receipt = await waitSent(c.deployTransaction, `the deployment of ${c.address} was sent`, STEP2_NEXT)
-  return { address: c.address, txHash: receipt.transactionHash, block: receipt.blockNumber }
+  return { address: c.address, txHash: receipt.transactionHash, block: receipt.blockNumber, nonce: c.deployTransaction.nonce }
 }
 
 /// The deployment that `deployTx` made, to continue from without deploying again. Only an audited creation from the
@@ -231,12 +233,16 @@ export async function resumeDeployment(r: StrictReader, deployTx: string) {
 }
 
 /// Step 2's reads after the deployment, passed to `show`. A failed read or any problem throws, naming the deployment
-/// and STEP2_NEXT. A contract whose only difference is that VinuSafe is already nominated needs step 4, not step 3.
+/// and STEP2_NEXT. A contract that VinuSafe already owns, or whose only difference is that VinuSafe is already nominated,
+/// is past step 3: nothing is sent and nothing is abandoned.
 export async function checkDeployment(r: StrictReader, d: { address: string; txHash: string; block: number }, deployer: string, show: (reads: Record<string, unknown>) => void) {
   const post = await postDeployReads(r, d.address, deployer, d.block).catch((e) => {
     throw Object.assign(new Error(`step 2 reads failed after deploying ${d.address} in ${d.txHash}: ${e?.message ?? e}. ${STEP2_NEXT}`), { code: e?.code, cause: e })
   })
   show(post.reads)
+  if (post.reads.owner === EXPECTED.vinuSafe) {
+    throw new Error(`VinuSafe already owns ${d.address} (${d.txHash}): the acceptance has executed. Nothing was sent. If step 5 has not run yet, run safe-acceptance.ts with LO_PHASE=post-accept, and follow what it says; after step 5 the handover is complete.`)
+  }
   if (post.problems.length === 1 && post.problems[0] === NOT_ZERO_PENDING && post.reads.pendingOwner === EXPECTED.vinuSafe) {
     throw new Error(`${d.address} (${d.txHash}) already has VinuSafe nominated. Nothing more to send: continue with safe-acceptance.ts (step 4).`)
   }
@@ -367,11 +373,11 @@ export async function postDeployReads(r: StrictReader, address: string, deployer
 
 // ------------------------------------------------------------------------------------------- step 3: nominate
 
-export async function nominate(deployer: Signer, address: string, r: StrictReader, onSent: OnSent = () => undefined) {
+export async function nominate(deployer: Signer, address: string, r: StrictReader, onSent: OnSent = () => undefined, nonce?: number) {
   const data = (await settlementInterface()).encodeFunctionData('transferOwnership', [EXPECTED.vinuSafe])
   if (data.slice(0, 10) !== SELECTORS.transferOwnership) throw new Error('transferOwnership selector')
   checkAddress('nominee', utils.getAddress('0x' + data.slice(34, 74)), EXPECTED.vinuSafe)
-  const tx = await sendStep(() => deployer.sendTransaction({ to: address, data }), `the nomination of ${EXPECTED.vinuSafe}`, STEP3_CHECK, step3NotSent(address))
+  const tx = await sendStep(() => deployer.sendTransaction({ to: address, data, ...(nonce === undefined ? {} : { nonce }) }), `the nomination of ${EXPECTED.vinuSafe}`, STEP3_CHECK, step3NotSent(address))
   onSent({ txHash: tx.hash, nonce: tx.nonce })
   const receipt = await waitSent(tx, `the nomination of ${EXPECTED.vinuSafe} was sent`, STEP3_CHECK)
   try {
@@ -476,7 +482,15 @@ export function safeFileProblems(tx: unknown, template: SafeTxFile, settlement: 
   address('refundReceiver', ethers.constants.AddressZero)
   str('nonce', DECIMAL, 'a decimal string')
   str('safeTxHash', /^0x[0-9a-fA-F]{64}$/, 'a 32-byte hex string')
-  if (!problems.length && (f.safeTxHash as string).toLowerCase() !== localSafeTxHash(f as unknown as SafeTxFile)) problems.push("safeTxHash is not the hash of the file's fields")
+  if (problems.length) return problems
+  let hash: string
+  try {
+    hash = localSafeTxHash(f as unknown as SafeTxFile)
+  } catch {
+    // A format the checks above allow and the encoder does not: a wrong checksum, or a nonce above uint256.
+    return ["safeTxHash cannot be computed: an address has a wrong checksum, or the nonce is too large"]
+  }
+  if ((f.safeTxHash as string).toLowerCase() !== hash) problems.push("safeTxHash is not the hash of the file's fields")
   return problems
 }
 

@@ -203,7 +203,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const pre = advice({ ok: false, problems: ['x'] }, false)!
     expect(pre).to.match(/^STOP: a pre-accept check failed\. Do not sign or execute\. Only if every reason is a wrong input, a stale file, a failed request, a node that is behind or a step not yet run, /)
     // An unpaused contract or a placed order is an incident first, as at step 2.
-    expect(pre).to.match(/Otherwise follow §9\.3 step 4: if the reasons show the contract unpaused or an order placed, the Deployer EOA first pauses it and checks paused\(\) == true, and any order follows §9\.4 steps 2-3; then abandon this deployment and restart from step 1\. If nobody on the team sent that unpause or that replacement, treat the Deployer EOA's key as compromised: /)
+    expect(pre).to.match(/Otherwise follow §9\.3 step 4: if the reasons show the contract unpaused or an order placed, the Deployer EOA first pauses it and checks paused\(\) == true, and any order follows §9\.4 steps 2-3; then abandon this deployment and restart from step 1\. If nobody on the team can explain an unpause, an order placed or a transaction that replaced one of these, treat the Deployer EOA's key as compromised: /)
     expect(advice({ ok: false, problems: ['x'], file: 'accept.json' }, false)).to.match(/^STOP: a pre-accept check failed\. Do not sign or execute accept\.json\. Only if /)
     const post = advice({ ok: false, problems: ['x'] }, true)!
     expect(post).to.match(/^STOP: a post-acceptance check failed\. Do not publish and do not unpause\. Only if every reason is a wrong input, a failed request or a node that is behind, /)
@@ -211,7 +211,11 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const byOwner = 'the account that owner() names (the Safe once the acceptance has executed, otherwise still the Deployer EOA)'
     expect(post).to.contain(`Otherwise follow §9.3 step 4: if it is unpaused, pause it from ${byOwner} and check paused() == true, `)
     expect(errorAdvice(true)).to.contain(`a listed paused() != true means pause it now, from ${byOwner}.`)
-    // An unpause or replacement that nobody on the team sent ends the key's use, in every phase.
+    // A reason that shows only an untrustworthy RPC leads to another RPC, before anything is abandoned.
+    for (const [text, nothing] of [[pre, 'sign nothing'], [errorAdvice(false), 'sign nothing'], [advice({ ok: false, problems: ['x'], file: 'f' }, false)!, 'sign nothing'], [post, 'publish nothing'], [errorAdvice(true), 'publish nothing']]) {
+      expect(text).to.match(new RegExp(`If a reason is an RPC that contradicts itself.*${nothing}, repeat the run on another RPC \\(VINUSWAP_RPC_URL\\), and decide from that run\\. Otherwise follow §9\\.3 step 4`))
+    }
+    // An unpause, order or replacement that nobody on the team can explain ends the key's use, in every phase.
     expect(KEY_COMPROMISE).to.match(/do not deploy again until a new Deployer EOA is in the spec and in handover-lib\.ts's EXPECTED\.$/)
     for (const text of [pre, post, errorAdvice(false), errorAdvice(true), STEP2_NEXT, STEP3_CHECK]) expect(text.endsWith(KEY_COMPROMISE), text).to.equal(true)
     // A run that did not complete gets the same per-phase rule over the error and the problems it carries.
@@ -455,7 +459,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(d.message).to.equal(`the deployment of ${utils.getContractAddress({ from: real.address, nonce: 0 })} was sent in ${H(5)}, but waiting for its receipt failed (TIMEOUT: timed out). ${STEP2_NEXT}`)
     // A failed read never means deploying again: a deployment that is on chain is continued from.
     expect(STEP2_NEXT).to.match(/^This run sent no nomination\. Do not start a new deployment yet: send mode without LO_RESUME_DEPLOY_TX deploys another contract\./)
-    expect(STEP2_NEXT).to.contain(` Check the deployment on an explorer. ${UNDECIDED_SENT} If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, abandon the contract`)
+    expect(STEP2_NEXT).to.contain(` Check the deployment on an explorer. ${UNDECIDED_SENT} If it succeeded, or a replacement with the same input did, run send mode with LO_RESUME_DEPLOY_TX set to the hash that was mined: it deploys nothing, checks that deployment and nominates VinuSafe. If it reverted, or a different transaction replaced it, this run created no contract: restart from step 1. If the checks find any problem other than a node that is behind, run them once more on another RPC; if the problem is still there, abandon the contract`)
     // It claims nothing about the deployment's state, which the problems report, and sends a used one to incident handling.
     expect(STEP2_NEXT).to.not.match(/paused and empty/)
     expect(STEP2_NEXT).to.match(/handle it as an incident first: the Deployer EOA pauses it and checks paused\(\) == true, and any order follows spec §9\.4 steps 2-3\. /)
@@ -556,25 +560,27 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(refuseSend({ ...ok, approved: '' })).to.match(/\(unset\): /)
     expect(refuseSend({ ...ok, approved: utils.hexZeroPad('0x01', 32) })).to.match(/^creation bytecode hash /)
     expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 7 } })).to.equal(undefined)
-    expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 8 } })).to.match(/^the Deployer EOA has a transaction that is not mined \(next nonce 7, 8 with pending ones\): settle it first/)
+    expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 8 } })).to.match(/^the Deployer EOA has a transaction that is not mined \(next nonce 7, 8 with pending ones\)\. Look it up on an explorer first\. If it is a deployment, wait until it is mined and continue with LO_RESUME_DEPLOY_TX; do not run this command again/)
+    expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 7 }, deployNonce: '7' })).to.equal(undefined)
+    for (const other of ['', '6', '8', '07', '0x7', ' 7']) expect(refuseSend({ ...ok, nonces: { latest: 7, pending: 7 }, deployNonce: other }), other).to.match(/^LO_DEPLOY_NONCE .* is not the Deployer EOA's next nonce 7\. If an earlier run may have sent a deployment, look it up/)
   })
 
   // deploy.ts's whole behaviour against the scripted node, with a signer that records what it is asked to send. The
-  // node shows VinuSafe nominated once a nomination was sent.
+  // node shows VinuSafe nominated once a nomination was sent, and counts what was sent from nonce 7 on.
   async function script(env: Record<string, string>, over: Record<string, any> = {}, sig: { none?: boolean; address?: string; chainId?: number } = {}) {
     const [real] = await ethers.getSigners()
-    const sent: { to?: string; data: string; before: string }[] = []
+    const sent: { to?: string; data: string; nonce?: number; before: string }[] = []
     const lines: string[] = []
     const signer = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
       getAddress: async () => sig.address ?? EXPECTED.deployer,
       getChainId: async () => sig.chainId ?? 207,
       sendTransaction: async (t: any) => {
-        sent.push({ to: t.to, data: utils.hexlify(t.data), before: lines[lines.length - 1] })
-        const [hash, nonce, blockNumber] = t.to ? [H(9), 8, 150] : [TX, 7, 100]
-        return { hash, nonce, from: EXPECTED.deployer, wait: async () => ({ transactionHash: hash, blockNumber, logs: [] }) }
+        sent.push({ to: t.to, data: utils.hexlify(t.data), nonce: t.nonce, before: lines[lines.length - 1] })
+        const [hash, blockNumber] = t.to ? [H(9), 150] : [TX, 100]
+        return { hash, nonce: t.nonce, from: EXPECTED.deployer, wait: async () => ({ transactionHash: hash, blockNumber, logs: [] }) }
       },
     })
-    const c = await chain({ pendingOwner: () => (sent.some((x) => x.to) ? EXPECTED.vinuSafe : zero), ...over })
+    const c = await chain({ pendingOwner: () => (sent.some((x) => x.to) ? EXPECTED.vinuSafe : zero), txCount: () => 7 + sent.length, ...over })
     let readers = 0
     const error: Error | undefined = await runDeploy({
       env, networkName: 'vinu', source: () => 'network vinu', log: (line) => lines.push(line),
@@ -583,13 +589,16 @@ describe('LimitOrderSettlement handover artefacts', function () {
     }).then(() => undefined, (e) => e)
     return { sent, lines, readers, error: error?.message, requests: c.seen.requests }
   }
-  const SEND = () => ({ LO_DEPLOY_SEND: '1', LO_APPROVED_BYTECODE_HASH: APPROVED })
+  const SEND = () => ({ LO_DEPLOY_SEND: '1', LO_DEPLOY_NONCE: '7', LO_APPROVED_BYTECODE_HASH: APPROVED })
+  const RESUME = () => ({ LO_DEPLOY_SEND: '1', LO_RESUME_DEPLOY_TX: TX, LO_APPROVED_BYTECODE_HASH: APPROVED })
 
   it('deploy.ts sends nothing when any gate refuses, and a dry run needs no key', async () => {
     const refused: [string, Record<string, string>, Record<string, any>, object, RegExp][] = [
       ['LO_RPC_URL', { ...SEND(), LO_RPC_URL: 'http://second.example' }, {}, {}, /^refusing to send: LO_RPC_URL is set/],
       ['the reader\'s chain', SEND(), { chainId: 1 }, {}, /^refusing to send: chain 1 is not 207$/],
       ['the signer\'s chain', SEND(), {}, { chainId: 1 }, /^refusing to send: the signer's chain 1 is not 207$/],
+      ['no nonce', { LO_DEPLOY_SEND: '1', LO_APPROVED_BYTECODE_HASH: APPROVED }, {}, {}, /^refusing to send: LO_DEPLOY_NONCE \(unset\) is not the Deployer EOA's next nonce 7\./],
+      ['the same command once more, after it deployed', SEND(), { txCount: 8 }, {}, /^refusing to send: LO_DEPLOY_NONCE 7 is not the Deployer EOA's next nonce 8\./],
       ['no approved hash', { LO_DEPLOY_SEND: '1' }, {}, {}, /^refusing to send: creation bytecode hash .* \(unset\)/],
       ['another approved hash', { ...SEND(), LO_APPROVED_BYTECODE_HASH: H(1) }, {}, {}, /^refusing to send: creation bytecode hash /],
       ['a pending transaction', SEND(), { txCount: (tag: string) => (tag === 'pending' ? 8 : 7) }, {}, /^refusing to send: the Deployer EOA has a transaction that is not mined/],
@@ -622,9 +631,10 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(full.error).to.equal(undefined)
     expect(full.sent.map((x) => x.to)).to.deep.equal([undefined, address])
     expect(full.sent[0].data).to.equal(await creationData())
-    expect(full.sent[0].before).to.equal(`step 2: sending the deployment, next nonce 7. ${HANG_BEFORE_HASH}`)
+    expect(full.sent[0].before).to.equal(`step 2: sending the deployment, nonce 7. ${HANG_BEFORE_HASH}`)
+    expect(full.sent.map((x) => x.nonce)).to.deep.equal([7, 8]) // each send is pinned to the nonce it printed
     expect(full.sent[1].data).to.equal(lo.encodeFunctionData('transferOwnership', [EXPECTED.vinuSafe]))
-    expect(full.sent[1].before).to.equal(`step 3: sending the nomination of ${EXPECTED.vinuSafe} to ${address}, next nonce 7. ${HANG_BEFORE_HASH}`)
+    expect(full.sent[1].before).to.equal(`step 3: sending the nomination of ${EXPECTED.vinuSafe} to ${address}, nonce 8. ${HANG_BEFORE_HASH}`)
     expect(full.lines).to.include(`step 2: sent the deployment of ${address} in ${TX} (nonce 7); record this hash and nonce now`)
     expect(full.lines).to.include(`step 3: sent the nomination in ${H(9)} (nonce 8); record this hash and nonce now`)
     expect(full.lines[full.lines.length - 1]).to.contain(`LO_SETTLEMENT=${address} LO_DEPLOY_TX=${TX} `)
@@ -645,8 +655,14 @@ describe('LimitOrderSettlement handover artefacts', function () {
     expect(busy.sent).to.have.length(1)
     expect(busy.error).to.match(/ was not sent: refusing to send: the Deployer EOA has a transaction that is not mined/)
 
+    // A node that still counts from before the deployment stops it: the nonce it gives is the deployment's own.
+    const lagging = await script(SEND(), { txCount: 7 })
+    expect(lagging.sent).to.have.length(1)
+    expect(lagging.error).to.contain('the node is behind: it gives next nonce 7, and the deployment used 7')
+    expect(lagging.error!.endsWith(STEP2_NEXT)).to.equal(true)
+
     // Continuing sends the nomination only, to the contract the deployment's receipt names.
-    const resumed = await script({ ...SEND(), LO_RESUME_DEPLOY_TX: TX })
+    const resumed = await script(RESUME())
     expect(resumed.error).to.equal(undefined)
     expect(resumed.sent.map((x) => x.to)).to.deep.equal([AT])
     expect(resumed.lines).to.include(`step 2: continuing from ${AT}, deployed in ${TX} (block 100); nothing is deployed`)
@@ -662,11 +678,14 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ tx: fail }, /^reading the deployment 0x0+7 failed: timeout\. Nothing was sent: run the same command again\.$/],
       [{ paused: false, nextOrderId: 2 }, /^step 2 checks failed for .*: paused\(\) != true; nextOrderId\(\) != 1\. /],
       [{ pendingOwner: EXPECTED.vinuSafe }, /already has VinuSafe nominated\. Nothing more to send: continue with safe-acceptance\.ts \(step 4\)\.$/],
+      // After the acceptance, before or after step 5: the contract is live, and never one to abandon.
+      [ACCEPTED, /^VinuSafe already owns .*: the acceptance has executed\. Nothing was sent\. If step 5 has not run yet, run safe-acceptance\.ts with LO_PHASE=post-accept, .*after step 5 the handover is complete\.$/],
+      [{ ...ACCEPTED, paused: false, nextOrderId: 4 }, /^VinuSafe already owns .*the handover is complete\.$/],
       [{ pendingOwner: EXPECTED.router }, /^step 2 checks failed for .*: pendingOwner\(\) != 0\. /],
       [{ pendingOwner: EXPECTED.vinuSafe, paused: false }, /^step 2 checks failed for .*: paused\(\) != true; pendingOwner\(\) != 0\. /],
     ]
     for (const [over, re] of stops) {
-      const r = await script({ ...SEND(), LO_RESUME_DEPLOY_TX: TX }, over)
+      const r = await script(RESUME(), over)
       expect(r.error, String(re)).to.match(re)
       expect(r.sent, String(re)).to.deep.equal([])
     }
@@ -677,7 +696,7 @@ describe('LimitOrderSettlement handover artefacts', function () {
     const net = { name: 'vinu', config: { url: 'https://rpc.example/v1/KEY' } }
     expect(rpcSource({}, net)).to.deep.equal({ url: 'https://rpc.example/v1/KEY', source: 'network vinu', second: false })
     expect(rpcSource({}, { name: 'hardhat', config: {} })).to.deep.equal({ url: undefined, source: 'network hardhat', second: false })
-    expect(rpcSource({ LO_RPC_URL: 'https://other.example/KEY2' }, net)).to.deep.equal({ url: 'https://other.example/KEY2', source: 'LO_RPC_URL (the second RPC)', second: true })
+    expect(rpcSource({ LO_RPC_URL: 'https://other.example/KEY2' }, net)).to.deep.equal({ url: 'https://other.example/KEY2', source: 'LO_RPC_URL (another host)', second: true })
     expect(rpcSource({ LO_RPC_URL: 'http://127.0.0.1:8546' }, { name: 'vinu', config: { url: 'http://127.0.0.1:8545' } }).second).to.equal(true)
     expect(() => rpcSource({ LO_RPC_URL: '' }, net)).to.throw(/^LO_RPC_URL is set but empty/)
     expect(() => networkReader({ LO_RPC_URL: '' })).to.throw(/^LO_RPC_URL is set but empty/)
@@ -884,6 +903,9 @@ describe('LimitOrderSettlement handover artefacts', function () {
       [{ safeTxHash: '0x01' }, /^safeTxHash is not a 32-byte hex string/],
       [{ safeTxHash: utils.hexZeroPad('0x01', 32) }, /^safeTxHash is not the hash of the file's fields$/],
       [{ nonce: '6' }, /^safeTxHash is not the hash of the file's fields$/],
+      // Formats the schema allows and the hash encoder refuses: a problem like any other, not an exception.
+      [{ nonce: '1' + '0'.repeat(80) }, /^safeTxHash cannot be computed: an address has a wrong checksum, or the nonce is too large$/],
+      [{ safe: EXPECTED.vinuSafe.replace('A529d', 'a529d') }, /^safeTxHash cannot be computed: /],
       [{ description: 'sign me' }, /^description differs from the template$/],
       [{ nonceRule: undefined }, /^nonceRule missing$/],
       [{ extra: 1 }, /^unknown key extra$/],

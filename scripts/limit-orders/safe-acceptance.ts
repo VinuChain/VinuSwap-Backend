@@ -118,6 +118,11 @@ const RERUN = {
   pre: 'Only if every reason is a wrong input, a stale file, a failed request, a node that is behind or a step not yet run, fix that and run again, and act only on a run that passes.',
   post: 'Only if every reason is a wrong input, a failed request or a node that is behind, fix that and run again, and act only on a run that passes.',
 }
+// A reason that shows only that the RPC cannot be trusted decides nothing about the deployment.
+const RPC = {
+  pre: "If a reason is an RPC that contradicts itself or VinuSafe's hash (another transaction's hash, a lookup that returned another transaction or block, a block that changed hash, a latest block that went back), sign nothing, repeat the run on another RPC (VINUSWAP_RPC_URL), and decide from that run.",
+  post: 'If a reason is an RPC that contradicts itself (a lookup that returned another transaction or block, a block that changed hash), publish nothing, repeat the run on another RPC (VINUSWAP_RPC_URL), and decide from that run.',
+}
 const FAILURE = {
   pre: 'Otherwise follow §9.3 step 4: if the reasons show the contract unpaused or an order placed, the Deployer EOA first pauses it and checks paused() == true, and any order follows §9.4 steps 2-3; then abandon this deployment and restart from step 1. ' + KEY_COMPROMISE,
   post: 'Otherwise follow §9.3 step 4: if it is unpaused, pause it from the account that owner() names (the Safe once the acceptance has executed, otherwise still the Deployer EOA) and check paused() == true, §9.4 for any order, then abandon. ' + KEY_COMPROMISE,
@@ -127,17 +132,17 @@ const FAILURE = {
 /// says what follows (fix an input and run again, or abandon the deployment).
 export function advice(result: RunResult, post: boolean): string | undefined {
   if (result.ok) return undefined
-  if (!post && result.file) return `STOP: a pre-accept check failed. Do not sign or execute ${result.file}. ${RERUN.pre} ${FAILURE.pre}`
+  if (!post && result.file) return `STOP: a pre-accept check failed. Do not sign or execute ${result.file}. ${RERUN.pre} ${RPC.pre} ${FAILURE.pre}`
   return post
-    ? `STOP: a post-acceptance check failed. Do not publish and do not unpause. ${RERUN.post} ${FAILURE.post}`
-    : `STOP: a pre-accept check failed. Do not sign or execute. ${RERUN.pre} ${FAILURE.pre}`
+    ? `STOP: a post-acceptance check failed. Do not publish and do not unpause. ${RERUN.post} ${RPC.post} ${FAILURE.post}`
+    : `STOP: a pre-accept check failed. Do not sign or execute. ${RERUN.pre} ${RPC.pre} ${FAILURE.pre}`
 }
 
 /// What the operator must do when a run did not complete: the same rule over the error and the problems it lists.
 export function errorAdvice(post: boolean): string {
   return post
-    ? `STOP: the check did not complete. Do not publish and do not unpause. The error and the problems it lists, found before it failed, are the reasons: a listed paused() != true means pause it now, from the account that owner() names (the Safe once the acceptance has executed, otherwise still the Deployer EOA). ${RERUN.post} ${FAILURE.post}`
-    : `STOP: the check did not complete. Do not sign or execute any file, one written earlier included. The error and the problems it lists, found before it failed, are the reasons. ${RERUN.pre} ${FAILURE.pre}`
+    ? `STOP: the check did not complete. Do not publish and do not unpause. The error and the problems it lists, found before it failed, are the reasons: a listed paused() != true means pause it now, from the account that owner() names (the Safe once the acceptance has executed, otherwise still the Deployer EOA). ${RERUN.post} ${RPC.post} ${FAILURE.post}`
+    : `STOP: the check did not complete. Do not sign or execute any file, one written earlier included. The error and the problems it lists, found before it failed, are the reasons. ${RERUN.pre} ${RPC.pre} ${FAILURE.pre}`
 }
 
 /// The command line: reads its options from `env`, prints the result and what to do, and returns the exit code.
