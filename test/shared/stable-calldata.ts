@@ -18,5 +18,8 @@ export function noZeroBytes(t: number): number {
   return out
 }
 
-// Whether `t` already has no zero byte among its low three (noZeroBytes would leave it unchanged).
-export const hasNoZeroBytes = (t: number): boolean => noZeroBytes(t) === t
+// Whether none of the low three bytes of `t` is zero. Not the same as noZeroBytes(t) === t, which also needs each
+// byte's lowest bit set.
+export function hasNoZeroBytes(t: number): boolean {
+  return [2 ** 0, 2 ** 8, 2 ** 16].every((unit) => Math.floor(t / unit) % 256 !== 0)
+}
