@@ -68,30 +68,28 @@
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
-import { ABI, ADDR, assertChain, call, mapLimit, must, NOT_OWNER, pad32, provider, refusedNotOwner, simulate, writeJson } from './lib'
+import { ABI, ADDR, assertChain, call, mapLimit, must, NOT_OWNER, ownerOverride, PILOT_INTENTS, provider, refusedNotOwner, simulate, STRANGER, tieredTable, writeJson } from './lib'
 import { APPROVED_PILOT_POOLS, FALLBACK_HOLDER, pilotPrerequisite, PILOT_DISCOUNT, PILOT_POOLS, whichTable, ZERO } from './pilot-constants'
-import { executedSafeTxHashes, expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, factoryPoolList, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates, tieredTable } from './plan-constants'
-import { simulateSafeExec, targetSafe, verifySafe } from './safe-constants'
+import { expectedSafeAction, isGeneratedSafeFile, MIGRATED, MIGRATION_ORDER, factoryPoolList, poolGate, ROLE, runEnv, tableABlockedGuidance, tableUpdates } from './plan-constants'
+import { executedSafeTxHashes, simulateSafeExec, targetSafe, verifySafe } from './safe-constants'
 import { render as renderPacket } from './packet'
 
 const DOCS = path.join(__dirname, '../../docs/owner-actions')
 const SAFE = targetSafe().address
-const STRANGER = '0x000000000000000000000000000000000000dEaD'
 const VINUSAFE_JSON = fs.readdirSync(path.join(DOCS, 'vinusafe')).filter(f => f.endsWith('.json'))
 const SAFE_FILES = VINUSAFE_JSON.filter(isGeneratedSafeFile).map(f => `vinusafe/${f}`)
 const IGNORED_FILES = VINUSAFE_JSON.filter(f => !isGeneratedSafeFile(f)).map(f => `vinusafe/${f}`) // not generated, not part of the packet
 const PAYLOAD_FILES = ['safe-tx-batch.json', 'discount-pilot.json', 'migration-inventory.json', ...SAFE_FILES]
 const MD_FILES = fs.readdirSync(DOCS).filter(f => f.endsWith('.md'))
-// Addresses the docs name precisely because they are empty on chain 207 (canonical Safe deployments).
-// addresses documented as empty: the canonical Safe contracts (absent on chain 207) and the synthetic
-// fork-funded evidence holder (pilot-constants FALLBACK_HOLDER, never a live account)
-// (read on first use: a scoped stop audit never needs the survey snapshot)
-// and a PILOT_HOLDER pin the fork-funded fallback replaced (recorded in discount-pilot.json as `requested`, never used:
-// it may be any address, even an unused one, and is checked only by the holder rules)
+// A PILOT_HOLDER pin the fork-funded fallback replaced (recorded in discount-pilot.json as `requested`, never used):
+// it may be any address, even an unused one, and is checked only by the holder rules.
 const supersededPin = (): string[] => {
     const h = JSON.parse(fs.readFileSync(path.join(DOCS, 'discount-pilot.json'), 'utf8')).simulations?.holder
     return h?.source === 'fork-funded' && typeof h.requested === 'string' ? [h.requested.toLowerCase()] : []
 }
+// Addresses the docs name although they are empty on chain 207: the canonical Safe contracts, the synthetic
+// fork-funded evidence holder (never a live account) and supersededPin. Read on first use: a scoped stop
+// audit never needs the survey snapshot.
 let expectedEmptySet: Set<string> | null = null
 const expectedEmpty = () => (expectedEmptySet ??= new Set([...Object.values(JSON.parse(fs.readFileSync(path.join(DOCS, 'state-snapshot.json'), 'utf8')).safeInfrastructure.canonicalAddressesCodeSize).map((c: any) => c.address.toLowerCase()), FALLBACK_HOLDER.toLowerCase(), ...supersededPin()]))
 
@@ -153,9 +151,8 @@ function collect(): Payload[] {
     return [...byKey.values()]
 }
 
-const ownerSlot = (to: string, who: string) => ({ [to]: { stateDiff: { [pad32('0x0')]: pad32(who) } } })
 async function sim(from: string, to: string, data: string, override?: string) {
-    const r = await simulate(from, to, data, override ? ownerSlot(to, override) : {}) // transport failures throw
+    const r = await simulate(from, to, data, override ? ownerOverride(to, override) : {}) // transport failures throw
     if (!r.ok) return { ok: false, error: r.error, reason: r.reason }
     const gas = override ? null : parseInt(await provider.send('eth_estimateGas', [{ from, to, data }]), 16)
     return { ok: true, gas }
@@ -166,6 +163,7 @@ async function auditCalldata() {
     const payloads = collect()
     const out: any[] = []
     for (const p of payloads) {
+        const failuresBefore = failures
         const label = `${p.sources[0]} → ${p.to}`
         const d = decode(p.data)
         if (!d) { fail(`${label}: calldata does not decode against any known ABI`); out.push({ ...p, decoded: null }); continue }
@@ -179,7 +177,7 @@ async function auditCalldata() {
         let fromSafe: any = null
         let afterTransfer: any = null
         const ownerReadsSafeWithOverride = async () => {
-            const r = await simulate(STRANGER, p.to, ABI.ownable.encodeFunctionData('owner'), ownerSlot(p.to, SAFE))
+            const r = await simulate(STRANGER, p.to, ABI.ownable.encodeFunctionData('owner'), ownerOverride(p.to, SAFE))
             return r.ok && ethers.utils.getAddress(ethers.utils.hexDataSlice(r.result!, 12)) === ethers.utils.getAddress(SAFE)
         }
         const inventoryOnly = d.signature === 'transferOwnership(address)' && !MIGRATED(ROLE[p.to]?.status)
@@ -202,8 +200,7 @@ async function auditCalldata() {
         }
         const fromStranger = await sim(STRANGER, p.to, p.data)
         if (!refusedNotOwner(fromStranger, STRANGER)) fail(`${label}: from an unrelated address it ${fromStranger.ok ? 'succeeds' : `reverts with "${fromStranger.reason ?? fromStranger.error}"`}, not onlyOwner's refusal ("${NOT_OWNER}" or OwnableUnauthorizedAccount)`)
-        const okAll = fromOwner.ok && (fromSafe === null || fromSafe.ok) && refusedNotOwner(fromStranger, STRANGER) && !why && d.canonical
-        if (okAll) ok(`${d.signature} on ${p.to}${inventoryOnly ? ' (inventory only: another product, not in this packet)' : ''}: decodes, canonical, intent ok; owner ${owner === ADDR.deployer ? 'EOA' : owner} ok${fromSafe ? ', Safe ok' : ''}${afterTransfer ? ', after transfer: owner()=Safe, Safe passes, EOA refused' : ''}, stranger refused by onlyOwner (${p.sources.length} source${p.sources.length > 1 ? 's' : ''})`)
+        if (failures === failuresBefore) ok(`${d.signature} on ${p.to}${inventoryOnly ? ' (inventory only: another product, not in this packet)' : ''}: decodes, canonical, intent ok; owner ${owner === ADDR.deployer ? 'EOA' : owner} ok${fromSafe ? ', Safe ok' : ''}${afterTransfer ? ', after transfer: owner()=Safe, Safe passes, EOA refused' : ''}, stranger refused by onlyOwner (${p.sources.length} source${p.sources.length > 1 ? 's' : ''})`)
         out.push({ to: p.to, data: p.data, sources: p.sources, decoded: d, inventoryOnly, currentOwner: owner, simulations: { fromCurrentOwner: fromOwner, fromSafeAfterMigration: fromSafe, afterTransfer, fromUnrelatedAddress: fromStranger } })
     }
     return out
@@ -305,21 +302,21 @@ function uiProblems(file: any): string[] {
     return out
 }
 
-/** A stop must switch off exactly the selected pools that are on now, no more and no fewer (moved from auditSafeFiles). */
+/** A stop must switch off exactly the selected pools that are on now, no more and no fewer. */
 export function refuseWrongStop({ pools, liveOverride, actions }: { pools: string[]; liveOverride: Record<string, string>; actions: any[] }, fail: (msg: string) => void) {
     const need = pools.filter(p => liveOverride[p] === PILOT_DISCOUNT).sort()
     const have = actions.filter((a: any) => a?.kind === 'off').map((a: any) => a.pool).sort()
     if (JSON.stringify(need) !== JSON.stringify(have)) fail(`stop batch switches off ${have.join(',') || 'nothing'}, but the selected pools on now are ${need.join(',') || 'none'}: regenerate with PILOT_INTENT=stop`)
 }
 
-/** No start batch fits while TieredDiscount #2 holds table A and already routes a pool (moved from auditSafeFiles). */
+/** No start batch fits while TieredDiscount #2 holds table A and already routes a pool. */
 export function refuseBlockedStart({ intent, liveTable, td2Refs, ofmOwner }: { intent: string; liveTable: string | null; td2Refs: string[]; ofmOwner: string }, fail: (msg: string) => void) {
     if (intent === 'start' && liveTable === 'A' && td2Refs.length) fail(`a start batch while TieredDiscount #2 holds table A and is referenced by ${td2Refs.join(', ')}: the approved pilot runs only under table B, and setting table B would change the fees of what already routes through TieredDiscount #2. ${tableABlockedGuidance(ofmOwner)}`)
 }
 
 /**
- * The Safe files the live state requires of a start or ownership batch, derived independently of migration.ts (moved
- * from auditSafeFiles). A stop batch is checked by refuseWrongStop instead.
+ * The Safe files the live state requires of a start or ownership batch, derived independently of migration.ts.
+ * A stop batch is checked by refuseWrongStop instead.
  */
 export function requiredSafeFiles({ canaryLive, td2Refs, intent, liveTable, pools, onLive }: { canaryLive: any; td2Refs: string[]; intent: 'start' | 'ownership'; liveTable: string | null; pools: string[]; onLive: Record<string, boolean> }) {
     const req: string[] = []
@@ -329,26 +326,23 @@ export function requiredSafeFiles({ canaryLive, td2Refs, intent, liveTable, pool
         if (intent === 'start' && canaryLive.done && liveTable === 'A' && !td2Refs.length) req.push('01b-td2-updateInfo-tiersB')
         if (intent === 'start' && liveTable === 'B') pools.forEach((p, i) => { if (!onLive[p]) req.push(`0${2 + i}-pilot-on-${p.slice(2, 8).toLowerCase()}`) })
     }
-    const required = req.map(f => `vinusafe/${f}.json`).sort()
-    return required
+    return req.map(f => `vinusafe/${f}.json`).sort()
 }
 
-/** The pilot state after each listed file, from what each file does (moved from auditSafeFiles). */
+/** The pilot state after each listed file, from what each file does. */
 export function expectedStateAfter({ intent, liveTable, onLive, batch, actions }: { intent: string; liveTable: string | null; onLive: Record<string, boolean>; batch: any; actions: any[] }) {
     const expectedAfter: Record<string, { table: string; on: Record<string, boolean> }> = {}
-    {
-        let table: string = intent === 'stop' ? 'any' : liveTable ?? 'any'
-        const on = { ...onLive }
-        batch.safeTransactions.forEach((t: any, i: number) => {
-            const a = actions[i]
-            if (!a) return
-            if (a.kind === 'canary' && a.table === 'A') { expectedAfter[t.file] = { table: 'A', on: { ...on } }; return } // 01alt: the alternative, not on the running path
-            if (a.kind === 'canary' || a.kind === 'table') table = a.table
-            if (a.kind === 'on') on[a.pool] = true
-            if (a.kind === 'off') { on[a.pool] = false; table = 'any' }
-            expectedAfter[t.file] = { table, on: { ...on } }
-        })
-    }
+    let table: string = intent === 'stop' ? 'any' : liveTable ?? 'any'
+    const on = { ...onLive }
+    batch.safeTransactions.forEach((t: any, i: number) => {
+        const a = actions[i]
+        if (!a) return
+        if (a.kind === 'canary' && a.table === 'A') { expectedAfter[t.file] = { table: 'A', on: { ...on } }; return } // 01alt: the alternative, not on the running path
+        if (a.kind === 'canary' || a.kind === 'table') table = a.table
+        if (a.kind === 'on') on[a.pool] = true
+        if (a.kind === 'off') { on[a.pool] = false; table = 'any' }
+        expectedAfter[t.file] = { table, on: { ...on } }
+    })
     return expectedAfter
 }
 
@@ -402,7 +396,6 @@ async function auditSafeFiles(head: number) {
     const actions = batch.safeTransactions.map((t: any) => expectedSafeAction(t.file, pools))
     // migration.ts generates no start/ownership packet without it (every printed gate requires it)
     if (intent !== 'stop' && ofmDefault !== ADDR.noDiscount) fail(`OFM.defaultFeeManager() is ${ofmDefault}, not NoDiscount ${ADDR.noDiscount}: every gate of this packet would fail and OFF would not restore the undiscounted fee`)
-    // a stop must switch off exactly the selected pools that are on now, no more and no fewer
     if (intent === 'stop') refuseWrongStop({ pools, liveOverride, actions }, fail)
     // fee-economics gates, read live
     const setsB = (a: any) => a && (a.kind === 'canary' || a.kind === 'table') && a.table === 'B'
@@ -423,7 +416,6 @@ async function auditSafeFiles(head: number) {
         if (gate.ofmDefault !== ofmDefault) fail(`OFM.defaultFeeManager() changed during the audit (${ofmDefault}, then ${gate.ofmDefault}): re-run`)
         for (const why of gate.poolProblems) fail(`${why}: check.ts pools, a gate of this packet, would fail`)
     }
-    // TieredDiscount #2 is read only when a file depends on it (updateInfo, ON); a stop's OFF never does
     const writesInfo = (a: any) => a && (a.kind === 'canary' || a.kind === 'table')
     // TieredDiscount #2 (table and token) is read for every start/ownership batch (its gates print the
     // table) and never for a stop (no OFF depends on it)
@@ -450,7 +442,6 @@ async function auditSafeFiles(head: number) {
         if (batch.state.ofmDefault !== ofmDefault) fail(`safe-tx-batch.json records the OverridableFeeManager default ${batch.state.ofmDefault}, live ${ofmDefault}: regenerate with PILOT_INTENT=stop`)
     } else {
         if (batch.state.tieredDiscount2Table !== liveTable) fail(`safe-tx-batch.json records TieredDiscount #2 table ${batch.state.tieredDiscount2Table}, live ${liveTable}: its gates would check the wrong table; regenerate with migration.ts`)
-        // migration.ts refuses a foreign override outside a stop: the ON files and gates assume 0x0 or the pilot's
         // the evidence holder every printed full-mode check pins: pilot.ts's, as migration.ts records it (start only)
         let holderWant: any = null
         if (intent === 'start') {
@@ -461,6 +452,7 @@ async function auditSafeFiles(head: number) {
         const pinNow = runEnv(intent).PILOT_HOLDER
         if (intent === 'start' && pinNow && typeof holderWant === 'object' && pinNow !== holderWant.requested && pinNow !== holderWant.address) fail(`PILOT_HOLDER is ${pinNow}, but discount-pilot.json was generated for ${holderWant.address}${holderWant.requested ? ` (PILOT_HOLDER ${holderWant.requested})` : ' (no PILOT_HOLDER)'}: the packet's full-mode checks would pin a holder the evidence does not use; re-run pilot.ts with the same PILOT_HOLDER`)
         if (!same(batch.state.evidenceHolder ?? null, holderWant)) fail(`safe-tx-batch.json records evidence holder ${JSON.stringify(batch.state.evidenceHolder ?? null)}, but discount-pilot.json gives ${JSON.stringify(holderWant)}: the packet's checks would pin the wrong holder; regenerate with migration.ts`)
+        // migration.ts refuses a foreign override outside a stop: the ON files and gates assume 0x0 or the pilot's
         if (foreignLive.length) fail(`pilot pools ${foreignLive.map(p => `${p} (override ${liveOverride[p]})`).join(', ')} carry a foreign override (neither 0x0 nor TieredDiscount #2): a ${intent} batch assumes none; investigate, or regenerate with PILOT_INTENT=stop`)
         // the canary the packet reports (and whose check.ts canary gate it prints), from the Safe's own ExecutionSuccess logs
         const snapshot = JSON.parse(fs.readFileSync(path.join(DOCS, 'state-snapshot.json'), 'utf8'))
@@ -553,13 +545,12 @@ function auditLinks() {
     return links
 }
 
-const INTENTS = ['start', 'ownership', 'stop']
 async function main() {
     await assertChain()
     const block = await provider.getBlockNumber()
     const intent = JSON.parse(fs.readFileSync(path.join(DOCS, 'safe-tx-batch.json'), 'utf8')).state?.intent
-    if (!INTENTS.includes(intent)) throw new Error(`safe-tx-batch.json records PILOT_INTENT=${intent}: not one of ${INTENTS.join(', ')}`)
-    if (process.env.PILOT_INTENT && !INTENTS.includes(process.env.PILOT_INTENT)) throw new Error(`PILOT_INTENT=${process.env.PILOT_INTENT}: not one of ${INTENTS.join(', ')}`)
+    if (!PILOT_INTENTS.includes(intent)) throw new Error(`safe-tx-batch.json records PILOT_INTENT=${intent}: not one of ${PILOT_INTENTS.join(', ')}`)
+    if (process.env.PILOT_INTENT && !PILOT_INTENTS.includes(process.env.PILOT_INTENT)) throw new Error(`PILOT_INTENT=${process.env.PILOT_INTENT}: not one of ${PILOT_INTENTS.join(', ')}`)
     // a stop batch reads no inventory: audit only its Safe files and the packet (see the header)
     const scoped = intent === 'stop'
     if (scoped) console.log('note PILOT_INTENT=stop: scoped audit (Safe files and PACKET.md); EOA steps, reference payloads, addresses and links are audited by the start/ownership packets')

@@ -2,7 +2,7 @@
 // check against it. Generators and checkers compare the chain to these values;
 // they never adopt what they read as the new expectation.
 import { ethers } from 'ethers'
-import { ABI, ADDR, codeHash, getLogs, must, provider, revertedWith, Sim, simulate } from './lib'
+import { ABI, ADDR, CHAIN_ID, codeHash, getLogs, must, provider, revertedWith, Sim, simulate } from './lib'
 
 // VinuSafe v1.4.1 deployment on chain 207 (MULTISIG-P/src/config.json safeConfig."207").
 export const VINUSAFE = {
@@ -15,7 +15,7 @@ export const VINUSAFE = {
     proxyRuntimeSize: 171,
 }
 
-export type SafeSpec = { address: string; owners: string[]; threshold: number }
+type SafeSpec = { address: string; owners: string[]; threshold: number }
 
 // Recommended target: already the sole payee of both Controllers.
 export const APPROVED_SAFE: SafeSpec = {
@@ -24,11 +24,12 @@ export const APPROVED_SAFE: SafeSpec = {
     threshold: 2,
 }
 
+export const LOOKALIKE_SAFE = '0x4bF24314202c196f663e39862455558909FCaC76'
 // Never a valid target, whatever the environment says.
-export const REJECTED_SAFES: Record<string, string> = {
-    '0x4bF24314202c196f663e39862455558909FCaC76': 'lookalike: same three owners as 0xA529…B93a but threshold 1 (any single key controls it)',
+const REJECTED_SAFES: Record<string, string> = {
+    [LOOKALIKE_SAFE]: 'lookalike: same three owners as 0xA529…B93a but threshold 1 (any single key controls it)',
 }
-export const MIN_THRESHOLD = 2
+const MIN_THRESHOLD = 2
 
 /**
  * The Safe this run targets. Default: APPROVED_SAFE. Another Safe (for example a
@@ -99,8 +100,8 @@ export async function safeTxHash(safe: string, to: string, data: string, nonce: 
 }
 
 /** The same hash computed off chain from the EIP-712 SafeTx type (Safe 1.3.0+ domain: chainId and verifyingContract). */
-export function safeTxHashLocal(safe: string, to: string, data: string, nonce: number, chainId = 207): string {
-    return ethers.utils._TypedDataEncoder.hash({ chainId, verifyingContract: safe }, {
+export function safeTxHashLocal(safe: string, to: string, data: string, nonce: number): string {
+    return ethers.utils._TypedDataEncoder.hash({ chainId: CHAIN_ID, verifyingContract: safe }, {
         SafeTx: [
             { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' },
             { name: 'safeTxGas', type: 'uint256' }, { name: 'baseGas', type: 'uint256' }, { name: 'gasPrice', type: 'uint256' }, { name: 'gasToken', type: 'address' },
@@ -112,7 +113,7 @@ export function safeTxHashLocal(safe: string, to: string, data: string, nonce: n
 /** Every safeTxHash the Safe has executed (ExecutionSuccess, txHash indexed in topic 1), with its tx hash and block. */
 export async function executedSafeTxHashes(safe: string, fromBlock: number, toBlock: number) {
     const logs = await getLogs({ address: safe, topics: [ethers.utils.id('ExecutionSuccess(bytes32,uint256)')] }, fromBlock, toBlock)
-    return logs.map(l => ({ safeTxHash: l.topics[1].toLowerCase(), txHash: l.transactionHash, block: parseInt(String(l.blockNumber), 16) }))
+    return logs.map(l => ({ safeTxHash: l.topics[1].toLowerCase(), txHash: l.transactionHash, block: parseInt(l.blockNumber, 16) }))
 }
 
 /**

@@ -5,8 +5,9 @@
 // Writes docs/owner-actions/state-snapshot.json. Uses only read methods
 // (see lib.ts READ_METHODS); there is no signer and no key handling.
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, blockAtTimestamp, call, codeHash, getLogs, mapLimit, must, pad32, provider, RPC_URL, writeJson } from './lib'
+import { ABI, ADDR, assertChain, blockAtTimestamp, call, CHAIN_ID, codeHash, getLogs, mapLimit, must, pad32, provider, RPC_URL, tieredTable, writeJson } from './lib'
 
+const knownPools: Record<string, string[]> = require('./known-pools.json').factories
 const SWAP_WINDOW_DAYS = Number(process.env.SWAP_WINDOW_DAYS || 90)
 
 const SAFE = {
@@ -63,15 +64,8 @@ async function readSafe(address: string) {
     }
 }
 
-async function tieredTable(address: string) {
-    const thresholds: string[] = []
-    const discounts: number[] = []
-    for (let i = 0; i < 64; i++) {
-        const t = await call(address, ABI.tiered, 'thresholds', [i]) // reverts past the end of the array
-        if (t === null) break
-        thresholds.push(t.toString())
-        discounts.push(Number(await must(address, ABI.tiered, 'discounts', [i])))
-    }
+async function surveyTiered(address: string) {
+    const { thresholds, discounts } = await tieredTable(address)
     const c = await codeHash(address)
     return {
         address,
@@ -120,14 +114,14 @@ function aggregate(swaps: { pool: string; origin: string; txTo: string | null; v
         const k = `${s.pool}:${s.origin}`
         const r = m.get(k) || { pool: s.pool, origin: s.origin, swaps: 0, unvaluedSwaps: 0, amountInVC: 0, nominalFeeVC: 0, firstBlock: s.block, lastBlock: s.block, txTo: {} as Record<string, number>, sizeBucketsVC: { '<1': 0, '1-10': 0, '10-100': 0, '100-1k': 0, '>=1k': 0 } as Record<string, number> }
         r.swaps++
-        if (!s.valued) { r.unvaluedSwaps++; r.firstBlock = Math.min(r.firstBlock, s.block); r.lastBlock = Math.max(r.lastBlock, s.block); r.txTo[s.txTo ?? 'create'] = (r.txTo[s.txTo ?? 'create'] || 0) + 1; m.set(k, r); continue } // no VC amount: no size bucket, no VC sum
-        r.sizeBucketsVC[s.amountInVC < 1 ? '<1' : s.amountInVC < 10 ? '1-10' : s.amountInVC < 100 ? '10-100' : s.amountInVC < 1000 ? '100-1k' : '>=1k']++
-        r.amountInVC += s.amountInVC
-        r.nominalFeeVC += s.nominalFeeVC
         r.firstBlock = Math.min(r.firstBlock, s.block)
         r.lastBlock = Math.max(r.lastBlock, s.block)
         r.txTo[s.txTo ?? 'create'] = (r.txTo[s.txTo ?? 'create'] || 0) + 1
         m.set(k, r)
+        if (!s.valued) { r.unvaluedSwaps++; continue } // no VC amount: no size bucket, no VC sum
+        r.sizeBucketsVC[s.amountInVC < 1 ? '<1' : s.amountInVC < 10 ? '1-10' : s.amountInVC < 100 ? '10-100' : s.amountInVC < 1000 ? '100-1k' : '>=1k']++
+        r.amountInVC += s.amountInVC
+        r.nominalFeeVC += s.nominalFeeVC
     }
     return [...m.values()].sort((a, b) => a.pool.localeCompare(b.pool) || b.swaps - a.swaps)
 }
@@ -149,7 +143,7 @@ async function main() {
     const fromBlock = await blockAtTimestamp(headTs - SWAP_WINDOW_DAYS * 86400, head)
     const fromTs = parseInt((await provider.send('eth_getBlockByNumber', [ethers.utils.hexValue(fromBlock), false])).timestamp, 16)
     const blockTime = (headTs - fromTs) / (head - fromBlock)
-    console.log('head', head, new Date(parseInt(headBlock.timestamp, 16) * 1000).toISOString(), 'block time', blockTime.toFixed(2))
+    console.log('head', head, new Date(headTs * 1000).toISOString(), 'block time', blockTime.toFixed(2))
 
     // ---------- Safe infrastructure ----------
     const canonical: any = {}
@@ -166,7 +160,7 @@ async function main() {
     const safes = []
     for (const l of proxyLogs) {
         const proxy = ethers.utils.getAddress(ethers.utils.hexDataSlice(l.topics[1], 12))
-        safes.push({ ...(await readSafe(proxy)), createdBlock: parseInt(l.blockNumber as any, 16), createdTx: l.transactionHash })
+        safes.push({ ...(await readSafe(proxy)), createdBlock: parseInt(l.blockNumber, 16), createdTx: l.transactionHash })
     }
     for (const s of safes as any[]) {
         if (s.owners) s.ownerCodeSizes = await Promise.all(s.owners.map(async (o: string) => (await codeHash(o)).size))
@@ -216,7 +210,7 @@ async function main() {
         event: l.topics[0] === ABI.ownershipTransferred ? 'OwnershipTransferred' : 'OwnerChanged',
         from: ethers.utils.getAddress(ethers.utils.hexDataSlice(l.topics[1], 12)),
         to: ethers.utils.getAddress(ethers.utils.hexDataSlice(l.topics[2], 12)),
-        block: parseInt(l.blockNumber as any, 16), tx: l.transactionHash,
+        block: parseInt(l.blockNumber, 16), tx: l.transactionHash,
     }))
     const ownedNow: any[] = []
     for (const c of [...new Set(ownershipLogs.map(l => l.contract))]) {
@@ -233,43 +227,38 @@ async function main() {
         controllerDefaultFeeManager: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
     }
     const noDiscount = { address: ADDR.noDiscount, runtimeCodeKeccak: (await codeHash(ADDR.noDiscount)).keccak }
-    const tiered = { legacy: await tieredTable(ADDR.tieredLegacy), unreferenced: await tieredTable(ADDR.tieredUnreferenced) }
+    const tiered = { legacy: await surveyTiered(ADDR.tieredLegacy), unreferenced: await surveyTiered(ADDR.tieredUnreferenced) }
 
     // ---------- Pools ----------
     const poolCreatedTopic = ABI.controller.getEventTopic('PoolCreated')
     const pcLogs = await getLogs({ address: ADDR.controller, topics: [poolCreatedTopic] }, 3198207, head)
     const poolAddrs = pcLogs.map(l => ethers.utils.getAddress(ABI.controller.parseLog(l).args.pool))
     const pools = await mapLimit(poolAddrs, 6, readPool)
-    const legacyPoolAddrs = [
-        '0xa97FA6E9A764306107F2103a2024Cfe660c5dA33', '0xfD763943f628e125CEE3D8d85DC0fc7098355d16',
-        '0x8d713bC2d35327B536A8B2CCec9392e57C0D04B4', '0xd50ee26F62B1825d14e22e23747939D96746434c',
-        '0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA', '0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5',
-    ]
+    const legacyPoolAddrs: string[] = [ADDR.legacyFactory1, ADDR.legacyFactory2].flatMap(f => knownPools[f])
     const legacyPools = await mapLimit(legacyPoolAddrs, 6, readPool)
 
     // Prices in VC: for each token, the WVC pair (current or legacy factory) holding the most WVC.
     // These are spot prices at the head block, applied to every swap in the window.
     const priceVC: Record<string, number> = { [ADDR.WVC]: 1 }
+    const mostWvc = new Map<string, bigint>()
     for (const p of [...pools, ...legacyPools]) {
-        if (!p.sqrtPriceX96 || p.sqrtPriceX96 === '0') continue
+        if (p.sqrtPriceX96 === '0') continue
         const other = p.token0 === ADDR.WVC ? p.token1 : p.token1 === ADDR.WVC ? p.token0 : null
         if (!other) continue
         if (p.decimals0 === null || p.decimals1 === null || p.balance0 === null || p.balance1 === null) continue // unvalued pool
         const wvcBal = BigInt(p.token0 === ADDR.WVC ? p.balance0 : p.balance1)
         // a pool with no liquidity or no WVC sets no price (pool creation is permissionless: anyone could set one)
         if (p.liquidity === '0' || wvcBal === 0n) continue
-        const prev = (priceVC as any)['__bal_' + other] ?? -1n
-        if (wvcBal <= prev) continue
-        ;(priceVC as any)['__bal_' + other] = wvcBal
+        if (wvcBal <= (mostWvc.get(other) ?? 0n)) continue
+        mostWvc.set(other, wvcBal)
         const px = token1PerToken0(p)
         priceVC[other] = p.token0 === ADDR.WVC ? 1 / px : px
     }
-    for (const k of Object.keys(priceVC)) if (k.startsWith('__bal_')) delete (priceVC as any)[k]
     const vcUsd: number | null = priceVC[ADDR.USDT] ? 1 / priceVC[ADDR.USDT] : null // null, never Infinity, when USDT is unpriced
     const tvl = (p: any) => {
         if (p.decimals0 === null || p.decimals1 === null || p.balance0 === null || p.balance1 === null) return { tvlVC: null, tvlUSD: null, priced: false, valuationUnavailable: true }
-        const v0 = (priceVC[p.token0] ?? 0) * Number(ethers.utils.formatUnits(p.balance0 || '0', p.decimals0))
-        const v1 = (priceVC[p.token1] ?? 0) * Number(ethers.utils.formatUnits(p.balance1 || '0', p.decimals1))
+        const v0 = (priceVC[p.token0] ?? 0) * Number(ethers.utils.formatUnits(p.balance0, p.decimals0))
+        const v1 = (priceVC[p.token1] ?? 0) * Number(ethers.utils.formatUnits(p.balance1, p.decimals1))
         return { tvlVC: v0 + v1, tvlUSD: vcUsd === null ? null : (v0 + v1) * vcUsd, priced: priceVC[p.token0] !== undefined && priceVC[p.token1] !== undefined }
     }
     for (const p of [...pools, ...legacyPools] as any[]) Object.assign(p, tvl(p))
@@ -308,7 +297,7 @@ async function main() {
         const valued = decIn !== null && priceVC[tokenIn] !== undefined
         const inHuman = valued ? Number(ethers.utils.formatUnits(amountIn.toString(), decIn)) : 0
         return {
-            pool: p.address, block: parseInt(l.blockNumber as any, 16), tx: l.transactionHash,
+            pool: p.address, block: parseInt(l.blockNumber, 16), tx: l.transactionHash,
             origin: t.from, txTo: t.to, sender: ethers.utils.getAddress(ev.sender),
             tokenIn, amountIn: amountIn.toString(),
             valued,
@@ -322,8 +311,8 @@ async function main() {
 
     writeJson('docs/owner-actions/state-snapshot.json', {
         generatedBy: 'scripts/owner-actions/survey.ts',
-        rpc: RPC_URL, chainId: 207,
-        head: { block: head, timestamp: parseInt(headBlock.timestamp, 16), date: new Date(parseInt(headBlock.timestamp, 16) * 1000).toISOString(), avgBlockTimeSec: blockTime },
+        rpc: RPC_URL, chainId: CHAIN_ID,
+        head: { block: head, timestamp: headTs, date: new Date(headTs * 1000).toISOString(), avgBlockTimeSec: blockTime },
         safeInfrastructure: { canonicalAddressesCodeSize: canonical, vinuSafe, safesFromProxyFactory: safes },
         ownership: { contracts: owners, controllerPayees, deployerNonce, contractsCreatedByDeployer: created, ownershipEventsNamingDeployer: ownershipLogs, currentOwnerOfThoseContracts: ownedNow },
         feeManagers: { overridableFeeManager: ofm, noDiscount, tieredDiscount: tiered },

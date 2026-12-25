@@ -1,10 +1,10 @@
-// The migration plan's fixed parts, shared by migration.ts (which generates from them),
-// check.ts and audit.ts (which verify generated files against them, never against
+// The migration plan's fixed parts, shared by migration.ts (which generates from them), pilot.ts,
+// and check.ts and audit.ts (which verify generated files against them, never against
 // what migration.ts happened to write).
 import { ethers } from 'ethers'
-import { ABI, ADDR, call, codeHash, getLogs, mapLimit, must, pad32, provider } from './lib'
+import { ABI, ADDR, call, codeHash, getLogs, mapLimit, must, pad32, provider, RawLog } from './lib'
 import { APPROVED_PILOT_POOLS, holderPin, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, ZERO } from './pilot-constants'
-import { APPROVED_SAFE, executedSafeTxHashes, safeTxHashLocal, targetSafe } from './safe-constants'
+import { APPROVED_SAFE, safeTxHashLocal, targetSafe } from './safe-constants'
 
 /**
  * The selection environment of this run (normalized: checksummed, comma-separated, no spaces, the
@@ -143,12 +143,12 @@ export function factoryPairProblems(pairs: [string, string][]): string[] {
     return out
 }
 
-export type TableUpdate = { table: 'A' | 'B'; nonce: number; safeTxHash: string; txHash: string; block: number }
+type TableUpdate = { table: 'A' | 'B'; nonce: number; safeTxHash: string; txHash: string; block: number }
 /**
  * Every pinned-table updateInfo on TieredDiscount #2 (table B, or table A: the no-op canary or a
  * later restore) that `safe` executed at a nonce below `liveNonce`, in nonce order. The first one is
  * the canary; the last one is the table TieredDiscount #2 should hold now, if it holds a pinned table.
- * Shared by migration.ts and check.ts so the two can never disagree.
+ * Shared by migration.ts, check.ts and audit.ts so they can never disagree.
  */
 export async function tableUpdates(safe: string, liveNonce: number, executed: { safeTxHash: string; txHash: string; block: number }[]): Promise<TableUpdate[]> {
     const out: TableUpdate[] = []
@@ -158,20 +158,6 @@ export async function tableUpdates(safe: string, liveNonce: number, executed: { 
         if (hit) out.push({ table, nonce: k, safeTxHash: h, txHash: hit.txHash, block: hit.block })
     }
     return out
-}
-export { executedSafeTxHashes }
-
-/** A TieredDiscount's live table (thresholds/discounts read until the array ends). */
-export async function tieredTable(td: string, block: string | number = 'latest') {
-    const thresholds: string[] = []
-    const discounts: number[] = []
-    for (let i = 0; i < 64; i++) {
-        const t = await call(td, ABI.tiered, 'thresholds', [i], {}, block) // reverts past the end of the array
-        if (t === null) break
-        thresholds.push(t.toString())
-        discounts.push(Number(await must(td, ABI.tiered, 'discounts', [i], {}, block)))
-    }
-    return { thresholds, discounts }
 }
 
 /**
@@ -196,7 +182,7 @@ export async function eoaOwnedOutsidePlan(head: number): Promise<{ address: stri
     const eoa = pad32(ADDR.deployer)
     const from = snapshot.head.block + 1
     if (from <= head) for (const t of [ABI.ownershipTransferred, ABI.ownerChanged]) {
-        for (const l of await getLogs({ topics: [t, null, eoa] }, from, head)) add(l.address, `ownership moved to the deployer at block ${parseInt(String(l.blockNumber), 16)}, after the snapshot`)
+        for (const l of await getLogs({ topics: [t, null, eoa] }, from, head)) add(l.address, `ownership moved to the deployer at block ${parseInt(l.blockNumber, 16)}, after the snapshot`)
     }
     const out: { address: string; how: string }[] = []
     for (const [address, why] of how) {
@@ -219,7 +205,7 @@ export const tableABlockedGuidance = (ofmOwner: string) => `Use PILOT_INTENT=own
  * createPool), so its nonce is 1 + the pools it created up to `head`, and the scan must return exactly
  * that many distinct pools, none of them twice. A log the RPC drops or repeats cannot pass.
  */
-export async function poolCreatedByFactory(factories: string[], head: number): Promise<Record<string, ethers.providers.Log[]>> {
+export async function poolCreatedByFactory(factories: string[], head: number): Promise<Record<string, RawLog[]>> {
     const snapshot = snapshotOf()
     const topic = ethers.utils.id('PoolCreated(address,address,uint24,int24,address,address)')
     const starts = factories.map(f => {
@@ -227,7 +213,7 @@ export async function poolCreatedByFactory(factories: string[], head: number): P
         if (!created) throw new Error(`factory ${f}: no creation block in the snapshot`)
         return created.block as number
     })
-    const out: Record<string, ethers.providers.Log[]> = Object.fromEntries(factories.map(f => [f, []]))
+    const out: Record<string, RawLog[]> = Object.fromEntries(factories.map(f => [f, []]))
     if (!factories.length) return out
     const nonces = await mapLimit(factories, 4, async f => parseInt(await provider.send('eth_getTransactionCount', [f, ethers.utils.hexValue(head)]), 16))
     const seen = new Set<string>()
@@ -244,7 +230,7 @@ export async function poolCreatedByFactory(factories: string[], head: number): P
     return out
 }
 /** The pool address a PoolCreated log names. */
-export const poolOfLog = (l: ethers.providers.Log) => ethers.utils.getAddress(ethers.utils.defaultAbiCoder.decode(['int24', 'address', 'address'], l.data)[2])
+export const poolOfLog = (l: RawLog) => ethers.utils.getAddress(ethers.utils.defaultAbiCoder.decode(['int24', 'address', 'address'], l.data)[2])
 
 /** Every pool of the pinned factories (FACTORY_CONTROLLERS), from PoolCreated logs since each factory's creation. */
 export async function factoryPoolList(head: number): Promise<{ factory: string; pool: string; feeManager: string }[]> {
