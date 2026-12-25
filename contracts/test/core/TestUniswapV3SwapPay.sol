@@ -33,9 +33,9 @@ contract TestUniswapV3SwapPay is IUniswapV3SwapCallback {
         (address sender, uint256 pay0, uint256 pay1) = abi.decode(data, (address, uint256, uint256));
 
         if (pay0 > 0) {
-            IERC20Minimal(IVinuSwapPool(msg.sender).token0()).transferFrom(sender, msg.sender, uint256(pay0));
+            IERC20Minimal(IVinuSwapPool(msg.sender).token0()).transferFrom(sender, msg.sender, pay0);
         } else if (pay1 > 0) {
-            IERC20Minimal(IVinuSwapPool(msg.sender).token1()).transferFrom(sender, msg.sender, uint256(pay1));
+            IERC20Minimal(IVinuSwapPool(msg.sender).token1()).transferFrom(sender, msg.sender, pay1);
         }
     }
 }
