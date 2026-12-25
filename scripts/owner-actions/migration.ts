@@ -112,13 +112,6 @@ function writeSafeFiles(files: Record<string, any>) {
 const setOverrideData = (p: string, fm: string) => ABI.ofm.encodeFunctionData('setFeeManagerOverride', [p, fm])
 const overrideArgsOf = (p: string, fm: string) => [{ name: 'pool', type: 'address', value: p }, { name: 'newFeeManager', type: 'address', value: fm }]
 
-/**
- * PILOT_INTENT=stop: OFF files from the minimum of live state. Fatal only: the chain, the Safe's
- * identity and nonce, the OFM's owner/default/override reads, and the Safe-side simulations of the
- * OFF files themselves. Never reads the inventory, factories, pools, the Safe's history or the
- * tier table's consistency; the EOA steps of the previous batch are carried over unchanged (a stop
- * packet prints none).
- */
 const CARRIED_NOTE = 'Carried over unchanged by a PILOT_INTENT=stop run (a stop reads no inventory); regenerate with PILOT_INTENT=ownership or start for current EOA steps.'
 const drift = (msg: string) => { throw new Error(`${msg}: investigate before generating`) }
 /** The EOA steps a stop carries over from the previous batch, which it does not regenerate (moved from stopMain). */
@@ -128,6 +121,13 @@ export function carriedSteps(prev: any) {
         : { note: 'A PILOT_INTENT=stop run reads no inventory: regenerate with PILOT_INTENT=ownership or start for the EOA steps.', steps: [] }
 }
 
+/**
+ * PILOT_INTENT=stop: OFF files from the minimum of live state. Fatal only: the chain, the Safe's
+ * identity and nonce, the OFM's owner/default/override reads, and the Safe-side simulations of the
+ * OFF files themselves. Never reads the inventory, factories, pools, the Safe's history or the
+ * tier table's consistency; the EOA steps of the previous batch are carried over unchanged (a stop
+ * packet prints none).
+ */
 async function stopMain() {
     await assertChain()
     const head = parseInt(await provider.send('eth_blockNumber', []), 16)
