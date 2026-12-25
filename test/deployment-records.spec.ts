@@ -434,3 +434,16 @@ describe('deployment record checks (fixtures)', () => {
         }
     })
 })
+
+// The record's verification note must not go stale silently: it names its source and date and
+// defers to the verification doc (VinuChain/VinuSwap-Backend#66).
+describe('Deployment record verification note', () => {
+    it('names the explorer source, a read date and verification.md, which exists', () => {
+        const record = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/deployments/vinuchain-207.json'), 'utf8'))
+        const note: string = record.provenanceMethod
+        expect(note).to.not.match(/No contract is source-verified/)
+        expect(note).to.match(/source of truth is docs\/owner-actions\/verification\.md/)
+        expect(note).to.match(/explorer API \(https:\/\/mainnet\.vinuexplorer\.org\/api\/v2\/smart-contracts\/<address>\) on \d{4}-\d{2}-\d{2}/)
+        expect(fs.existsSync(path.join(ROOT, 'docs/owner-actions/verification.md'))).to.equal(true)
+    })
+})
