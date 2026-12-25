@@ -152,8 +152,9 @@ jobs:
     # every shard and still fail when the whole suite runs in one process, or in another split once files move. #131
     # was one, and every PR check stayed green. Not part of "Compile & test", so it never blocks a merge. On pull
     # requests and pushes it shows as skipped and takes no runner.
-    # Who notices a failure: GitHub notifies the user who last changed the schedule's cron line (or who re-enabled the
-    # workflow), by email or on the web if their Actions notifications are on, and the Actions tab shows the failed run.
+    # Who notices a failure: the report-failure job below opens or updates an issue (#135). GitHub also notifies the
+    # user who last changed the schedule's cron line (or who re-enabled the workflow), if their Actions notifications
+    # are on, and the Actions tab shows the failed run.
     name: Full single-process run
     if: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
@@ -226,3 +227,5 @@ jobs:
     uses: ./.github/workflows/report-scheduled-failure.yml
     with:
       needs: ${{ toJSON(needs) }}
+      # shard is a matrix: GitHub gives one result for all four, so the issue can't say which shard failed.
+      job-names: '{"shard": "Test shard 1-4 (one or more)", "test": "Compile & test", "full-run": "Full single-process run"}'

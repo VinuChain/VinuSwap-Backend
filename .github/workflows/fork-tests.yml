@@ -64,3 +64,4 @@ jobs:
     uses: ./.github/workflows/report-scheduled-failure.yml
     with:
       needs: ${{ toJSON(needs) }}
+      job-names: '{"fork": "Fork tests"}'
