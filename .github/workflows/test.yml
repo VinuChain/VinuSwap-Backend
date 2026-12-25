@@ -167,18 +167,33 @@ jobs:
         uses: ./.github/actions/setup-hardhat
 
       - name: Run the whole suite in one process
+        id: run
         env:
           NO_COLOR: '1'
         # To a file, not a pipe: Hardhat can exit before piped output is flushed. The summary and any failures are
-        # printed to the log and the job summary; the whole log is uploaded below.
+        # printed to the log and the job summary; the whole log is uploaded below. The suite runs under its own 20-min
+        # limit, well inside the job's 30: a hang then ends here as exit 124 (or 137 if it ignores TERM), so the log,
+        # the annotation and the artifact still appear. A job that hits timeout-minutes is cancelled, which skips them.
         run: |
-          npm test -- --no-compile > full-run.log 2>&1 && status=0 || status=$?
+          timeout --kill-after=30s 20m npm test -- --no-compile > full-run.log 2>&1 && status=0 || status=$?
           summary=$(grep -E '^ +[0-9]+ (passing|pending|failing)' full-run.log || true)
           echo "$summary"
-          if [ "$status" != 0 ]; then
+          # Exit 0 is not enough: a spec or script that calls process.exit(0), or a run that matches no test, would pass.
+          if [ "$status" = 0 ] && ! grep -qE '^ +[1-9][0-9]* passing' full-run.log; then
+            echo "::error title=Full single-process run ran no tests::npm test exited 0, but Mocha reported no passing test. See the full-run-log artifact."
+            status=1
+          elif [ "$status" = 124 ] || [ "$status" = 137 ]; then
+            echo "::error title=Full single-process run timed out::The suite did not finish within 20 minutes (exit $status). The end of the log is below and the whole log is in the full-run-log artifact."
+          elif [ "$status" != 0 ]; then
             echo "::error title=Full single-process run failed::The suite failed when run in one process (exit $status). A test that passes in its shard but fails here depends on what ran before it. Failures are below and in the full-run-log artifact."
-            sed -n '/^ *[0-9]\+ failing/,$p' full-run.log | head -300
-            tail -40 full-run.log
+          fi
+          if [ "$status" != 0 ]; then
+            # Mocha's failure block if there is one; otherwise (a timeout, a crash, no tests) the end of the log.
+            if grep -qE '^ +[0-9]+ failing' full-run.log; then
+              sed -n '/^ *[0-9]\+ failing/,$p' full-run.log | head -300
+            else
+              tail -60 full-run.log
+            fi
           fi
           {
             echo "### Full single-process run: $([ "$status" = 0 ] && echo passed || echo FAILED)"
@@ -189,7 +204,8 @@ jobs:
           exit $status
 
       - name: Upload the log
-        if: ${{ !cancelled() }}
+        # Not when install or compile failed (the test step was skipped, so there is no log to upload).
+        if: ${{ !cancelled() && steps.run.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
         with:
           name: full-run-log
