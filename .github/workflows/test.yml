@@ -34,9 +34,9 @@ jobs:
         run: npm run audit:prod-known-residual
 
       - name: No exclusive tests (.only)
-        # A stray describe.only / it.only would make mocha skip every other test in that shard while still passing.
+        # A stray describe/context/it/specify .only would make mocha skip every other test in that shard while still passing.
         run: |
-          if grep -rnE '\b(describe|context|it)\.only\(' test; then
+          if grep -rnE '\b(describe|context|it|specify)\s*\.only\s*\(' test; then
             echo "::error::Remove .only from the test files above"
             exit 1
           fi
@@ -63,7 +63,7 @@ jobs:
     # exactly one shard, and the "Compile & test" job below fails unless all shards reported and covered every file.
     name: Test shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    # The slowest shard takes ~2.5 min; a hung runner (seen once: shard 1 of run 51741546105) fails here, not at 6 h.
+    # The slowest shard takes ~3.5 min (run 51766940790); a hung runner (seen once: shard 1 of run 51741546105) fails here, not at 6 h.
     timeout-minutes: 20
     strategy:
       fail-fast: false
