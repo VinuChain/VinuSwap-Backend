@@ -1,8 +1,8 @@
-// Shared pilot parameters (read by pilot.ts, migration.ts, check.ts and audit.ts).
+// Shared pilot parameters.
 // The tier tables are pinned literals, not derived from live state: regenerating
 // after a table change must never turn the new table into the new baseline.
 import { ethers } from 'ethers'
-import { ABI, ADDR, codeHash, getLogs, mapLimit, must, pinnedHead, provider, simulate } from './lib'
+import { ABI, ADDR, codeHash, getLogs, mapLimit, must, NON_HOLDER, pinnedHead, provider, simulate, ZERO } from './lib'
 
 // Chosen from the 90-day survey (discount-pilot.md, "Pilot pools"). VINU/VIR 0.3%
 // (0xd93f…7a2A) was the first choice until its only position was withdrawn at block
@@ -13,7 +13,7 @@ export const APPROVED_PILOT_POOLS = [
 ]
 // PILOT_POOLS=<addr>[,<addr>] narrows the pilot to a subset of the approved pools: each one approved,
 // no duplicates, kept in the approved order (file numbers follow it).
-export function parsePilotPools(env: string | undefined): string[] {
+function parsePilotPools(env: string | undefined): string[] {
     if (!env) return APPROVED_PILOT_POOLS
     const got = env.split(',').map(p => {
         const a = ethers.utils.getAddress(p.trim())
@@ -25,7 +25,6 @@ export function parsePilotPools(env: string | undefined): string[] {
 }
 export const PILOT_POOLS = parsePilotPools(process.env.PILOT_POOLS)
 export const PILOT_DISCOUNT = ADDR.tieredUnreferenced
-export const ZERO = ethers.constants.AddressZero
 
 export type Tier = { threshold: string; discountBps: number }
 const vinu = (n: string) => ethers.utils.parseUnits(n, 18).toString()
@@ -88,7 +87,7 @@ let transfers: { to: number; first: Map<string, number> } | null = null
 const TRANSFER = ethers.utils.id('Transfer(address,address,uint256)')
 async function scanTransfers(from: number, to: number, into: Map<string, number>) {
     for (const l of await getLogs({ address: ADDR.VINU, topics: [TRANSFER] }, from, to)) {
-        const b = parseInt(String(l.blockNumber), 16)
+        const b = parseInt(l.blockNumber, 16)
         for (const t of [l.topics[1], l.topics[2]]) {
             const a = ethers.utils.getAddress(ethers.utils.hexDataSlice(t, 12))
             if (!into.has(a) || into.get(a)! > b) into.set(a, b)
@@ -101,7 +100,7 @@ async function scanTransfers(from: number, to: number, into: Map<string, number>
  * that pins its reads calls this before pinning; vinuHolderScan then scans only the blocks after it, and every
  * state read (code, balances) stays at the pinned block.
  */
-export async function prefetchVinuTransfers() {
+async function prefetchVinuTransfers() {
     const to = await provider.getBlockNumber()
     const first = new Map<string, number>()
     await scanTransfers(0, to, first)
@@ -110,11 +109,11 @@ export async function prefetchVinuTransfers() {
 
 /** Thrown by vinuHolderScan when reads are pinned and the full Transfer scan was not prefetched: the scan would
  *  outlast the RPC's state window. The caller prefetches (prefetchVinuTransfers) and restarts at a fresh pin. */
-export class TransferScanNeeded extends Error {
+class TransferScanNeeded extends Error {
     readonly transferScanNeeded = true
     constructor() { super('the holder choice needs the full VINU Transfer scan, which a pinned run must prefetch before it pins') }
 }
-export const isTransferScanNeeded = (e: any) => e?.transferScanNeeded === true
+const isTransferScanNeeded = (e: any) => e?.transferScanNeeded === true
 
 /**
  * Runs `run`, which pins its reads and may choose a holder. When the holder choice reaches the full VINU Transfer
@@ -135,7 +134,7 @@ export async function withTransferScan<T>(run: () => Promise<T>, onRestart: () =
 }
 
 /** Every address that ever sent or received VINU (Transfer logs up to the pinned block, or the head), EOAs only. */
-export async function vinuHolderScan(): Promise<string[]> {
+async function vinuHolderScan(): Promise<string[]> {
     const pinned = pinnedHead()
     if (pinned !== null && !transfers) throw new TransferScanNeeded()
     const head = pinned ?? (await provider.getBlockNumber())
@@ -143,13 +142,13 @@ export async function vinuHolderScan(): Promise<string[]> {
     if (transfers.to < head) { await scanTransfers(transfers.to + 1, head, transfers.first); transfers.to = head }
     // a prefetch past the pin cannot happen (it runs before pinning), but the filter keeps the set exactly "up to head"
     const all = [...transfers.first].filter(([, b]) => b <= head).map(([a]) => a)
-    const eoa = await mapLimit(all, 8, async a => ((await codeHash(a)).size === 0 && a !== ethers.constants.AddressZero ? a : null))
+    const eoa = await mapLimit(all, 8, async a => ((await codeHash(a)).size === 0 && a !== ZERO ? a : null))
     return eoa.filter((a): a is string => a !== null)
 }
 
 let balanceSlot: number | null = null
 /** A state override giving `holder` exactly `amount` VINU (the balances mapping slot is found by probing, then checked). */
-export async function fundVinu(holder: string, amount: bigint) {
+async function fundVinu(holder: string, amount: bigint) {
     const ov = (slot: number) => ({ [ADDR.VINU]: { stateDiff: { [ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [holder, slot]))]: word(amount) } } })
     const reads = async (slot: number) => {
         const r = await simulate(holder, ADDR.VINU, ABI.erc20.encodeFunctionData('balanceOf', [holder]), ov(slot))
@@ -185,25 +184,28 @@ export async function pickHolder(traders: string[], tiers: Tier[] | null, need: 
         const vinu = BigInt(tiers![Math.min(2, tiers!.length - 1)].threshold)
         return { address: FALLBACK_HOLDER, vinu, source: 'fork-funded', qualifies: true, funding: await fundVinu(FALLBACK_HOLDER, vinu), ...(requested ? { requested } : {}), note }
     }
+    const survey = () => [...new Set(traders.map(a => ethers.utils.getAddress(a)))] // parsed only when a trader is needed
     const live = async () => {
-        const best = await largest([...new Set([...traders.map(a => ethers.utils.getAddress(a)), ...(await vinuHolderScan())])])
+        const best = await largest([...new Set([...survey(), ...(await vinuHolderScan())])])
         return reaches(best.vinu) ? best : null
     }
     const env = holderPin()
     if (env) {
         const address = ethers.utils.getAddress(env)
-        if (address === ethers.constants.AddressZero) throw new Error('PILOT_HOLDER is the zero address')
+        if (address === ZERO) throw new Error('PILOT_HOLDER is the zero address')
         if ((await codeHash(address)).size > 0) throw new Error(`PILOT_HOLDER ${address} is a contract: the discount keys on tx.origin, so the holder must be an EOA`)
         const vinu = await vinuOf(address)
         if (!need || !tiers || reaches(vinu)) return { address, vinu, source: 'PILOT_HOLDER', qualifies: reaches(vinu), funding: null }
         // a qualifying survey trader is enough to name a better live address: no Transfer scan
-        const trader = traders.length ? await largest([...new Set(traders.map(a => ethers.utils.getAddress(a)))]) : null
+        const own = survey()
+        const trader = own.length ? await largest(own) : null
         if (trader && reaches(trader.vinu)) return { address, vinu, source: 'PILOT_HOLDER', qualifies: false, funding: null, betterLive: trader.address }
         const other = await live()
         if (other) return { address, vinu, source: 'PILOT_HOLDER', qualifies: false, funding: null, betterLive: other.address }
         return fallback(`PILOT_HOLDER ${address} reaches no tier and no live address does`, address)
     }
-    const best = traders.length ? await largest([...new Set(traders.map(a => ethers.utils.getAddress(a)))]) : null
+    const own = survey()
+    const best = own.length ? await largest(own) : null
     if (best && (!need || !tiers || reaches(best.vinu))) return { ...best, source: 'trader', qualifies: reaches(best.vinu), funding: null }
     if (!need || !tiers) {
         // no trader in the survey window, and nothing to show: a fixed comparison address at its live balance (no scan)
@@ -226,7 +228,7 @@ export function mergeOverrides(...os: any[]) {
 export const expectedFee = (fee: number, balance: bigint, tiers: Tier[]) => Number((BigInt(fee) * BigInt(10000 - discountFor(balance, tiers))) / 10000n)
 
 /** Storage slot of OverridableFeeManager.feeManagerOverride[pool] (mapping at slot 3). */
-export const ofmOverrideSlot = (pool: string) => ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [pool, 3]))
+const ofmOverrideSlot = (pool: string) => ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [pool, 3]))
 export const word = (v: string | bigint) => ethers.utils.hexZeroPad(ethers.BigNumber.from(v.toString()).toHexString(), 32)
 /** State override setting a pool's OFM override to `fm` (TieredDiscount #2 = pilot ON, 0x0 = pilot OFF). */
 export const overrideTo = (pool: string, fm: string) => ({ [ADDR.ofm]: { stateDiff: { [ofmOverrideSlot(pool)]: word(fm) } } })
@@ -234,7 +236,7 @@ export const overrideTo = (pool: string, fm: string) => ({ [ADDR.ofm]: { stateDi
 /**
  * The live prerequisite for turning the pilot on for a pool: it has liquidity, and a quote through
  * it with the pilot ON (override set to TieredDiscount #2 by state override) succeeds with a
- * non-zero output. Input: the non-VINU side, 1/1000 of the pool's balance of it. Shared by pilot.ts,
+ * non-zero output. Input: the non-VINU side, 1/1000 of the pool's balance of it. Shared by
  * migration.ts and audit.ts. A transport failure throws.
  */
 export async function pilotPrerequisite(pool: string): Promise<{ ok: boolean; why?: string; liquidity: string; amountIn?: string; amountOut?: string }> {
@@ -246,7 +248,7 @@ export async function pilotPrerequisite(pool: string): Promise<{ ok: boolean; wh
     const bal = BigInt((await must(tokenIn, ABI.erc20, 'balanceOf', [pool])).toString())
     const amountIn = (bal / 1000n > 0n ? bal / 1000n : 1n).toString()
     const data = ABI.quoter.encodeFunctionData('quoteExactInputSingle', [{ tokenIn, tokenOut, amountIn, fee, sqrtPriceLimitX96: 0 }])
-    const r = await simulate('0x1111111111111111111111111111111111111111', ADDR.quoter, data, overrideTo(pool, PILOT_DISCOUNT))
+    const r = await simulate(NON_HOLDER, ADDR.quoter, data, overrideTo(pool, PILOT_DISCOUNT))
     if (!r.ok) return { ok: false, why: `quote with the pilot on reverts: ${r.error}`, liquidity, amountIn }
     const amountOut = ABI.quoter.decodeFunctionResult('quoteExactInputSingle', r.result!).amountOut.toString()
     return amountOut === '0' ? { ok: false, why: 'quote with the pilot on returns 0', liquidity, amountIn, amountOut } : { ok: true, liquidity, amountIn, amountOut }

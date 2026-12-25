@@ -24,12 +24,12 @@ const SOLC_BUILD = process.platform === 'win32' ? ['windows-amd64', 'solc-window
     : process.platform === 'darwin' ? ['macosx-amd64', 'solc-macosx-amd64-v0.7.6+commit.7338295f']
     : ['linux-amd64', 'solc-linux-amd64-v0.7.6+commit.7338295f']
 const SOLC = process.env.SOLC || path.join(HARDHAT_CACHE, 'compilers-v2', ...SOLC_BUILD)
-const RUNS1 = new Set(['contracts/periphery/NonfungiblePositionManager.sol', 'contracts/core/VinuSwapFactory.sol', 'contracts/extra/PoolInitHelper.sol'])
+const RUNS1 = new Set(['contracts/periphery/NonfungiblePositionManager.sol', 'contracts/core/VinuSwapFactory.sol'])
 
 type Patch = { file: string; from: RegExp; to: string; why: string }
 type Target = {
     name: string; address: string; deployTx: string; source: string; contract: string;
-    commits: string[]; patches?: Patch[]; libraries?: Record<string, Record<string, string>>
+    commits: string[]; libraries?: Record<string, Record<string, string>>
     /** periphery that embeds PoolAddress.POOL_INIT_CODE_HASH: read the value the live code embeds and patch it in */
     autoInitHash?: boolean
 }
@@ -99,7 +99,7 @@ const TARGETS: Target[] = [
 const git = (args: string[]) => execFileSync('git', args, { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 }).toString()
 const fullSha = (c: string) => git(['rev-parse', c]).trim()
 
-function loadSources(commit: string, entry: string, patches: Patch[] = [], variant: Variant = VARIANTS[0]) {
+function loadSources(commit: string, entry: string, patches: Patch[], variant: Variant) {
     const sources: Record<string, { content: string }> = {}
     const applied: string[] = []
     const read = (p: string) => {
@@ -154,8 +154,7 @@ function compile(input: any) {
     return out
 }
 
-function splitMetadata(hex: string) {
-    const b = Buffer.from(hex.replace(/^0x/, ''), 'hex')
+function splitMetadata(b: Buffer) {
     const len = b.readUInt16BE(b.length - 2)
     return { code: b.slice(0, b.length - 2 - len), meta: b.slice(b.length - 2 - len) }
 }
@@ -174,8 +173,8 @@ function compare(onchain: string, compiled: string, immutables: Record<string, {
             immutableValues.push({ astId: id, start: r.start, value: '0x' + live.slice(r.start, r.start + r.length).toString('hex') })
         }
     }
-    const L = splitMetadata('0x' + live.toString('hex'))
-    const B = splitMetadata('0x' + masked.toString('hex'))
+    const L = splitMetadata(live)
+    const B = splitMetadata(masked)
     const diffs: [number, number][] = []
     const n = Math.max(L.code.length, B.code.length)
     for (let i = 0; i < n; i++) {
@@ -208,7 +207,7 @@ async function main() {
         compiled.clear()
         const combos = VARIANTS.filter(v => !v.linkedLater || t.libraries).flatMap(v => t.commits.map(commit => ({ commit, v })))
         for (const { commit, v } of combos) {
-            let patches = t.patches || []
+            let patches: Patch[] = []
             if (t.autoInitHash) {
                 // compile once as committed, locate the committed constant in the runtime, read the live value there
                 const committed = (git(['show', `${commit}:contracts/periphery/libraries/PoolAddress.sol`]).match(/POOL_INIT_CODE_HASH = (0x[0-9a-fA-F]{64})/) || [])[1]
@@ -220,7 +219,7 @@ async function main() {
                     continue
                 }
                 const at = committed ? probe.indexOf(committed.slice(2).toLowerCase()) : -1
-                if (at >= 0) patches = [...patches, initHashPatch('0x' + live.slice(2 + at, 2 + at + 64))]
+                if (at >= 0) patches = [initHashPatch('0x' + live.slice(2 + at, 2 + at + 64))]
             }
             const { sources, applied } = loadSources(commit, t.source, patches, v)
             const input = standardInput(sources, t.source, v.linkedLater ? undefined : t.libraries, v.evmVersion)
