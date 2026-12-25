@@ -183,7 +183,19 @@ Tags v2.0.1 (2025-07-22) and v2.0.2 (2026-08-06) are newer than every report in 
 
 File last changed in commit `bbc3f95844c37612a2f1b9e7477990bb717ecfa0` (2025-10-07). Read at repo HEAD `ac34b0a5761332f33805f910d6aab52ccc495954`. Status: Final. [Link](https://github.com/ethereum/EIPs/blob/bbc3f95844c37612a2f1b9e7477990bb717ecfa0/EIPS/eip-7702.md?plain=1).
 
-The design covers the authorization tuple, the delegation indicator, clearing it, who may originate a transaction, and why a dapp must not ask for an authorization: see [F2](../one-click-trading.md#f2-eip-7702-sets-code-on-an-eoa-it-does-not-change-who-txorigin-is). The quotes below are only here.
+The design covers the shape of the authorization tuple, the delegation indicator, clearing it, that a delegated EOA may still originate a transaction, self-sponsoring (allowing `tx.origin` to set code), and why a dapp must not ask for an authorization: see [F2](../one-click-trading.md#f2-eip-7702-sets-code-on-an-eoa-it-does-not-change-who-txorigin-is). The quotes below are only here.
+
+**Authorization checks** (L104, L107-L115):
+
+> Verify the chain ID is 0 or the ID of the current chain.
+
+> Let `authority = ecrecover(msg, y_parity, r, s)`. Where `msg = keccak(MAGIC || rlp([chain_id, address, nonce]))`.
+
+The `authority` is recovered from the tuple. The outer transaction has its own signature (L76-L78), so the two signers can differ.
+
+**Transaction origination** (L193-L196):
+
+> Accounts with any other code values may not originate transactions.
 
 **Self-sponsoring breaks an invariant** (L299-L307):
 

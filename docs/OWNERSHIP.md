@@ -56,8 +56,11 @@ hashes and the legacy sets are recorded in
 ## Live state (VinuChain 207, block 14680456, 2026-08-27)
 
 Read-only `eth_call` snapshot. Re-read before acting; nothing below is enforced
-by the contracts. For the later survey of every pool, with its fee manager and
-override, see [`state-snapshot.json`](owner-actions/state-snapshot.json).
+by the contracts. A later survey (block 15710768) gives the fee manager and
+override of 46 current-factory pools and six legacy pools:
+[`state-snapshot.json`](owner-actions/state-snapshot.json).
+[`discount-pilot.json`](owner-actions/discount-pilot.json) lists all 47
+current-factory pools at block 15722138.
 
 | Item | Live value |
 |------|-----------|
