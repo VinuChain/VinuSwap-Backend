@@ -9,7 +9,7 @@ export const FAR_DEADLINE = 2 ** 32 - 1
 // For values that must stay relative to the chain clock (lock times, order expiries): rounds `t` up so that none of its
 // low three bytes is zero, by setting each one's lowest bit. Its value then still follows the clock, but it always has
 // the same number of zero bytes and so the same calldata gas. The next byte up is nonzero for any time after 1970-07 and
-// before 2106. Adds at most 0x010101 s (18 h 17 min 53 s), so only use it where a test leaves that much room.
+// before 2106. Adds at most 0x010101 s (18 h 16 min 33 s), so only use it where a test leaves that much room.
 export function noZeroBytes(t: number): number {
   let out = t
   for (const bit of [2 ** 0, 2 ** 8, 2 ** 16]) {

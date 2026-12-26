@@ -32,7 +32,6 @@ const LIVE = {
     wvcUsdtPool: '0x2f50d5E141A5B9F148187008DE4795A4Be407112',
 }
 
-
 async function deployStack() {
     const [deployer, alice, bob, carol] = await ethers.getSigners()
     const erc20 = await ethers.getContractFactory('MockERC20')

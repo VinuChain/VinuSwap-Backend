@@ -140,7 +140,7 @@ export async function defaultParams(s: Stack, overrides: Partial<PlaceParams> = 
     minFillIn: 0,
     keeperFee: KEEPER_FEE,
     // Relative to the chain clock (tests expire orders), with no zero byte, so placeOrder's calldata gas repeats (#126).
-    // Up to 18 h later than a day: a test that expires the order moves to p.deadline, not by a fixed amount.
+    // Up to 18 h 16 min 33 s past a day: a test that expires the order moves to p.deadline, or by at least 2 days.
     deadline: noZeroBytes((await time.latest()) + DAY),
     nativeIn: false,
     ...overrides,
