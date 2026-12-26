@@ -69,3 +69,8 @@ npm install
 ```
 npm run test
 ```
+
+# License
+
+VinuSwap's own code is under the [MIT licence](LICENSE). Code from Uniswap and dapphub keeps
+its own licence: see [which file has which](docs/README.md#license).

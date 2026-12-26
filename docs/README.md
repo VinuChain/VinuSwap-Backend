@@ -96,7 +96,14 @@ For security-related inquiries, please refer to the [Security Companion Document
 
 ## License
 
-- Core contracts: BUSL-1.1
-- Periphery contracts: GPL-2.0-or-later
-- Custom extensions: MIT
-- `contracts/extra/WETH9.sol` (from dapphub/ds-weth): [GPL-3.0-or-later](../LICENSES/GPL-3.0-or-later.txt)
+VinuSwap's own code (the SDK, the scripts, these docs and the contracts with an MIT header) is under the [MIT licence](../LICENSE). Code copied or adapted from others keeps its licence. In a Solidity file, the `SPDX-License-Identifier` line decides:
+
+| Header | Files | Text |
+|---|---|---|
+| `MIT` | VinuSwap's own contracts, such as the Controller, the fee managers and the limit-order settlement, and two small Uniswap libraries | [MIT](../LICENSE) |
+| `BUSL-1.1` | The pool, its factory, its deployer and `NoDelegateCall`, adapted from Uniswap v3-core | [BUSL-1.1](../LICENSES/BUSL-1.1.txt). By its terms, Uniswap's code moved to GPL-2.0-or-later on 1 April 2023 at the latest |
+| `GPL-2.0-or-later` | Most interfaces of the core contracts and most periphery contracts, from Uniswap | [GPL-2.0-or-later](../LICENSES/GPL-2.0-or-later.txt) |
+| `GPL-3.0-or-later`, `GPL-3.0` | `contracts/extra/WETH9.sol`, from dapphub/ds-weth, and `contracts/test/MockERC20.sol` | [GPL-3.0](../LICENSES/GPL-3.0-or-later.txt) |
+| `UNLICENSED` | Test helpers in `contracts/test/core` and `contracts/test/periphery`, with the header Uniswap gave them | None: VinuSwap grants no licence for these |
+
+The tests in `test/core` and `test/periphery` are adapted from Uniswap v3-core (BUSL-1.1) and v3-periphery (GPL-2.0-or-later) and keep those licences.
