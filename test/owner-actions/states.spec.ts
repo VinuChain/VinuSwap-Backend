@@ -364,11 +364,11 @@ describe('owner-actions packet per chain state (offline)', function () {
                 expect(out.map(l => l.replace(/:\d+:/, ':')), what).to.include(`FAIL README.md: link #only-a-comment does not resolve${why}`)
             }
             // Headings GitHub gives another anchor than their source suggests.
-            for (const [anchor, heading] of [['logopacketmd-title', '![logo](PACKET.md) Title'], ['see-the-packetpacketmd', 'See [the packet](PACKET.md)'], ['1-approved', ':+1: Approved'], ['a-amp-b', 'A &amp; B'], ['_note_', '_Note_'], ['a-br-b', 'A <br> B'], ['verify--tx--hash', 'Verify ` tx ` hash']]) {
+            for (const [anchor, heading] of [['logopacketmd-title', '![logo](PACKET.md) Title'], ['see-the-packetpacketmd', 'See [the packet](PACKET.md)'], ['1-approved', ':+1: Approved'], ['tada-approved', ':tada: Approved'], ['a-amp-b', 'A &amp; B'], ['_note_', '_Note_'], ['a-br-b', 'A <br> B'], ['verify--tx--hash', 'Verify ` tx ` hash']]) {
                 const out = await run(`\n[x](#${anchor})\n\n## ${heading}\n`)
                 expect(out.map(l => l.replace(/:\d+:/, ':')), heading).to.deep.equal([`FAIL README.md: link #${anchor} does not resolve${why}`])
             }
-            for (const start of ['\uFEFF', '---\nx: 1\n---\n']) {
+            for (const start of ['\uFEFF', '---\nx: 1\n---\n', 'x\u2028']) {
                 const out = await printed(() => withDocs((f, text) => (f === 'README.md' ? start + text : text), async () => auditLinks()))
                 expect(out.map(l => l.replace(/:\d+:/, ':')), JSON.stringify(start)).to.include(`FAIL README.md: link #final-phase-signing-runbook does not resolve${why}`)
             }
