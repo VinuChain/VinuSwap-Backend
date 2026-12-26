@@ -3,14 +3,14 @@
 // of depending on how many transactions earlier tests sent (#141). Used by test/pool.spec.ts, test/sdk.spec.ts and
 // test/scripts.spec.ts.
 //
-// The target is computed from the address alone: a CREATE address depends only on the sender and its nonce, so the
-// search needs no transactions or mined blocks and can look far ahead. Then exactly (target - start) self-transfers
-// move the deployer there. That is the same nonce and the same number of transfers as the earlier loops, which sent one
-// transfer per nonce that did not qualify, so every later nonce and the gas figures (#126) stay the same.
+// The target is computed from the sender address and starting nonce: a CREATE address depends only on the sender and
+// its nonce, so the search needs no transactions or mined blocks and can look far ahead. Then exactly (target - start)
+// self-transfers move the deployer there. Whenever the earlier loops succeeded, that is the same nonce and the same
+// number of transfers as they reached, sending one transfer per nonce that did not qualify, so every later nonce and
+// the gas figures (#126) stay the same.
 //
 // Measured for Hardhat account 0 (0xf39F…2266) over starting nonces 0-59,999: about 1 pair in 27 qualifies, and no
-// start needed more than 196 transfers. Searching all 100,001 candidates, which happens only when none qualifies,
-// takes a few seconds.
+// start needed more than 196 transfers. Searching all 100,001 candidates takes a few seconds.
 import { expect } from 'chai'
 import { utils } from 'ethers'
 import type { Signer } from 'ethers'
