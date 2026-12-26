@@ -306,7 +306,7 @@ describe('owner-actions packet per chain state (offline)', function () {
             expect(clean[0]).to.match(/^ok   \d+ Markdown links checked, none broken$/)
             const why = ' (or its heading is not plain Markdown: see headingAnchors)'
             for (const link of ['no-such-file.md', '#no-such-heading', 'PACKET.md#no-such-heading', 'PACKET.md##missing', 'README.md#final-phase-signing-runbook#missing',
-                '/PACKET.md#owner-packet', '/README.md#final-phase-signing-runbook', 'PACKET.md#missing "Runbook"', '#missing ', 'README.MD#missing']) {
+                '/PACKET.md#owner-packet', '/README.md#final-phase-signing-runbook', 'PACKET.md#missing "Runbook"', '#missing ', 'README.MD#missing', '../owner-actions/#missing', 'PACKET.md#missing "a \\" b"']) {
                 const broken = await run(`\n[x](${link})\n`)
                 expect(broken.length, link).to.equal(1)
                 expect(broken[0]).to.match(/^FAIL README\.md:\d+: /)
@@ -331,7 +331,8 @@ describe('owner-actions packet per chain state (offline)', function () {
                 'one after a list\'s': `1. ${F}bash\n   x\n   ${F}\n\n${F}\n${c}\n${F}`,
                 'one after a list\'s that was never closed': `- a\n  ${F}\n  x\n${F}\n${c}\n${F}`,
                 'an HTML comment': `<!--\n${c}\n-->`,
-                'an HTML comment in a list': `- <!--\n  ${c}\n  -->`,
+                'an HTML comment in a list': `- <!--\n${c}\n-->`,
+                'an HTML comment in a quote': `> <!--\n${c}\n-->`,
                 '<pre>': `<pre>\n${c}\n</pre>`,
                 '<div>': `<div>\n${c}\n</div>`,
                 'indented code': `    ${c}`,
@@ -342,7 +343,7 @@ describe('owner-actions packet per chain state (offline)', function () {
                 expect(out.map(l => l.replace(/:\d+:/, ':')), what).to.include(`FAIL README.md: link #only-a-comment does not resolve${why}`)
             }
             // Headings GitHub gives another anchor than their source suggests.
-            for (const [anchor, heading] of [['logo-title', '![logo](PACKET.md) Title'], ['see-the-packet', 'See [the packet](PACKET.md)'], ['1-approved', ':+1: Approved'], ['a-amp-b', 'A &amp; B'], ['_note_', '_Note_'], ['a-br-b', 'A <br> B'], ['verify--tx--hash', 'Verify ` tx ` hash']]) {
+            for (const [anchor, heading] of [['logopacketmd-title', '![logo](PACKET.md) Title'], ['see-the-packetpacketmd', 'See [the packet](PACKET.md)'], ['1-approved', ':+1: Approved'], ['a-amp-b', 'A &amp; B'], ['_note_', '_Note_'], ['a-br-b', 'A <br> B'], ['verify--tx--hash', 'Verify ` tx ` hash']]) {
                 const out = await run(`\n[x](#${anchor})\n\n## ${heading}\n`)
                 expect(out.map(l => l.replace(/:\d+:/, ':')), heading).to.deep.equal([`FAIL README.md: link #${anchor} does not resolve${why}`])
             }

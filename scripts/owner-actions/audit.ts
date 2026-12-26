@@ -539,20 +539,19 @@ async function auditSafeFiles(head: number) {
 }
 
 /**
- * The anchors GitHub gives a Markdown text's headings: lower case, punctuation dropped, spaces as "-", repeats numbered.
- * When unsure it leaves an anchor out, so a link to it is refused. It reads only plain documents: no front matter, no line
- * that starts with HTML, and only closed fenced code blocks whose opening fence is not indented. Any other document gives no
- * anchors, and a heading with brackets, HTML, an entity, an :emoji:, _emphasis_, a backslash or `code with spaces` gives none.
+ * The anchors GitHub gives the plain headings of a Markdown text: lower case, punctuation dropped, spaces as "-", repeats
+ * numbered. When unsure it leaves an anchor out, so a link to it is refused. A heading counts only if it is made of ASCII
+ * letters and digits, common punctuation and `code`. A text with front matter, with HTML at the start of a line, list item
+ * or quote, or with a fenced code block it can't follow gives no anchors at all.
  */
 function headingAnchors(md: string) {
     const anchors = new Set<string>()
     if (/^---|[\uFEFF\u2028\u2029]/.test(md)) return anchors // front matter, or a character that moves the line starts
     const text = md.replace(/^((`|~)\2{2,})(?!\2|.*`).*\n(?:[^]*?\n)?? {0,3}\1\2*[ \t]*$/gm, '') // without its code blocks
-    if (/^[ \t]*(?:```|~~~|<)/m.test(text)) return anchors // another code block or HTML: it may hide a heading
+    if (/^[ \t>*+\d.)-]*(?:```|~~~|<)/m.test(text)) return anchors // another code block or HTML: it may hide a heading
     for (const [, heading] of text.matchAll(/^#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/gm)) {
-        if (/[<[\]]|&#?\w+;|:[\w+-]+:|(?<!\w)_|_(?!\w)/.test(heading)) continue
-        if (!/^(?:[^`\\]|`[^\s`\\]+`)*$/.test(heading)) continue
-        const base = heading.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\- ]/gu, '').replace(/ /g, '-')
+        if (!/^(?:[A-Za-z0-9 .,;()"'/→–-]|(?<=\w)_(?=\w)|:(?= |$)|`[\w./-]+`)+$/.test(heading)) continue
+        const base = heading.toLowerCase().replace(/[^\w\- ]/g, '').replace(/ /g, '-')
         let anchor = base
         for (let i = 1; anchors.has(anchor); i++) anchor = `${base}-${i}`
         anchors.add(anchor)
@@ -565,12 +564,12 @@ export function auditLinks() {
     const links: any[] = []
     for (const f of MD_FILES) {
         fs.readFileSync(path.join(DOCS, f), 'utf8').split('\n').forEach((line, n) => {
-            for (const m of line.matchAll(/\]\([ \t]*([^)\s]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\)/g)) {
+            for (const m of line.matchAll(/\]\(\s*([^)\s]+)/g)) {
                 if (/^[a-z]+:/i.test(m[1])) { links.push({ ref: `${f}:${n + 1}`, target: m[1], kind: 'external' }); continue }
                 const [, target, anchor] = m[1].match(/^([^#]*)#?(.*)$/)!
                 const file = target.startsWith('/') ? path.join(DOCS, '../..', target) : path.join(DOCS, target || f) // "/" is the repo root, as on GitHub
                 const exists = target === 'audit.json' || (fs.existsSync(file) && // audit.json is this run's output
-                    (!anchor || !/\.md$/i.test(file) || headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).has(anchor)))
+                    (!anchor || (/\.md$/i.test(file) && headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).has(anchor))))
                 if (!exists) fail(`${f}:${n + 1}: link ${m[1]} does not resolve${anchor ? ' (or its heading is not plain Markdown: see headingAnchors)' : ''}`)
                 links.push({ ref: `${f}:${n + 1}`, target: m[1], exists })
             }
