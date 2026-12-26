@@ -1,4 +1,4 @@
-import { BigNumber } from "@ethersproject/bignumber";
+import { BigNumber } from "ethers";
 import { TICK_SPACINGS as _TICK_SPACINGS } from "@uniswap/v3-sdk";
 import bn from "bignumber.js";
 

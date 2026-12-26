@@ -15,7 +15,7 @@ function encodePrice(ratio: string): BigNumber
 ```
 
 **Parameters:**
-- `ratio` - Decimal price ratio as a string (token1/token0)
+- `ratio` - Decimal price ratio as a string: raw token1 units per raw token0 unit, not adjusted for token decimals
 
 **Returns:**
 - `BigNumber` - sqrtPriceX96 format
@@ -25,11 +25,9 @@ function encodePrice(ratio: string): BigNumber
 ```typescript
 import { encodePrice } from './sdk/utils';
 
-// 1 WVC = 0.5 USDT (USDT is token0, WVC is token1)
-const sqrtPriceX96 = encodePrice('0.5');
-
-// For more precision
-const sqrtPriceX96Precise = encodePrice('2000.50');
+// USDT (token0, 6 decimals) / WVC (token1, 18 decimals) at 2 WVC per USDT:
+// 2 * 10^(18 - 6)
+const sqrtPriceX96 = encodePrice('2000000000000');
 ```
 
 **Note:** The ratio parameter is a string to preserve precision for very large or very small numbers.
@@ -48,7 +46,7 @@ function decodePrice(price: BigNumber): string
 - `price` - Price in sqrtPriceX96 (Q64.96) format
 
 **Returns:**
-- `string` - Decimal price ratio as a string
+- `string` - Decimal price ratio (raw token1 units per raw token0 unit) as a string
 
 **Example:**
 
@@ -56,7 +54,7 @@ function decodePrice(price: BigNumber): string
 import { decodePrice } from './sdk/utils';
 
 const price = decodePrice(sqrtPriceX96);
-console.log('Price:', price); // "2000"
+console.log('Price:', price); // about 2e12 for the encodePrice example above
 ```
 
 **Note:** Returns a string to preserve precision.
@@ -89,15 +87,12 @@ async function withCustomTickSpacing<T>(
 
 ```typescript
 import { withCustomTickSpacing } from './sdk/utils';
-import { Pool, Position } from '@uniswap/v3-sdk';
+import { Position } from '@uniswap/v3-sdk';
 
-// VinuSwap allows custom tick spacing, but Uniswap SDK expects specific values
-// Use withCustomTickSpacing to temporarily override the SDK's expectations
-
-const position = await withCustomTickSpacing(3000, 60, () => {
-    // Inside this function, the Uniswap SDK will use tickSpacing=60 for fee=3000
+// A pool with fee 25 and tick spacing 2, which the Uniswap SDK does not know
+const position = await withCustomTickSpacing(25, 2, () => {
     return Position.fromAmounts({
-        pool: pool,
+        pool,
         tickLower: -60,
         tickUpper: 60,
         amount0: amount0.toString(),
@@ -106,6 +101,8 @@ const position = await withCustomTickSpacing(3000, 60, () => {
     });
 });
 ```
+
+Calls for the same fee run one at a time. Inside `f`, don't await or return `withCustomTickSpacing` for that fee, or these `VinuSwap` methods on a pool with that fee: `mint`, `quoteMint`, `positionAmount0`, `positionAmount1`, `positionPriceBounds`, `quoteIncreaseLiquidity` and `quoteDecreaseLiquidity`. Each call would wait for the other forever.
 
 **Use Case:**
 
@@ -130,38 +127,21 @@ const FixedMathBN = bn.clone({ DECIMAL_PLACES: 40, EXPONENTIAL_AT: 999999 });
 ```typescript
 import { FixedMathBN } from './sdk/utils';
 
-// High precision calculations
-const price = new FixedMathBN('79228162514264337593543950336');
-const sqrtPrice = price.sqrt();
-const ratio = sqrtPrice.dividedBy(new FixedMathBN(2).pow(96)).pow(2);
-
-console.log(ratio.toString()); // Full precision output
+console.log(new FixedMathBN(1).dividedBy(3).toString()); // 40 decimal places
 ```
 
 ---
 
 ## Usage Examples
 
-### Complete Price Conversion Flow
-
-```typescript
-import { encodePrice, decodePrice } from './sdk/utils';
-
-// Encode a price for pool initialization
-const initialPrice = '0.5'; // 1 WVC = 0.5 USDT
-const sqrtPriceX96 = encodePrice(initialPrice);
-
-// Later, decode the price from the pool
-const currentPrice = decodePrice(sqrtPriceX96);
-console.log('Current price:', currentPrice);
-```
-
 ### Working with Uniswap SDK
 
 ```typescript
-import { withCustomTickSpacing, encodePrice } from './sdk/utils';
-import { Pool, Position, nearestUsableTick } from '@uniswap/v3-sdk';
+import { BigNumber } from 'ethers';
+import { withCustomTickSpacing } from './sdk/utils';
+import { Pool, Position, TickMath, nearestUsableTick } from '@uniswap/v3-sdk';
 import { Token } from '@uniswap/sdk-core';
+import JSBI from 'jsbi';
 
 async function createPosition(
     token0: Token,
@@ -182,7 +162,7 @@ async function createPosition(
             fee,
             sqrtPriceX96.toString(),
             '0', // liquidity (not needed for position creation)
-            0    // tick (computed from sqrtPriceX96)
+            TickMath.getTickAtSqrtRatio(JSBI.BigInt(sqrtPriceX96.toString()))
         );
 
         // Snap ticks to valid values
@@ -206,7 +186,7 @@ async function createPosition(
 
 ```typescript
 import { FixedMathBN } from './sdk/utils';
-import { BigNumber } from '@ethersproject/bignumber';
+import { BigNumber } from 'ethers';
 
 // Convert sqrtPriceX96 to human-readable price manually
 function sqrtPriceX96ToPrice(
@@ -227,9 +207,9 @@ function sqrtPriceX96ToPrice(
     return adjustedPrice.toString();
 }
 
-// Example: USDT (6 decimals) / WVC (18 decimals)
+// Example: USDT (token0, 6 decimals) / WVC (token1, 18 decimals)
 const humanPrice = sqrtPriceX96ToPrice(sqrtPriceX96, 6, 18);
-console.log('Price:', humanPrice, 'USDT per WVC');
+console.log('Price:', humanPrice, 'WVC per USDT');
 ```
 
 ## Relationship to Uniswap SDK
@@ -241,17 +221,10 @@ The VinuSwap SDK utilities are designed to work alongside the Uniswap V3 SDK. Fo
 - Liquidity calculations
 - Position management
 
-Use the `@uniswap/v3-sdk` package directly, with `withCustomTickSpacing` when needed:
-
-```typescript
-import { nearestUsableTick, priceToClosestTick, encodeSqrtRatioX96 } from '@uniswap/v3-sdk';
-import { withCustomTickSpacing } from './sdk/utils';
-
-// Use Uniswap SDK functions with custom tick spacing
-const usableTick = await withCustomTickSpacing(3000, 60, () => {
-    return nearestUsableTick(75862, 60);
-});
-```
+Use the `@uniswap/v3-sdk` package directly. Code that builds a
+`Position`, computes its slippage amounts, simulates swaps on a `Pool` or builds a `Pool`
+from a tick list needs `withCustomTickSpacing`; functions that take the tick spacing as
+an argument, such as `nearestUsableTick`, do not.
 
 ## Related
 

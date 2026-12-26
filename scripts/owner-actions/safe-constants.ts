@@ -2,7 +2,7 @@
 // check against it. Generators and checkers compare the chain to these values;
 // they never adopt what they read as the new expectation.
 import { ethers } from 'ethers'
-import { ABI, ADDR, codeHash, getLogs, must, provider, revertedWith, Sim, simulate } from './lib'
+import { ABI, ADDR, CHAIN_ID, codeHash, getLogs, must, ownerOverride, pad32, provider, RawLog, revertedWith, Sim, simulate, ZERO } from './lib'
 
 // VinuSafe v1.4.1 deployment on chain 207 (MULTISIG-P/src/config.json safeConfig."207").
 export const VINUSAFE = {
@@ -15,7 +15,7 @@ export const VINUSAFE = {
     proxyRuntimeSize: 171,
 }
 
-export type SafeSpec = { address: string; owners: string[]; threshold: number }
+type SafeSpec = { address: string; owners: string[]; threshold: number }
 
 // Recommended target: already the sole payee of both Controllers.
 export const APPROVED_SAFE: SafeSpec = {
@@ -24,11 +24,12 @@ export const APPROVED_SAFE: SafeSpec = {
     threshold: 2,
 }
 
+export const LOOKALIKE_SAFE = '0x4bF24314202c196f663e39862455558909FCaC76'
 // Never a valid target, whatever the environment says.
-export const REJECTED_SAFES: Record<string, string> = {
-    '0x4bF24314202c196f663e39862455558909FCaC76': 'lookalike: same three owners as 0xA529…B93a but threshold 1 (any single key controls it)',
+const REJECTED_SAFES: Record<string, string> = {
+    [LOOKALIKE_SAFE]: 'lookalike: same three owners as 0xA529…B93a but threshold 1 (any single key controls it)',
 }
-export const MIN_THRESHOLD = 2
+const MIN_THRESHOLD = 2
 
 /**
  * The Safe this run targets. Default: APPROVED_SAFE. Another Safe (for example a
@@ -46,8 +47,12 @@ export function targetSafe(): SafeSpec {
     return spec
 }
 
-const SENTINEL = '0x0000000000000000000000000000000000000001'
-const slotAddr = async (a: string, slot: string) => ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_getStorageAt', [a, slot, 'latest']), 12))
+/** The head of a Safe's module list. */
+export const SENTINEL = '0x0000000000000000000000000000000000000001'
+// Safe v1.4.1 keeps its guard and fallback handler at fixed keccak slots.
+export const GUARD_SLOT = ethers.utils.id('guard_manager.guard.address')
+export const FALLBACK_SLOT = ethers.utils.id('fallback_manager.handler.address')
+export const slotAddr = async (a: string, slot: string) => ethers.utils.getAddress(ethers.utils.hexDataSlice(await provider.send('eth_getStorageAt', [a, slot, 'latest']), 12))
 const sameSet = (a: string[], b: string[]) => a.length === b.length && [...a].map(x => x.toLowerCase()).sort().join() === [...b].map(x => x.toLowerCase()).sort().join()
 
 /** Reads the Safe live and returns every way it differs from `spec` (empty = matches). */
@@ -62,8 +67,8 @@ export async function verifySafe(spec: SafeSpec) {
         threshold: Number(await must(spec.address, ABI.safe, 'getThreshold')),
         nonce: Number(await must(spec.address, ABI.safe, 'nonce')),
         modules: ((await must(spec.address, ABI.safe, 'getModulesPaginated', [SENTINEL, 10]))[0]) as string[],
-        guard: await slotAddr(spec.address, ethers.utils.id('guard_manager.guard.address')),
-        fallbackHandler: await slotAddr(spec.address, ethers.utils.id('fallback_manager.handler.address')),
+        guard: await slotAddr(spec.address, GUARD_SLOT),
+        fallbackHandler: await slotAddr(spec.address, FALLBACK_SLOT),
     }
     const problems: string[] = []
     if (REJECTED_SAFES[ethers.utils.getAddress(spec.address)]) problems.push(`rejected Safe: ${REJECTED_SAFES[ethers.utils.getAddress(spec.address)]}`)
@@ -74,7 +79,7 @@ export async function verifySafe(spec: SafeSpec) {
     if (live.threshold !== spec.threshold) problems.push(`threshold ${live.threshold} != approved ${spec.threshold}`)
     if (live.threshold < MIN_THRESHOLD) problems.push(`threshold ${live.threshold} is below ${MIN_THRESHOLD}`)
     if (live.modules.length) problems.push(`modules enabled: ${live.modules.join(',')}`)
-    if (live.guard !== ethers.constants.AddressZero) problems.push(`guard set: ${live.guard}`)
+    if (live.guard !== ZERO) problems.push(`guard set: ${live.guard}`)
     if (live.fallbackHandler !== VINUSAFE.fallbackHandler) problems.push(`fallback handler ${live.fallbackHandler} != ${VINUSAFE.fallbackHandler}`)
     for (const o of live.owners) if ((await codeHash(o)).size !== 0) problems.push(`owner ${o} is a contract`)
     if (live.owners.map(o => o.toLowerCase()).includes(ADDR.deployer.toLowerCase())) problems.push('the deployer EOA is a Safe owner')
@@ -90,29 +95,35 @@ const SAFE_IFACE = new ethers.utils.Interface([
     'function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address payable refundReceiver, bytes signatures) payable returns (bool success)',
 ])
 const approvedSlot = (owner: string, hash: string) => ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['bytes32', 'bytes32'], [hash, ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(['address', 'uint256'], [owner, 8]))]))
-const ZERO_ADDR = ethers.constants.AddressZero
 
 /** safeTxHash exactly as protocol-kit 1.3.0 builds it for a VinuSafe 1.4.1 CALL with gasPrice 0, read from the Safe itself. */
-export async function safeTxHash(safe: string, to: string, data: string, nonce: number): Promise<string> {
-    const raw = await provider.send('eth_call', [{ to: safe, data: SAFE_IFACE.encodeFunctionData('getTransactionHash', [to, 0, data, 0, 0, 0, 0, ZERO_ADDR, ZERO_ADDR, nonce]) }, 'latest'])
+async function safeTxHash(safe: string, to: string, data: string, nonce: number): Promise<string> {
+    const raw = await provider.send('eth_call', [{ to: safe, data: SAFE_IFACE.encodeFunctionData('getTransactionHash', [to, 0, data, 0, 0, 0, 0, ZERO, ZERO, nonce]) }, 'latest'])
     return SAFE_IFACE.decodeFunctionResult('getTransactionHash', raw)[0]
 }
 
 /** The same hash computed off chain from the EIP-712 SafeTx type (Safe 1.3.0+ domain: chainId and verifyingContract). */
-export function safeTxHashLocal(safe: string, to: string, data: string, nonce: number, chainId = 207): string {
-    return ethers.utils._TypedDataEncoder.hash({ chainId, verifyingContract: safe }, {
+export function safeTxHashLocal(safe: string, to: string, data: string, nonce: number): string {
+    return ethers.utils._TypedDataEncoder.hash({ chainId: CHAIN_ID, verifyingContract: safe }, {
         SafeTx: [
             { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' },
             { name: 'safeTxGas', type: 'uint256' }, { name: 'baseGas', type: 'uint256' }, { name: 'gasPrice', type: 'uint256' }, { name: 'gasToken', type: 'address' },
             { name: 'refundReceiver', type: 'address' }, { name: 'nonce', type: 'uint256' },
         ],
-    }, { to, value: 0, data, operation: 0, safeTxGas: 0, baseGas: 0, gasPrice: 0, gasToken: ZERO_ADDR, refundReceiver: ZERO_ADDR, nonce })
+    }, { to, value: 0, data, operation: 0, safeTxGas: 0, baseGas: 0, gasPrice: 0, gasToken: ZERO, refundReceiver: ZERO, nonce })
 }
 
-/** Every safeTxHash the Safe has executed (ExecutionSuccess, txHash indexed in topic 1), with its tx hash and block. */
+/** The block `safe` was created in, from state-snapshot.json, or 0 if the snapshot does not list it. */
+export const safeCreatedBlock = (snapshot: any, safe: string): number =>
+    snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === safe)?.createdBlock ?? 0
+
+export const EXECUTION_SUCCESS = ethers.utils.id('ExecutionSuccess(bytes32,uint256)')
+/** The safeTxHash (indexed, topic 1) an ExecutionSuccess log records, with its tx hash and block. */
+export const executionOf = (l: RawLog) => ({ safeTxHash: l.topics[1].toLowerCase(), txHash: l.transactionHash, block: parseInt(l.blockNumber, 16) })
+
+/** Every execution the Safe has recorded. */
 export async function executedSafeTxHashes(safe: string, fromBlock: number, toBlock: number) {
-    const logs = await getLogs({ address: safe, topics: [ethers.utils.id('ExecutionSuccess(bytes32,uint256)')] }, fromBlock, toBlock)
-    return logs.map(l => ({ safeTxHash: l.topics[1].toLowerCase(), txHash: l.transactionHash, block: parseInt(String(l.blockNumber), 16) }))
+    return (await getLogs({ address: safe, topics: [EXECUTION_SUCCESS] }, fromBlock, toBlock)).map(executionOf)
 }
 
 /**
@@ -147,14 +158,13 @@ export async function simulateSafeExec(safe: SafeSpec, to: string, data: string,
     const executor = uiExecutor ?? [...existingApprovals].sort(byAddr)[0]
     const signers = [...new Set([...approvers, executor])].sort(byAddr).slice(0, safe.threshold)
     const sigs = '0x' + signers.map(o => ethers.utils.hexZeroPad(o, 32).slice(2) + '0'.repeat(64) + '01').join('')
-    const exec = SAFE_IFACE.encodeFunctionData('execTransaction', [to, 0, data, 0, 0, 0, 0, ZERO_ADDR, ZERO_ADDR, sigs])
-    const pad = (v: string) => ethers.utils.hexZeroPad(v, 32)
-    const approvalsFor = (h: string, base: any) => { const o = { ...base }; for (const a of approvers) o[approvedSlot(a, h)] = pad('0x1'); return o }
-    const safeState: any = { [pad('0x5')]: pad(ethers.utils.hexValue(nonce)) }
+    const exec = SAFE_IFACE.encodeFunctionData('execTransaction', [to, 0, data, 0, 0, 0, 0, ZERO, ZERO, sigs])
+    const approvalsFor = (h: string, base: any) => { const o = { ...base }; for (const a of approvers) o[approvedSlot(a, h)] = pad32('0x1'); return o }
+    const safeState: any = { [pad32('0x5')]: pad32(ethers.utils.hexValue(nonce)) }
     const withApprovals = approvalsFor(hash, safeState)
     const noApprovals: any = { ...safeState }
-    for (const o of safe.owners) noApprovals[approvedSlot(o, hash)] = pad('0x0')
-    const target = targetOwnerSlot0 ? { [to]: { stateDiff: { [pad('0x0')]: pad(safe.address) } } } : {}
+    for (const o of safe.owners) noApprovals[approvedSlot(o, hash)] = pad32('0x0')
+    const target = targetOwnerSlot0 ? ownerOverride(to, safe.address) : {}
     const approve = []
     for (const a of newApprovers) {
         const r = await simulate(a, safe.address, SAFE_IFACE.encodeFunctionData('approveHash', [hash]), { [safe.address]: { stateDiff: safeState } })

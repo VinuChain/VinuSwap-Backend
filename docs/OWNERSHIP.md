@@ -194,8 +194,9 @@ against mainnet. Every script under `scripts/main_scripts/` runs through
 signer must be `owner()` of every mutated target, every target must have code
 (and, where an artifact is named, match its HEAD `deployedBytecode` modulo
 metadata), and every write is `callStatic`-simulated, printed before/after,
-gated on confirmation and re-read afterwards. `test/scripts.spec.ts` runs the
-same scripts end-to-end on the hardhat network in CI.
+gated on confirmation and re-read afterwards. `test/scripts.spec.ts` calls the
+functions these scripts export on the hardhat network in CI; it does not run
+their `main()`.
 
 Environment contract (besides `VINUSWAP_OWNER_PRIVATE_KEY` / `VINUSWAP_RPC_URL`
 from `.env.example`):

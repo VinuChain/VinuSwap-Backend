@@ -2,38 +2,33 @@
 // Section numbers (§) and rule ids (I1-I6, T1-T19) point into the spec.
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { loadFixture } from '@nomicfoundation/hardhat-network-helpers'
+import { loadFixture, takeSnapshot, time } from '@nomicfoundation/hardhat-network-helpers'
 import { anyUint } from '@nomicfoundation/hardhat-chai-matchers/withArgs'
-import { BigNumber, Contract, constants, utils } from 'ethers'
+import { BigNumber, constants, utils } from 'ethers'
 import {
   DAY,
   E18,
+  KEEPER_FEE,
   MAX_LIFETIME,
-  U128_MAX,
   Stack,
+  Status,
   createPool,
   defaultParams,
   deploySettlement,
   deployStack,
   encodePath,
-  increaseTime,
-  latestTimestamp,
   place,
 } from './shared/fixture'
+import { MaxUint128 } from '../core/shared/utilities'
+import { hasNoZeroBytes, noZeroBytes } from '../shared/stable-calldata'
 
-const Status = { None: 0, Open: 1, Filled: 2, Cancelled: 3, Expired: 4 }
-
-async function stackWithPools(): Promise<Stack & { poolAB: Contract; poolBC: Contract; poolAW: Contract; poolCW: Contract }> {
+async function stackWithPools(): Promise<Stack> {
   const s = await deployStack()
-  const poolAB = await createPool(s, s.tokenA, s.tokenB)
-  const poolBC = await createPool(s, s.tokenB, s.tokenC)
-  const poolAW = await createPool(s, s.tokenA, s.wvc)
-  const poolCW = await createPool(s, s.tokenC, s.wvc)
-  return { ...s, poolAB, poolBC, poolAW, poolCW }
-}
-
-async function nextTimestamp(ts: number) {
-  await network.provider.send('evm_setNextBlockTimestamp', [ts])
+  await createPool(s, s.tokenA, s.tokenB)
+  await createPool(s, s.tokenB, s.tokenC)
+  await createPool(s, s.tokenA, s.wvc)
+  await createPool(s, s.tokenC, s.wvc)
+  return s
 }
 
 describe('LimitOrderSettlement', function () {
@@ -85,7 +80,7 @@ describe('LimitOrderSettlement', function () {
     it('rejects every bad token (InvalidToken)', async () => {
       const s = await loadFixture(deployStack)
       const c = s.settlement.connect(s.trader)
-      const fee = { value: utils.parseEther('0.03') }
+      const fee = { value: KEEPER_FEE }
       for (const o of [
         { tokenIn: constants.AddressZero },
         { tokenOut: constants.AddressZero },
@@ -101,7 +96,7 @@ describe('LimitOrderSettlement', function () {
       const s = await loadFixture(deployStack)
       const c = s.settlement.connect(s.trader)
       for (const recipient of [constants.AddressZero, s.settlement.address, s.router.address]) {
-        await expect(c.placeOrder(await defaultParams(s, { recipient }), { value: utils.parseEther('0.03') }))
+        await expect(c.placeOrder(await defaultParams(s, { recipient }), { value: KEEPER_FEE }))
           .to.be.revertedWithCustomError(c, 'InvalidRecipient')
       }
     })
@@ -109,7 +104,7 @@ describe('LimitOrderSettlement', function () {
     it('rejects zero amounts and minFillIn > amountIn (InvalidAmount); minFillIn == amountIn is allowed', async () => {
       const s = await loadFixture(deployStack)
       const c = s.settlement.connect(s.trader)
-      const value = { value: utils.parseEther('0.03') }
+      const value = { value: KEEPER_FEE }
       for (const o of [{ amountIn: 0 }, { minAmountOut: 0 }, { minFillIn: E18.add(1) }]) {
         await expect(c.placeOrder(await defaultParams(s, o), value)).to.be.revertedWithCustomError(c, 'InvalidAmount')
       }
@@ -119,31 +114,35 @@ describe('LimitOrderSettlement', function () {
     it('enforces now < deadline <= now + MAX_LIFETIME (InvalidDeadline)', async () => {
       const s = await loadFixture(deployStack)
       const c = s.settlement.connect(s.trader)
-      const value = { value: utils.parseEther('0.03') }
+      const value = { value: KEEPER_FEE }
       await s.tokenA.mint(s.trader.address, E18.mul(10))
       await s.tokenA.connect(s.trader).approve(c.address, constants.MaxUint256)
-      let t = (await latestTimestamp()) + 100
-      await nextTimestamp(t)
+      let t = (await time.latest()) + 100
+      // The two accepted orders below are placed at t + 30 and t + 40, with deadlines t + 30 + MAX_LIFETIME and t + 41.
+      // Start where neither has a zero byte, so their calldata gas repeats between runs (#126); the boundaries are
+      // unchanged, since every deadline is still exactly this far from its block's time.
+      while (!hasNoZeroBytes(t + 30 + MAX_LIFETIME) || !hasNoZeroBytes(t + 41)) t++
+      await time.setNextBlockTimestamp(t)
       await expect(c.placeOrder(await defaultParams(s, { deadline: t }), value)).to.be.revertedWithCustomError(c, 'InvalidDeadline')
       t += 10
-      await nextTimestamp(t)
+      await time.setNextBlockTimestamp(t)
       await expect(c.placeOrder(await defaultParams(s, { deadline: t - 1 }), value)).to.be.revertedWithCustomError(c, 'InvalidDeadline')
       t += 10
-      await nextTimestamp(t)
+      await time.setNextBlockTimestamp(t)
       await expect(c.placeOrder(await defaultParams(s, { deadline: t + MAX_LIFETIME + 1 }), value))
         .to.be.revertedWithCustomError(c, 'InvalidDeadline')
       t += 10
-      await nextTimestamp(t)
+      await time.setNextBlockTimestamp(t)
       await expect(c.placeOrder(await defaultParams(s, { deadline: t + MAX_LIFETIME }), value)).to.emit(c, 'OrderPlaced')
       t += 10
-      await nextTimestamp(t)
+      await time.setNextBlockTimestamp(t)
       await expect(c.placeOrder(await defaultParams(s, { deadline: t + 1 }), value)).to.emit(c, 'OrderPlaced')
     })
 
     it('enforces msg.value and WVC for native input (InvalidNativeValue)', async () => {
       const s = await loadFixture(deployStack)
       const c = s.settlement.connect(s.trader)
-      const fee = utils.parseEther('0.03')
+      const fee = KEEPER_FEE
       await s.tokenA.mint(s.trader.address, E18)
       await s.tokenA.connect(s.trader).approve(c.address, E18)
       // ERC-20 input: msg.value must equal keeperFee exactly.
@@ -216,25 +215,25 @@ describe('LimitOrderSettlement', function () {
 
     it('computes amountIn + keeperFee in uint256 at type(uint128).max (§4 arithmetic width)', async () => {
       const s = await loadFixture(deployStack)
-      const value = U128_MAX.mul(2)
+      const value = MaxUint128.mul(2)
       await network.provider.send('hardhat_setBalance', [s.trader.address, utils.hexValue(value.add(E18.mul(10)))])
       const params = await defaultParams(s, {
         tokenIn: s.wvc.address,
         nativeIn: true,
-        amountIn: U128_MAX,
-        keeperFee: U128_MAX,
-        minAmountOut: U128_MAX,
+        amountIn: MaxUint128,
+        keeperFee: MaxUint128,
+        minAmountOut: MaxUint128,
       })
       await expect(s.settlement.connect(s.trader).placeOrder(params, { value })).to.emit(s.settlement, 'OrderPlaced')
-      expect(await s.settlement.escrowedNative()).to.equal(U128_MAX)
-      expect(await s.settlement.escrowedToken(s.wvc.address)).to.equal(U128_MAX)
+      expect(await s.settlement.escrowedNative()).to.equal(MaxUint128)
+      expect(await s.settlement.escrowedToken(s.wvc.address)).to.equal(MaxUint128)
       // The combined cancel payout uint256(refundIn) + refundFee = 2^129 - 2 VC, in one payout.
       const before = await ethers.provider.getBalance(s.trader.address)
       const tx = await s.settlement.connect(s.trader).cancelOrder(1)
       const r = await tx.wait()
       const gas = r.gasUsed.mul(r.effectiveGasPrice)
       expect((await ethers.provider.getBalance(s.trader.address)).sub(before).add(gas)).to.equal(value)
-      await expect(tx).to.emit(s.settlement, 'OrderCancelled').withArgs(1, s.trader.address, U128_MAX, U128_MAX, false)
+      await expect(tx).to.emit(s.settlement, 'OrderCancelled').withArgs(1, s.trader.address, MaxUint128, MaxUint128, false)
     })
   })
 
@@ -276,7 +275,6 @@ describe('LimitOrderSettlement', function () {
       expect(await s.settlement.statusOf(1)).to.equal(Status.Filled)
       const p3 = await defaultParams(s, { tokenOut: s.tokenC.address, minAmountOut: E18.div(2) })
       await place(s, p3)
-      // A -> WVC -> C -> B ... must end in tokenOut, so use A -> WVC -> C via two hops, and A -> B -> C -> WVC for three.
       const p4 = await defaultParams(s, { tokenOut: s.wvc.address, minAmountOut: E18.div(2) })
       await place(s, p4)
       await s.settlement.connect(s.keeper).fill(2, p3.amountIn, encodePath([s.tokenA.address, s.wvc.address, s.tokenC.address]))
@@ -306,7 +304,7 @@ describe('LimitOrderSettlement', function () {
       const p3 = await defaultParams(s, { minAmountOut: 1 })
       await place(s, p3)
       await place(s, p3)
-      await nextTimestamp(Number(p3.deadline))
+      await time.setNextBlockTimestamp(Number(p3.deadline))
       await c.fill(3, p3.amountIn, path)
       await expect(c.fill(4, p3.amountIn, path)).to.be.revertedWithCustomError(c, 'OrderExpired')
     })
@@ -390,23 +388,6 @@ describe('LimitOrderSettlement', function () {
         .to.be.revertedWith('Too little received')
     })
 
-    it('measures output net at the recipient: a taxed output token passes at >= req and reverts InsufficientOutput below (T9)', async () => {
-      const s = await loadFixture(deployStack)
-      const fot = await (await ethers.getContractFactory('LOFeeOnTransferToken')).deploy(0)
-      await createPool(s, s.tokenA, fot)
-      // The pool quote for 1e15 at 1:1 with 0.3% fee is ~0.997e15. Tax 1% on transfers to the recipient only.
-      await fot.configure(100, false)
-      await fot.setTaxedTo(s.trader.address, true)
-      const path = encodePath([s.tokenA.address, fot.address])
-      const amountIn = E18.div(1000)
-      await place(s, await defaultParams(s, { tokenOut: fot.address, amountIn, minAmountOut: amountIn.mul(980).div(1000) }))
-      await expect(s.settlement.connect(s.keeper).fill(1, amountIn, path)).to.emit(s.settlement, 'OrderFilled')
-      // Net ~0.987e15 < req 0.99e15, while the router sees ~0.997e15 >= req.
-      await place(s, await defaultParams(s, { tokenOut: fot.address, amountIn, minAmountOut: amountIn.mul(990).div(1000) }))
-      await expect(s.settlement.connect(s.keeper).fill(2, amountIn, path))
-        .to.be.revertedWithCustomError(s.settlement, 'InsufficientOutput')
-    })
-
     it('approves the router for exactly fillIn and resets the approval to zero after each swap, on a partial and the final fill (§5.4)', async () => {
       const s = await loadFixture(stackWithPools)
       const id = await place(s, await defaultParams(s, { minAmountOut: 1, minFillIn: E18.div(4) }))
@@ -439,14 +420,14 @@ describe('LimitOrderSettlement', function () {
       const amountIn = E18.div(1000)
       const params = (minAmountOut: BigNumber | number) => defaultParams(s, { tokenOut: fot.address, amountIn, minAmountOut })
       // The net output the recipient would receive from this state, read through fill()'s return value.
-      const s0 = await network.provider.send('evm_snapshot', [])
+      const s0 = await takeSnapshot()
       const probeId = await place(s, await params(1))
       const net: BigNumber = await s.settlement.connect(s.keeper).callStatic.fill(probeId, amountIn, path)
-      await network.provider.send('evm_revert', [s0])
+      await s0.restore()
       expect(net).to.be.gt(0)
       // requiredOut equal to the net output: the fill passes, and the return value, the event and the recipient's
       // balance change all equal the net amount.
-      const s1 = await network.provider.send('evm_snapshot', [])
+      const s1 = await takeSnapshot()
       const id = await place(s, await params(net))
       expect(await s.settlement.requiredOut(id, amountIn)).to.equal(net)
       expect(await s.settlement.connect(s.keeper).callStatic.fill(id, amountIn, path)).to.equal(net)
@@ -454,7 +435,7 @@ describe('LimitOrderSettlement', function () {
       const tx = await s.settlement.connect(s.keeper).fill(id, amountIn, path)
       expect((await fot.balanceOf(s.trader.address)).sub(before)).to.equal(net)
       await expect(tx).to.emit(s.settlement, 'OrderFilled').withArgs(id, s.keeper.address, amountIn, net, anyUint, 0)
-      await network.provider.send('evm_revert', [s1])
+      await s1.restore()
       // One unit above the net output: the router's gross output still clears it, the net check does not.
       const id2 = await place(s, await params(net.add(1)))
       await expect(s.settlement.connect(s.keeper).fill(id2, amountIn, path)).to.be.revertedWithCustomError(s.settlement, 'InsufficientOutput')
@@ -502,11 +483,12 @@ describe('LimitOrderSettlement', function () {
       await c.connect(s.keeper).fill(3, 100, path)
       await c.connect(s.keeper).fill(4, 30, path)
       await c.connect(s.trader).cancelOrder(4)
-      // Order 2 expires: move past its deadline (1 and 3 are re-placed below with a later deadline as needed).
-      const later = await defaultParams(s, { amountIn: 100, minAmountOut: 50, minFillIn: 30, keeperFee: 1000, deadline: Number(p.deadline) + DAY })
-      await place(s, later) // 5: Open after the others expire
+      // Orders 1 and 2 expire; order 5 has a later deadline.
+      const later = { ...p, deadline: noZeroBytes(Number(p.deadline) + DAY) }
+      await place(s, later) // 5: Open after orders 1 and 2 expire
       await c.connect(s.keeper).fill(5, 40, path)
-      await increaseTime(DAY + 10)
+      // Move 10 s past p's deadline (the default deadline is a day plus up to 18 h; see defaultParams).
+      await time.increase(Number(p.deadline) + 10 - (await time.latest()))
       // Fill amounts an Open order with remainder `rem` and minFillIn 30 would reject with InvalidFillAmount (§5.4): zero,
       // below minFillIn, a non-final amount leaving 29 of dust, and more than the remainder. Each is checked illegal for
       // that remainder, so every state error below is shown to take precedence over InvalidFillAmount.
@@ -577,18 +559,18 @@ describe('LimitOrderSettlement', function () {
 
     it('computes requiredOut and feeFor in uint256 at type(uint128).max operands (§4 arithmetic width)', async () => {
       const s = await loadFixture(deployStack)
-      const big = await defaultParams(s, { amountIn: U128_MAX, minAmountOut: U128_MAX, keeperFee: U128_MAX, minFillIn: 1 })
-      await network.provider.send('hardhat_setBalance', [s.trader.address, utils.hexValue(U128_MAX.mul(3))])
+      const big = await defaultParams(s, { amountIn: MaxUint128, minAmountOut: MaxUint128, keeperFee: MaxUint128, minFillIn: 1 })
+      await network.provider.send('hardhat_setBalance', [s.trader.address, utils.hexValue(MaxUint128.mul(3))])
       await place(s, big)
-      const f = U128_MAX.sub(1)
+      const f = MaxUint128.sub(1)
       // uint256(minAmountOut) * fillIn = (2^128-1)(2^128-2), far above 2^128: ceil(.. / amountIn) = fillIn.
       expect(await s.settlement.requiredOut(1, f)).to.equal(f)
       expect(await s.settlement.feeFor(1, f)).to.equal(f) // floor((2^128-1)(2^128-2) / (2^128-1))
-      expect(await s.settlement.requiredOut(1, U128_MAX)).to.equal(U128_MAX)
-      expect(await s.settlement.feeFor(1, U128_MAX)).to.equal(U128_MAX)
+      expect(await s.settlement.requiredOut(1, MaxUint128)).to.equal(MaxUint128)
+      expect(await s.settlement.feeFor(1, MaxUint128)).to.equal(MaxUint128)
       // A skewed order: minAmountOut max, amountIn max, fillIn 1 rounds up to 1; minAmountOut 1 rounds up to 1.
       expect(await s.settlement.requiredOut(1, 1)).to.equal(1)
-      const skew = await defaultParams(s, { amountIn: U128_MAX, minAmountOut: 1, keeperFee: U128_MAX.sub(1), minFillIn: 1 })
+      const skew = await defaultParams(s, { amountIn: MaxUint128, minAmountOut: 1, keeperFee: MaxUint128.sub(1), minFillIn: 1 })
       await place(s, skew)
       expect(await s.settlement.requiredOut(2, f)).to.equal(1)
       expect(await s.settlement.feeFor(2, 1)).to.equal(0) // floor((2^128-2) * 1 / (2^128-1))
@@ -618,9 +600,9 @@ describe('LimitOrderSettlement', function () {
       const params = await defaultParams(s)
       await place(s, params)
       await expect(s.settlement.connect(s.stranger).cancelOrder(1)).to.be.revertedWithCustomError(s.settlement, 'NotOrderOwner')
-      await nextTimestamp(Number(params.deadline))
+      await time.setNextBlockTimestamp(Number(params.deadline))
       await expect(s.settlement.connect(s.stranger).cancelOrder(1)).to.be.revertedWithCustomError(s.settlement, 'NotOrderOwner')
-      await nextTimestamp(Number(params.deadline) + 1)
+      await time.setNextBlockTimestamp(Number(params.deadline) + 1)
       const vcBefore = await ethers.provider.getBalance(s.trader.address)
       await expect(s.settlement.connect(s.stranger).cancelOrder(1))
         .to.emit(s.settlement, 'OrderCancelled')
@@ -680,7 +662,7 @@ describe('LimitOrderSettlement', function () {
       const s = await loadFixture(stackWithPools)
       const params = await defaultParams(s, { tokenIn: s.wvc.address, nativeIn: true })
       await place(s, params)
-      await nextTimestamp(Number(params.deadline) + 1)
+      await time.setNextBlockTimestamp(Number(params.deadline) + 1)
       const before = await ethers.provider.getBalance(s.trader.address)
       const tx = await s.settlement.connect(s.stranger).cancelOrder(1)
       await expect(tx).to.emit(s.settlement, 'OrderCancelled').withArgs(1, s.stranger.address, params.amountIn, params.keeperFee, true)

@@ -3,63 +3,41 @@
 // Opt-in: LO_FORK=1 (they need the public RPC, which keeps only ~10 blocks of state, so each test forks afresh).
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
-import { BigNumber, Contract, utils } from 'ethers'
+import { takeSnapshot, time } from '@nomicfoundation/hardhat-network-helpers'
+import { anyUint } from '@nomicfoundation/hardhat-chai-matchers/withArgs'
+import { BigNumber, Contract } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { FORK_ENABLED, LIVE, Live, buy, freshLive, impersonate, now, path, quote, unfork } from './shared/fork'
+import { KEEPER_FEE, Status, encodePath, errorSelector } from './shared/fixture'
+import {
+  LIVE,
+  Live,
+  P1,
+  P2,
+  P3,
+  P_WVC_VINU,
+  VC,
+  buy,
+  describeFork,
+  freshLive,
+  impersonate,
+  nativeOrder,
+  placeLive,
+  quote,
+  unfork,
+} from './shared/fork'
 import { frameSpare, lowestPassingGas, minedRevertData, sendExact } from './shared/gas'
 
-const Status = { None: 0, Open: 1, Filled: 2, Cancelled: 3, Expired: 4 }
-const FEE = utils.parseEther('0.03')
-const VC = (n: number | string) => utils.parseEther(String(n))
-
-const P1 = () => path([LIVE.WVC, LIVE.USDT], [3000]) // single hop, USDT/WVC 0x2f50...
-const P2 = () => path([LIVE.USDT, LIVE.WVC, LIVE.VINU], [3000, 10000]) // two hops via WVC
-// Three hops through pools with live liquidity. VINU/VIR 0xd93f… has zero in-range liquidity on chain 207, so the
-// three-hop route runs VINU -> WVC -> USDT -> VIR.
-const P3 = (vir: string) => path([LIVE.VINU, LIVE.WVC, LIVE.USDT, vir], [10000, 3000, 3000])
-const P_WVC_VINU = () => path([LIVE.WVC, LIVE.VINU], [10000])
-
-async function placeLive(l: Live, p: any, from: SignerWithAddress): Promise<BigNumber> {
-  const value = p.nativeIn ? BigNumber.from(p.amountIn).add(p.keeperFee) : BigNumber.from(p.keeperFee)
-  if (!p.nativeIn) {
-    const t = await ethers.getContractAt('LOTestToken', p.tokenIn)
-    await t.connect(from).approve(l.settlement.address, p.amountIn)
-  }
-  const id = await l.settlement.nextOrderId()
-  await (await l.settlement.connect(from).placeOrder(p, { value })).wait()
-  return id
-}
-
-// A native-VC order selling `vc` VC for USDT at 95% of the current quote.
-async function nativeOrder(l: Live, vc: BigNumber, overrides: any = {}) {
-  const q = await quote(l, l.others[8], P1(), LIVE.WVC, vc)
-  const p = {
-    tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient: l.trader.address, amountIn: vc, minAmountOut: q.mul(95).div(100),
-    minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: true, ...overrides,
-  }
-  return { id: await placeLive(l, p, l.trader), p, q }
-}
-
 // A USDT order selling for VINU along the two-hop path at 95% of the current quote.
-async function usdtOrder(l: Live, overrides: any = {}) {
+async function usdtOrder(l: Live) {
   await buy(l, l.trader, P1(), VC(500))
   const amountIn = (await l.usdt.balanceOf(l.trader.address)).div(2)
   const q = await quote(l, l.trader, P2(), LIVE.USDT, amountIn)
   const p = {
     tokenIn: LIVE.USDT, tokenOut: LIVE.VINU, recipient: l.trader.address, amountIn, minAmountOut: q.mul(95).div(100),
-    minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: false, ...overrides,
+    minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false,
   }
-  return { id: await placeLive(l, p, l.trader), p, q }
+  return { id: await placeLive(l, p, l.trader), p }
 }
-
-async function snapshot(): Promise<string> {
-  return network.provider.send('evm_snapshot', [])
-}
-async function revert(id: string) {
-  await network.provider.send('evm_revert', [id])
-}
-
-const describeFork = FORK_ENABLED ? describe : describe.skip
 
 describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
   this.timeout(600_000)
@@ -88,7 +66,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     const r = await (await l.settlement.connect(filler).fill(id, p.amountIn, P1())).wait()
     const out = (await l.usdt.balanceOf(l.trader.address)).sub(before)
     expect(out).to.be.gte(p.minAmountOut)
-    expect((await ethers.provider.getBalance(filler.address)).sub(vcBefore).add(r.gasUsed.mul(r.effectiveGasPrice))).to.equal(FEE)
+    expect((await ethers.provider.getBalance(filler.address)).sub(vcBefore).add(r.gasUsed.mul(r.effectiveGasPrice))).to.equal(KEEPER_FEE)
     expect(await l.settlement.statusOf(id)).to.equal(Status.Filled)
     expect(await l.wvc.balanceOf(l.settlement.address)).to.equal(0)
   })
@@ -101,7 +79,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     const q = await quote(l, l.trader, P2(), LIVE.USDT, amountIn)
     const p = {
       tokenIn: LIVE.USDT, tokenOut: LIVE.VINU, recipient: l.trader.address, amountIn, minAmountOut: q.mul(90).div(100),
-      minFillIn: amountIn.div(4), keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: false,
+      minFillIn: amountIn.div(4), keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false,
     }
     const id = await placeLive(l, p, l.trader)
     const before = await l.vinu.balanceOf(l.trader.address)
@@ -122,7 +100,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     expect(q).to.be.gt(0)
     const p = {
       tokenIn: LIVE.VINU, tokenOut: l.vir, recipient: l.trader.address, amountIn, minAmountOut: q.mul(95).div(100),
-      minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: false,
+      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false,
     }
     const id = await placeLive(l, p, l.trader)
     const vir = await ethers.getContractAt('LOTestToken', l.vir)
@@ -137,11 +115,11 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
 
   it('T2: after a sandwich front-run the fill succeeds only at >= req', async () => {
     const { id, p } = await nativeOrder(l, VC(100))
-    const s0 = await snapshot()
+    const s0 = await takeSnapshot()
     await buy(l, l.stranger, P1(), VC(1_000)) // about 3x the pool's virtual depth: far past the 5% limit
     await expect(l.settlement.connect(l.keeper).fill(id, p.amountIn, P1())).to.be.revertedWith('Too little received')
     expect(await l.settlement.remainingIn(id)).to.equal(p.amountIn)
-    await revert(s0)
+    await s0.restore()
     const before = await l.usdt.balanceOf(l.trader.address)
     await buy(l, l.stranger, P1(), VC(1)) // a small push stays inside the limit
     await l.settlement.connect(l.keeper).fill(id, p.amountIn, P1())
@@ -155,10 +133,10 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     const b = await nativeOrder(l, VC(100), { minAmountOut: 1 })
     const gas = { gasLimit: 1_000_000, maxFeePerGas: VC('0.0000002') }
     // Order b is fillable on its own after order a's 40 VC fill, so only the cancel mined before it can stop it.
-    const s0 = await snapshot()
+    const s0 = await takeSnapshot()
     await l.settlement.connect(l.keeper).fill(a.id, VC(40), P1())
     await l.settlement.connect(l.keeper).callStatic.fill(b.id, VC(100), P1())
-    await revert(s0)
+    await s0.restore()
     let f1: any, c1: any, c2: any, f2: any
     await network.provider.send('evm_setAutomine', [false])
     try {
@@ -180,8 +158,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     expect(ev.args.refundedIn).to.equal(VC(60))
     expect(r[2].status).to.equal(1) // cancel first
     expect(r[3].status).to.equal(0) // then the fill reverts, because the order is no longer open
-    const notOpen = l.settlement.interface.getSighash(l.settlement.interface.getError('OrderNotOpen'))
-    expect((await minedRevertData(f2.hash)).slice(0, 10)).to.equal(notOpen)
+    expect((await minedRevertData(f2.hash)).slice(0, 10)).to.equal(errorSelector(l.settlement, 'OrderNotOpen'))
     expect(await l.settlement.statusOf(b.id)).to.equal(Status.Cancelled)
   })
 
@@ -199,11 +176,11 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
       const { id, p } = await nativeOrder(l, VC(100))
       await disc.setDiscounted(l.trader.address, true)
       const outBy = async (who: SignerWithAddress) => {
-        const s0 = await snapshot()
+        const s0 = await takeSnapshot()
         const before = await l.usdt.balanceOf(l.trader.address)
         await l.settlement.connect(who).fill(id, p.amountIn, P1())
         const out = (await l.usdt.balanceOf(l.trader.address)).sub(before)
-        await revert(s0)
+        await s0.restore()
         return out
       }
       const self = await outBy(l.trader)
@@ -218,19 +195,19 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
       await disc.setDiscounted(l.keeper.address, true)
       const data = l.settlement.interface.encodeFunctionData('fill', [id, p.amountIn, P1()])
       const via = async (eoa: SignerWithAddress) => {
-        const s0 = await snapshot()
+        const s0 = await takeSnapshot()
         const before = await l.usdt.balanceOf(l.trader.address)
         const fb = await ethers.provider.getBalance(fwd.address)
         const tx = await fwd.connect(eoa).exec(l.settlement.address, data)
-        await expect(tx).to.emit(l.settlement, 'OrderFilled').withArgs(id, fwd.address, p.amountIn, (x: any) => true, FEE, 0)
+        await expect(tx).to.emit(l.settlement, 'OrderFilled').withArgs(id, fwd.address, p.amountIn, anyUint, KEEPER_FEE, 0)
         const res = { out: (await l.usdt.balanceOf(l.trader.address)).sub(before), fee: (await ethers.provider.getBalance(fwd.address)).sub(fb) }
-        await revert(s0)
+        await s0.restore()
         return res
       }
       const fromDiscounted = await via(l.keeper)
       const fromPlain = await via(l.stranger)
-      expect(fromDiscounted.fee).to.equal(FEE)
-      expect(fromPlain.fee).to.equal(FEE)
+      expect(fromDiscounted.fee).to.equal(KEEPER_FEE)
+      expect(fromPlain.fee).to.equal(KEEPER_FEE)
       expect(fromDiscounted.out).to.be.gt(fromPlain.out)
     })
   })
@@ -238,11 +215,11 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
   describe('T18: stray VC in the live router', () => {
     it('VC put in the router through a payable router call does not block a fill with WVC as an intermediate; proceeds unchanged', async () => {
       const { id, p } = await usdtOrder(l)
-      const s0 = await snapshot()
+      const s0 = await takeSnapshot()
       let before = await l.vinu.balanceOf(l.trader.address)
       await l.settlement.connect(l.keeper).fill(id, p.amountIn, P2())
       const clean = (await l.vinu.balanceOf(l.trader.address)).sub(before)
-      await revert(s0)
+      await s0.restore()
       // sweepToken is payable and keeps msg.value when there is nothing to sweep (F7).
       await l.router.connect(l.stranger).sweepToken(LIVE.VINU, 0, l.stranger.address, { value: VC(1000) })
       expect(await ethers.provider.getBalance(LIVE.ROUTER)).to.be.gte(VC(1000))
@@ -265,13 +242,13 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
   describe('T19: hostile fee manager installed on a live pool', () => {
     it('a reverting fee manager blocks fills on that pool; cancel still works', async () => {
       const { id, p } = await nativeOrder(l, VC(100))
-      const bad = await (await ethers.getContractFactory('LORevertingFeeManager')).deploy()
+      const bad = await (await ethers.getContractFactory('RevertingFee')).deploy()
       const ofm = await ethers.getContractAt('OverridableFeeManager', LIVE.OVERRIDABLE_FEE_MANAGER)
       await ofm.connect(await impersonate(LIVE.DEPLOYER_EOA)).setFeeManagerOverride(LIVE.POOL_USDT_WVC, bad.address)
-      await expect(l.settlement.connect(l.keeper).fill(id, p.amountIn, P1())).to.be.revertedWith('fee manager down')
+      await expect(l.settlement.connect(l.keeper).fill(id, p.amountIn, P1())).to.be.revertedWith('RevertingFee')
       const before = await ethers.provider.getBalance(l.trader.address)
       const r = await (await l.settlement.connect(l.trader).cancelOrder(id)).wait()
-      expect((await ethers.provider.getBalance(l.trader.address)).sub(before).add(r.gasUsed.mul(r.effectiveGasPrice))).to.equal(VC(100).add(FEE))
+      expect((await ethers.provider.getBalance(l.trader.address)).sub(before).add(r.gasUsed.mul(r.effectiveGasPrice))).to.equal(VC(100).add(KEEPER_FEE))
     })
 
     it('a re-entrant fee manager cannot re-enter the settlement mid-swap; nothing else moves', async () => {
@@ -284,8 +261,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
       await l.settlement.connect(l.keeper).fill(a.id, a.p.amountIn, P1())
       expect(await fm.attempted()).to.equal(true)
       expect(await fm.lastOk()).to.equal(false)
-      const sel = l.settlement.interface.getSighash(l.settlement.interface.getError('ReentrancyGuardReentrantCall'))
-      expect((await fm.lastReturn()).slice(0, 10)).to.equal(sel)
+      expect((await fm.lastReturn()).slice(0, 10)).to.equal(errorSelector(l.settlement, 'ReentrancyGuardReentrantCall'))
       expect(await l.settlement.statusOf(b.id)).to.equal(Status.Open)
       expect(await l.wvc.balanceOf(l.settlement.address)).to.equal(VC(100))
     })
@@ -308,15 +284,15 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     await callee.connect(l.stranger).mint(poolAddr, l.stranger.address, -887220, 887220, VC(100))
     const p = {
       tokenIn: LIVE.WVC, tokenOut: blk.address, recipient: l.trader.address, amountIn: VC(1), minAmountOut: 1,
-      minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: true,
+      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: true,
     }
     const id = await placeLive(l, p, l.trader)
     await blk.setBlocked(l.trader.address, true)
-    await expect(l.settlement.connect(l.keeper).fill(id, VC(1), path([LIVE.WVC, blk.address], [3000]))).to.be.revertedWith('TF') // the pool's transfer to the blocked recipient
+    await expect(l.settlement.connect(l.keeper).fill(id, VC(1), encodePath([LIVE.WVC, blk.address], [3000]))).to.be.revertedWith('TF') // the pool's transfer to the blocked recipient
     await blk.setBlocked(l.trader.address, false)
-    const s0 = await snapshot()
-    await l.settlement.connect(l.keeper).fill(id, VC(1), path([LIVE.WVC, blk.address], [3000])) // unblocked: fills
-    await revert(s0)
+    const s0 = await takeSnapshot()
+    await l.settlement.connect(l.keeper).fill(id, VC(1), encodePath([LIVE.WVC, blk.address], [3000])) // unblocked: fills
+    await s0.restore()
     await blk.setBlocked(l.trader.address, true)
     await expect(l.settlement.connect(l.trader).cancelOrder(id)).to.emit(l.settlement, 'OrderCancelled')
   })
@@ -331,12 +307,11 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     const amountIn = await l.usdt.balanceOf(delegated.address)
     const p = {
       tokenIn: LIVE.USDT, tokenOut: LIVE.VINU, recipient: delegated.address, amountIn, minAmountOut: 1, minFillIn: 0,
-      keeperFee: FEE, deadline: (await now()) + 3600, nativeIn: false,
+      keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 3600, nativeIn: false,
     }
     const id = await placeLive(l, p, delegated)
     await network.provider.send('hardhat_setCode', [delegated.address, deleg])
-    await network.provider.send('evm_increaseTime', [7200])
-    await network.provider.send('evm_mine', [])
+    await time.increase(7200)
     expect(await l.wvc.balanceOf(l.settlement.address)).to.equal(0)
     const cancelTx = { from: l.stranger.address, to: l.settlement.address, data: l.settlement.interface.encodeFunctionData('cancelOrder', [id]) }
     const gasC = await lowestPassingGas(cancelTx)
@@ -344,17 +319,17 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     expect(c.status).to.equal(1)
     const spareC = await frameSpare(c.hash, 1)
     expect(spareC).to.be.gte(10_000)
-    expect(await l.wvc.balanceOf(delegated.address)).to.equal(FEE)
+    expect(await l.wvc.balanceOf(delegated.address)).to.equal(KEEPER_FEE)
     // Fill, worst case: an ERC-20 order on a route that never touches WVC (USDT -> VIR, pool 0x8FA5…), filled by an
     // EIP-7702 burner EOA at the lowest passing gas, with WVC cold and both WVC balances zero. These are the starting
     // conditions of the local fill/7702-burner case in payout.spec.ts.
     await buy(l, l.trader, P1(), VC(10))
     const usdtIn = await l.usdt.balanceOf(l.trader.address)
-    const pVir = path([LIVE.USDT, l.vir], [3000])
+    const pVir = encodePath([LIVE.USDT, l.vir], [3000])
     const qVir = await quote(l, l.trader, pVir, LIVE.USDT, usdtIn)
     const pe = {
       tokenIn: LIVE.USDT, tokenOut: l.vir, recipient: l.trader.address, amountIn: usdtIn, minAmountOut: qVir.mul(95).div(100),
-      minFillIn: 0, keeperFee: FEE, deadline: (await now()) + 86400, nativeIn: false,
+      minFillIn: 0, keeperFee: KEEPER_FEE, deadline: (await time.latest()) + 86400, nativeIn: false,
     }
     const idE = await placeLive(l, pe, l.trader)
     const fillerE = l.others[5]
@@ -367,7 +342,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     expect(e.status).to.equal(1)
     const spareE = await frameSpare(e.hash, 1)
     expect(spareE).to.be.gte(10_000)
-    expect(await l.wvc.balanceOf(fillerE.address)).to.equal(FEE)
+    expect(await l.wvc.balanceOf(fillerE.address)).to.equal(KEEPER_FEE)
     // Fill, native input: filled by an EIP-7702 burner EOA at the lowest passing gas. Not a worst case: the swap has
     // already touched WVC and the settlement's WVC balance before the payout.
     const { id: id2, p: p2 } = await nativeOrder(l, VC(100))
@@ -379,7 +354,7 @@ describeFork('LimitOrderSettlement on a chain-207 fork (§11)', function () {
     expect(f.status).to.equal(1)
     const spareF = await frameSpare(f.hash, 1)
     expect(spareF).to.be.gte(10_000)
-    expect(await l.wvc.balanceOf(filler.address)).to.equal(FEE)
+    expect(await l.wvc.balanceOf(filler.address)).to.equal(KEEPER_FEE)
     console.log(`      live WVC: cancel spare ${spareC} at ${gasC} gas; ERC-20 fill (WVC untouched) spare ${spareE} at ${gasE} gas; native fill spare ${spareF} at ${gasF} gas`)
   })
 })

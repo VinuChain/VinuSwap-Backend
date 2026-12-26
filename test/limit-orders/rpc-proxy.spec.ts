@@ -1,11 +1,32 @@
 // The read-only fork proxy (scripts/limit-orders/rpc-proxy.js) against a scripted local upstream: dropped responses
 // release their upstream slot, Retry-After is capped, only read methods are forwarded, and only state reads pinned to
 // a block number are served from its cache. No network access: the upstream is an http server on 127.0.0.1.
+import { once } from 'events'
 import http from 'http'
 import path from 'path'
 import { AddressInfo } from 'net'
 import { ChildProcess, spawn } from 'child_process'
 import { expect } from 'chai'
+
+// Starts the proxy on a free port and reads its start line from all of stdout (it can arrive in pieces).
+function startProxy(env: Record<string, string>): Promise<{ proxy: ChildProcess; url: string; cap: string }> {
+  return new Promise((resolve, reject) => {
+    const proxy = spawn(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/rpc-proxy.js'), '0'], { env: { ...process.env, ...env } })
+    const timer = setTimeout(() => proxy.kill(), 30_000)
+    let out = ''
+    proxy.stdout.on('data', (d) => {
+      out += String(d)
+      const m = out.match(/fork RPC proxy on (http:\/\/127\.0\.0\.1:\d+) .*retry delay cap (\d+) ms/)
+      if (!m) return
+      clearTimeout(timer)
+      resolve({ proxy, url: m[1], cap: m[2] })
+    })
+    proxy.on('exit', (code) => {
+      clearTimeout(timer)
+      reject(new Error(`proxy exited ${code} without a start line: ${out}`))
+    })
+  })
+}
 
 type Handler = (body: any, res: http.ServerResponse) => void
 
@@ -31,16 +52,7 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
     })
     await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', () => r()))
     const upstreamUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
-    proxy = spawn(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/rpc-proxy.js'), '0'], {
-      env: { ...process.env, LO_UPSTREAM_RPC: upstreamUrl, LO_UPSTREAM_CONCURRENCY: '2', LO_PROXY_MAX_DELAY_MS: '300' },
-    })
-    url = await new Promise<string>((resolve, reject) => {
-      proxy.stdout!.on('data', (d) => {
-        const m = String(d).match(/fork RPC proxy on (http:\/\/127\.0\.0\.1:\d+)/)
-        if (m) resolve(m[1])
-      })
-      proxy.on('exit', (code) => reject(new Error(`proxy exited ${code}`)))
-    })
+    ;({ proxy, url } = await startProxy({ LO_UPSTREAM_RPC: upstreamUrl, LO_UPSTREAM_CONCURRENCY: '2', LO_PROXY_MAX_DELAY_MS: '300' }))
   })
 
   after(() => {
@@ -78,30 +90,13 @@ describe('Fork RPC proxy (scripts/limit-orders/rpc-proxy.js)', function () {
   })
 
   it('never lets LO_PROXY_MAX_DELAY_MS raise the 15 s retry delay cap', async () => {
-    // Reads the start line from all of stdout (it can arrive in pieces), then kills the proxy and waits for it to exit.
-    const start = (env: string) =>
-      new Promise<string>((resolve, reject) => {
-        const p = spawn(process.execPath, [path.join(__dirname, '../../scripts/limit-orders/rpc-proxy.js'), '0'], { env: { ...process.env, LO_UPSTREAM_RPC: 'http://127.0.0.1:9', LO_PROXY_MAX_DELAY_MS: env } })
-        let out = ''
-        let cap: string | undefined
-        const timer = setTimeout(() => p.kill(), 10_000)
-        p.stdout!.on('data', (d) => {
-          out += String(d)
-          const m = out.match(/retry delay cap (\d+) ms/)
-          if (m && cap === undefined) {
-            cap = m[1]
-            p.kill()
-          }
-        })
-        p.on('exit', () => {
-          clearTimeout(timer)
-          if (cap !== undefined) resolve(cap)
-          else reject(new Error(`proxy exited without a start line: ${out}`))
-        })
-      })
-    expect(await start('999999')).to.equal('15000')
-    expect(await start('')).to.equal('15000')
-    expect(await start('300')).to.equal('300')
+    for (const [setting, cap] of [['999999', '15000'], ['', '15000'], ['300', '300']]) {
+      const p = await startProxy({ LO_UPSTREAM_RPC: 'http://127.0.0.1:9', LO_PROXY_MAX_DELAY_MS: setting })
+      const exited = once(p.proxy, 'exit')
+      p.proxy.kill()
+      await exited
+      expect(p.cap, `LO_PROXY_MAX_DELAY_MS="${setting}"`).to.equal(cap)
+    }
   })
 
   it('caps a server-directed Retry-After at the proxy maximum', async () => {

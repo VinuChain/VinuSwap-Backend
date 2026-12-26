@@ -1,6 +1,5 @@
 {
   "generated": "2026-12-24T23:34:42.303Z",
-  "method": "est = exact lowest passing limit (eth_call binary search, pending block); L = min(ceil(1.25 est), 1e6); x = executed gas from debug_traceTransaction at L; charged = x + floor((L - x) / 10); FILL_GAS(h) = ceil(1.1 * max charged over the real-token (synthetic: false) plain fills with h hops) rounded up to 1,000; the synthetic-token row checks the formula at the cap and is not in FILL_GAS, and a real-token fill at the cap stops the report; PAYOUT_SLACK = min(est - x) over the same real-token fills",
   "fills": [
     {
       "name": "h1 native WVC->USDT, 1 VC, full",
@@ -14,7 +13,6 @@
       "charged": 264625,
       "slack": 99872,
       "xAtEst": 245992,
-      "localBlock": 15724242,
       "upstream": {
         "number": 15724234,
         "hash": "0x00002190000029d49f3f94d7a1c2e3953dc7e43a370f343cad51108ea1afa627",
@@ -33,7 +31,6 @@
       "charged": 247407,
       "slack": 99872,
       "xAtEst": 229194,
-      "localBlock": 15724247,
       "upstream": {
         "number": 15724234,
         "hash": "0x00002190000029d49f3f94d7a1c2e3953dc7e43a370f343cad51108ea1afa627",
@@ -52,7 +49,6 @@
       "charged": 244225,
       "slack": 99872,
       "xAtEst": 226089,
-      "localBlock": 15724252,
       "upstream": {
         "number": 15724234,
         "hash": "0x00002190000029d49f3f94d7a1c2e3953dc7e43a370f343cad51108ea1afa627",
@@ -71,7 +67,6 @@
       "charged": 254209,
       "slack": 102087,
       "xAtEst": 235560,
-      "localBlock": 15724258,
       "upstream": {
         "number": 15724234,
         "hash": "0x00002190000029d49f3f94d7a1c2e3953dc7e43a370f343cad51108ea1afa627",
@@ -90,7 +85,6 @@
       "charged": 267615,
       "slack": 99872,
       "xAtEst": 248909,
-      "localBlock": 15724252,
       "upstream": {
         "number": 15724241,
         "hash": "0x0000219000002a0c4337d975c07861fdff4c221bae2f5b7fb40cb3a964fd29e4",
@@ -109,7 +103,6 @@
       "charged": 374640,
       "slack": 99872,
       "xAtEst": 353323,
-      "localBlock": 15724255,
       "upstream": {
         "number": 15724244,
         "hash": "0x0000219000002a2ab861397df58e28b9fc2759f34a228bac922d44d144324ab3",
@@ -128,7 +121,6 @@
       "charged": 360007,
       "slack": 99872,
       "xAtEst": 339047,
-      "localBlock": 15724256,
       "upstream": {
         "number": 15724244,
         "hash": "0x0000219000002a2ab861397df58e28b9fc2759f34a228bac922d44d144324ab3",
@@ -147,7 +139,6 @@
       "charged": 480256,
       "slack": 99872,
       "xAtEst": 456363,
-      "localBlock": 15724262,
       "upstream": {
         "number": 15724251,
         "hash": "0x0000219000002a6c308feb8db0ef2bdfed1c044eb4f0891f31b35469a9b92509",
@@ -166,7 +157,6 @@
       "charged": 786295,
       "slack": 99872,
       "xAtEst": 762551,
-      "localBlock": 22,
       "upstream": null
     }
   ],

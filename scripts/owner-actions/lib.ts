@@ -1,4 +1,4 @@
-// Read-only JSON-RPC helpers for the owner-actions survey. No signer is ever
+// Read-only JSON-RPC helpers and constants shared by the owner-actions scripts. No signer is ever
 // constructed: the provider refuses every method outside READ_METHODS, so these
 // scripts cannot send a transaction even by mistake.
 import { ethers } from 'ethers'
@@ -9,7 +9,7 @@ import * as path from 'path'
 // shell value must not decide which chain state the evidence, the audit and the gates read.
 export const RPC_URL = 'https://rpc.vinuchain.org'
 export const CHAIN_ID = 207
-export const LOG_RANGE = 100_000 // rpc.vinuchain.org: "too wide blocks range, the limit is 100000"
+const LOG_RANGE = 100_000 // rpc.vinuchain.org: "too wide blocks range, the limit is 100000"
 
 const READ_METHODS = new Set([
     'eth_chainId', 'net_version', 'eth_blockNumber', 'eth_getBlockByNumber',
@@ -71,7 +71,7 @@ function rpcError(e: any): { code: number; message: string; data?: string } | nu
  * or a message that starts with "execution reverted". Anything else, including a transport error
  * whose text happens to mention "revert", is not a revert and must be rethrown.
  */
-export const isRevert = (e: any) => {
+const isRevert = (e: any) => {
     const err = rpcError(e)
     return !!err && (err.code === 3 || /^execution reverted/i.test(err.message))
 }
@@ -108,12 +108,11 @@ export const refusedNotOwner = (r: { ok: boolean; reason?: string }, from: strin
  * reverts or returns nothing decodable (no such function, or no code); any
  * transport or RPC failure throws, so missing evidence is never read as "none".
  */
-export async function call(to: string, i: ethers.utils.Interface, fn: string, args: any[] = [], overrides: any = {}, block: string | number = 'latest') {
+export async function call(to: string, i: ethers.utils.Interface, fn: string, args: any[] = []) {
     const data = i.encodeFunctionData(fn, args)
-    const tag = typeof block === 'number' ? ethers.utils.hexValue(block) : block
     let raw: string
     try {
-        raw = await provider.send('eth_call', [{ to, data, ...overrides }, tag])
+        raw = await provider.send('eth_call', [{ to, data }, 'latest'])
     } catch (e) {
         if (isRevert(e)) return null
         throw e
@@ -148,10 +147,23 @@ export async function simulate(from: string, to: string, data: string, stateOver
 }
 
 /** call() for evidence a script cannot do without: a revert or empty result aborts the run. */
-export async function must(to: string, i: ethers.utils.Interface, fn: string, args: any[] = [], overrides: any = {}, block: string | number = 'latest') {
-    const r = await call(to, i, fn, args, overrides, block)
+export async function must(to: string, i: ethers.utils.Interface, fn: string, args: any[] = []) {
+    const r = await call(to, i, fn, args)
     if (r === null || r === undefined) throw new Error(`required read ${fn}(${args.join(', ')}) on ${to} returned nothing`)
     return r
+}
+
+/** A TieredDiscount's live table (thresholds/discounts read until the array ends). */
+export async function tieredTable(td: string) {
+    const thresholds: string[] = []
+    const discounts: number[] = []
+    for (let i = 0; i < 64; i++) {
+        const t = await call(td, ABI.tiered, 'thresholds', [i]) // reverts past the end of the array
+        if (t === null) break
+        thresholds.push(t.toString())
+        discounts.push(Number(await must(td, ABI.tiered, 'discounts', [i])))
+    }
+    return { thresholds, discounts }
 }
 
 /** First block whose timestamp is >= ts (binary search on live block headers). */
@@ -166,8 +178,12 @@ export async function blockAtTimestamp(ts: number, head: number) {
     return lo
 }
 
+/** eth_getLogs rows as the node returns them: these three are hex strings, not ethers' numbers. */
+type HexField = 'blockNumber' | 'transactionIndex' | 'logIndex'
+export type RawLog = Omit<ethers.providers.Log, HexField> & Record<HexField, string>
+
 export async function getLogs(filter: { address?: string | string[]; topics?: any[] }, fromBlock: number, toBlock: number) {
-    const out: ethers.providers.Log[] = []
+    const out: RawLog[] = []
     for (let start = fromBlock; start <= toBlock; start += LOG_RANGE) {
         const end = Math.min(toBlock, start + LOG_RANGE - 1)
         const logs = await provider.send('eth_getLogs', [{
@@ -205,6 +221,15 @@ export function writeJson(rel: string, data: any) {
 }
 
 export const pad32 = (a: string) => ethers.utils.hexZeroPad(a, 32).toLowerCase()
+/** State override making `owner` the owner of an Ownable `contract` (owner in slot 0). */
+export const ownerOverride = (contract: string, owner: string) => ({ [contract]: { stateDiff: { [pad32('0x0')]: pad32(owner) } } })
+
+export const PILOT_INTENTS = ['start', 'ownership', 'stop']
+/** An address that owns nothing: onlyOwner must refuse it. */
+export const STRANGER = '0x000000000000000000000000000000000000dEaD'
+/** A synthetic comparison address, expected to hold no VINU; check.ts follows its live balance. */
+export const NON_HOLDER = '0x1111111111111111111111111111111111111111'
+export const ZERO = ethers.constants.AddressZero
 
 export const ADDR = {
     deployer: '0x12BD0b15D5010De455DCe7944265Fe1D35a84023',

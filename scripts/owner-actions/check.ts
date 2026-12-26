@@ -47,12 +47,11 @@
 // discount to show, the fixed comparison address 0x000000000000000000000000000000000000F00D),
 // PILOT_POOLS=<subset>, and the TARGET_SAFE / EXPECT_OWNERS / EXPECT_THRESHOLD trio of safe-constants.ts.
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, must, pinReadsAt, provider, simulate } from './lib'
-import { discountFor, expectedFee, Holder, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, withTransferScan, ZERO } from './pilot-constants'
-import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, KNOWN_POOLS, MIGRATION_ORDER, poolGate, tableUpdates, tieredTable } from './plan-constants'
-import { executedSafeTxHashes, targetSafe, verifySafe } from './safe-constants'
+import { ABI, ADDR, assertChain, must, NON_HOLDER, pinReadsAt, provider, simulate, tieredTable, ZERO } from './lib'
+import { discountFor, expectedFee, Holder, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, Tier, TIERS_A, TIERS_B, whichTable, withTransferScan } from './pilot-constants'
+import { eoaOwnedOutsidePlan, FACTORY_CONTROLLERS, factoryPairProblems, factoryPoolList, KNOWN_POOLS, MIGRATION_ORDER, poolGate, tableUpdates } from './plan-constants'
+import { executedSafeTxHashes, safeCreatedBlock, targetSafe, verifySafe } from './safe-constants'
 
-const NON_HOLDER = '0x1111111111111111111111111111111111111111'
 const SAFE = targetSafe()
 let failed = false
 const check = (ok: boolean, msg: string) => {
@@ -95,10 +94,6 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const want = expectedStates(mode)
     const routing = process.env.PILOT_ROUTING_ONLY === 'yes'
     if (process.env.PILOT_ROUTING_ONLY && !['yes', 'no'].includes(process.env.PILOT_ROUTING_ONLY)) throw new Error('PILOT_ROUTING_ONLY must be yes, no or unset')
-    // The holder fallback's full VINU Transfer scan runs only when the holder choice reaches it: a discount must
-    // show and neither the pinned holder (if any) nor the largest survey trader qualifies (pilot-constants
-    // pickHolder). main() then prefetches it and restarts this check at a fresh block (pilot-constants withTransferScan): the RPC keeps state for
-    // only ~13 blocks, and the scan takes longer.
     // one block for every read of this check (the quotes with and without the pilot are compared)
     const at = await provider.getBlockNumber()
     pinReadsAt(at)
@@ -154,7 +149,6 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
     const needDiscount = (Object.values(want).some(Boolean) || activate.length > 0) && !routing
     await soft(routing, 'holder balances', async c => {
         const traders = Object.keys(require('../../docs/owner-actions/state-snapshot.json').origins)
-        // routing-only never needs a discount, so pickHolder never scans here (no trader and no pin: the fixed comparison address)
         const h = await pickHolder(traders, tiers, needDiscount)
         holder = h
         nonVinu = BigInt((await must(ADDR.VINU, ABI.erc20, 'balanceOf', [NON_HOLDER])).toString())
@@ -239,9 +233,8 @@ async function pilot(mode: 'on' | 'off' | 'mixed', table: 'A' | 'B' | 'any') {
 async function canary() {
     const nonce = Number(await must(SAFE.address, ABI.safe, 'nonce'))
     const snapshot = require('../../docs/owner-actions/state-snapshot.json')
-    const created = snapshot.safeInfrastructure.safesFromProxyFactory.find((x: any) => x.address === SAFE.address)?.createdBlock ?? 0
-    const executed = await executedSafeTxHashes(SAFE.address, created, await provider.getBlockNumber())
-    const updates = await tableUpdates(SAFE.address, nonce, executed) // shared with migration.ts
+    const executed = await executedSafeTxHashes(SAFE.address, safeCreatedBlock(snapshot, SAFE.address), await provider.getBlockNumber())
+    const updates = await tableUpdates(SAFE.address, nonce, executed) // shared with migration.ts and audit.ts
     const hit = updates[0]
     check(!!hit, hit ? `the Safe executed the table-${hit.table} canary at nonce ${hit.nonce} (tx ${hit.txHash}, block ${hit.block})` : `no ExecutionSuccess for the canary on ${SAFE.address} at any nonce below ${nonce}`)
     for (const u of updates.slice(1)) console.log(`     later table update: table ${u.table} at nonce ${u.nonce} (tx ${u.txHash})`)
@@ -288,13 +281,12 @@ export async function pools(poolList = factoryPoolList) {
     console.log(`     ${g.current} current-factory pools and ${g.legacy} legacy-factory pools found from PoolCreated logs up to block ${head} (${FACTORY_CONTROLLERS.length} factories, each scan matching the factory's nonce; ${Object.values(KNOWN_POOLS.factories).flat().length} required from the block-${KNOWN_POOLS.block} baseline)`)
     for (const p of g.pilotOn) console.log(`     pilot ON: ${p}${PILOT_POOLS.includes(p) ? '' : ' (approved, not in this PILOT_POOLS selection)'}`)
     console.log(`     legacy pools by feeManager: ${Object.entries(g.managers).map(([m, n]) => `${m} ×${n}`).join(', ') || 'none'}`)
-    // one FAIL per problem, or one summary when there is none
     if (g.poolProblems.length) for (const why of g.poolProblems) check(false, why)
     else check(true, `every pinned-baseline pool found; Controller.defaultFeeManager(current factory) is the OFM and every other createStandardPool Controller's default is 0x0; every one of the ${g.current} current-factory pools routes through the OFM with override 0x0${g.pilotOn.length && !strict ? `, except ${g.pilotOn.length} pilot pool(s) on TieredDiscount #2` : ''}; none of the ${g.legacy} legacy pools references TieredDiscount #2 or has an OFM override`)
 }
 
 /** The chain reads of `ownership`, in the order it makes them (the tests pass synthetic ones). */
-export const ownershipReads = {
+const ownershipReads = {
     verifySafe: () => verifySafe(SAFE),
     owner: (contract: string) => must(contract, ABI.ownable, 'owner'),
     factoryOwner: (factory: string) => must(factory, ABI.factory, 'owner'),

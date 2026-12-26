@@ -3,7 +3,7 @@
 // factory (OverridableFeeManager on the live topology) unless VINUSWAP_POOL_FEE_MANAGER is set.
 import readline from 'readline'
 import { ethers } from 'hardhat'
-import bn from 'bignumber.js'
+import { encodePrice, FixedMathBN } from '../../sdk/utils'
 import { Preflight, loadJsonFile, saveJsonFile } from './preflight'
 
 const TICK_SPACINGS = {
@@ -11,10 +11,6 @@ const TICK_SPACINGS = {
     medium: 60,
     high: 200,
 }
-
-const ZERO_ADDRESS = ethers.constants.AddressZero
-
-const FixedMathBN = bn.clone({ DECIMAL_PLACES: 40, EXPONENTIAL_AT: 999999 })
 
 async function queryPrices(coins) {
     const apiKey = process.env.COINGECKO_DEMO_API_KEY
@@ -45,17 +41,13 @@ async function queryPrices(coins) {
     return results
 }
 
-export function encodePrice(ratio: string): string {
-    return new FixedMathBN(ratio).sqrt().multipliedBy(new FixedMathBN(2).pow(96)).integerValue(3).toString()
-}
-
 /// Resolves the fee manager for a new pool: the explicit VINUSWAP_POOL_FEE_MANAGER override,
 /// else Controller.defaultFeeManager(factory). Refuses the zero address either way (a pool with
 /// a code-less fee manager accepts liquidity but can never swap).
-export async function resolvePoolFeeManager(controller, factoryAddress: string): Promise<string> {
+async function resolvePoolFeeManager(controller, factoryAddress: string): Promise<string> {
     const override = process.env.VINUSWAP_POOL_FEE_MANAGER
     const feeManager = ethers.utils.getAddress(override || (await controller.defaultFeeManager(factoryAddress)))
-    if (feeManager === ZERO_ADDRESS) {
+    if (feeManager === ethers.constants.AddressZero) {
         throw new Error(`Controller has no default fee manager for factory ${factoryAddress}; set one or pass VINUSWAP_POOL_FEE_MANAGER`)
     }
     if (override) {
@@ -176,13 +168,12 @@ async function main() {
     const oneUsdWorthOfTokenAInWei = oneUsdWorthOfTokenA.multipliedBy(FixedMathBN(10).pow(tokenAInfo.decimals))
     const equivalentTokenBInWei = oneUsdWorthOfTokenAInWei.multipliedBy(ratio)
     const equivalentTokenB = equivalentTokenBInWei.dividedBy(FixedMathBN(10).pow(tokenBInfo.decimals))
-    const priceOfEquivalentTokenB = equivalentTokenB.multipliedBy(prices[remainingPool.tokenB])
-    console.log('If I send 1 USD worth of token A, I will get', equivalentTokenB.toString(), 'of token B worth', priceOfEquivalentTokenB.toString())
+    console.log('If I send 1 USD worth of token A, I will get', equivalentTokenB.toString(), 'of token B')
 
     // The pool price is token1/token0 by address order; flip when tokenA sorts second.
     const token0IsA = tokenAInfo.address.toLowerCase() < tokenBInfo.address.toLowerCase()
-    const initialRatio = token0IsA ? weiTokenAUsd.dividedBy(weiTokenBUsd) : weiTokenBUsd.dividedBy(weiTokenAUsd)
-    const sqrtPriceX96 = encodePrice(initialRatio.toString())
+    const initialRatio = token0IsA ? ratio : weiTokenBUsd.dividedBy(weiTokenAUsd)
+    const sqrtPriceX96 = encodePrice(initialRatio.toString()).toString()
     console.log('Initial sqrtPriceX96:', sqrtPriceX96)
 
     const answer = await askQuestion('Type "deploy" to create the pool with these parameters: ')

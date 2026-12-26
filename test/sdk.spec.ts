@@ -1,8 +1,7 @@
-import { BigNumber } from "@ethersproject/bignumber"
+import { BigNumber } from "ethers"
 import bn from 'bignumber.js'
 
-import chai from "chai"
-import chaiAsPromised from "chai-as-promised"
+import { expect } from 'chai'
 
 
 import hre from 'hardhat'
@@ -12,20 +11,15 @@ import type { ContractFactory } from "ethers"
 import { time } from "@nomicfoundation/hardhat-network-helpers"
 
 import VinuSwap from '../sdk/core'
+import { FAR_DEADLINE, noZeroBytes } from './shared/stable-calldata'
 
-// Deadlines must track the hardhat chain clock, not the wall clock: earlier
-// suites fast-forward the chain days ahead via evm_increaseTime, so a
-// Date.now()-based deadline is already expired ("Transaction too old") by the
-// time the full suite reaches these tests.
-const chainDeadline = async () => new Date(((await time.latest()) + 3600) * 1000)
-
-chai.use(chaiAsPromised)
-const expect = chai.expect
+// The SDK takes deadlines as Dates. FAR_DEADLINE (2106-02-07), not Date.now(): earlier suites fast-forward the chain
+// days ahead via evm_increaseTime, so a wall-clock deadline is already expired ("Transaction too old") by the time the
+// full suite reaches these tests. Not the chain clock either: it differs in every run, and so would the gas figures (#126).
+const FAR_DEADLINE_DATE = new Date(FAR_DEADLINE * 1000)
 
 let deployer: any
 
-let controllerBlueprint : ContractFactory
-let tieredDiscountBlueprint : ContractFactory
 let noDiscountBlueprint : ContractFactory
 let factoryBlueprint : ContractFactory
 let poolContractBlueprint: ContractFactory
@@ -45,9 +39,7 @@ let nftDescriptorLibraryContract : any
 let positionDescriptorContract : any
 let positionManagerContract : any
 
-let mnemonicCounter = 1
-
-const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
+let nextSigner = 1 // 0 is the deployer
 
 const MONE = BigNumber.from('1000000000000000000') //10**18
 const FEE = 25
@@ -72,29 +64,18 @@ function encodePriceSqrt(ratio : BigNumber){
 }
 
 
-const newUsers = async (...tokenInfos : Array<Array<Array<String | Number>>>) => {
-    const users : Array<any> = []
-    for (const tokenInfo of tokenInfos) {
-        const [...allUsers] = await ethers.getSigners()
-        const user = allUsers[mnemonicCounter++]
-
-        const currentTokens = [token0Contract, token1Contract]
-        const currentContracts = [poolContract, factoryContract]
-
-        for (const tokenPair of tokenInfo) {
-            const matchingToken = currentTokens.find(x => x.address == tokenPair[0])
-            
-            await matchingToken.connect(user).mint(String(tokenPair[1]))
-
-            for (const currentContract of currentContracts) {
-                await matchingToken.connect(user).approve(currentContract.address, String(tokenPair[1]))
-            }
-        }
-
-        users.push(user)
-    }
-
+// The next `count` signers that no earlier test has used, so balances start at zero
+const newUsers = async (count: number) => {
+    const users = (await ethers.getSigners()).slice(nextSigner, nextSigner + count)
+    nextSigner += count
     return users
+}
+
+// Lets the deployer mint positions; `before` already gave it enough of both tokens
+const approvePositionManager = async () => {
+    for (const token of [token0Contract, token1Contract]) {
+        await token.connect(deployer).approve(positionManagerContract.address, MONE.mul(1000))
+    }
 }
 
 
@@ -104,7 +85,6 @@ describe('test SDK', function () {
 
         const [a] = await ethers.getSigners()
         deployer = a
-        console.log('Signer created.')
 
         erc20Blueprint = await hre.ethers.getContractFactory('MockERC20')
 
@@ -137,25 +117,9 @@ describe('test SDK', function () {
         const weth9Contract = await weth9Blueprint.deploy()
         WETH = weth9Contract.address
 
-        //await transpileContract('contracts/BasePool.solpp')
-        //await transpileContract('contracts/Controller.solpp')
-        console.log('Deployed ERC20s.')
-
-
         await token0Contract.connect(deployer).mint(MONE.mul(MONE))
         await token1Contract.connect(deployer).mint(MONE.mul(MONE))
 
-        console.log('Compiling contracts...')
-
-        // Note: PoolInitHelper must be compiled with the exact same settings
-        // (including optimization runs) as the factory
-        const poolInitHelperBlueprint = await hre.ethers.getContractFactory('PoolInitHelper')
-        const poolInitHelperContract = await poolInitHelperBlueprint.deploy()
-        console.log('Init code hash:', await poolInitHelperContract.getInitCodeHash())
-
-        controllerBlueprint = await hre.ethers.getContractFactory('Controller')
-
-        tieredDiscountBlueprint = await hre.ethers.getContractFactory('TieredDiscount')
         noDiscountBlueprint = await hre.ethers.getContractFactory('NoDiscount')
 
         factoryBlueprint = await hre.ethers.getContractFactory('VinuSwapFactory')
@@ -177,55 +141,17 @@ describe('test SDK', function () {
 
         positionManagerBlueprint = await hre.ethers.getContractFactory('NonfungiblePositionManager')
 
-        console.log('Finished compiling contracts.')
     })
-
-    
-
-    /*describe('contract deployment', function () {
-        it('deploys the contract', async function() {
-            factoryContract = await factoryBlueprint.deploy()
-
-            expect(factoryContract.address).to.be.a('string')
-
-            noDiscountContract = await noDiscountBlueprint.deploy()
-            const tx = await factoryContract.createPool(TOKEN_0, TOKEN_1, FEE, TICK_SPACING, noDiscountContract.address)
-            const contractAddress = (await tx.wait()).events[0].args.pool
-
-            poolContract = poolContractBlueprint.attach(contractAddress)
-
-            expect(poolContract.address).to.be.a('string')
-
-            routerContract = await routerBlueprint.deploy(factoryContract.address, WETH)
-            console.log('Deployed router.')
-
-            positionDescriptorContract = await positionDescriptorBlueprint.deploy(
-                WETH,
-                hre.ethers.utils.formatBytes32String('VinuSwap Position')
-            )
-            console.log('Deployed position descriptor.')
-
-            positionManagerContract = await positionManagerBlueprint.deploy(
-                factoryContract.address,
-                WETH,
-                positionDescriptorContract.address
-            )
-        })
-    })*/
 
     describe('contract execution', function () {
         beforeEach(async function () {
             factoryContract = await factoryBlueprint.deploy()
 
-            expect(factoryContract.address).to.be.a('string')
-
             noDiscountContract = await noDiscountBlueprint.deploy()
             const tx = await factoryContract.createPool(TOKEN_0, TOKEN_1, FEE, TICK_SPACING, noDiscountContract.address)
             const contractAddress = (await tx.wait()).events[0].args.pool
 
             poolContract = poolContractBlueprint.attach(contractAddress)
-
-            expect(poolContract.address).to.be.a('string')
 
             routerContract = await routerBlueprint.deploy(factoryContract.address, WETH)
 
@@ -260,6 +186,12 @@ describe('test SDK', function () {
                 expect(parseFloat((await sdk.price()))).to.be.approximately(342, 0.00000000001)
             })
 
+            it('keeps the chosen number of significant digits when a signer is connected', async function() {
+                const sdk = await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider)
+                sdk._significantDigits = 5
+                expect(sdk.connect(deployer)._significantDigits).to.be.equal(5)
+            })
+
             it('rejects creation with the same token address twice', async function() {
                 await poolContract.initialize(encodePriceSqrt(BigNumber.from(342)))
                 await poolContract.setFeeProtocol(4, 4)
@@ -281,22 +213,12 @@ describe('test SDK', function () {
                 await poolContract.initialize(encodePriceSqrt(BigNumber.from(1)))
                 await poolContract.setFeeProtocol(4, 4)
 
-                await token0Contract.connect(deployer).mint(MONE.mul(2000))
-                await token1Contract.connect(deployer).mint(MONE.mul(2000))
-
-                await token0Contract.connect(deployer).approve(positionManagerContract.address, MONE.mul(1000))
-                await token1Contract.connect(deployer).approve(positionManagerContract.address, MONE.mul(1000))
-
-                await token0Contract.connect(deployer).approve(routerContract.address, MONE.mul(1000))
-                await token1Contract.connect(deployer).approve(routerContract.address, MONE.mul(1000))
-
-                console.log('Position manager:', positionManagerContract.address)
+                await approvePositionManager()
 
                 const sdk = await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider.getSigner())
-                const users = await newUsers([[TOKEN_0, 100], [TOKEN_1, 100]])
-                await sdk.connect(deployer).mint(0.001, 532, MONE.toString(), MONE.toString(), 0, users[0].address, await chainDeadline())
+                const users = await newUsers(1)
+                await sdk.connect(deployer).mint(0.001, 532, MONE.toString(), MONE.toString(), 0, users[0].address, FAR_DEADLINE_DATE)
                 
-
                 expect(await sdk.positionAmount0('1')).to.be.equal('987883494261734200')
                 expect(await sdk.positionAmount0('1')).to.be.equal(BigNumber.from(await sdk.balance0()).sub(1).toString())
                 // -1 is due to approximations
@@ -320,11 +242,11 @@ describe('test SDK', function () {
                     await poolContract.initialize(encodePriceSqrt(BigNumber.from(1)))
 
                     const sdk = await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider.getSigner())
-                    const users = await newUsers([])
+                    const users = await newUsers(1)
 
                     for (const slippageRatio of [-0.01, 1.01, Number.NaN]) {
                         await expect(
-                            sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), slippageRatio, users[0].address, await chainDeadline())
+                            sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), slippageRatio, users[0].address, FAR_DEADLINE_DATE)
                         ).to.be.rejectedWith('slippageRatio must be a finite number between 0 and 1')
                     }
                 })
@@ -333,20 +255,11 @@ describe('test SDK', function () {
                     await poolContract.initialize(encodePriceSqrt(BigNumber.from(1)))
                     await poolContract.setFeeProtocol(4, 4)
 
-                    await token0Contract.connect(deployer).mint(MONE.mul(2000))
-                    await token1Contract.connect(deployer).mint(MONE.mul(2000))
-
-                    await token0Contract.connect(deployer).approve(positionManagerContract.address, MONE.mul(1000))
-                    await token1Contract.connect(deployer).approve(positionManagerContract.address, MONE.mul(1000))
-
-                    await token0Contract.connect(deployer).approve(routerContract.address, MONE.mul(1000))
-                    await token1Contract.connect(deployer).approve(routerContract.address, MONE.mul(1000))
-
-                    console.log('Position manager:', positionManagerContract.address)
+                    await approvePositionManager()
 
                     const sdk = await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider.getSigner())
-                    const users = await newUsers([])
-                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, users[0].address, await chainDeadline())
+                    const users = await newUsers(1)
+                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, users[0].address, FAR_DEADLINE_DATE)
 
                     const mintQuote = await sdk.quoteMint(0.1, 532, MONE.toString(), MONE.toString())
 
@@ -356,6 +269,38 @@ describe('test SDK', function () {
                     expect(await sdk.positionAmount0('1')).to.be.equal('999999999999999999')
                     expect(await sdk.positionAmount1('1')).to.be.equal('714776854860176759')
                 })
+
+                it('rounds the slippage ratio to the nearest basis point', async function() {
+                    await poolContract.initialize(encodePriceSqrt(BigNumber.from(1)))
+                    await approvePositionManager()
+
+                    const sdk = (await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider.getSigner())).connect(deployer)
+                    const minimums = async (slippageRatio: number) => {
+                        const tx = await sdk.mint(0.5, 2, MONE, MONE, slippageRatio, deployer.address, FAR_DEADLINE_DATE)
+                        const { params } = positionManagerContract.interface.parseTransaction(tx).args
+                        return [params.amount0Min.toString(), params.amount1Min.toString()]
+                    }
+                    // 0.0029 * 10_000 is 28.999999999999996 in floating point
+                    expect(await minimums(0.0029)).to.be.deep.equal(await minimums(0.00290001))
+                })
+
+                it('stops when the price moves, even if one amount was too large', async function() {
+                    await poolContract.initialize(encodePriceSqrt(BigNumber.from(1)))
+                    await approvePositionManager()
+                    await token1Contract.connect(deployer).approve(routerContract.address, MONE.mul(100))
+
+                    const sdk = (await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider.getSigner())).connect(deployer)
+                    await sdk.mint(0.1, 10, MONE, MONE, 0, deployer.address, FAR_DEADLINE_DATE)
+
+                    // The position needs about 1 token1; the caller offers 10
+                    const tx = await sdk.mint(0.5, 2, MONE, MONE.mul(10), 0.005, deployer.address, FAR_DEADLINE_DATE)
+                    const { params } = positionManagerContract.interface.parseTransaction(tx).args
+                    const replay = () => positionManagerContract.connect(deployer).callStatic.mint(params)
+                    await replay()
+
+                    await sdk.swapExactInput(TOKEN_1, TOKEN_0, MONE.div(2), 0, deployer.address, FAR_DEADLINE_DATE)
+                    await expect(replay()).to.be.revertedWith('Price slippage check')
+                })
             })
 
             describe('positionIdsByOwner', function() {
@@ -363,26 +308,17 @@ describe('test SDK', function () {
                     await poolContract.initialize(encodePriceSqrt(BigNumber.from(1)))
                     await poolContract.setFeeProtocol(4, 4)
 
-                    await token0Contract.connect(deployer).mint(MONE.mul(2000))
-                    await token1Contract.connect(deployer).mint(MONE.mul(2000))
-
-                    await token0Contract.connect(deployer).approve(positionManagerContract.address, MONE.mul(1000))
-                    await token1Contract.connect(deployer).approve(positionManagerContract.address, MONE.mul(1000))
-
-                    await token0Contract.connect(deployer).approve(routerContract.address, MONE.mul(1000))
-                    await token1Contract.connect(deployer).approve(routerContract.address, MONE.mul(1000))
-
-                    console.log('Position manager:', positionManagerContract.address)
+                    await approvePositionManager()
 
                     // Deployer mints 1 and 2 to Alice, 3 to Bob, 4 to Alice again
                     const sdk = await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider.getSigner())
 
-                    const [alice, bob] = await newUsers([], [])
+                    const [alice, bob] = await newUsers(2)
 
-                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, alice.address, await chainDeadline())
-                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, alice.address, await chainDeadline())
-                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, bob.address, await chainDeadline())
-                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, alice.address, await chainDeadline())
+                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, alice.address, FAR_DEADLINE_DATE)
+                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, alice.address, FAR_DEADLINE_DATE)
+                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, bob.address, FAR_DEADLINE_DATE)
+                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, alice.address, FAR_DEADLINE_DATE)
 
                     const alicePositions = await sdk.positionIdsByOwner(alice.address)
                     expect(alicePositions).to.be.an('array')
@@ -407,23 +343,14 @@ describe('test SDK', function () {
                     await poolContract.initialize(encodePriceSqrt(BigNumber.from(1)))
                     await poolContract.setFeeProtocol(4, 4)
 
-                    await token0Contract.connect(deployer).mint(MONE.mul(2000))
-                    await token1Contract.connect(deployer).mint(MONE.mul(2000))
-
-                    await token0Contract.connect(deployer).approve(positionManagerContract.address, MONE.mul(1000))
-                    await token1Contract.connect(deployer).approve(positionManagerContract.address, MONE.mul(1000))
-
-                    await token0Contract.connect(deployer).approve(routerContract.address, MONE.mul(1000))
-                    await token1Contract.connect(deployer).approve(routerContract.address, MONE.mul(1000))
-
-                    console.log('Position manager:', positionManagerContract.address)
+                    await approvePositionManager()
 
                     sdk = await VinuSwap.create(TOKEN_0, TOKEN_1, poolContract.address, quoterContract.address, routerContract.address, positionManagerContract.address, hre.ethers.provider.getSigner())
-                    const users = await newUsers([], [], [])
+                    const users = await newUsers(3)
                     alice = users[0]
                     bob = users[1]
                     charlie = users[2]
-                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, charlie.address, await chainDeadline())
+                    await sdk.connect(deployer).mint(0.1, 532, MONE.toString(), MONE.toString(), 0, charlie.address, FAR_DEADLINE_DATE)
                 })
 
                 describe('swap', function() {
@@ -434,7 +361,7 @@ describe('test SDK', function () {
                             expect(amountOut).to.be.equal('91266728437306413')
                         })
 
-                        it('peforms a zero-one exact input swap', async function() {
+                        it('performs a zero-one exact input swap', async function() {
                             await token0Contract.connect(alice).mint(MONE.div(10))
                             await token0Contract.connect(alice).approve(routerContract.address, MONE.div(10))
     
@@ -442,7 +369,7 @@ describe('test SDK', function () {
     
                             expect(amountOut).to.be.equal('91266728437306413')
     
-                            await sdk.connect(alice).swapExactInput(TOKEN_0, TOKEN_1, MONE.div(10).toString(), '0', bob.address, await chainDeadline())
+                            await sdk.connect(alice).swapExactInput(TOKEN_0, TOKEN_1, MONE.div(10).toString(), '0', bob.address, FAR_DEADLINE_DATE)
                             expect(await token0Contract.balanceOf(alice.address)).to.be.equal(
                                 '0' // All the input tokens are spent
                             )
@@ -451,7 +378,7 @@ describe('test SDK', function () {
                             )
                         })
 
-                        it('peforms a one-zero exact input swap', async function() {
+                        it('performs a one-zero exact input swap', async function() {
                             await token1Contract.connect(alice).mint(MONE.div(10))
                             await token1Contract.connect(alice).approve(routerContract.address, MONE.div(10))
     
@@ -459,7 +386,7 @@ describe('test SDK', function () {
     
                             expect(amountOut).to.be.equal('91266728437306413')
     
-                            await sdk.connect(alice).swapExactInput(TOKEN_1, TOKEN_0, MONE.div(10).toString(), '0', bob.address, await chainDeadline())
+                            await sdk.connect(alice).swapExactInput(TOKEN_1, TOKEN_0, MONE.div(10).toString(), '0', bob.address, FAR_DEADLINE_DATE)
                             expect(await token1Contract.balanceOf(alice.address)).to.be.equal(
                                 '0' // All the input tokens are spent
                             )
@@ -470,7 +397,7 @@ describe('test SDK', function () {
                     })
 
                     describe('swapExactOutput', function() {
-                        it('peforms a zero-one exact output swap', async function() {
+                        it('performs a zero-one exact output swap', async function() {
                             await token0Contract.connect(alice).mint(MONE.div(10))
                             await token0Contract.connect(alice).approve(routerContract.address, MONE.div(10))
     
@@ -478,16 +405,16 @@ describe('test SDK', function () {
     
                             expect(amountIn).to.be.equal('99999999999999999')
     
-                            await sdk.connect(alice).swapExactOutput(TOKEN_0, TOKEN_1, '91266728437306413', MONE.div(10).toString(), bob.address, await chainDeadline())
+                            await sdk.connect(alice).swapExactOutput(TOKEN_0, TOKEN_1, '91266728437306413', MONE.div(10).toString(), bob.address, FAR_DEADLINE_DATE)
                             expect(await token0Contract.balanceOf(alice.address)).to.be.equal(
                                 '1' // All the input tokens are spent (except for 1 wei due to approximations)
                             )
                             expect(await token1Contract.balanceOf(bob.address)).to.be.equal(
-                                '91266728437306413' // All the output tokens are received (except for 1 wei due to approximations)
+                                '91266728437306413' // All the output tokens are received
                             )
                         })
 
-                        it('peforms a one-zero exact output swap', async function() {
+                        it('performs a one-zero exact output swap', async function() {
                             await token1Contract.connect(alice).mint(MONE.div(10))
                             await token1Contract.connect(alice).approve(routerContract.address, MONE.div(10))
     
@@ -495,7 +422,7 @@ describe('test SDK', function () {
     
                             expect(amountIn).to.be.equal(MONE.div(10).toString())
     
-                            await sdk.connect(alice).swapExactOutput(TOKEN_1, TOKEN_0, '91266728437306413', MONE.div(10).toString(), bob.address, await chainDeadline())
+                            await sdk.connect(alice).swapExactOutput(TOKEN_1, TOKEN_0, '91266728437306413', MONE.div(10).toString(), bob.address, FAR_DEADLINE_DATE)
                             expect(await token1Contract.balanceOf(alice.address)).to.be.equal(
                                 '0' // All the input tokens are spent
                             )
@@ -520,7 +447,7 @@ describe('test SDK', function () {
                         expect(quote[0]).to.be.equal('99999999999999999')
                         expect(quote[1]).to.be.equal('71477685486017676')
 
-                        await sdk.connect(alice).increaseLiquidity('1', MONE.div(10).toString(), MONE.div(10).toString(), '0', '0', await chainDeadline())
+                        await sdk.connect(alice).increaseLiquidity('1', MONE.div(10).toString(), MONE.div(10).toString(), '0', '0', FAR_DEADLINE_DATE)
 
                         // 999999999999999999 (~1 ETH) + 99999999999999999 (~0.1 ETH) = 1099999999999999998 (~1.1 ETH)
                         expect(await sdk.positionAmount0('1')).to.be.equal('1099999999999999998')
@@ -541,7 +468,7 @@ describe('test SDK', function () {
                         expect(quote[1]).to.be.equal('71477685486017676')
 
                         // Only Charlie & his operators can decrease liquidity
-                        await sdk.connect(charlie).decreaseLiquidity('1', liquidityReduction.toString(), '0', '0', await chainDeadline())
+                        await sdk.connect(charlie).decreaseLiquidity('1', liquidityReduction.toString(), '0', '0', FAR_DEADLINE_DATE)
 
                         // 999999999999999999 (~1 ETH) - 100000000000000000 (~0.1 ETH) = 899999999999999999 (~0.9 ETH)
                         expect(await sdk.positionAmount0('1')).to.be.equal('899999999999999999')
@@ -557,11 +484,9 @@ describe('test SDK', function () {
 
                         const liquidity = await sdk.positionLiquidity('1')
 
-                        await sdk.connect(charlie).decreaseLiquidity('1', liquidity.toString(), '0', '0', await chainDeadline())
+                        await sdk.connect(charlie).decreaseLiquidity('1', liquidity.toString(), '0', '0', FAR_DEADLINE_DATE)
 
                         await sdk.connect(charlie).collect('1', charlie.address, MONE.toString(), MONE.toString())
-
-                        console.log('Current liquidity:', await sdk.positionLiquidity('1'))
 
                         await sdk.connect(charlie).burn('1')
 
@@ -574,8 +499,9 @@ describe('test SDK', function () {
                 describe('lock', function() {
                     it('locks a position', async function() {
                         const currentEpoch = await time.latest()
-                        const lockedUntil = new Date((currentEpoch + 1000) * 1000)
-                        await sdk.connect(charlie).lock('1', lockedUntil, await chainDeadline())
+                        // Relative to the chain clock, with no zero byte, so the lock's calldata gas repeats (#126).
+                        const lockedUntil = new Date(noZeroBytes(currentEpoch + 1000) * 1000)
+                        await sdk.connect(charlie).lock('1', lockedUntil, FAR_DEADLINE_DATE)
                         expect(await sdk.positionIsLocked('1')).to.be.true
                         expect((await sdk.positionLockedUntil('1')).getTime()).to.be.equal(lockedUntil.getTime())
                     })
@@ -586,12 +512,8 @@ describe('test SDK', function () {
                         // Start with a swap
                         await token0Contract.connect(alice).mint(MONE.div(10))
                         await token0Contract.connect(alice).approve(routerContract.address, MONE.div(10))
-                        await sdk.connect(alice).swapExactInput(TOKEN_0, TOKEN_1, MONE.div(10).toString(), '0', bob.address, await chainDeadline())
+                        await sdk.connect(alice).swapExactInput(TOKEN_0, TOKEN_1, MONE.div(10).toString(), '0', bob.address, FAR_DEADLINE_DATE)
                         
-                        console.log('Swapped.')
-                        console.log('Pool address:', poolContract.address)
-
-
                         expect((await sdk.positionTokensOwed('1'))[0]).to.be.equal('1875000000001')
                         expect((await sdk.positionTokensOwed('1'))[1]).to.be.equal('0')
 
@@ -614,17 +536,15 @@ describe('test SDK', function () {
                         // Start with a swap
                         await token0Contract.connect(alice).mint(MONE.div(10))
                         await token0Contract.connect(alice).approve(routerContract.address, MONE.div(10))
-                        await sdk.connect(alice).swapExactInput(TOKEN_0, TOKEN_1, MONE.div(10).toString(), '0', bob.address, await chainDeadline())
+                        await sdk.connect(alice).swapExactInput(TOKEN_0, TOKEN_1, MONE.div(10).toString(), '0', bob.address, FAR_DEADLINE_DATE)
                         
-                        console.log('Swapped.')
-
                         const protocolFees = await sdk.availableProtocolFees()
                         expect(protocolFees[0]).to.be.equal('624999999999')
                         expect(protocolFees[1]).to.be.equal('0')
 
                         await sdk.connect(deployer).collectProtocol(deployer.address, '624999999999', '0')
 
-                        // Due to Uniswaps's gas savings hacks, if you try to collect exactly the amount
+                        // Due to Uniswap's gas savings hacks, if you try to collect exactly the amount
                         // of protocol fees, you will get 1 wei less
                         expect((await token0Contract.balanceOf(deployer.address)).sub(initialDeployerBalance0)).to.be.equal('624999999998')
                         expect((await token1Contract.balanceOf(deployer.address)).sub(initialDeployerBalance1)).to.be.equal('0')

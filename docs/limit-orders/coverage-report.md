@@ -1,12 +1,11 @@
 # LimitOrderSettlement coverage report
 
-Measured for ticket #27 with solidity-coverage 0.8.17, last on 2026-12-24 at 16:02 UTC after the round-3 review fixes (the contracts are unchanged since the round-1 fixes). The run passed 70 tests: 126 of 126 branches and 100 of 100 statements in `LimitOrderSettlement.sol`, 12 of 12 branches in `LimitOrderMath.sol`.
+Measured for ticket #27 with solidity-coverage 0.8.17, last on 2026-12-25. The run passed 74 tests: 126 of 126 branches and 100 of 100 statements in `LimitOrderSettlement.sol`, 12 of 12 branches in `LimitOrderMath.sol`.
 
 | File | Statements | Branches | Functions | Lines |
 | --- | ---: | ---: | ---: | ---: |
 | `contracts/limit-orders/LimitOrderSettlement.sol` | 100% | 100% | 100% | 100% |
 | `contracts/limit-orders/LimitOrderMath.sol` | 100% | 100% | 100% | 100% |
-| `contracts/limit-orders/interfaces/ILimitOrderSettlement.sol` | 100% | 100% | 100% | 100% |
 
 ## Command
 
@@ -30,4 +29,4 @@ Some suites depend on exact gas or exact bytecode, which instrumentation changes
 - `LimitOrderSettlement.abi.spec.ts`: the ABI and opcode checks.
 - `verify-input.spec.ts`: the standard-JSON reproduction.
 
-The fork suites (`*.fork.spec.ts`, `LO_FORK=1`) run against chain 207 and are reported in the PR.
+The fork suites (`*.fork.spec.ts`) run on a local fork of chain 207 and are skipped unless `LO_FORK=1` is set. In CI, the "Live-chain fork tests" workflow runs them.

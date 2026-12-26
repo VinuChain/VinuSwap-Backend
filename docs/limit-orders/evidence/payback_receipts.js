@@ -4,7 +4,7 @@ const p=new ethers.providers.JsonRpcProvider('https://rpc.vinuchain.org');
 const TXS={full:'0x0cc7fefebf7a310768a5256f5f8239ff30e7047489b3202032f855d43fb9357b',partial:'0x5716c631381988fb0fe21742e14aa82bd4c58ce4a671ac2621027550429ef662',reverted:'0x53ac3249f61856b2b980813592bd299c9e04db50f0ba8e479a9ac4b5f8c78427',zero:'0x79b3188d720c1bd3320b1436246bf529f1f365ee7204812d45e943b3c9beea1c'};
 (async()=>{
  const bn=await p.getBlockNumber(); console.log('head block',bn);
- const q=new ethers.Contract('0x5D989A2d65d049e2198D91d8ddc31C918f2544AB',['function getStake(address) view returns (uint256)','function minStake() view returns (uint256)'],p);
+ const q=new ethers.Contract('0x5D989A2d65d049e2198D91d8ddc31C918f2544AB',['function getStake(address) view returns (uint256)'],p);
  const fails=[];
  for (const [k,h] of Object.entries(TXS)) {
   const r=await p.send('eth_getTransactionReceipt',[h]);
@@ -16,6 +16,5 @@ const TXS={full:'0x0cc7fefebf7a310768a5256f5f8239ff30e7047489b3202032f855d43fb93
   if(k==='zero'&&!(stake.isZero()&&quota===0n)) fails.push('zero (sender has stake or quota now)');
   if(k==='full'&&stake.isZero()) fails.push('full (sender has no stake now)');
  }
- const rules=await p.send('vc_getRules',['latest']); console.log('QuotaCacheAddress',rules.Economy.QuotaCacheAddress,'MinGasPrice',rules.Economy.MinGasPrice,'minStake',(await q.minStake()).toString());
  if(fails.length){console.error('FAILED: unexpected refund class for',fails);process.exit(1);} console.log('OK: full, partial, reverted-tx and zero refunds as stated');
 })().catch(e=>{console.error(e);process.exit(1)});

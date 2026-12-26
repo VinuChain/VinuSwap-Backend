@@ -108,14 +108,6 @@ function solidityOverrides(dir: string, sourceName: string): Record<string, type
     return overrides
 }
 
-function limitOrderOverrides(): Record<string, typeof LIMIT_ORDER_COMPILER> {
-    return {
-        // Anchored to this file, so the overrides are the same whatever directory Hardhat is run from.
-        ...solidityOverrides(`${__dirname}/contracts/limit-orders`, "contracts/limit-orders"),
-        ...solidityOverrides(`${__dirname}/node_modules/@openzeppelin/contracts-v5`, "@openzeppelin/contracts-v5"),
-    }
-}
-
 const vinuOwnerPrivateKey = normalizePrivateKey(
     process.env.VINUSWAP_OWNER_PRIVATE_KEY || process.env.PRIVATE_KEY
 )
@@ -134,7 +126,9 @@ const config: HardhatUserConfig = {
             "contracts/extra/PoolInitHelper.sol": compiler("0.7.6", 1),
             // Same settings as the factory so the probe hashes the exact pool creation code.
             "contracts/test/PoolInitCodeHashProbe.sol": compiler("0.7.6", 1),
-            ...limitOrderOverrides(),
+            // Anchored to this file, so the overrides are the same whatever directory Hardhat is run from.
+            ...solidityOverrides(`${__dirname}/contracts/limit-orders`, "contracts/limit-orders"),
+            ...solidityOverrides(`${__dirname}/node_modules/@openzeppelin/contracts-v5`, "@openzeppelin/contracts-v5"),
         },
     },
     mocha: {

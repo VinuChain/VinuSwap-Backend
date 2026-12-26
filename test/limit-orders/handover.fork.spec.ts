@@ -9,17 +9,16 @@ import os from 'os'
 import path from 'path'
 import { expect } from 'chai'
 import { ethers, network } from 'hardhat'
+import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, Contract, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
-import { FORK_ENABLED, LIVE, forkUpstream, impersonate, now, unfork, withSetupRetries } from './shared/fork'
+import { LIVE, describeFork, forkUpstream, impersonate, unfork, withSetupRetries } from './shared/fork'
 import {
   EXPECTED, SELECTORS, SafeTxFile, artifactInfo, codeChecks, creationData, deploy, localSafeTxHash, runtimeMatches, safeTxHash, stateChecks,
 } from '../../scripts/limit-orders/handover-lib'
 import { runDeploy } from '../../scripts/limit-orders/deploy'
 import { runSafeAcceptance } from '../../scripts/limit-orders/safe-acceptance'
 import { StrictReader, eip1193Transport } from '../../scripts/limit-orders/strict-rpc'
-
-const describeFork = FORK_ENABLED ? describe : describe.skip
 
 // What the rehearsal needs from VinuSafe (Safe v1.4.1) to sign and execute as its owners would.
 const SAFE_ABI = [
@@ -143,7 +142,7 @@ describeFork('LimitOrderSettlement handover rehearsal on a chain-207 fork (§9.3
   }
 
   async function order(recipient: string, amountIn: BigNumber, keeperFee: BigNumber) {
-    return { tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient, amountIn, minAmountOut: 1, minFillIn: 0, keeperFee, deadline: (await now()) + 86400, nativeIn: true }
+    return { tokenIn: LIVE.WVC, tokenOut: LIVE.USDT, recipient, amountIn, minAmountOut: 1, minFillIn: 0, keeperFee, deadline: (await time.latest()) + 86400, nativeIn: true }
   }
 
   // Order 1's owner cancels it and gets `amount` back, to the wei, and the contract is left empty (§9.4 step 2).

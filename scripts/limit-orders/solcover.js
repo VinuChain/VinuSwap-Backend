@@ -14,6 +14,4 @@ function walk(dir) {
 
 module.exports = {
   skipFiles: walk(root).filter((f) => !f.startsWith('limit-orders/') || f.startsWith('limit-orders/test/')),
-  configureYulOptimizer: false,
-  mocha: { timeout: 600000 },
 }

@@ -3,18 +3,15 @@
 // EIP-170 headroom, live init-code-hash derivation, descriptor label).
 import fs from 'fs'
 import path from 'path'
-import chai from 'chai'
-import chaiAsPromised from 'chai-as-promised'
+import { expect } from 'chai'
 import hre, { ethers } from 'hardhat'
 import { BigNumber, constants } from 'ethers'
-import { time } from '@nomicfoundation/hardhat-network-helpers'
+import { setCode, setStorageAt, time } from '@nomicfoundation/hardhat-network-helpers'
 import { encodePath } from './periphery/shared/path'
 import { encodePriceSqrt, MaxUint128 } from './core/shared/utilities'
 import { extractJSONFromURI } from './periphery/shared/extractJSONFromURI'
 import { KNOWN_FACTORY_INIT_CODE_HASHES } from '../scripts/main_scripts/preflight'
-
-chai.use(chaiAsPromised)
-const expect = chai.expect
+import { FAR_DEADLINE, noZeroBytes } from './shared/stable-calldata'
 
 const MONE = BigNumber.from(10).pow(18)
 const FEE = 100000 // 10%, so LP fee amounts are easy to read
@@ -30,8 +27,6 @@ const LIVE = {
     wvc: '0xed8c5530a0a086a12f57275728128a60dff04230',
     wvcUsdtPool: '0x2f50d5E141A5B9F148187008DE4795A4Be407112',
 }
-
-const deadline = async () => (await time.latest()) + 1000
 
 async function deployStack() {
     const [deployer, alice, bob, carol] = await ethers.getSigners()
@@ -82,7 +77,7 @@ async function deployStack() {
             amount0Min: 0,
             amount1Min: 0,
             recipient: signer.address,
-            deadline: await deadline(),
+            deadline: FAR_DEADLINE,
         })
         const receipt = await tx.wait()
         return receipt.events.find((e) => e.event === 'IncreaseLiquidity').args.tokenId
@@ -95,7 +90,7 @@ async function deployStack() {
             tokenOut: tokenOut.address,
             fee,
             recipient: signer.address,
-            deadline: await deadline(),
+            deadline: FAR_DEADLINE,
             amountIn,
             amountOutMinimum: 0,
             sqrtPriceLimitX96: 0,
@@ -135,7 +130,7 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             await expect(s.swapExactInputSingle(s.alice, s.tokens[0], s.tokens[1])).to.be.rejectedWith('RevertingFee')
 
             const { liquidity } = await s.nft.positions(tokenId)
-            await s.nft.decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: await deadline() })
+            await s.nft.decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: FAR_DEADLINE })
             const [amount0, amount1] = await s.collect(s.deployer, tokenId)
             expect(amount0.gt(0) && amount1.gt(0), 'LP exit returns principal').to.be.true
         })
@@ -188,7 +183,7 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
                 tokenOut: s.tokens[1].address,
                 fee: FEE,
                 recipient: s.alice.address,
-                deadline: await deadline(),
+                deadline: FAR_DEADLINE,
                 amountIn: MONE,
                 amountOutMinimum: 0,
                 sqrtPriceLimitX96: 0,
@@ -207,8 +202,9 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             await s.tokens[0].transfer(s.carol.address, MONE)
 
             const tokenId = await s.mint(s.alice, s.tokens[0], s.tokens[1])
-            const lockedUntil = (await time.latest()) + 7 * 24 * 3600
-            await s.nft.connect(s.alice).lock(tokenId, lockedUntil, await deadline())
+            // Relative to the chain clock, with no zero byte, so the lock's calldata gas repeats (#126).
+            const lockedUntil = noZeroBytes((await time.latest()) + 7 * 24 * 3600)
+            await s.nft.connect(s.alice).lock(tokenId, lockedUntil, FAR_DEADLINE)
             await s.swapExactInputSingle(s.carol, s.tokens[0], s.tokens[1])
 
             await s.nft.connect(s.alice).transferFrom(s.alice.address, s.bob.address, tokenId)
@@ -217,14 +213,14 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
 
             const { liquidity } = await s.nft.positions(tokenId)
             await expect(
-                s.nft.connect(s.bob).decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: await deadline() })
+                s.nft.connect(s.bob).decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: FAR_DEADLINE })
             ).to.be.rejectedWith('Locked')
 
             const [fee0] = await s.collect(s.bob, tokenId)
             expect(fee0.gt(0), 'new owner collects accrued fees while locked').to.be.true
 
             await time.increaseTo(lockedUntil)
-            await s.nft.connect(s.bob).decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: await deadline() })
+            await s.nft.connect(s.bob).decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: FAR_DEADLINE })
         })
     })
 
@@ -269,7 +265,7 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             expect(amountOut.gt(0)).to.be.true
 
             const before = await s.tokens[2].balanceOf(s.alice.address)
-            await s.router.connect(s.alice).exactInput({ path: pathIn, recipient: s.alice.address, deadline: await deadline(), amountIn: MONE, amountOutMinimum: 0 })
+            await s.router.connect(s.alice).exactInput({ path: pathIn, recipient: s.alice.address, deadline: FAR_DEADLINE, amountIn: MONE, amountOutMinimum: 0 })
             expect((await s.tokens[2].balanceOf(s.alice.address)).sub(before)).to.equal(amountOut)
         })
 
@@ -282,21 +278,13 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
 
             const before0 = await s.tokens[0].balanceOf(s.alice.address)
             const before2 = await s.tokens[2].balanceOf(s.alice.address)
-            await s.router.connect(s.alice).exactOutput({ path: pathOut, recipient: s.alice.address, deadline: await deadline(), amountOut: wanted, amountInMaximum: MONE.mul(10) })
+            await s.router.connect(s.alice).exactOutput({ path: pathOut, recipient: s.alice.address, deadline: FAR_DEADLINE, amountOut: wanted, amountInMaximum: MONE.mul(10) })
             expect(before0.sub(await s.tokens[0].balanceOf(s.alice.address))).to.equal(amountIn)
             expect((await s.tokens[2].balanceOf(s.alice.address)).sub(before2)).to.equal(wanted)
         })
     })
 
     describe('artifacts', function () {
-        const artifactsRoot = path.resolve(__dirname, '../artifacts/contracts')
-        const listArtifacts = (dir: string): string[] =>
-            fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-                const full = path.join(dir, entry.name)
-                if (entry.isDirectory()) return listArtifacts(full)
-                return entry.name.endsWith('.json') && !entry.name.endsWith('.dbg.json') ? [full] : []
-            })
-
         it('VinuSwapPool has no flash() in its ABI or bytecode', async function () {
             const artifact = await hre.artifacts.readArtifact('VinuSwapPool')
             expect(artifact.abi.some((item) => item.name === 'flash')).to.be.false
@@ -304,16 +292,16 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             expect(artifact.deployedBytecode.toLowerCase()).to.not.include(selector) // a dispatcher would hold PUSH4 <selector>
         })
 
-        it('every deployable non-test artifact fits EIP-170 (24576 bytes)', function () {
+        it('every deployable non-test artifact fits EIP-170 (24576 bytes)', async function () {
             const oversized: string[] = []
             let checked = 0
-            for (const file of listArtifacts(artifactsRoot)) {
-                if (file.includes(`${path.sep}contracts${path.sep}test${path.sep}`)) continue
-                const { deployedBytecode } = JSON.parse(fs.readFileSync(file, 'utf8'))
+            for (const name of await hre.artifacts.getAllFullyQualifiedNames()) {
+                if (!name.startsWith('contracts/') || name.startsWith('contracts/test/')) continue
+                const { deployedBytecode } = await hre.artifacts.readArtifact(name)
                 const size = (deployedBytecode.length - 2) / 2
                 if (size === 0) continue // interfaces / abstract contracts / libraries with no code
                 checked++
-                if (size > EIP170_LIMIT) oversized.push(`${path.relative(artifactsRoot, file)}: ${size}`)
+                if (size > EIP170_LIMIT) oversized.push(`${name}: ${size}`)
             }
             expect(checked).to.be.greaterThan(10)
             expect(oversized, 'artifacts over the EIP-170 limit').to.deep.equal([])
@@ -332,18 +320,29 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
     })
 
     describe('descriptor', function () {
+        let usdtCopies = 0
+
         it("labels the native currency 'VC' when deployed with the script parameters", async function () {
             expect(await s.descriptor.nativeCurrencyLabel()).to.equal('VC')
         })
 
         // Live WVC/USDT pool 0x2f50...7112: USDT (6 dec) is token0, WVC is token1, 1 USDT ~ 3186 WVC.
+        // A CREATE address follows the deployer's nonce, and deployStack() runs before every test without a snapshot,
+        // so WETH9's address depends on every test that ran before this one. A freshly deployed token sorts before it
+        // only by chance, and in some test orders 32 tries never found one (#131). Instead, deploy the token once and
+        // copy its code and storage to a fixed low address, which sorts before any CREATE address in practice (one
+        // below 0x...2000 has odds of about 2^-147). Each call takes the next address, as the chain is not reset.
         async function liveLikeUsdtWvcPool() {
-            let usdt
-            for (let i = 0; i < 32 && !usdt; i++) {
-                const candidate = await (await ethers.getContractFactory('MockERC20Decimals')).deploy('USDT@VinuChain', 'USDT', 6)
-                if (candidate.address.toLowerCase() < s.weth9.address.toLowerCase()) usdt = candidate
+            const deployed = await (await ethers.getContractFactory('MockERC20Decimals')).deploy('USDT@VinuChain', 'USDT', 6)
+            const address = ethers.utils.getAddress(ethers.utils.hexZeroPad(ethers.utils.hexlify(0x1000 + usdtCopies++), 20))
+            await setCode(address, await ethers.provider.getCode(deployed.address))
+            // OpenZeppelin 3.4 ERC20 storage: 0 balances, 1 allowances, 2 totalSupply, 3 name, 4 symbol, 5 decimals.
+            for (let slot = 0; slot < 6; slot++) {
+                await setStorageAt(address, slot, await ethers.provider.getStorageAt(deployed.address, slot))
             }
-            expect(usdt, 'a 6-decimal token sorting before WETH9').to.not.be.undefined
+            const usdt = deployed.attach(address)
+            expect([await usdt.name(), await usdt.symbol(), await usdt.decimals()]).to.deep.equal(['USDT@VinuChain', 'USDT', 6])
+            expect(BigNumber.from(usdt.address).lt(BigNumber.from(s.weth9.address)), 'the 6-decimal token sorts before WETH9').to.be.true
             await usdt.mint(BigNumber.from(10).pow(6).mul(1_000_000))
             await s.weth9.deposit({ value: ethers.utils.parseEther('100') })
             const pool = await s.createPool(usdt, s.weth9, s.noDiscount.address, 3000, 60, encodePriceSqrt(MONE.mul(3186), BigNumber.from(10).pow(6)))
@@ -356,8 +355,9 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             const tokenId = await s.mint(s.deployer, usdt, s.weth9, BigNumber.from(10).pow(6).mul(100), MONE.mul(10), 3000, -887220, 887220)
 
             const metadata = extractJSONFromURI(await s.nft.tokenURI(tokenId))
-            expect(metadata.name).to.include('USDT')
-            expect(metadata.name).to.include('VC')
+            // The descriptor names quote/base, and WETH9's priority (TokenRatioSortOrder.DENOMINATOR) makes it the base
+            // whichever token is token0, so the order is fixed: a swap of the two symbols fails here.
+            expect(metadata.name).to.include('USDT/VC')
         })
 
         // Documents the live defect: NFPM.tokenURI(1)/(3) on mainnet revert for USDT/WVC positions with

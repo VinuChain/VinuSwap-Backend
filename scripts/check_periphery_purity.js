@@ -24,16 +24,13 @@ const crypto = require('crypto')
 
 const repoRoot = path.resolve(__dirname, '..')
 const vendoredRoot = path.join(repoRoot, 'contracts', 'periphery')
-const upstreamRoot = path.join(
-    repoRoot,
-    'node_modules',
-    '@uniswap',
-    'v3-periphery',
-    'contracts'
-)
+const upstreamPackage = path.join(repoRoot, 'node_modules', '@uniswap', 'v3-periphery')
+const upstreamRoot = path.join(upstreamPackage, 'contracts')
+// The package comes in through @uniswap/v3-sdk, so a dependency bump could change what this check compares against.
+const UPSTREAM_VERSION = '1.4.4'
 
 // Relative paths (under contracts/periphery and the upstream contracts/ root)
-// that MUST stay source-identical to the published @uniswap/v3-periphery package.
+// that MUST stay source-identical to @uniswap/v3-periphery at UPSTREAM_VERSION.
 const EXPECTED_IDENTICAL = [
     'base/BlockTimestamp.sol',
     'base/ERC721Permit.sol',
@@ -132,6 +129,11 @@ function main() {
     }
 
     const errors = []
+
+    const { version } = require(path.join(upstreamPackage, 'package.json'))
+    if (version !== UPSTREAM_VERSION) {
+        errors.push(`@uniswap/v3-periphery is ${version}, but this check compares against ${UPSTREAM_VERSION}`)
+    }
 
     for (const rel of EXPECTED_IDENTICAL) {
         const vendored = path.join(vendoredRoot, rel)

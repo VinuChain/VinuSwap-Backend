@@ -41,11 +41,6 @@ contract TestUniswapV3ReentrantCallee is IUniswapV3SwapCallback {
             require(keccak256(abi.encode(reason)) == keccak256(abi.encode(expectedReason)));
         }
 
-        // try to reenter flash
-        /*try IVinuSwapPool(msg.sender).flash(address(0), 0, 0, new bytes(0)) {} catch Error(string memory reason) {
-            require(keccak256(abi.encode(reason)) == keccak256(abi.encode(expectedReason)));
-        }*/
-
         // try to reenter collectProtocol
         try IVinuSwapPool(msg.sender).collectProtocol(address(0), 0, 0) {} catch Error(string memory reason) {
             require(keccak256(abi.encode(reason)) == keccak256(abi.encode(expectedReason)));

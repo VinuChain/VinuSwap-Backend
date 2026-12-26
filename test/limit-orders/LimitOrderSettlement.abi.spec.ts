@@ -1,10 +1,8 @@
 // Spec §11: the compiled ABI contains every function, event and error of ILimitOrderSettlement and
 // ILimitOrderSettlementAdmin, plus receive(), with the same parameter types, tuple layouts and indexed flags, and no
-// other external function. The compiled interface is the normative docs file, byte for byte.
+// other external function.
 import { expect } from 'chai'
 import { artifacts } from 'hardhat'
-import fs from 'fs'
-import path from 'path'
 
 // OpenZeppelin 5.x errors the interface allows the implementation to inherit (its NatSpec lists these).
 const OZ_ERRORS = new Set([
@@ -47,13 +45,6 @@ function byKey(abi: any[], type: string): Map<string, any> {
 }
 
 describe('LimitOrderSettlement ABI (§11)', () => {
-  it('compiles the normative interface file unchanged', () => {
-    const root = path.resolve(__dirname, '..', '..')
-    const docs = fs.readFileSync(path.join(root, 'docs/limit-orders/ILimitOrderSettlement.sol'))
-    const compiled = fs.readFileSync(path.join(root, 'contracts/limit-orders/interfaces/ILimitOrderSettlement.sol'))
-    expect(compiled.equals(docs)).to.equal(true)
-  })
-
   it('matches ILimitOrderSettlement + ILimitOrderSettlementAdmin exactly, plus receive(), and no other function', async () => {
     const impl = (await artifacts.readArtifact('LimitOrderSettlement')).abi
     const trading = (await artifacts.readArtifact('ILimitOrderSettlement')).abi

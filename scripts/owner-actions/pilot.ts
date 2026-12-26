@@ -5,27 +5,20 @@
 //
 //   npx ts-node --transpile-only scripts/owner-actions/pilot.ts
 import { ethers } from 'ethers'
-import { ABI, ADDR, assertChain, codeHash, getLogs, mapLimit, must, pinReadsAt, provider, refusedNotOwner, simulate, writeJson } from './lib'
-import { poolCreatedByFactory, poolOfLog, tieredTable } from './plan-constants'
-import { discountFor, mergeOverrides, ofmOverrideSlot, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, withTransferScan, word, ZERO } from './pilot-constants'
+import { ABI, ADDR, assertChain, CHAIN_ID, codeHash, getLogs, mapLimit, must, NON_HOLDER, ownerOverride, pinReadsAt, provider, refusedNotOwner, simulate, tieredTable, writeJson, ZERO } from './lib'
+import { encUpdate, poolCreatedByFactory, poolOfLog } from './plan-constants'
+import { discountFor, mergeOverrides, overrideTo, pickHolder, PILOT_DISCOUNT, PILOT_POOLS, TIERS_A, TIERS_B, Tier, whichTable, withTransferScan, word } from './pilot-constants'
 import { targetSafe } from './safe-constants'
 
 const snapshot = require('../../docs/owner-actions/state-snapshot.json')
 
-const NON_HOLDER = '0x1111111111111111111111111111111111111111'
-
 const thresholdSlot = (i: number) => ethers.BigNumber.from(ethers.utils.keccak256(ethers.utils.hexZeroPad('0x2', 32))).add(i).toHexString()
 
-function overrides(pool: string | null, tiers: any[] | null) {
-    const o: any = {}
-    if (pool) o[ADDR.ofm] = { stateDiff: { [ofmOverrideSlot(pool)]: word(PILOT_DISCOUNT) } }
-    if (tiers) {
-        const sd: any = {}
-        tiers.forEach((t, i) => (sd[ethers.utils.hexZeroPad(thresholdSlot(i), 32)] = word(t.threshold)))
-        o[PILOT_DISCOUNT] = { stateDiff: sd }
-    }
-    return o
-}
+/** State override with the pilot ON for `pool` and `tiers` as TieredDiscount #2's thresholds. */
+const pilotOnWith = (pool: string, tiers: Tier[]) => ({
+    ...overrideTo(pool, PILOT_DISCOUNT),
+    [PILOT_DISCOUNT]: { stateDiff: Object.fromEntries(tiers.map((t, i) => [ethers.utils.hexZeroPad(thresholdSlot(i), 32), word(t.threshold)])) },
+})
 
 // a revert is recorded; a transport failure throws (lib.simulate)
 const rawCall = (from: string, to: string, data: string, ov: any) => simulate(from, to, data, ov).then(r => (r.ok ? { ok: true, result: r.result! } : { ok: false, error: r.error, reason: r.reason }))
@@ -86,10 +79,10 @@ async function generate() {
     const overridesLive = await mapLimit(created, 4, async pool => ({
         pool,
         pair: known.get(pool)?.pair ?? null,
-        fee: Number(await must(pool, ABI.pool, 'fee', [], {}, head)),
+        fee: Number(await must(pool, ABI.pool, 'fee')),
         ...(known.has(pool) ? {} : { notInSnapshot: true }),
-        feeManager: await must(pool, ABI.pool, 'feeManager', [], {}, head),
-        feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool], {}, head),
+        feeManager: await must(pool, ABI.pool, 'feeManager'),
+        feeManagerOverride: await must(ADDR.ofm, ABI.ofm, 'feeManagerOverride', [pool]),
     }))
     const missing = [...known.keys()].filter(a => !created.includes(a))
     if (missing.length) throw new Error(`snapshot pools not found in the current factory's PoolCreated logs: ${missing.join(', ')}`)
@@ -99,9 +92,9 @@ async function generate() {
         block: head,
         overridableFeeManager: {
             address: ADDR.ofm,
-            owner: await must(ADDR.ofm, ABI.ofm, 'owner', [], {}, head),
-            defaultFeeManager: await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager', [], {}, head),
-            controllerDefaultFeeManagerForFactory: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory], {}, head),
+            owner: await must(ADDR.ofm, ABI.ofm, 'owner'),
+            defaultFeeManager: await must(ADDR.ofm, ABI.ofm, 'defaultFeeManager'),
+            controllerDefaultFeeManagerForFactory: await must(ADDR.controller, ABI.controller, 'defaultFeeManager', [ADDR.factory]),
         },
         currentFactoryPoolCount: overridesLive.length,
         createdSinceSnapshot: overridesLive.filter((o: any) => o.notInSnapshot).map(o => o.pool),
@@ -115,11 +108,11 @@ async function generate() {
     // otherwise leave stale tier metadata next to live quotes. Every read is pinned to `head`, the block
     // recorded as readAtBlock (and as liveState.block). DENOMINATOR is a constant.
     const liveTd = async (snap: any) => {
-        const t = await tieredTable(snap.address, head)
+        const t = await tieredTable(snap.address)
         return {
             ...snap,
-            owner: await must(snap.address, ABI.tiered, 'owner', [], {}, head),
-            token: await must(snap.address, ABI.tiered, 'token', [], {}, head),
+            owner: await must(snap.address, ABI.tiered, 'owner'),
+            token: await must(snap.address, ABI.tiered, 'token'),
             tiers: t.thresholds.map((th, i) => ({ index: i, thresholdWei: th, thresholdTokens: ethers.utils.formatUnits(th, 18), discountBps: t.discounts[i] })),
             readAtBlock: head,
         }
@@ -129,8 +122,8 @@ async function generate() {
     // Both live tables must be one of the pinned tables; anything else is drift to investigate first.
     const tableOf = (td: any) => whichTable(td.tiers.map((t: any) => t.thresholdWei), td.tiers.map((t: any) => t.discountBps))
     if (tableOf(tdLegacy) !== 'A') throw new Error('TieredDiscount #1 no longer holds table A (read live): investigate before using this pack')
-    if (!tableOf(tdUnref)) throw new Error('TieredDiscount #2 holds neither table A nor B (read live): investigate before using this pack')
     const td2TableNow = tableOf(tdUnref)
+    if (!td2TableNow) throw new Error('TieredDiscount #2 holds neither table A nor B (read live): investigate before using this pack')
     // Table A as recorded (the baseline) against each live table, exact thresholds and discounts (whichTable, above:
     // #1 holds table A, #2 table A or B, or the run stopped). After a table-B canary restoring A moves #2's live table.
     const restoreLabel = 'byte-identical to the table TieredDiscount #1 holds live; ' + (td2TableNow === 'A'
@@ -153,7 +146,6 @@ async function generate() {
     // ---- calldata ----
     const encOn = (pool: string) => ABI.ofm.encodeFunctionData('setFeeManagerOverride', [pool, PILOT_DISCOUNT])
     const encOff = (pool: string) => ABI.ofm.encodeFunctionData('setFeeManagerOverride', [pool, ZERO])
-    const encUpdate = (tiers: any[]) => ABI.tiered.encodeFunctionData('updateInfo', [ADDR.VINU, tiers.map(t => t.threshold), tiers.map(t => t.discountBps)])
 
     // ---- the evidence holder: must reach a tier of table B (pilot-constants pickHolder) ----
     const holder = await pickHolder(Object.keys(snapshot.origins), TIERS_B, true)
@@ -181,8 +173,8 @@ async function generate() {
         const scenarios: any = {}
         for (const [name, ov] of Object.entries({
             baseline: overrideTo(addr, ZERO), // pilot OFF for this pool, whatever its live state
-            pilotOn_tiersB: overrides(addr, TIERS_B),
-            pilotOn_tiersA: overrides(addr, TIERS_A),
+            pilotOn_tiersB: pilotOnWith(addr, TIERS_B),
+            pilotOn_tiersA: pilotOnWith(addr, TIERS_A),
         })) {
             scenarios[name] = {
                 holder: await quote(HOLDER, p, tokenIn, amountIn, fromHolder(ov)),
@@ -196,7 +188,7 @@ async function generate() {
         // gas the discount path adds to a swap, per tier the holder reaches (0 = pilot on, no tier reached)
         const baseGas = Number(scenarios.baseline.holder.gasEstimate) // the same pilot-OFF baseline
         for (let k = 0; k <= TIERS_A.length; k++) {
-            const g = Number((await quote(HOLDER, p, tokenIn, amountIn, fromHolder(overrides(addr, tableReaching(k, holder.vinu))))).gasEstimate)
+            const g = Number((await quote(HOLDER, p, tokenIn, amountIn, fromHolder(pilotOnWith(addr, tableReaching(k, holder.vinu))))).gasEstimate)
             const d = k ? TIERS_A[k - 1].discountBps : 0
             const extraVC = Number(BigInt(g - baseGas) * gasPrice) / 1e18
             // swap size (in VC of input) at which the fee saved equals the extra gas: size x fee/1e6 x d/1e4 = extraVC
@@ -212,7 +204,7 @@ async function generate() {
     const ofmOwner = live.overridableFeeManager.owner
     if (ofmOwner !== ADDR.deployer && ofmOwner !== safe) throw new Error(`OFM owner ${ofmOwner} is neither the EOA nor the target Safe`)
     const former = ofmOwner === safe ? ADDR.deployer : null
-    const asSafe = { [ADDR.ofm]: { stateDiff: { ['0x' + '0'.repeat(64)]: word(safe) } } }
+    const asSafe = ownerOverride(ADDR.ofm, safe)
     const toggleSims = []
     for (const pool of PILOT_POOLS) for (const [dir, data] of [['on', encOn(pool)], ['off', encOff(pool)]]) {
         const fromCurrentOwner = await rawCall(ofmOwner, ADDR.ofm, data, {})
@@ -236,9 +228,9 @@ async function generate() {
     const sampledPools = [...new Set<string>(snapshot.swapsByPoolOrigin.map((s: any) => s.pool))]
     const feeProtocolLogs = sampledPools.length ? await getLogs({ address: sampledPools, topics: [ethers.utils.id('SetFeeProtocol(uint8,uint8,uint8,uint8)')] }, snapshot.swapWindow.fromBlock, head) : []
     const feeProtocolChanges: Record<string, number[]> = {}
-    for (const l of feeProtocolLogs) (feeProtocolChanges[ethers.utils.getAddress(l.address)] ??= []).push(parseInt(String(l.blockNumber), 16))
+    for (const l of feeProtocolLogs) (feeProtocolChanges[ethers.utils.getAddress(l.address)] ??= []).push(parseInt(l.blockNumber, 16))
     // null when the survey could not price VC in USD: USD figures are then null, never 0
-    const vcUsd: number | null = typeof snapshot.prices.vcUsd === 'number' && Number.isFinite(snapshot.prices.vcUsd) ? snapshot.prices.vcUsd : null
+    const vcUsd: number | null = snapshot.prices.vcUsd ?? null
     const priced = snapshot.prices.priceInVC
     for (const addr of [...PILOT_POOLS, ...pools.filter((p: any) => !PILOT_POOLS.includes(p.address)).map((p: any) => p.address)]) {
         const sw = snapshot.swapsByPoolOrigin.filter((s: any) => s.pool === addr) // one row per tx.origin
@@ -272,7 +264,7 @@ async function generate() {
         const unpriced = [p.token0, p.token1].filter((t: string) => priced[t] === undefined)
         const maybe = unpriced.length ? sw.filter((s: any) => s.unvaluedSwaps === undefined).reduce((a: number, s: any) => a + (s.sizeBucketsVC?.['<1'] ?? s.swaps), 0) : 0
         row.valuation = unvalued ? { complete: false, unvaluedSwaps: unvalued } : maybe ? { complete: false, unvaluedSwaps: null, possiblyUnvaluedSwaps: maybe, note: `token ${unpriced.join(', ')} has no VC price; up to ${maybe} swap(s) under 1 VC may have paid it in and counted as 0 VC (snapshot taken before survey.ts recorded unvalued swaps)` } : { complete: true, unvaluedSwaps: 0 }
-        row.worstCaseForegoneVC90d = r4(lpRaw * 0.75)
+        row.worstCaseForegoneVC90d = r4(lpRaw * Math.max(...TIERS_B.map(t => t.discountBps)) / 1e4)
         for (const k of ['A', 'B']) row[`tiers${k}`].pctOfLpFees = lpRaw ? +((100 * lostRaw[k]) / lpRaw).toFixed(2) : 0
         // The swap fee is all LP revenue only while the pool's protocol fee is off: with feeProtocol set, the pool
         // pays a direction-specific share (fee / feeProtocol0 or 1) to the protocol first, and the sample keeps no
@@ -294,7 +286,7 @@ async function generate() {
 
     writeJson('docs/owner-actions/discount-pilot.json', {
         generatedBy: 'scripts/owner-actions/pilot.ts',
-        chainId: 207,
+        chainId: CHAIN_ID,
         liveState: live,
         tieredDiscount: {
             legacy: { ...tdLegacy, referencedBy: legacyPoolsOnTd1.map((a: string) => ({ pool: a, how: 'immutable pool.feeManager' })) },
@@ -307,7 +299,7 @@ async function generate() {
                 ? `Referenced now by ${refsToTd2.map(r => `${r.pool} (${r.how})`).join(', ')}: updateInfo on it changes those pools' fees at once.`
                 : `Unreferenced in this report's scope (every current-factory pool live: feeManager, OFM override and the OFM default; and the survey's ${snapshot.pools.legacy.length} legacy pools' feeManagers), so updateInfo on it changes nothing there until setFeeManagerOverride routes a pilot pool to it. The complete clearance, every pool of the nine factories with legacy OFM overrides included, is check.ts pools with PILOT_TD2_UNREFERENCED=yes, the gate before every table-B file.`) +
                 ' Tuning 0x5881...579E would immediately change fees on the six legacy pools that hardwire it.',
-            tieredDiscount2TableNow: td2TableNow ?? 'neither pinned table',
+            tieredDiscount2TableNow: td2TableNow,
             pilotPools: PILOT_POOLS,
             tiers: { A_original: TIERS_A, B_scaledDown100x: TIERS_B },
         },

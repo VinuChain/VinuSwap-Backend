@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {IERC20} from "@openzeppelin/contracts-v5/token/ERC20/IERC20.sol";
+import {IPeripheryPayments} from "../../periphery/interfaces/IPeripheryPayments.sol";
 
 /// @dev Test-only actors for the limit-order settlement suite. None of these is deployed anywhere.
 
@@ -89,13 +90,6 @@ contract LOTxOriginDiscount {
     }
 }
 
-/// @notice A fee manager that always reverts (T19: denial of service on the pool).
-contract LORevertingFeeManager {
-    function computeFee(uint24) external pure returns (uint24) {
-        revert("fee manager down");
-    }
-}
-
 /// @notice A fee manager that tries to re-enter a target mid-swap (T19) and records the outcome.
 contract LOReentrantFeeManager {
     address public target;
@@ -119,10 +113,6 @@ contract LOReentrantFeeManager {
     }
 }
 
-interface ILORouterRefund {
-    function refundETH() external payable;
-}
-
 /// @notice Test-only atomic helper (T18): clears the router's VC with refundETH(), then fills, in one transaction.
 ///         It forwards whatever it receives (the refund and the keeper fee) to `beneficiary`. #29 writes the real
 ///         KeeperBatch; this only shows that the settlement accepts the fill once the router holds no VC.
@@ -136,7 +126,7 @@ contract LOAtomicRefundFill {
     }
 
     function refundAndFill(bytes calldata fillCall, address beneficiary) external returns (bytes memory ret) {
-        ILORouterRefund(router).refundETH();
+        IPeripheryPayments(router).refundETH();
         bool ok;
         (ok, ret) = settlement.call(fillCall);
         if (!ok) {
