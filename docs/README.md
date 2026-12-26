@@ -101,9 +101,9 @@ VinuSwap's own code (the SDK, the scripts, these docs and the contracts with an 
 | Header | Files | Text |
 |---|---|---|
 | `MIT` | VinuSwap's own contracts, such as the Controller, the fee managers and the limit-order settlement, and two small Uniswap libraries | [MIT](../LICENSE) |
-| `BUSL-1.1` | The pool, its factory, its deployer and `NoDelegateCall`, adapted from Uniswap v3-core | [BUSL-1.1](../LICENSES/BUSL-1.1.txt). By its terms, Uniswap's code moved to GPL-2.0-or-later on 1 April 2023 at the latest |
+| `BUSL-1.1` | The pool, its factory, its deployer and `NoDelegateCall`, adapted from Uniswap v3-core | [BUSL-1.1](../LICENSES/BUSL-1.1.txt), with the terms Uniswap Labs set as licensor, not VinuSwap. By those terms, Uniswap's code moved to GPL-2.0-or-later on 1 April 2023 at the latest |
 | `GPL-2.0-or-later` | Most interfaces of the core contracts and most periphery contracts, from Uniswap | [GPL-2.0-or-later](../LICENSES/GPL-2.0-or-later.txt) |
-| `GPL-3.0-or-later`, `GPL-3.0` | `contracts/extra/WETH9.sol`, from dapphub/ds-weth, and `contracts/test/MockERC20.sol` | [GPL-3.0](../LICENSES/GPL-3.0-or-later.txt) |
-| `UNLICENSED` | Test helpers in `contracts/test/core` and `contracts/test/periphery`, with the header Uniswap gave them | None: VinuSwap grants no licence for these |
+| `GPL-3.0-or-later`, `GPL-3.0` | `contracts/extra/WETH9.sol`, from dapphub/ds-weth, and `contracts/test/MockERC20.sol` | [GPL-3.0](../LICENSES/GPL-3.0-or-later.txt), the same text for both headers. `GPL-3.0` means version 3 only |
+| `UNLICENSED` | Test helpers in `contracts/test/core` and `contracts/test/periphery`, with the header Uniswap gave them | None: VinuSwap grants no licence for these. The `license` field in `package.json` can't list them, so it names only the other four |
 
 The tests in `test/core` and `test/periphery` are adapted from Uniswap v3-core (BUSL-1.1) and v3-periphery (GPL-2.0-or-later) and keep those licences.
