@@ -285,8 +285,6 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
     })
 
     describe('artifacts', function () {
-        const artifactsRoot = path.resolve(__dirname, '../artifacts/contracts')
-
         it('VinuSwapPool has no flash() in its ABI or bytecode', async function () {
             const artifact = await hre.artifacts.readArtifact('VinuSwapPool')
             expect(artifact.abi.some((item) => item.name === 'flash')).to.be.false
@@ -297,13 +295,13 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
         it('every deployable non-test artifact fits EIP-170 (24576 bytes)', async function () {
             const oversized: string[] = []
             let checked = 0
-            for (const file of await hre.artifacts.getArtifactPaths()) {
-                if (!file.startsWith(artifactsRoot + path.sep) || file.includes(`${path.sep}contracts${path.sep}test${path.sep}`)) continue
-                const { deployedBytecode } = JSON.parse(fs.readFileSync(file, 'utf8'))
+            for (const name of await hre.artifacts.getAllFullyQualifiedNames()) {
+                if (!name.startsWith('contracts/') || name.startsWith('contracts/test/')) continue
+                const { deployedBytecode } = await hre.artifacts.readArtifact(name)
                 const size = (deployedBytecode.length - 2) / 2
                 if (size === 0) continue // interfaces / abstract contracts / libraries with no code
                 checked++
-                if (size > EIP170_LIMIT) oversized.push(`${path.relative(artifactsRoot, file)}: ${size}`)
+                if (size > EIP170_LIMIT) oversized.push(`${name}: ${size}`)
             }
             expect(checked).to.be.greaterThan(10)
             expect(oversized, 'artifacts over the EIP-170 limit').to.deep.equal([])

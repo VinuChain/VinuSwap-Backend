@@ -310,13 +310,32 @@ describe('owner-actions packet per chain state (offline)', function () {
                 expect(broken[0]).to.match(/^FAIL README\.md:\d+: /)
                 expect(broken[0].replace(/^FAIL README\.md:\d+: /, '')).to.equal(`link ${link} does not resolve`)
             }
-            const headings = '\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n## Gate\n## Gate-1\n## Gate\n### Closed ###\n~~~\n~~~\n## After a block\n'
-            const links = ['a-new-heading-twice', 'a-new-heading-twice-1', 'gate', 'gate-1', 'gate-2', 'closed', 'after-a-block'].map(a => `[x](#${a})`).join(' ')
+            const headings = '\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n## Gate\n## Gate-1\n## Gate\n### Closed ###\n~~~\n~~~\n## After a block\n## See [the packet](PACKET.md)\n'
+            const links = ['a-new-heading-twice', 'a-new-heading-twice-1', 'gate', 'gate-1', 'gate-2', 'closed', 'after-a-block', 'see-the-packet'].map(a => `[x](#${a})`).join(' ')
             expect(await run(`${headings}${links}\n`)).to.have.lengthOf(1).and.to.match(/^ok /)
-            // not headings: a comment in a code block (closed, never closed, or holding a shorter fence), and seven #
-            const comment = '# only a comment'
-            for (const block of [`\`\`\`bash\n${comment}\n\`\`\``, `\`\`\`bash\n${comment}`, `~~~\n${comment}\n~~~`, `\`\`\`\`\n\`\`\`\n${comment}\n\`\`\`\``, `######${comment}`]) {
-                expect(await run(`\n[x](#only-a-comment)\n${block}\n`), block).to.have.lengthOf(1).and.to.match(/^FAIL README\.md:\d+: link #only-a-comment does not resolve$/)
+            // Not headings on GitHub, or not certain to be: each must refuse the link.
+            const c = '# only a comment'
+            const F = '```'
+            const hidden = {
+                'a code block': `${F}bash\n${c}\n${F}`,
+                'one never closed': `${F}bash\n${c}`,
+                'one with ~~~': `~~~\n${c}\n~~~`,
+                'one holding a shorter fence': `${F}\`\n${F}\n${c}\n${F}\``,
+                'one holding a fence with a language': `${F}\n${F}bash\n${c}\n${F}`,
+                'one after an indented closing fence': `${F}\nx\n  ${F}\n${F}\n${c}\n${F}`,
+                'one on a list line': `- ${F}bash\n  ${c}\n  ${F}`,
+                'one after a list\'s': `1. ${F}bash\n   x\n   ${F}\n\n${F}\n${c}\n${F}`,
+                'one after a list\'s that was never closed': `- a\n  ${F}\n  x\n${F}\n${c}\n${F}`,
+                'an HTML comment': `<!--\n${c}\n-->`,
+                'an HTML comment in a list': `- <!--\n  ${c}\n  -->`,
+                '<pre>': `<pre>\n${c}\n</pre>`,
+                '<div>': `<div>\n${c}\n</div>`,
+                'indented code': `    ${c}`,
+                'seven #': `######${c}`,
+            }
+            for (const [what, block] of Object.entries(hidden)) {
+                const out = await run(`\n[x](#only-a-comment)\n\n${block}\n`) // also the README's own heading links, where the block makes it unreadable
+                expect(out.map(l => l.replace(/:\d+:/, ':')), what).to.include('FAIL README.md: link #only-a-comment does not resolve')
             }
         })
     })

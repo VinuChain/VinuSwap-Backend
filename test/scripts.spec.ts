@@ -1,4 +1,4 @@
-// Runs the deploy/admin scripts end-to-end on the hardhat network so Controller/NFPM ABI drift
+// Calls the functions the deploy/admin scripts export, on the hardhat network, so Controller/NFPM ABI drift
 // (e.g. the 7-arg createPool that initializes inline) fails CI instead of a mainnet run.
 import fs from 'fs'
 import os from 'os'

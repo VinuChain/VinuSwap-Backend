@@ -43,7 +43,8 @@
 //    replaced); every shortened 0xabcd…1234 form must match exactly one full address from a
 //    pinned source (the docs, the generated packet files, the snapshot without its rolling
 //    90-day trader sample), so a later survey can never make an old reference unresolvable.
-// 3. Links: every relative Markdown link must resolve to a file or directory, and a #heading in it to a heading of that Markdown file.
+// 3. Links: every relative Markdown link must resolve to a file or directory, and a #heading in
+//    it to a heading of that Markdown file (headingAnchors refuses a heading it can't be sure of).
 // 4. PACKET.md: exactly what packet.ts renders from the audited files (signers compare the UI
 //    against it), and no **FAILED** result.
 //
@@ -539,22 +540,17 @@ async function auditSafeFiles(head: number) {
 
 /**
  * The anchors GitHub gives a Markdown text's headings: lower case, punctuation dropped, spaces as "-", repeats numbered.
- * Lines in a fenced code block are not headings; a block that is never closed runs to the end, as on GitHub.
+ * When unsure it leaves an anchor out, so a link to it is refused. It reads only plain documents: closed code blocks that
+ * start at the line start, no HTML. Anything else gives no anchors, and a heading with HTML, an entity or _emphasis_ gives none.
  */
 function headingAnchors(md: string) {
     const anchors = new Set<string>()
-    let fence = '' // the opening ``` or ~~~ of the code block the line is in
-    for (const line of md.split('\n')) {
-        const [, mark, rest] = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) ?? []
-        if (fence) {
-            if (mark?.startsWith(fence) && !rest.trim()) fence = ''
-            continue
-        }
-        if (mark && !(mark[0] === '`' && rest.includes('`'))) { fence = mark; continue }
-        const heading = line.match(/^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/)
-        if (!heading) continue
-        const text = heading[1].replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').toLowerCase()
-        const base = text.replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-')
+    const text = md.replace(/^((`|~)\2{2,})(?!.*`).*\n(?:[^]*?\n)?? {0,3}\1\2*[ \t]*$/gm, '') // without its code blocks
+    if (/^(?:[ \t>*+-]|\d+[.)])*(?:```|~~~|<)/m.test(text)) return anchors // another code block or HTML: it may hide a heading
+    for (const [, heading] of text.matchAll(/^#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/gm)) {
+        const plain = heading.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+        if (/[<[\]]|&#?\w+;|:\w+:|(?<!\w)_|_(?!\w)/.test(plain)) continue
+        const base = plain.toLowerCase().replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-')
         let anchor = base
         for (let i = 1; anchors.has(anchor); i++) anchor = `${base}-${i}`
         anchors.add(anchor)
