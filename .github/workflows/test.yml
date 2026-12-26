@@ -178,6 +178,8 @@ jobs:
           timeout --kill-after=30s 20m npm test -- --no-compile > full-run.log 2>&1 && status=0 || status=$?
           summary=$(grep -E '^ +[0-9]+ (passing|pending|failing)' full-run.log || true)
           echo "$summary"
+          # Hardhat exits with the number of failing tests: 256 wraps to 0, and 124 or 137 would look like a timeout.
+          if grep -qE '^ +[1-9][0-9]* failing' full-run.log; then status=1; fi
           # Exit 0 is not enough: a spec or script that calls process.exit(0), or a run that matches no test, would pass.
           if [ "$status" = 0 ] && ! grep -qE '^ +[1-9][0-9]* passing' full-run.log; then
             echo "::error title=Full single-process run ran no tests::npm test exited 0, but Mocha reported no passing test. See the full-run-log artifact."
