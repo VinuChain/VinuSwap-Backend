@@ -8,9 +8,9 @@ import * as path from 'path'
 import { expect } from 'chai'
 import { ethers } from 'ethers'
 import { FakeChain, FakeState, install } from './fake-chain'
+import { clearEnv, freshRequire, OA, OA_ENV } from './shared'
 
 const REPO = path.resolve(__dirname, '..', '..')
-const OA = path.join(REPO, 'scripts', 'owner-actions')
 const lib = require('../../scripts/owner-actions/lib')
 const { ADDR } = lib
 // pilot-constants parses PILOT_POOLS when it loads: loaded in before(), once the environment is cleared
@@ -58,8 +58,6 @@ const BALANCES = { [LOW]: vinu(0.5), [RICH]: vinu(20), [QUIET]: vinu(3), [CONTRA
 const ONLY_QUIET = { [LOW]: vinu(0.5), [RICH]: vinu(0.2), [QUIET]: vinu(3), [CONTRACT]: vinu(900) }
 const NOBODY = { [LOW]: vinu(0.5), [RICH]: vinu(0.2), [QUIET]: vinu(0.1), [CONTRACT]: vinu(900) }
 
-const HOLDER_ENV = ['PILOT_HOLDER', 'HOLDER', 'PILOT_POOLS', 'TARGET_SAFE', 'EXPECT_OWNERS', 'EXPECT_THRESHOLD', 'PILOT_EXPECT', 'PILOT_ROUTING_ONLY', 'PILOT_ACTIVATE', 'PILOT_INTENT', 'OA_FAKE_CHAIN']
-
 /** check.ts showed the discount in each pool's section: the holder's TieredDiscount #2 fee below that pool's fee, and more out than the non-holder. */
 function discountShown(out: string) {
     for (const [pool, fee] of [[P1, 3000], [P2, 10000]] as const) {
@@ -74,13 +72,13 @@ function discountShown(out: string) {
 
 describe('owner-actions evidence holder (offline, synthetic chain)', function () {
     this.timeout(180000)
-    const saved: Record<string, string | undefined> = {}
+    let restoreEnv: () => void
     before(() => {
-        HOLDER_ENV.forEach(k => { saved[k] = process.env[k]; delete process.env[k] })
+        restoreEnv = clearEnv()
         ;({ FALLBACK_HOLDER, TIERS_A, TIERS_B, APPROVED_PILOT_POOLS: [P1, P2] } = require('../../scripts/owner-actions/pilot-constants'))
         ;({ evidenceHolderRecord } = require('../../scripts/owner-actions/plan-constants'))
     })
-    after(() => HOLDER_ENV.forEach(k => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] }))
+    after(() => restoreEnv())
 
     describe('pickHolder', () => {
         let uninstall: () => void = () => {}
@@ -91,8 +89,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             uninstall() // one fake at a time: the previous case's, if any, goes first
             fake = new FakeChain(state)
             uninstall = install(fake)
-            for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
-            return require('../../scripts/owner-actions/pilot-constants').pickHolder(traders, tiers, need)
+            return freshRequire('pilot-constants').pickHolder(traders, tiers, need)
         }
         const scanned = () => fake.calls.some(c => c.method === 'eth_getLogs')
 
@@ -199,7 +196,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             fs.writeFileSync(path.join(tmpDocs(), 'state-snapshot.json'), JSON.stringify(snapshot))
             const stateFile = path.join(tmp, 'chain.json')
             fs.writeFileSync(stateFile, JSON.stringify(state))
-            const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !HOLDER_ENV.includes(k)))
+            const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !OA_ENV.includes(k)))
             const r = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-r', path.join(__dirname, 'fake-chain.ts'), path.join(tmpOA(), script), ...args],
                 { cwd: REPO, encoding: 'utf8', env: { ...clean, ...env, OA_FAKE_CHAIN: stateFile } })
             const out = r.stdout + r.stderr
@@ -309,8 +306,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                 }
                 fs.writeFileSync(path.join(tmpDocs(), 'safe-tx-batch.json'), JSON.stringify(batch))
                 fs.writeFileSync(path.join(tmpDocs(), 'migration-inventory.json'), JSON.stringify({ inventory: [] }))
-                for (const k of Object.keys(require.cache)) if (k.startsWith(tmpOA())) delete require.cache[k]
-                const md: string = require(path.join(tmpOA(), 'packet.ts')).render()
+                const md: string = freshRequire('packet.ts', tmpOA()).render()
                 // the pilot check itself, out of each code block or span that prints one (a gate block chains several commands)
                 return md.split('`').flatMap(span => span.split(/ && \\\n|\n/).filter(c => c.includes('owner-actions/check.ts pilot ')))
             }
@@ -356,12 +352,11 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
              * simulation record for every file. The live rehearsal covers those.
              */
             async function packetFor(intent: 'start' | 'ownership' | 'stop', s: St, env: Record<string, string> = {}, recorded: Record<string, any> = {}) {
-                for (const k of Object.keys(require.cache)) if (k.startsWith(tmpOA())) delete require.cache[k]
-                HOLDER_ENV.forEach(k => delete process.env[k])
+                OA_ENV.forEach(k => delete process.env[k])
                 Object.assign(process.env, { ...env, PILOT_INTENT: intent })
-                const m = require(path.join(tmpOA(), 'migration.ts'))
+                const m = freshRequire('migration.ts', tmpOA())
                 const pools: string[] = require(path.join(tmpOA(), 'pilot-constants.ts')).PILOT_POOLS // as migration.ts parsed it
-                HOLDER_ENV.forEach(k => delete process.env[k])
+                OA_ENV.forEach(k => delete process.env[k])
                 const onNow: Record<string, boolean> = Object.fromEntries(pools.map(p => [p, s.on[p === P1 ? 0 : 1]]))
                 const canary = s.canary ? { done: true, table: s.canary, nonce: N - 1, txHash: '0x' + '11'.repeat(32), block: 1 } : { done: false }
                 const r = intent === 'stop' ? m.planStopFiles(onNow, { nonce: N })
@@ -444,8 +439,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                 fs.copyFileSync(path.join(DOCS0, 'migration-inventory.json'), path.join(tmpDocs(), 'migration-inventory.json'))
                 fs.rmSync(path.join(tmpDocs(), 'vinusafe'), { recursive: true, force: true })
                 fs.cpSync(path.join(DOCS0, 'vinusafe'), path.join(tmpDocs(), 'vinusafe'), { recursive: true })
-                for (const k of Object.keys(require.cache)) if (k.startsWith(tmpOA())) delete require.cache[k]
-                expect(require(path.join(tmpOA(), 'packet.ts')).render()).to.equal(fs.readFileSync(path.join(DOCS0, 'PACKET.md'), 'utf8').replace(/\r\n/g, '\n')) // a Windows checkout may add CRs
+                expect(freshRequire('packet.ts', tmpOA()).render()).to.equal(fs.readFileSync(path.join(DOCS0, 'PACKET.md'), 'utf8').replace(/\r\n/g, '\n')) // a Windows checkout may add CRs
                 const F = (args: string, extra = '') => `pilot ${args} routing=no ${both}${extra && ' ' + extra} pin`
                 const offA = F('off A'), offB = F('off B'), onB = F('on B')
                 const mixedB = (a: string, b: string, act = '') => F('mixed B', `expect=P1:${a},P2:${b}${act && ' activate=' + act}`)
@@ -552,8 +546,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             it('no qualifying holder at activation: start still writes the ON files, migration.ts records the fork-funded fallback and the "no live holder qualifies" label, and the packet prints both', async () => {
                 const p = pilot(chain(NOBODY), [LOW, RICH]) // discount-pilot.json with the fork-funded fallback
                 expect(p.code, p.out).to.equal(0)
-                for (const k of Object.keys(require.cache)) if (k.startsWith(tmpOA())) delete require.cache[k]
-                const { evidenceHolderOf } = require(path.join(tmpOA(), 'migration.ts'))
+                const { evidenceHolderOf } = freshRequire('migration.ts', tmpOA())
                 const warnings: string[] = []
                 expect(evidenceHolderOf('ownership', warnings)).to.equal(null)
                 expect(warnings).to.deep.equal([])
@@ -597,8 +590,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
         const fake = new FakeChain(chain(BALANCES))
         const uninstall = install(fake) // a write that got past the provider would reach the fake, never the network
         try {
-            for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
-            const fresh = require('../../scripts/owner-actions/lib')
+            const fresh = freshRequire('lib')
             expect(fresh.RPC_URL).to.equal('https://rpc.vinuchain.org')
             expect(fresh.provider.connection.url).to.equal('https://rpc.vinuchain.org')
             let err: any = null

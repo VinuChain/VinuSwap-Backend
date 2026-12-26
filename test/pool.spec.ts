@@ -1,7 +1,6 @@
 import { BigNumber } from "ethers"
 
-import chai from "chai"
-import chaiAsPromised from "chai-as-promised"
+import { expect } from 'chai'
 
 import hre from 'hardhat'
 
@@ -13,9 +12,6 @@ import { readSourcePoolInitCodeHash } from '../scripts/main_scripts/preflight'
 import { encodePriceSqrt, MaxUint128 } from './core/shared/utilities'
 import getPermitNFTSignature from './periphery/shared/getPermitNFTSignature'
 import { FAR_DEADLINE, noZeroBytes } from './shared/stable-calldata'
-
-chai.use(chaiAsPromised)
-const expect = chai.expect
 
 let deployer: any
 

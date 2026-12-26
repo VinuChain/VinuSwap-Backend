@@ -537,15 +537,29 @@ async function auditSafeFiles(head: number) {
     return { files: out, ignored: IGNORED_FILES, poolScanBlock }
 }
 
+/** The anchors GitHub gives a Markdown file's headings: lower case, punctuation dropped, spaces as "-", repeats numbered. */
+function headingAnchors(md: string) {
+    const seen = new Map<string, number>()
+    return md.replace(/^```[^]*?^```/gm, '').split('\n').filter(l => /^#+ /.test(l)).map(l => {
+        const text = l.replace(/^#+ /, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim().toLowerCase()
+        const anchor = text.replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-')
+        const n = seen.get(anchor) ?? 0
+        seen.set(anchor, n + 1)
+        return n ? `${anchor}-${n}` : anchor
+    })
+}
+
 export function auditLinks() {
     const okIfClean = startPart()
     const links: any[] = []
     for (const f of MD_FILES) {
         fs.readFileSync(path.join(DOCS, f), 'utf8').split('\n').forEach((line, n) => {
             for (const m of line.matchAll(/\]\(([^)\s]+)\)/g)) {
-                const target = m[1].split('#')[0]
-                if (/^[a-z]+:/i.test(target) || !target) { links.push({ ref: `${f}:${n + 1}`, target: m[1], kind: 'external' }); continue }
-                const exists = target === 'audit.json' || fs.existsSync(path.join(DOCS, target)) // audit.json is this run's output
+                if (/^[a-z]+:/i.test(m[1])) { links.push({ ref: `${f}:${n + 1}`, target: m[1], kind: 'external' }); continue }
+                const [target, anchor] = m[1].split('#')
+                const file = path.join(DOCS, target || f)
+                const exists = target === 'audit.json' || (fs.existsSync(file) && // audit.json is this run's output
+                    (!anchor || !file.endsWith('.md') || headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).includes(anchor)))
                 if (!exists) fail(`${f}:${n + 1}: link ${m[1]} does not resolve`)
                 links.push({ ref: `${f}:${n + 1}`, target: m[1], exists })
             }

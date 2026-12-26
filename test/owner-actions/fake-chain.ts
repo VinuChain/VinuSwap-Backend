@@ -38,7 +38,7 @@ const blockNumber = (tag: unknown, what: string) => {
     return parseInt(tag, 16)
 }
 
-export type Table = { owner: string; token: string; thresholds: string[]; discounts: number[] }
+type Table = { owner: string; token: string; thresholds: string[]; discounts: number[] }
 export type FakeState = {
     block: number
     /** where the head is once the VINU Transfer history has been scanned, and the VINU balances that change from that block on */

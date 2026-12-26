@@ -8,9 +8,8 @@ import fs from 'fs' // the default import is the real module, so a test can repl
 import * as path from 'path'
 import { expect } from 'chai'
 import { FakeChain, FakeState, install } from './fake-chain'
+import { clearEnv, forget, freshRequire, OA, OA_ENV } from './shared'
 
-const OA = path.resolve(__dirname, '..', '..', 'scripts', 'owner-actions')
-const CLEARED = ['PILOT_INTENT', 'PILOT_POOLS', 'PILOT_HOLDER', 'HOLDER', 'TARGET_SAFE', 'EXPECT_OWNERS', 'EXPECT_THRESHOLD', 'PILOT_TD2_UNREFERENCED', 'PILOT_EXPECT', 'PILOT_ROUTING_ONLY', 'PILOT_ACTIVATE']
 const { ADDR } = require('../../scripts/owner-actions/lib')
 const APPROVED = require('../../docs/owner-actions/discount-pilot.json').calldata // the approved pilot calldata
 const BATCH = require('../../docs/owner-actions/safe-tx-batch.json') // the approved batch: start, table A, canary not executed
@@ -22,10 +21,9 @@ let P1: string, P2: string
 
 /** A fresh load of a script (PILOT_INTENT, PILOT_POOLS and the target Safe are read when the modules load). */
 function load(script: string, env: Record<string, string> = {}) {
-    for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
-    CLEARED.forEach(k => delete process.env[k])
+    OA_ENV.forEach(k => delete process.env[k])
     Object.assign(process.env, env)
-    return require(path.join(OA, script))
+    return freshRequire(script)
 }
 /** console.log while `fn` runs. */
 async function printed(fn: () => Promise<unknown>) {
@@ -111,14 +109,14 @@ const off = (i: number, p: string) => `9${i}-pilot-off-${p.slice(2, 8).toLowerCa
 
 describe('owner-actions packet per chain state (offline)', function () {
     this.timeout(60000)
-    const saved: Record<string, string | undefined> = {}
+    let restoreEnv: () => void
     before(() => {
-        CLEARED.forEach(k => (saved[k] = process.env[k]))
+        restoreEnv = clearEnv()
         ;[P1, P2] = load('pilot-constants.ts').APPROVED_PILOT_POOLS
     })
     after(() => {
-        for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
-        CLEARED.forEach(k => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] })
+        forget()
+        restoreEnv()
     })
 
     it('regenerates only what each state still needs, and audit.ts requires exactly those files with the same state after each', async () => {
@@ -314,9 +312,12 @@ describe('owner-actions packet per chain state (offline)', function () {
             const clean = await run('')
             expect(clean.length).to.equal(1)
             expect(clean[0]).to.match(/^ok   \d+ Markdown links checked, none broken$/)
-            const broken = await run('\n[x](no-such-file.md)\n')
-            expect(broken.length).to.equal(1)
-            expect(broken[0]).to.match(/^FAIL README\.md:\d+: link no-such-file\.md does not resolve$/)
+            for (const link of ['no-such-file.md', '#no-such-heading', 'PACKET.md#no-such-heading']) {
+                const broken = await run(`\n[x](${link})\n`)
+                expect(broken.length, link).to.equal(1)
+                expect(broken[0]).to.match(/^FAIL README\.md:\d+: link /).and.to.contain(`link ${link} does not resolve`)
+            }
+            expect(await run('\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n[x](#a-new-heading-twice) [x](#a-new-heading-twice-1)\n')).to.have.lengthOf(1).and.to.match(/^ok /)
         })
     })
 

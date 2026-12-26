@@ -1,8 +1,7 @@
 import { BigNumber } from "ethers"
 import bn from 'bignumber.js'
 
-import chai from "chai"
-import chaiAsPromised from "chai-as-promised"
+import { expect } from 'chai'
 
 
 import hre from 'hardhat'
@@ -18,9 +17,6 @@ import { FAR_DEADLINE, noZeroBytes } from './shared/stable-calldata'
 // days ahead via evm_increaseTime, so a wall-clock deadline is already expired ("Transaction too old") by the time the
 // full suite reaches these tests. Not the chain clock either: it differs in every run, and so would the gas figures (#126).
 const FAR_DEADLINE_DATE = new Date(FAR_DEADLINE * 1000)
-
-chai.use(chaiAsPromised)
-const expect = chai.expect
 
 let deployer: any
 

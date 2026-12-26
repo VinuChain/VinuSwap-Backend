@@ -3,8 +3,7 @@
 // EIP-170 headroom, live init-code-hash derivation, descriptor label).
 import fs from 'fs'
 import path from 'path'
-import chai from 'chai'
-import chaiAsPromised from 'chai-as-promised'
+import { expect } from 'chai'
 import hre, { ethers } from 'hardhat'
 import { BigNumber, constants } from 'ethers'
 import { time } from '@nomicfoundation/hardhat-network-helpers'
@@ -13,9 +12,6 @@ import { encodePriceSqrt, MaxUint128 } from './core/shared/utilities'
 import { extractJSONFromURI } from './periphery/shared/extractJSONFromURI'
 import { KNOWN_FACTORY_INIT_CODE_HASHES } from '../scripts/main_scripts/preflight'
 import { FAR_DEADLINE, noZeroBytes } from './shared/stable-calldata'
-
-chai.use(chaiAsPromised)
-const expect = chai.expect
 
 const MONE = BigNumber.from(10).pow(18)
 const FEE = 100000 // 10%, so LP fee amounts are easy to read
@@ -290,12 +286,6 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
 
     describe('artifacts', function () {
         const artifactsRoot = path.resolve(__dirname, '../artifacts/contracts')
-        const listArtifacts = (dir: string): string[] =>
-            fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-                const full = path.join(dir, entry.name)
-                if (entry.isDirectory()) return listArtifacts(full)
-                return entry.name.endsWith('.json') && !entry.name.endsWith('.dbg.json') ? [full] : []
-            })
 
         it('VinuSwapPool has no flash() in its ABI or bytecode', async function () {
             const artifact = await hre.artifacts.readArtifact('VinuSwapPool')
@@ -304,11 +294,11 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             expect(artifact.deployedBytecode.toLowerCase()).to.not.include(selector) // a dispatcher would hold PUSH4 <selector>
         })
 
-        it('every deployable non-test artifact fits EIP-170 (24576 bytes)', function () {
+        it('every deployable non-test artifact fits EIP-170 (24576 bytes)', async function () {
             const oversized: string[] = []
             let checked = 0
-            for (const file of listArtifacts(artifactsRoot)) {
-                if (file.includes(`${path.sep}contracts${path.sep}test${path.sep}`)) continue
+            for (const file of await hre.artifacts.getArtifactPaths()) {
+                if (!file.startsWith(artifactsRoot + path.sep) || file.includes(`${path.sep}contracts${path.sep}test${path.sep}`)) continue
                 const { deployedBytecode } = JSON.parse(fs.readFileSync(file, 'utf8'))
                 const size = (deployedBytecode.length - 2) / 2
                 if (size === 0) continue // interfaces / abstract contracts / libraries with no code
