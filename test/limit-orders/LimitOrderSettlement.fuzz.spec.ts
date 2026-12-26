@@ -23,6 +23,7 @@ import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { Contract, constants, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { E18, Stack, Status, createPool, deployStack, encodePath } from './shared/fixture'
+import { noZeroBytes } from '../shared/stable-calldata'
 
 // The smallest legal chunk a fill that must succeed sends. Smaller chunks are legal for the settlement but can lose all
 // output to pool fee rounding (one unit rounds to zero at the first hop), so the pool reverts; the §5.4 arithmetic at
@@ -368,7 +369,7 @@ async function fuzzRun(seed: number, steps: number) {
   // seed exercises each fill kind.
   for (const hops of [1, 2]) {
     const amountIn = 10n ** 18n
-    const deadline = (await time.latest()) + 86400
+    const deadline = noZeroBytes((await time.latest()) + 86400) // no zero byte: calldata gas repeats (#126)
     const params = { tokenIn: s.tokenA.address, tokenOut: s.tokenB.address, recipient: s.trader.address, amountIn, minAmountOut: amountIn / 2n, minFillIn: amountIn / 4n, keeperFee: 10n ** 15n, deadline, nativeIn: false }
     await s.tokenA.mint(s.trader.address, amountIn)
     await s.tokenA.connect(s.trader).approve(c.address, amountIn)
@@ -401,7 +402,7 @@ async function fuzzRun(seed: number, steps: number) {
       // All-or-nothing, a small minFillIn (partial fills are legal), or any minFillIn.
       const minFillIn = rng.pick([0n, rng.big(1n, amountIn / 4n + 1n), rng.big(1n, amountIn)])
       const keeperFee = rng.pick([0n, rng.big(1n, 10n ** 15n)])
-      const deadline = (await time.latest()) + 60 + rng.int(30 * 86400)
+      const deadline = noZeroBytes((await time.latest()) + 60 + rng.int(30 * 86400)) // no zero byte (#126)
       const params = { tokenIn: tIn.address, tokenOut: tOut.address, recipient: rng.pick([trader.address, s.stranger.address]), amountIn, minAmountOut, minFillIn, keeperFee, deadline, nativeIn }
       const value = nativeIn ? amountIn + keeperFee : keeperFee
       if (!nativeIn) {

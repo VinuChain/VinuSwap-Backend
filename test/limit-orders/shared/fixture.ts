@@ -7,6 +7,7 @@ import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { BigNumber, BigNumberish, Contract, constants, utils } from 'ethers'
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers'
 import { encodePath as encodePathWithFees } from '../../periphery/shared/path'
+import { FAR_DEADLINE, noZeroBytes } from '../../shared/stable-calldata'
 
 const FEE = 3000
 const TICK_SPACING = 60
@@ -124,7 +125,7 @@ export async function createPool(
     amount0Min: 0,
     amount1Min: 0,
     recipient: s.lp.address,
-    deadline: (await time.latest()) + 3600,
+    deadline: FAR_DEADLINE,
   })
   return pool
 }
@@ -138,7 +139,9 @@ export async function defaultParams(s: Stack, overrides: Partial<PlaceParams> = 
     minAmountOut: E18.mul(9).div(10),
     minFillIn: 0,
     keeperFee: KEEPER_FEE,
-    deadline: (await time.latest()) + DAY,
+    // Relative to the chain clock (tests expire orders), with no zero byte, so placeOrder's calldata gas repeats (#126).
+    // Up to 18 h 16 min 33 s past a day: a test that expires the order moves to p.deadline, or by at least 2 days.
+    deadline: noZeroBytes((await time.latest()) + DAY),
     nativeIn: false,
     ...overrides,
   }

@@ -142,7 +142,9 @@ async function deployPool (d : Deployment, fee, tickSpacing, feeManagerAddress :
     return poolContract
 }
 
-async function testContract (d : Deployment, minter, swapper, fee, controllerPayees) {
+// deadline: for the mint and the swap; by default the chain's latest block time + 1000000 s. Tests pass a fixed one, so
+// the gas reporter's figures repeat between runs (#126).
+async function testContract (d : Deployment, minter, swapper, fee, controllerPayees, deadline? : number) {
     // 1. Mint a position, 2. swap, 3. collect LP fees, 4. collect protocol fees
     const { token0Contract, token1Contract, positionManagerContract, routerContract, controllerContract, poolContract, deployer } = d
 
@@ -160,7 +162,7 @@ async function testContract (d : Deployment, minter, swapper, fee, controllerPay
         amount0Min : 0,
         amount1Min : 0,
         recipient : minter.address,
-        deadline : await chainDeadline()
+        deadline : deadline ?? await chainDeadline()
     }
 
     await token0Contract.connect(minter).approve(positionManagerContract.address, MONE.mul(1000))
@@ -177,7 +179,7 @@ async function testContract (d : Deployment, minter, swapper, fee, controllerPay
         tokenOut : token1Contract.address,
         fee,
         recipient : swapper.address,
-        deadline : await chainDeadline(),
+        deadline : deadline ?? await chainDeadline(),
         amountIn : MONE,
         amountOutMinimum : 0,
         sqrtPriceLimitX96 : 0
@@ -207,7 +209,8 @@ async function testContract (d : Deployment, minter, swapper, fee, controllerPay
     console.log('Tested contracts.')
 }
 
-export async function deployAll() : Promise<Deployment> {
+// deadline: passed to testContract; leave it out for the script's own default.
+export async function deployAll(deadline? : number) : Promise<Deployment> {
     const tieredDefault = tieredByDefault() // before the first deploy
     const [, alice, bob, charlie, dan] = await ethers.getSigners()
     const payeeAddresses = [alice.address, bob.address, charlie.address]
@@ -220,7 +223,7 @@ export async function deployAll() : Promise<Deployment> {
     const d : Deployment = { ...setup, ...common }
     d.poolContract = await deployPool(d, FEE, TICK_SPACING, common.overridableFeeManagerContract.address, encodePrice('2'))
     await setup.token0Contract.connect(setup.deployer).transfer(dan.address, MONE)
-    await testContract(d, setup.deployer, dan, FEE, payeeAddresses)
+    await testContract(d, setup.deployer, dan, FEE, payeeAddresses, deadline)
     return d
 }
 

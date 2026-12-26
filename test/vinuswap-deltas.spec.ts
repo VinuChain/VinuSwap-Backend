@@ -12,6 +12,7 @@ import { encodePath } from './periphery/shared/path'
 import { encodePriceSqrt, MaxUint128 } from './core/shared/utilities'
 import { extractJSONFromURI } from './periphery/shared/extractJSONFromURI'
 import { KNOWN_FACTORY_INIT_CODE_HASHES } from '../scripts/main_scripts/preflight'
+import { FAR_DEADLINE, noZeroBytes } from './shared/stable-calldata'
 
 chai.use(chaiAsPromised)
 const expect = chai.expect
@@ -30,8 +31,6 @@ const LIVE = {
     wvc: '0xed8c5530a0a086a12f57275728128a60dff04230',
     wvcUsdtPool: '0x2f50d5E141A5B9F148187008DE4795A4Be407112',
 }
-
-const deadline = async () => (await time.latest()) + 1000
 
 async function deployStack() {
     const [deployer, alice, bob, carol] = await ethers.getSigners()
@@ -82,7 +81,7 @@ async function deployStack() {
             amount0Min: 0,
             amount1Min: 0,
             recipient: signer.address,
-            deadline: await deadline(),
+            deadline: FAR_DEADLINE,
         })
         const receipt = await tx.wait()
         return receipt.events.find((e) => e.event === 'IncreaseLiquidity').args.tokenId
@@ -95,7 +94,7 @@ async function deployStack() {
             tokenOut: tokenOut.address,
             fee,
             recipient: signer.address,
-            deadline: await deadline(),
+            deadline: FAR_DEADLINE,
             amountIn,
             amountOutMinimum: 0,
             sqrtPriceLimitX96: 0,
@@ -135,7 +134,7 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             await expect(s.swapExactInputSingle(s.alice, s.tokens[0], s.tokens[1])).to.be.rejectedWith('RevertingFee')
 
             const { liquidity } = await s.nft.positions(tokenId)
-            await s.nft.decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: await deadline() })
+            await s.nft.decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: FAR_DEADLINE })
             const [amount0, amount1] = await s.collect(s.deployer, tokenId)
             expect(amount0.gt(0) && amount1.gt(0), 'LP exit returns principal').to.be.true
         })
@@ -188,7 +187,7 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
                 tokenOut: s.tokens[1].address,
                 fee: FEE,
                 recipient: s.alice.address,
-                deadline: await deadline(),
+                deadline: FAR_DEADLINE,
                 amountIn: MONE,
                 amountOutMinimum: 0,
                 sqrtPriceLimitX96: 0,
@@ -207,8 +206,9 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             await s.tokens[0].transfer(s.carol.address, MONE)
 
             const tokenId = await s.mint(s.alice, s.tokens[0], s.tokens[1])
-            const lockedUntil = (await time.latest()) + 7 * 24 * 3600
-            await s.nft.connect(s.alice).lock(tokenId, lockedUntil, await deadline())
+            // Relative to the chain clock, with no zero byte, so the lock's calldata gas repeats (#126).
+            const lockedUntil = noZeroBytes((await time.latest()) + 7 * 24 * 3600)
+            await s.nft.connect(s.alice).lock(tokenId, lockedUntil, FAR_DEADLINE)
             await s.swapExactInputSingle(s.carol, s.tokens[0], s.tokens[1])
 
             await s.nft.connect(s.alice).transferFrom(s.alice.address, s.bob.address, tokenId)
@@ -217,14 +217,14 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
 
             const { liquidity } = await s.nft.positions(tokenId)
             await expect(
-                s.nft.connect(s.bob).decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: await deadline() })
+                s.nft.connect(s.bob).decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: FAR_DEADLINE })
             ).to.be.rejectedWith('Locked')
 
             const [fee0] = await s.collect(s.bob, tokenId)
             expect(fee0.gt(0), 'new owner collects accrued fees while locked').to.be.true
 
             await time.increaseTo(lockedUntil)
-            await s.nft.connect(s.bob).decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: await deadline() })
+            await s.nft.connect(s.bob).decreaseLiquidity({ tokenId, liquidity, amount0Min: 0, amount1Min: 0, deadline: FAR_DEADLINE })
         })
     })
 
@@ -269,7 +269,7 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             expect(amountOut.gt(0)).to.be.true
 
             const before = await s.tokens[2].balanceOf(s.alice.address)
-            await s.router.connect(s.alice).exactInput({ path: pathIn, recipient: s.alice.address, deadline: await deadline(), amountIn: MONE, amountOutMinimum: 0 })
+            await s.router.connect(s.alice).exactInput({ path: pathIn, recipient: s.alice.address, deadline: FAR_DEADLINE, amountIn: MONE, amountOutMinimum: 0 })
             expect((await s.tokens[2].balanceOf(s.alice.address)).sub(before)).to.equal(amountOut)
         })
 
@@ -282,7 +282,7 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
 
             const before0 = await s.tokens[0].balanceOf(s.alice.address)
             const before2 = await s.tokens[2].balanceOf(s.alice.address)
-            await s.router.connect(s.alice).exactOutput({ path: pathOut, recipient: s.alice.address, deadline: await deadline(), amountOut: wanted, amountInMaximum: MONE.mul(10) })
+            await s.router.connect(s.alice).exactOutput({ path: pathOut, recipient: s.alice.address, deadline: FAR_DEADLINE, amountOut: wanted, amountInMaximum: MONE.mul(10) })
             expect(before0.sub(await s.tokens[0].balanceOf(s.alice.address))).to.equal(amountIn)
             expect((await s.tokens[2].balanceOf(s.alice.address)).sub(before2)).to.equal(wanted)
         })

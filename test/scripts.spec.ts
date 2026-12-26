@@ -9,6 +9,7 @@ import { ethers } from 'hardhat'
 import { BigNumber } from 'ethers'
 import { deployAll } from '../scripts/deploy'
 import { encodePrice } from '../sdk/utils'
+import { FAR_DEADLINE } from './shared/stable-calldata'
 import { Preflight, assertPeripheryInitCodeHash, readSourcePoolInitCodeHash } from '../scripts/main_scripts/preflight'
 import { deployCommonContracts, parseAmount, tieredByDefault } from '../scripts/main_scripts/deploy_core'
 import { deployPool } from '../scripts/main_scripts/deploy_next_pool'
@@ -50,7 +51,7 @@ describe('deploy scripts (hardhat smoke)', function () {
             if (orderDisagrees(a, b)) break
             await deployer.sendTransaction({ to: deployer.address })
         }
-        const d = await deployAll()
+        const d = await deployAll(FAR_DEADLINE) // a fixed deadline, so the gas figures repeat (#126)
         const [token0, token1] = [d.token0Contract.address, d.token1Contract.address]
         expect(orderDisagrees(token0, token1), 'test pair must be one where checksummed and numeric order disagree').to.be.true
         expect(BigNumber.from(token0).lt(BigNumber.from(token1)), 'token0 < token1 numerically').to.be.true
@@ -184,7 +185,7 @@ describe('deploy scripts (hardhat smoke)', function () {
 
         // A "factory" whose PoolCreated log names a pool the vendored hash cannot reproduce.
         const fake = await (await ethers.getContractFactory('FakeFactory')).deploy()
-        await fake.emitPoolCreated(a.address, b.address, 3000, ethers.Wallet.createRandom().address)
+        await fake.emitPoolCreated(a.address, b.address, 3000, '0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A') // any address but the real pool (fixed, #126)
         await expect(assertPeripheryInitCodeHash(fake.address)).to.be.rejectedWith('does not reproduce pool')
 
         // The live mainnet factory is pinned to 0xe8b8...; HEAD artifacts embed the local hash.
@@ -196,7 +197,7 @@ describe('deploy scripts (hardhat smoke)', function () {
         const noDiscount = await (await ethers.getContractFactory('NoDiscount')).deploy()
         await pre.assertCode('NoDiscount', noDiscount.address, 'NoDiscount')
         await expect(pre.assertCode('NoDiscount', noDiscount.address, 'HalfDiscount')).to.be.rejectedWith('does not match artifact')
-        await expect(pre.assertCode('nothing', ethers.Wallet.createRandom().address)).to.be.rejectedWith('has no code')
+        await expect(pre.assertCode('nothing', '0xABaBaBaBABabABabAbAbABAbABabababaBaBABaB')).to.be.rejectedWith('has no code') // fixed, never deployed to (#126)
 
         process.env.VINUSWAP_ALLOW_BYTECODE_MISMATCH = noDiscount.address
         await pre.assertCode('NoDiscount', noDiscount.address, 'HalfDiscount')

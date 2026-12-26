@@ -20,6 +20,7 @@ import {
   place,
 } from './shared/fixture'
 import { MaxUint128 } from '../core/shared/utilities'
+import { hasNoZeroBytes, noZeroBytes } from '../shared/stable-calldata'
 
 async function stackWithPools(): Promise<Stack> {
   const s = await deployStack()
@@ -117,6 +118,10 @@ describe('LimitOrderSettlement', function () {
       await s.tokenA.mint(s.trader.address, E18.mul(10))
       await s.tokenA.connect(s.trader).approve(c.address, constants.MaxUint256)
       let t = (await time.latest()) + 100
+      // The two accepted orders below are placed at t + 30 and t + 40, with deadlines t + 30 + MAX_LIFETIME and t + 41.
+      // Start where neither has a zero byte, so their calldata gas repeats between runs (#126); the boundaries are
+      // unchanged, since every deadline is still exactly this far from its block's time.
+      while (!hasNoZeroBytes(t + 30 + MAX_LIFETIME) || !hasNoZeroBytes(t + 41)) t++
       await time.setNextBlockTimestamp(t)
       await expect(c.placeOrder(await defaultParams(s, { deadline: t }), value)).to.be.revertedWithCustomError(c, 'InvalidDeadline')
       t += 10
@@ -479,10 +484,11 @@ describe('LimitOrderSettlement', function () {
       await c.connect(s.keeper).fill(4, 30, path)
       await c.connect(s.trader).cancelOrder(4)
       // Orders 1 and 2 expire; order 5 has a later deadline.
-      const later = { ...p, deadline: Number(p.deadline) + DAY }
+      const later = { ...p, deadline: noZeroBytes(Number(p.deadline) + DAY) }
       await place(s, later) // 5: Open after orders 1 and 2 expire
       await c.connect(s.keeper).fill(5, 40, path)
-      await time.increase(DAY + 10)
+      // Move 10 s past p's deadline (the default deadline is a day plus up to 18 h; see defaultParams).
+      await time.increase(Number(p.deadline) + 10 - (await time.latest()))
       // Fill amounts an Open order with remainder `rem` and minFillIn 30 would reject with InvalidFillAmount (§5.4): zero,
       // below minFillIn, a non-final amount leaving 29 of dust, and more than the remainder. Each is checked illegal for
       // that remainder, so every state error below is shown to take precedence over InvalidFillAmount.
