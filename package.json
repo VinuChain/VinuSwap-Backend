@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "EVM-compatible swapping platform for ERC20 tokens",
   "author": "Samuele Marro <marrosamuele@gmail.com>",
-  "license": "MIT AND GPL-2.0-or-later AND BUSL-1.1 AND GPL-3.0-or-later",
+  "license": "MIT AND GPL-2.0-or-later AND BUSL-1.1 AND GPL-3.0-only AND GPL-3.0-or-later",
   "dependencies": {
     "@openzeppelin/contracts": "^3.4.2-solc-0.7",
     "@openzeppelin/contracts-v5": "npm:@openzeppelin/contracts@5.7.0",
