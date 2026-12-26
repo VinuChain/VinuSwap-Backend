@@ -12,6 +12,7 @@ import { readSourcePoolInitCodeHash } from '../scripts/main_scripts/preflight'
 import { encodePriceSqrt, MaxUint128 } from './core/shared/utilities'
 import getPermitNFTSignature from './periphery/shared/getPermitNFTSignature'
 import { FAR_DEADLINE, noZeroBytes } from './shared/stable-calldata'
+import { orderDisagrees, parkOnDisagreeingPair } from './shared/park-deployer'
 
 let deployer: any
 
@@ -187,16 +188,9 @@ describe('test VinuSwapPool', function () {
         erc20Blueprint = await hre.ethers.getContractFactory('MockERC20')
 
         // Park the deployer on a nonce whose next two CREATE addresses sort differently as checksummed strings
-        // than numerically (as test/scripts.spec.ts does), so the token sort below is exercised on every run
+        // than numerically (test/shared/park-deployer.ts), so the token sort below is exercised on every run
         // instead of depending on how many contracts earlier files in this Mocha run deployed.
-        const orderDisagrees = (x: string, y: string) => (x > y) !== (BigInt(x) > BigInt(y))
-        for (let i = 0; ; i++) {
-            const nonce = await deployer.getTransactionCount()
-            const [x, y] = [nonce, nonce + 1].map((n) => ethers.utils.getContractAddress({ from: deployer.address, nonce: n }))
-            if (orderDisagrees(x, y)) break
-            if (i === 1000) throw new Error('no nonce within 1000 where checksummed and numeric address order disagree')
-            await deployer.sendTransaction({ to: deployer.address })
-        }
+        await parkOnDisagreeingPair(deployer)
 
         token0Contract = await erc20Blueprint.deploy()
         token1Contract = await erc20Blueprint.deploy()

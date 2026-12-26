@@ -9,6 +9,7 @@ import { BigNumber } from 'ethers'
 import { deployAll } from '../scripts/deploy'
 import { encodePrice } from '../sdk/utils'
 import { FAR_DEADLINE } from './shared/stable-calldata'
+import { orderDisagrees, parkOnDisagreeingPair } from './shared/park-deployer'
 import { Preflight, assertPeripheryInitCodeHash, readSourcePoolInitCodeHash } from '../scripts/main_scripts/preflight'
 import { deployCommonContracts, parseAmount, tieredByDefault } from '../scripts/main_scripts/deploy_core'
 import { deployPool } from '../scripts/main_scripts/deploy_next_pool'
@@ -36,17 +37,11 @@ describe('deploy scripts (hardhat smoke)', function () {
     })
 
     it('scripts/deploy.ts deploys, creates + initializes a pool via Controller.createPool, mints, swaps and collects', async function () {
-        // Park the deployer on a nonce whose next two CREATE addresses sort differently as
-        // checksummed strings than numerically, so basicSetup's token0/token1 ordering is exercised
-        // instead of passing by nonce luck (NFPM.mint reverts on token0 > token1).
+        // Park the deployer on a nonce whose next two CREATE addresses sort differently as checksummed strings than
+        // numerically, so basicSetup's token0/token1 ordering is exercised instead of passing by nonce luck (NFPM.mint
+        // reverts on token0 > token1). The target is computed, then reached with self-transfers (#141).
         const [deployer] = await ethers.getSigners()
-        const orderDisagrees = (a: string, b: string) => (a > b) !== (a.toLowerCase() > b.toLowerCase())
-        for (let i = 0; i < 300; i++) {
-            const nonce = await deployer.getTransactionCount()
-            const [a, b] = [nonce, nonce + 1].map((n) => ethers.utils.getContractAddress({ from: deployer.address, nonce: n }))
-            if (orderDisagrees(a, b)) break
-            await deployer.sendTransaction({ to: deployer.address })
-        }
+        await parkOnDisagreeingPair(deployer)
         const d = await deployAll(FAR_DEADLINE) // a fixed deadline, so the gas figures repeat (#126)
         const [token0, token1] = [d.token0Contract.address, d.token1Contract.address]
         expect(orderDisagrees(token0, token1), 'test pair must be one where checksummed and numeric order disagree').to.be.true
