@@ -274,9 +274,9 @@ describe('owner-actions packet per chain state (offline)', function () {
             expect(results).to.deep.equal([true, false, true, false])
         })
 
+        const docs = path.resolve(__dirname, '..', '..', 'docs', 'owner-actions')
         /** Runs `fn` while files read from docs/owner-actions go through `edit`. */
         async function withDocs<T>(edit: (file: string, text: string) => string, fn: () => Promise<T>) {
-            const docs = path.resolve(__dirname, '..', '..', 'docs', 'owner-actions')
             const real = fs.readFileSync
             ;(fs as any).readFileSync = (p: any, ...a: [any]) => {
                 const text = real(p, ...a)
@@ -298,6 +298,22 @@ describe('owner-actions packet per chain state (offline)', function () {
             } finally { uninstall() }
         })
 
+        it('audits a .MD file like a .md one', async () => {
+            const real = { readdirSync: fs.readdirSync, existsSync: fs.existsSync, readFileSync: fs.readFileSync }
+            const upper = path.join(docs, 'UPPER.MD') // exists only here
+            Object.assign(fs, {
+                readdirSync: (p: any, ...a: [any]) => (p === docs ? [...real.readdirSync(p, ...a), 'UPPER.MD'] : real.readdirSync(p, ...a)),
+                existsSync: (p: any) => p === upper || real.existsSync(p),
+                readFileSync: (p: any, ...a: [any]) => (p === upper ? '## Gate\n\n[x](#gate)\n' : real.readFileSync(p, ...a)),
+            })
+            try {
+                const { auditLinks } = load('audit.ts')
+                let links: any
+                await printed(async () => { links = auditLinks() })
+                expect(links).to.deep.include({ ref: 'UPPER.MD:3', target: '#gate', exists: true })
+            } finally { Object.assign(fs, real) }
+        })
+
         it('prints ok for the links only if every link resolves', async () => {
             const { auditLinks } = load('audit.ts')
             const run = (added: string) => printed(() => withDocs((f, text) => (f === 'README.md' ? text + added : text), async () => auditLinks()))
@@ -306,7 +322,8 @@ describe('owner-actions packet per chain state (offline)', function () {
             expect(clean[0]).to.match(/^ok   \d+ Markdown links checked, none broken$/)
             const why = ' (or its heading is not plain Markdown: see headingAnchors)'
             for (const link of ['no-such-file.md', '#no-such-heading', 'PACKET.md#no-such-heading', 'PACKET.md##missing', 'README.md#final-phase-signing-runbook#missing',
-                '/PACKET.md#owner-packet', '/README.md#final-phase-signing-runbook', 'PACKET.md#missing "Runbook"', '#missing ', 'README.MD#missing', '../owner-actions/#missing', 'PACKET.md#missing "a \\" b"']) {
+                '/PACKET.md#owner-packet', '/README.md#final-phase-signing-runbook', 'PACKET.md#missing "Runbook"', '#missing ', 'README.MD#missing', '../owner-actions/#missing', 'PACKET.md#missing "a \\" b"',
+                'audit.json#missing', 'PACKET.md#owner-packet\u00a0missing']) {
                 const broken = await run(`\n[x](${link})\n`)
                 expect(broken.length, link).to.equal(1)
                 expect(broken[0]).to.match(/^FAIL README\.md:\d+: /)
@@ -315,6 +332,10 @@ describe('owner-actions packet per chain state (offline)', function () {
             const headings = '\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n## Gate\n## Gate-1\n## Gate\n### Closed ###\n~~~~ a\n~~~\n~~~~~ \n## After a block\n'
             const links = ['a-new-heading-twice', 'a-new-heading-twice-1', 'gate', 'gate-1', 'gate-2', 'closed', 'after-a-block'].map(a => `[x](#${a})`).join(' ')
             expect(await run(`${headings}${links}\n`)).to.have.lengthOf(1).and.to.match(/^ok /)
+            for (const unread of ['[Runbook](\n  PACKET.md#missing)', '[Runbook][gate]\n\n[gate]: PACKET.md#missing']) { // link forms the audit does not read
+                const out = await run(`\n${unread}\n`)
+                expect(out.map(l => l.replace(/:\d+:/, ':')), unread).to.deep.equal(['FAIL README.md: use a single-line inline link'])
+            }
             // Not headings on GitHub, or not certain to be: each must refuse the link.
             const c = '# only a comment'
             const F = '```'
