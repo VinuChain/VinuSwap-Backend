@@ -82,7 +82,7 @@ const VINUSAFE_JSON = fs.readdirSync(path.join(DOCS, 'vinusafe')).filter(f => f.
 const SAFE_FILES = VINUSAFE_JSON.filter(isGeneratedSafeFile).map(f => `vinusafe/${f}`)
 const IGNORED_FILES = VINUSAFE_JSON.filter(f => !isGeneratedSafeFile(f)).map(f => `vinusafe/${f}`) // not generated, not part of the packet
 const PAYLOAD_FILES = ['safe-tx-batch.json', 'discount-pilot.json', 'migration-inventory.json', ...SAFE_FILES]
-const MD_FILES = fs.readdirSync(DOCS).filter(f => f.endsWith('.md'))
+const MD_FILES = fs.readdirSync(DOCS).filter(f => /\.md$/i.test(f))
 // A PILOT_HOLDER pin the fork-funded fallback replaced (recorded in discount-pilot.json as `requested`, never used):
 // it may be any address, even an unused one, and is checked only by the holder rules.
 const supersededPin = (): string[] => {
@@ -541,8 +541,8 @@ async function auditSafeFiles(head: number) {
 /**
  * The anchors GitHub gives a Markdown text's headings: lower case, punctuation dropped, spaces as "-", repeats numbered.
  * When unsure it leaves an anchor out, so a link to it is refused. It reads only plain documents: no front matter, no line
- * that starts with HTML, and only closed code blocks that start at the line start. Any other document gives no anchors, and
- * a heading with brackets, HTML, an entity, an :emoji: or _emphasis_ gives none.
+ * that starts with HTML, and only closed fenced code blocks whose opening fence is not indented. Any other document gives no
+ * anchors, and a heading with brackets, HTML, an entity, an :emoji:, _emphasis_, a backslash or `code with spaces` gives none.
  */
 function headingAnchors(md: string) {
     const anchors = new Set<string>()
@@ -551,6 +551,7 @@ function headingAnchors(md: string) {
     if (/^[ \t]*(?:```|~~~|<)/m.test(text)) return anchors // another code block or HTML: it may hide a heading
     for (const [, heading] of text.matchAll(/^#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/gm)) {
         if (/[<[\]]|&#?\w+;|:[\w+-]+:|(?<!\w)_|_(?!\w)/.test(heading)) continue
+        if (!/^(?:[^`\\]|`[^\s`\\]+`)*$/.test(heading)) continue
         const base = heading.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\- ]/gu, '').replace(/ /g, '-')
         let anchor = base
         for (let i = 1; anchors.has(anchor); i++) anchor = `${base}-${i}`
@@ -564,12 +565,12 @@ export function auditLinks() {
     const links: any[] = []
     for (const f of MD_FILES) {
         fs.readFileSync(path.join(DOCS, f), 'utf8').split('\n').forEach((line, n) => {
-            for (const m of line.matchAll(/\]\(([^)\s]+)\)/g)) {
+            for (const m of line.matchAll(/\]\([ \t]*([^)\s]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\)/g)) {
                 if (/^[a-z]+:/i.test(m[1])) { links.push({ ref: `${f}:${n + 1}`, target: m[1], kind: 'external' }); continue }
                 const [, target, anchor] = m[1].match(/^([^#]*)#?(.*)$/)!
-                const file = path.join(DOCS, target || f)
+                const file = target.startsWith('/') ? path.join(DOCS, '../..', target) : path.join(DOCS, target || f) // "/" is the repo root, as on GitHub
                 const exists = target === 'audit.json' || (fs.existsSync(file) && // audit.json is this run's output
-                    (!anchor || !file.endsWith('.md') || headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).has(anchor)))
+                    (!anchor || !/\.md$/i.test(file) || headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).has(anchor)))
                 if (!exists) fail(`${f}:${n + 1}: link ${m[1]} does not resolve${anchor ? ' (or its heading is not plain Markdown: see headingAnchors)' : ''}`)
                 links.push({ ref: `${f}:${n + 1}`, target: m[1], exists })
             }
