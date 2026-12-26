@@ -12,6 +12,7 @@ import { time } from "@nomicfoundation/hardhat-network-helpers"
 
 import VinuSwap from '../sdk/core'
 import { FAR_DEADLINE, noZeroBytes } from './shared/stable-calldata'
+import { orderDisagrees, parkOnDisagreeingPair } from './shared/park-deployer'
 
 // The SDK takes deadlines as Dates. FAR_DEADLINE (2106-02-07), not Date.now(): earlier suites fast-forward the chain
 // days ahead via evm_increaseTime, so a wall-clock deadline is already expired ("Transaction too old") by the time the
@@ -89,16 +90,9 @@ describe('test SDK', function () {
         erc20Blueprint = await hre.ethers.getContractFactory('MockERC20')
 
         // Park the deployer on a nonce whose next two CREATE addresses sort differently as checksummed strings
-        // than numerically (as test/scripts.spec.ts does), so the token sort below is exercised on every run
+        // than numerically (test/shared/park-deployer.ts), so the token sort below is exercised on every run
         // instead of depending on how many contracts earlier files in this Mocha run deployed.
-        const orderDisagrees = (x: string, y: string) => (x > y) !== (BigInt(x) > BigInt(y))
-        for (let i = 0; ; i++) {
-            const nonce = await deployer.getTransactionCount()
-            const [x, y] = [nonce, nonce + 1].map((n) => ethers.utils.getContractAddress({ from: deployer.address, nonce: n }))
-            if (orderDisagrees(x, y)) break
-            if (i === 1000) throw new Error('no nonce within 1000 where checksummed and numeric address order disagree')
-            await deployer.sendTransaction({ to: deployer.address })
-        }
+        await parkOnDisagreeingPair(deployer)
 
         token0Contract = await erc20Blueprint.deploy()
         token1Contract = await erc20Blueprint.deploy()

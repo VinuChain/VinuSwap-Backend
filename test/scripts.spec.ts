@@ -9,6 +9,7 @@ import { BigNumber } from 'ethers'
 import { deployAll } from '../scripts/deploy'
 import { encodePrice } from '../sdk/utils'
 import { FAR_DEADLINE } from './shared/stable-calldata'
+import { orderDisagrees, parkOnDisagreeingPair } from './shared/park-deployer'
 import { Preflight, assertPeripheryInitCodeHash, readSourcePoolInitCodeHash } from '../scripts/main_scripts/preflight'
 import { deployCommonContracts, parseAmount, tieredByDefault } from '../scripts/main_scripts/deploy_core'
 import { deployPool } from '../scripts/main_scripts/deploy_next_pool'
@@ -36,23 +37,11 @@ describe('deploy scripts (hardhat smoke)', function () {
     })
 
     it('scripts/deploy.ts deploys, creates + initializes a pool via Controller.createPool, mints, swaps and collects', async function () {
-        // Park the deployer on a nonce whose next two CREATE addresses sort differently as
-        // checksummed strings than numerically, so basicSetup's token0/token1 ordering is exercised
-        // instead of passing by nonce luck (NFPM.mint reverts on token0 > token1).
-        // The starting nonce depends on every test that ran before, so the target is computed, not searched for with
-        // transactions: address math is free, so the search can look far ahead (a pair qualifies about 1 time in 27,
-        // and no start among nonces 0-59999 needed more than 196 steps), then exactly that many self-transfers park the
-        // deployer there (#141).
+        // Park the deployer on a nonce whose next two CREATE addresses sort differently as checksummed strings than
+        // numerically, so basicSetup's token0/token1 ordering is exercised instead of passing by nonce luck (NFPM.mint
+        // reverts on token0 > token1). The target is computed, then reached with self-transfers (#141).
         const [deployer] = await ethers.getSigners()
-        const orderDisagrees = (a: string, b: string) => (a > b) !== (a.toLowerCase() > b.toLowerCase())
-        const addressAt = (nonce: number) => ethers.utils.getContractAddress({ from: deployer.address, nonce })
-        const start = await deployer.getTransactionCount()
-        let target = start
-        while (!orderDisagrees(addressAt(target), addressAt(target + 1))) {
-            if (++target - start > 100_000) throw new Error(`no qualifying nonce within 100000 of ${start}`)
-        }
-        for (let n = start; n < target; n++) await deployer.sendTransaction({ to: deployer.address })
-        expect(await deployer.getTransactionCount(), 'deployer parked on the qualifying nonce').to.equal(target)
+        await parkOnDisagreeingPair(deployer)
         const d = await deployAll(FAR_DEADLINE) // a fixed deadline, so the gas figures repeat (#126)
         const [token0, token1] = [d.token0Contract.address, d.token1Contract.address]
         expect(orderDisagrees(token0, token1), 'test pair must be one where checksummed and numeric order disagree').to.be.true
