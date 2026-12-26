@@ -8,7 +8,7 @@ import fs from 'fs' // the default import is the real module, so a test can repl
 import * as path from 'path'
 import { expect } from 'chai'
 import { FakeChain, FakeState, install } from './fake-chain'
-import { clearEnv, forget, freshRequire, OA, OA_ENV } from './shared'
+import { canaryRecord, clearEnv, forget, freshRequire, OA, OA_ENV, pilotChain, startInput } from './shared'
 
 const { ADDR } = require('../../scripts/owner-actions/lib')
 const APPROVED = require('../../docs/owner-actions/discount-pilot.json').calldata // the approved pilot calldata
@@ -39,33 +39,25 @@ const fails = (out: string[]) => out.filter(l => l.startsWith('FAIL'))
 function chain(opts: Partial<FakeState> = {}): FakeState {
     const WVC = ADDR.WVC
     return {
-        block: 250_000, later: { block: 250_000, vinu: {} },
-        addr: { VINU: ADDR.VINU, ofm: ADDR.ofm, noDiscount: ADDR.noDiscount, quoter: ADDR.quoter, controller: ADDR.controller, factory: ADDR.factory },
-        code: {}, vinu: {}, vinuSlot: 0, transfers: [],
+        ...pilotChain(P1, P2, STRANGER),
+        later: { block: 250_000, vinu: {} },
+        code: {}, vinu: {}, transfers: [],
         tiered: { [TD2]: { owner: ADDR.payee, token: ADDR.VINU, thresholds: ['1000000000000000000000000000'], discounts: [5000] } },
         ofm: { owner: ADDR.payee, defaultFeeManager: ADDR.noDiscount, overrides: {} },
-        controllerDefault: ADDR.ofm,
-        pools: {
-            [P1]: { token0: STRANGER, token1: WVC, fee: 3000, liquidity: '1000000', feeManager: ADDR.ofm, createdBlock: 10 },
-            [P2]: { token0: ADDR.VINU, token1: WVC, fee: 10000, liquidity: '1000000', feeManager: ADDR.ofm, createdBlock: 11 },
-        },
-        decimals: { [STRANGER]: 18, [WVC]: 18 },
         erc20: { [STRANGER]: { [P1]: '1000000000000000000000' }, [WVC]: { [P1]: '1000000000000000000000', [P2]: '1000000000000000000000' } },
         ...opts,
     }
 }
 
 type State = { table: 'A' | 'B' | null; canary?: 'A' | 'B'; on?: [boolean, boolean]; refs?: string[] }
-const canaryOf = (s: State) => (s.canary ? { done: true, table: s.canary, nonce: N - 1, txHash: '0x' + '11'.repeat(32), block: 1 } : { done: false })
+const canaryOf = (s: State) => canaryRecord(N, s.canary)
 const onOf = (s: State) => ({ [P1]: !!s.on?.[0], [P2]: !!s.on?.[1] })
 const OK = async () => ({ ok: true, liquidity: '1000000' })
 
 /** What a start or ownership regeneration writes in `s` (planStartFiles, as main() calls it): file → nonce, and the planner's result. */
 async function plan(intent: 'start' | 'ownership', s: State, env: Record<string, string> = {}, pre: (p: string) => Promise<any> = OK) {
     const m = load('migration.ts', env)
-    const updates = s.canary ? [canaryOf(s)] : []
-    const overrideNow = Object.fromEntries(Object.entries(onOf(s)).map(([p, on]) => [p, on ? TD2 : ZERO]))
-    const r = await m.planStartFiles({ intent, safeLive: { nonce: N }, tableNow: s.table, overrideNow, canary: canaryOf(s), updates, td2Refs: s.refs ?? [] }, pre)
+    const r = await m.planStartFiles(startInput(intent, N, s, onOf(s)), pre)
     return { ...r, nonces: Object.fromEntries(Object.entries(r.files).map(([k, f]: [string, any]) => [k, f.nonce])) }
 }
 /** What a stop regeneration writes (planStopFiles). */
@@ -315,9 +307,10 @@ describe('owner-actions packet per chain state (offline)', function () {
             for (const link of ['no-such-file.md', '#no-such-heading', 'PACKET.md#no-such-heading']) {
                 const broken = await run(`\n[x](${link})\n`)
                 expect(broken.length, link).to.equal(1)
-                expect(broken[0]).to.match(/^FAIL README\.md:\d+: link /).and.to.contain(`link ${link} does not resolve`)
+                expect(broken[0].replace(/^FAIL README\.md:\d+: /, '')).to.equal(`link ${link} does not resolve`)
             }
             expect(await run('\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n[x](#a-new-heading-twice) [x](#a-new-heading-twice-1)\n')).to.have.lengthOf(1).and.to.match(/^ok /)
+            expect(await run('\n```bash\n# only a comment\n```\n[x](#only-a-comment)\n')).to.have.lengthOf(1).and.to.match(/^FAIL README\.md:\d+: link #only-a-comment does not resolve$/)
         })
     })
 

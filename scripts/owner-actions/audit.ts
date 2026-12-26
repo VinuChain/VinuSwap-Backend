@@ -43,7 +43,7 @@
 //    replaced); every shortened 0xabcd…1234 form must match exactly one full address from a
 //    pinned source (the docs, the generated packet files, the snapshot without its rolling
 //    90-day trader sample), so a later survey can never make an old reference unresolvable.
-// 3. Links: every relative Markdown link must resolve to a file or directory.
+// 3. Links: every relative Markdown link must resolve to a file or directory, and a #heading in it to a heading of that Markdown file.
 // 4. PACKET.md: exactly what packet.ts renders from the audited files (signers compare the UI
 //    against it), and no **FAILED** result.
 //

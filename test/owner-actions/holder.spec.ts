@@ -8,7 +8,7 @@ import * as path from 'path'
 import { expect } from 'chai'
 import { ethers } from 'ethers'
 import { FakeChain, FakeState, install } from './fake-chain'
-import { clearEnv, freshRequire, OA, OA_ENV } from './shared'
+import { canaryRecord, clearEnv, freshRequire, OA, OA_ENV, pilotChain, startInput } from './shared'
 
 const REPO = path.resolve(__dirname, '..', '..')
 const lib = require('../../scripts/owner-actions/lib')
@@ -32,22 +32,14 @@ const table = (t: { threshold: string; discountBps: number }[]) => ({ owner: ADD
 /** The pilot on for both approved pools under table B (`opts` overrides any field); `balances` are the live VINU balances. */
 function chain(balances: Record<string, string>, opts: Partial<FakeState> = {}): FakeState {
     return {
-        block: 250_000,
+        ...pilotChain(P1, P2, VIR),
         later: { block: 250_100, vinu: {} },
-        addr: { VINU: ADDR.VINU, ofm: ADDR.ofm, noDiscount: ADDR.noDiscount, quoter: ADDR.quoter, controller: ADDR.controller, factory: ADDR.factory },
         code: Object.fromEntries([TD1, TD2, ADDR.ofm, ADDR.quoter, ADDR.VINU, P1, P2, CONTRACT].map((a, i) => [a, '0x60' + (i + 1).toString(16).padStart(2, '0')])),
         nonces: { [ADDR.factory]: 3 },
         vinu: balances,
-        vinuSlot: 0,
         transfers: [[20, ethers.constants.AddressZero, CONTRACT], [30, CONTRACT, LOW], [40, CONTRACT, RICH], [150_000, CONTRACT, QUIET], [200_000, CONTRACT, BIG]].map(([block, from, to]) => ({ block: block as number, from: from as string, to: to as string })),
         tiered: { [TD1]: table(TIERS_A), [TD2]: table(TIERS_B) },
         ofm: { owner: ADDR.deployer, defaultFeeManager: ADDR.noDiscount, overrides: { [P1]: TD2, [P2]: TD2 } },
-        controllerDefault: ADDR.ofm,
-        pools: {
-            [P1]: { token0: VIR, token1: ADDR.WVC, fee: 3000, liquidity: '1000000', feeManager: ADDR.ofm, createdBlock: 10 },
-            [P2]: { token0: ADDR.VINU, token1: ADDR.WVC, fee: 10000, liquidity: '1000000', feeManager: ADDR.ofm, createdBlock: 11 },
-        },
-        decimals: { [VIR]: 18, [ADDR.WVC]: 18 },
         ...opts,
     }
 }
@@ -358,9 +350,9 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
                 const pools: string[] = require(path.join(tmpOA(), 'pilot-constants.ts')).PILOT_POOLS // as migration.ts parsed it
                 OA_ENV.forEach(k => delete process.env[k])
                 const onNow: Record<string, boolean> = Object.fromEntries(pools.map(p => [p, s.on[p === P1 ? 0 : 1]]))
-                const canary = s.canary ? { done: true, table: s.canary, nonce: N - 1, txHash: '0x' + '11'.repeat(32), block: 1 } : { done: false }
+                const canary = canaryRecord(N, s.canary)
                 const r = intent === 'stop' ? m.planStopFiles(onNow, { nonce: N })
-                    : await m.planStartFiles({ intent, safeLive: { nonce: N }, tableNow: s.table, overrideNow: Object.fromEntries(pools.map(p => [p, onNow[p] ? TD2 : ZERO])), canary, updates: s.canary ? [canary] : [], td2Refs: [] }, async () => ({ ok: true, liquidity: '1000000' }))
+                    : await m.planStartFiles(startInput(intent, N, s, onNow), async () => ({ ok: true, liquidity: '1000000' }))
                 fs.rmSync(path.join(tmpDocs(), 'vinusafe'), { recursive: true, force: true })
                 fs.mkdirSync(path.join(tmpDocs(), 'vinusafe'))
                 const safeTransactions = Object.entries(r.files).sort(([, a]: any, [, b]: any) => a.nonce - b.nonce).map(([k, f]: [string, any]) => {
