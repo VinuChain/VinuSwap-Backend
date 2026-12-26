@@ -331,10 +331,16 @@ describe('owner-actions packet per chain state (offline)', function () {
             }
             const headings = '\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n## Gate\n## Gate-1\n## Gate\n### Closed ###\n~~~~ a\n~~~\n~~~~~ \n## After a block\n'
             const links = ['a-new-heading-twice', 'a-new-heading-twice-1', 'gate', 'gate-1', 'gate-2', 'closed', 'after-a-block'].map(a => `[x](#${a})`).join(' ')
-            expect(await run(`${headings}${links}\n`)).to.have.lengthOf(1).and.to.match(/^ok /)
-            for (const unread of ['[Runbook](\n  PACKET.md#missing)', '[Runbook][gate]\n\n[gate]: PACKET.md#missing', '[Runbook][the gate]\n\n[the\ngate]: PACKET.md#missing']) { // link forms the audit does not read
+            for (const eol of ['\n', '\r\n', '\r']) {
+                expect(await run(`${headings}${links}\n`.replace(/\n/g, eol)), JSON.stringify(eol)).to.have.lengthOf(1).and.to.match(/^ok /)
+            }
+            for (const unread of ['[Runbook](\n  PACKET.md#missing)', '[Runbook](\r  PACKET.md#missing)', '[Runbook][gate]\n\n[gate]: PACKET.md#missing', '[Runbook][the gate]\n\n[the\ngate]: PACKET.md#missing']) { // link forms the audit does not read
                 const out = await run(`\n${unread}\n`)
                 expect(out.map(l => l.replace(/:\d+:/, ':')), unread).to.deep.equal(['FAIL README.md: use a single-line inline link'])
+            }
+            for (const link of ['PACKET.md#owner-packet\u2028missing', 'PACKET.md#owner-packet\u2029missing']) { // these also make the README unreadable
+                const out = await run(`\n[x](${link})\n`)
+                expect(out.map(l => l.replace(/:\d+:/, ':')), JSON.stringify(link)).to.include(`FAIL README.md: link ${link} does not resolve${why}`)
             }
             // Not headings on GitHub, or not certain to be: each must refuse the link.
             const c = '# only a comment'

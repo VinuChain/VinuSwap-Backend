@@ -563,14 +563,14 @@ export function auditLinks() {
     const okIfClean = startPart()
     const links: any[] = []
     for (const f of MD_FILES) {
-        fs.readFileSync(path.join(DOCS, f), 'utf8').split('\n').forEach((line, n) => {
+        fs.readFileSync(path.join(DOCS, f), 'utf8').split(/\r\n?|\n/).forEach((line, n) => {
             if (/\]\([ \t]*\r?$|\]:/.test(line)) fail(`${f}:${n + 1}: use a single-line inline link`)
             for (const m of line.matchAll(/\]\([ \t]*([^) \t\r\n]+)/g)) {
                 if (/^[a-z]+:/i.test(m[1])) { links.push({ ref: `${f}:${n + 1}`, target: m[1], kind: 'external' }); continue }
-                const [, target, anchor] = m[1].match(/^([^#]*)#?(.*)$/)!
+                const [, target, anchor] = m[1].match(/^([^#]*)#?(.*)$/s)!
                 const file = target.startsWith('/') ? path.join(DOCS, '../..', target) : path.join(DOCS, target || f) // "/" is the repo root, as on GitHub
                 const exists = (target === 'audit.json' && !anchor) || (fs.existsSync(file) && // audit.json is this run's output
-                    (!anchor || (/\.md$/i.test(file) && headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).has(anchor))))
+                    (!anchor || (/\.md$/i.test(file) && headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n?/g, '\n')).has(anchor))))
                 if (!exists) fail(`${f}:${n + 1}: link ${m[1]} does not resolve${anchor ? ' (or its heading is not plain Markdown: see headingAnchors)' : ''}`)
                 links.push({ ref: `${f}:${n + 1}`, target: m[1], exists })
             }
