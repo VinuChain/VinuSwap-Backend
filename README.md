@@ -69,3 +69,8 @@ npm install
 ```
 npm run test
 ```
+
+# License
+
+VinuSwap's own code is available under the [MIT licence](LICENSE). Third-party code keeps its
+original licence: see the [licence table](docs/README.md#license).
