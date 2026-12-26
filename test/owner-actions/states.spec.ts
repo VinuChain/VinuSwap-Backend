@@ -304,13 +304,20 @@ describe('owner-actions packet per chain state (offline)', function () {
             const clean = await run('')
             expect(clean.length).to.equal(1)
             expect(clean[0]).to.match(/^ok   \d+ Markdown links checked, none broken$/)
-            for (const link of ['no-such-file.md', '#no-such-heading', 'PACKET.md#no-such-heading']) {
+            for (const link of ['no-such-file.md', '#no-such-heading', 'PACKET.md#no-such-heading', 'PACKET.md##missing', 'README.md#final-phase-signing-runbook#missing']) {
                 const broken = await run(`\n[x](${link})\n`)
                 expect(broken.length, link).to.equal(1)
+                expect(broken[0]).to.match(/^FAIL README\.md:\d+: /)
                 expect(broken[0].replace(/^FAIL README\.md:\d+: /, '')).to.equal(`link ${link} does not resolve`)
             }
-            expect(await run('\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n[x](#a-new-heading-twice) [x](#a-new-heading-twice-1)\n')).to.have.lengthOf(1).and.to.match(/^ok /)
-            expect(await run('\n```bash\n# only a comment\n```\n[x](#only-a-comment)\n')).to.have.lengthOf(1).and.to.match(/^FAIL README\.md:\d+: link #only-a-comment does not resolve$/)
+            const headings = '\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n## Gate\n## Gate-1\n## Gate\n### Closed ###\n~~~\n~~~\n## After a block\n'
+            const links = ['a-new-heading-twice', 'a-new-heading-twice-1', 'gate', 'gate-1', 'gate-2', 'closed', 'after-a-block'].map(a => `[x](#${a})`).join(' ')
+            expect(await run(`${headings}${links}\n`)).to.have.lengthOf(1).and.to.match(/^ok /)
+            // not headings: a comment in a code block (closed, never closed, or holding a shorter fence), and seven #
+            const comment = '# only a comment'
+            for (const block of [`\`\`\`bash\n${comment}\n\`\`\``, `\`\`\`bash\n${comment}`, `~~~\n${comment}\n~~~`, `\`\`\`\`\n\`\`\`\n${comment}\n\`\`\`\``, `######${comment}`]) {
+                expect(await run(`\n[x](#only-a-comment)\n${block}\n`), block).to.have.lengthOf(1).and.to.match(/^FAIL README\.md:\d+: link #only-a-comment does not resolve$/)
+            }
         })
     })
 

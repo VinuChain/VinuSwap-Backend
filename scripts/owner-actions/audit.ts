@@ -537,16 +537,29 @@ async function auditSafeFiles(head: number) {
     return { files: out, ignored: IGNORED_FILES, poolScanBlock }
 }
 
-/** The anchors GitHub gives a Markdown file's headings: lower case, punctuation dropped, spaces as "-", repeats numbered. */
+/**
+ * The anchors GitHub gives a Markdown text's headings: lower case, punctuation dropped, spaces as "-", repeats numbered.
+ * Lines in a fenced code block are not headings; a block that is never closed runs to the end, as on GitHub.
+ */
 function headingAnchors(md: string) {
-    const seen = new Map<string, number>()
-    return md.replace(/^```[^]*?^```/gm, '').split('\n').filter(l => /^#+ /.test(l)).map(l => {
-        const text = l.replace(/^#+ /, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim().toLowerCase()
-        const anchor = text.replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-')
-        const n = seen.get(anchor) ?? 0
-        seen.set(anchor, n + 1)
-        return n ? `${anchor}-${n}` : anchor
-    })
+    const anchors = new Set<string>()
+    let fence = '' // the opening ``` or ~~~ of the code block the line is in
+    for (const line of md.split('\n')) {
+        const [, mark, rest] = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) ?? []
+        if (fence) {
+            if (mark?.startsWith(fence) && !rest.trim()) fence = ''
+            continue
+        }
+        if (mark && !(mark[0] === '`' && rest.includes('`'))) { fence = mark; continue }
+        const heading = line.match(/^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/)
+        if (!heading) continue
+        const text = heading[1].replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').toLowerCase()
+        const base = text.replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-')
+        let anchor = base
+        for (let i = 1; anchors.has(anchor); i++) anchor = `${base}-${i}`
+        anchors.add(anchor)
+    }
+    return anchors
 }
 
 export function auditLinks() {
@@ -556,10 +569,10 @@ export function auditLinks() {
         fs.readFileSync(path.join(DOCS, f), 'utf8').split('\n').forEach((line, n) => {
             for (const m of line.matchAll(/\]\(([^)\s]+)\)/g)) {
                 if (/^[a-z]+:/i.test(m[1])) { links.push({ ref: `${f}:${n + 1}`, target: m[1], kind: 'external' }); continue }
-                const [target, anchor] = m[1].split('#')
+                const [, target, anchor] = m[1].match(/^([^#]*)#?(.*)$/)!
                 const file = path.join(DOCS, target || f)
                 const exists = target === 'audit.json' || (fs.existsSync(file) && // audit.json is this run's output
-                    (!anchor || !file.endsWith('.md') || headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).includes(anchor)))
+                    (!anchor || !file.endsWith('.md') || headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).has(anchor)))
                 if (!exists) fail(`${f}:${n + 1}: link ${m[1]} does not resolve`)
                 links.push({ ref: `${f}:${n + 1}`, target: m[1], exists })
             }
