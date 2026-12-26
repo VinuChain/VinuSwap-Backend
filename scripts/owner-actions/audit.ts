@@ -564,8 +564,8 @@ export function auditLinks() {
     const links: any[] = []
     for (const f of MD_FILES) {
         fs.readFileSync(path.join(DOCS, f), 'utf8').split(/\r\n?|\n/).forEach((line, n) => {
-            if (/\]\([ \t]*\r?$|\]:/.test(line)) fail(`${f}:${n + 1}: use a single-line inline link`)
-            for (const m of line.matchAll(/\]\([ \t]*([^) \t\r\n]+)/g)) {
+            if (/\]\([ \t]*$|\]:/.test(line)) fail(`${f}:${n + 1}: use a single-line inline link`)
+            for (const m of line.matchAll(/\]\([ \t]*([^) \t]+)/g)) {
                 if (/^[a-z]+:/i.test(m[1])) { links.push({ ref: `${f}:${n + 1}`, target: m[1], kind: 'external' }); continue }
                 const [, target, anchor] = m[1].match(/^([^#]*)#?(.*)$/s)!
                 const file = target.startsWith('/') ? path.join(DOCS, '../..', target) : path.join(DOCS, target || f) // "/" is the repo root, as on GitHub
