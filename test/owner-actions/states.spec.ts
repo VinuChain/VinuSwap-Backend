@@ -8,9 +8,8 @@ import fs from 'fs' // the default import is the real module, so a test can repl
 import * as path from 'path'
 import { expect } from 'chai'
 import { FakeChain, FakeState, install } from './fake-chain'
+import { canaryRecord, clearEnv, forget, freshRequire, OA, OA_ENV, pilotChain, startInput } from './shared'
 
-const OA = path.resolve(__dirname, '..', '..', 'scripts', 'owner-actions')
-const CLEARED = ['PILOT_INTENT', 'PILOT_POOLS', 'PILOT_HOLDER', 'HOLDER', 'TARGET_SAFE', 'EXPECT_OWNERS', 'EXPECT_THRESHOLD', 'PILOT_TD2_UNREFERENCED', 'PILOT_EXPECT', 'PILOT_ROUTING_ONLY', 'PILOT_ACTIVATE']
 const { ADDR } = require('../../scripts/owner-actions/lib')
 const APPROVED = require('../../docs/owner-actions/discount-pilot.json').calldata // the approved pilot calldata
 const BATCH = require('../../docs/owner-actions/safe-tx-batch.json') // the approved batch: start, table A, canary not executed
@@ -22,10 +21,9 @@ let P1: string, P2: string
 
 /** A fresh load of a script (PILOT_INTENT, PILOT_POOLS and the target Safe are read when the modules load). */
 function load(script: string, env: Record<string, string> = {}) {
-    for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
-    CLEARED.forEach(k => delete process.env[k])
+    OA_ENV.forEach(k => delete process.env[k])
     Object.assign(process.env, env)
-    return require(path.join(OA, script))
+    return freshRequire(script)
 }
 /** console.log while `fn` runs. */
 async function printed(fn: () => Promise<unknown>) {
@@ -41,33 +39,25 @@ const fails = (out: string[]) => out.filter(l => l.startsWith('FAIL'))
 function chain(opts: Partial<FakeState> = {}): FakeState {
     const WVC = ADDR.WVC
     return {
-        block: 250_000, later: { block: 250_000, vinu: {} },
-        addr: { VINU: ADDR.VINU, ofm: ADDR.ofm, noDiscount: ADDR.noDiscount, quoter: ADDR.quoter, controller: ADDR.controller, factory: ADDR.factory },
-        code: {}, vinu: {}, vinuSlot: 0, transfers: [],
+        ...pilotChain(P1, P2, STRANGER),
+        later: { block: 250_000, vinu: {} },
+        code: {}, vinu: {}, transfers: [],
         tiered: { [TD2]: { owner: ADDR.payee, token: ADDR.VINU, thresholds: ['1000000000000000000000000000'], discounts: [5000] } },
         ofm: { owner: ADDR.payee, defaultFeeManager: ADDR.noDiscount, overrides: {} },
-        controllerDefault: ADDR.ofm,
-        pools: {
-            [P1]: { token0: STRANGER, token1: WVC, fee: 3000, liquidity: '1000000', feeManager: ADDR.ofm, createdBlock: 10 },
-            [P2]: { token0: ADDR.VINU, token1: WVC, fee: 10000, liquidity: '1000000', feeManager: ADDR.ofm, createdBlock: 11 },
-        },
-        decimals: { [STRANGER]: 18, [WVC]: 18 },
         erc20: { [STRANGER]: { [P1]: '1000000000000000000000' }, [WVC]: { [P1]: '1000000000000000000000', [P2]: '1000000000000000000000' } },
         ...opts,
     }
 }
 
 type State = { table: 'A' | 'B' | null; canary?: 'A' | 'B'; on?: [boolean, boolean]; refs?: string[] }
-const canaryOf = (s: State) => (s.canary ? { done: true, table: s.canary, nonce: N - 1, txHash: '0x' + '11'.repeat(32), block: 1 } : { done: false })
+const canaryOf = (s: State) => canaryRecord(N, s.canary)
 const onOf = (s: State) => ({ [P1]: !!s.on?.[0], [P2]: !!s.on?.[1] })
 const OK = async () => ({ ok: true, liquidity: '1000000' })
 
 /** What a start or ownership regeneration writes in `s` (planStartFiles, as main() calls it): file → nonce, and the planner's result. */
 async function plan(intent: 'start' | 'ownership', s: State, env: Record<string, string> = {}, pre: (p: string) => Promise<any> = OK) {
     const m = load('migration.ts', env)
-    const updates = s.canary ? [canaryOf(s)] : []
-    const overrideNow = Object.fromEntries(Object.entries(onOf(s)).map(([p, on]) => [p, on ? TD2 : ZERO]))
-    const r = await m.planStartFiles({ intent, safeLive: { nonce: N }, tableNow: s.table, overrideNow, canary: canaryOf(s), updates, td2Refs: s.refs ?? [] }, pre)
+    const r = await m.planStartFiles(startInput(intent, N, s, onOf(s)), pre)
     return { ...r, nonces: Object.fromEntries(Object.entries(r.files).map(([k, f]: [string, any]) => [k, f.nonce])) }
 }
 /** What a stop regeneration writes (planStopFiles). */
@@ -111,14 +101,14 @@ const off = (i: number, p: string) => `9${i}-pilot-off-${p.slice(2, 8).toLowerCa
 
 describe('owner-actions packet per chain state (offline)', function () {
     this.timeout(60000)
-    const saved: Record<string, string | undefined> = {}
+    let restoreEnv: () => void
     before(() => {
-        CLEARED.forEach(k => (saved[k] = process.env[k]))
+        restoreEnv = clearEnv()
         ;[P1, P2] = load('pilot-constants.ts').APPROVED_PILOT_POOLS
     })
     after(() => {
-        for (const k of Object.keys(require.cache)) if (k.startsWith(OA)) delete require.cache[k]
-        CLEARED.forEach(k => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] })
+        forget()
+        restoreEnv()
     })
 
     it('regenerates only what each state still needs, and audit.ts requires exactly those files with the same state after each', async () => {
@@ -284,9 +274,9 @@ describe('owner-actions packet per chain state (offline)', function () {
             expect(results).to.deep.equal([true, false, true, false])
         })
 
+        const docs = path.resolve(__dirname, '..', '..', 'docs', 'owner-actions')
         /** Runs `fn` while files read from docs/owner-actions go through `edit`. */
         async function withDocs<T>(edit: (file: string, text: string) => string, fn: () => Promise<T>) {
-            const docs = path.resolve(__dirname, '..', '..', 'docs', 'owner-actions')
             const real = fs.readFileSync
             ;(fs as any).readFileSync = (p: any, ...a: [any]) => {
                 const text = real(p, ...a)
@@ -308,15 +298,86 @@ describe('owner-actions packet per chain state (offline)', function () {
             } finally { uninstall() }
         })
 
+        it('audits a .MD file like a .md one', async () => {
+            const real = { readdirSync: fs.readdirSync, existsSync: fs.existsSync, readFileSync: fs.readFileSync }
+            const upper = path.join(docs, 'UPPER.MD') // exists only here
+            Object.assign(fs, {
+                readdirSync: (p: any, ...a: [any]) => (p === docs ? [...real.readdirSync(p, ...a), 'UPPER.MD'] : real.readdirSync(p, ...a)),
+                existsSync: (p: any) => p === upper || real.existsSync(p),
+                readFileSync: (p: any, ...a: [any]) => (p === upper ? '## Gate\n\n[x](#gate)\n' : real.readFileSync(p, ...a)),
+            })
+            try {
+                const { auditLinks } = load('audit.ts')
+                let links: any
+                await printed(async () => { links = auditLinks() })
+                expect(links).to.deep.include({ ref: 'UPPER.MD:3', target: '#gate', exists: true })
+            } finally { Object.assign(fs, real) }
+        })
+
         it('prints ok for the links only if every link resolves', async () => {
             const { auditLinks } = load('audit.ts')
             const run = (added: string) => printed(() => withDocs((f, text) => (f === 'README.md' ? text + added : text), async () => auditLinks()))
             const clean = await run('')
             expect(clean.length).to.equal(1)
             expect(clean[0]).to.match(/^ok   \d+ Markdown links checked, none broken$/)
-            const broken = await run('\n[x](no-such-file.md)\n')
-            expect(broken.length).to.equal(1)
-            expect(broken[0]).to.match(/^FAIL README\.md:\d+: link no-such-file\.md does not resolve$/)
+            const why = ' (or its heading is not plain Markdown: see headingAnchors)'
+            for (const link of ['no-such-file.md', '#no-such-heading', 'PACKET.md#no-such-heading', 'PACKET.md##missing', 'README.md#final-phase-signing-runbook#missing',
+                '/PACKET.md#owner-packet', '/README.md#final-phase-signing-runbook', 'PACKET.md#missing "Runbook"', '#missing ', 'README.MD#missing', '../owner-actions/#missing', 'PACKET.md#missing "a \\" b"',
+                'audit.json#missing', ' PACKET.md#missing', 'PACKET.md#owner-packet\u00a0missing']) {
+                const broken = await run(`\n[x](${link})\n`)
+                expect(broken.length, link).to.equal(1)
+                expect(broken[0]).to.match(/^FAIL README\.md:\d+: /)
+                expect(broken[0].replace(/^FAIL README\.md:\d+: /, '')).to.equal(`link ${link.trim().split(' ')[0]} does not resolve${link.includes('#') ? why : ''}`)
+            }
+            const headings = '\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n## Gate\n## Gate-1\n## Gate\n### Closed ###\n~~~~ a\n~~~\n~~~~~ \n## After a block\n'
+            const links = ['a-new-heading-twice', 'a-new-heading-twice-1', 'gate', 'gate-1', 'gate-2', 'closed', 'after-a-block'].map(a => `[x](#${a})`).join(' ')
+            for (const eol of ['\n', '\r\n', '\r']) {
+                expect(await run(`${headings}${links}\n`.replace(/\n/g, eol)), JSON.stringify(eol)).to.have.lengthOf(1).and.to.match(/^ok /)
+            }
+            for (const unread of ['[Runbook](\n  PACKET.md#missing)', '[Runbook](\r  PACKET.md#missing)', '[Runbook][gate]\n\n[gate]: PACKET.md#missing', '[Runbook][the gate]\n\n[the\ngate]: PACKET.md#missing']) { // link forms the audit does not read
+                const out = await run(`\n${unread}\n`)
+                expect(out.map(l => l.replace(/:\d+:/, ':')), unread).to.deep.equal(['FAIL README.md: use a single-line inline link'])
+            }
+            for (const link of ['PACKET.md#owner-packet\u2028missing', 'PACKET.md#owner-packet\u2029missing']) { // these also make the README unreadable
+                const out = await run(`\n[x](${link})\n`)
+                expect(out.map(l => l.replace(/:\d+:/, ':')), JSON.stringify(link)).to.include(`FAIL README.md: link ${link} does not resolve${why}`)
+            }
+            // Not headings on GitHub, or not certain to be: each must refuse the link.
+            const c = '# only a comment'
+            const F = '```'
+            const hidden = {
+                'a code block': `${F}bash\n${c}\n${F}`,
+                'one never closed': `${F}bash\n${c}`,
+                'one with ~~~': `~~~\n${c}\n~~~`,
+                'a longer ~~~ never closed': `~~~~\n~~~\n${c}`,
+                'an indented ~~~': ` ~~~\n${c}\n ~~~`,
+                'one holding a shorter fence': `${F}\`\n${F}\n${c}\n${F}\``,
+                'one holding a fence with a language': `${F}\n${F}bash\n${c}\n${F}`,
+                'one after an indented closing fence': `${F}\nx\n  ${F}\n${F}\n${c}\n${F}`,
+                'one on a list line': `- ${F}bash\n  ${c}\n  ${F}`,
+                'one after a list\'s': `1. ${F}bash\n   x\n   ${F}\n\n${F}\n${c}\n${F}`,
+                'one after a list\'s that was never closed': `- a\n  ${F}\n  x\n${F}\n${c}\n${F}`,
+                'an HTML comment': `<!--\n${c}\n-->`,
+                'an HTML comment in a list': `- <!--\n${c}\n-->`,
+                'an HTML comment in a quote': `> <!--\n${c}\n-->`,
+                '<pre>': `<pre>\n${c}\n</pre>`,
+                '<div>': `<div>\n${c}\n</div>`,
+                'indented code': `    ${c}`,
+                'seven #': `######${c}`,
+            }
+            for (const [what, block] of Object.entries(hidden)) {
+                const out = await run(`\n[x](#only-a-comment)\n\n${block}\n`) // also the README's own heading links, where the block makes it unreadable
+                expect(out.map(l => l.replace(/:\d+:/, ':')), what).to.include(`FAIL README.md: link #only-a-comment does not resolve${why}`)
+            }
+            // Headings GitHub gives another anchor than their source suggests.
+            for (const [anchor, heading] of [['logopacketmd-title', '![logo](PACKET.md) Title'], ['see-the-packetpacketmd', 'See [the packet](PACKET.md)'], ['1-approved', ':+1: Approved'], ['tada-approved', ':tada: Approved'], ['a-amp-b', 'A &amp; B'], ['_note_', '_Note_'], ['a-br-b', 'A <br> B'], ['verify--tx--hash', 'Verify ` tx ` hash']]) {
+                const out = await run(`\n[x](#${anchor})\n\n## ${heading}\n`)
+                expect(out.map(l => l.replace(/:\d+:/, ':')), heading).to.deep.equal([`FAIL README.md: link #${anchor} does not resolve${why}`])
+            }
+            for (const start of ['\uFEFF', '---\nx: 1\n---\n', 'x\u2028', 'x\u2029']) {
+                const out = await printed(() => withDocs((f, text) => (f === 'README.md' ? start + text : text), async () => auditLinks()))
+                expect(out.map(l => l.replace(/:\d+:/, ':')), JSON.stringify(start)).to.include(`FAIL README.md: link #final-phase-signing-runbook does not resolve${why}`)
+            }
         })
     })
 

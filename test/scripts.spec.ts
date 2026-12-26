@@ -1,10 +1,9 @@
-// Runs the deploy/admin scripts end-to-end on the hardhat network so Controller/NFPM ABI drift
+// Calls the functions the deploy/admin scripts export, on the hardhat network, so Controller/NFPM ABI drift
 // (e.g. the 7-arg createPool that initializes inline) fails CI instead of a mainnet run.
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import chai from 'chai'
-import chaiAsPromised from 'chai-as-promised'
+import { expect } from 'chai'
 import { ethers } from 'hardhat'
 import { BigNumber } from 'ethers'
 import { deployAll } from '../scripts/deploy'
@@ -15,9 +14,6 @@ import { deployCommonContracts, parseAmount, tieredByDefault } from '../scripts/
 import { deployPool } from '../scripts/main_scripts/deploy_next_pool'
 import { deployQuoter } from '../scripts/main_scripts/deploy_quoter'
 import { configureDiscountDefaults, envFlag } from '../scripts/main_scripts/set_default_discount_fee_manager'
-
-chai.use(chaiAsPromised)
-const expect = chai.expect
 
 const MONE = BigNumber.from(10).pow(18)
 

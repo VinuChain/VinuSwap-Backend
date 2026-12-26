@@ -12,6 +12,10 @@ artifacts
 
 typechain-types/**
 
+# Written by the deploy scripts; the records to keep are in docs/deployments
+/deployment_config.json
+/deployments/
+
 *_parsed.sol
 
 # OMC local state
