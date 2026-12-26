@@ -323,16 +323,16 @@ describe('owner-actions packet per chain state (offline)', function () {
             const why = ' (or its heading is not plain Markdown: see headingAnchors)'
             for (const link of ['no-such-file.md', '#no-such-heading', 'PACKET.md#no-such-heading', 'PACKET.md##missing', 'README.md#final-phase-signing-runbook#missing',
                 '/PACKET.md#owner-packet', '/README.md#final-phase-signing-runbook', 'PACKET.md#missing "Runbook"', '#missing ', 'README.MD#missing', '../owner-actions/#missing', 'PACKET.md#missing "a \\" b"',
-                'audit.json#missing', 'PACKET.md#owner-packet\u00a0missing']) {
+                'audit.json#missing', ' PACKET.md#missing', 'PACKET.md#owner-packet\u00a0missing']) {
                 const broken = await run(`\n[x](${link})\n`)
                 expect(broken.length, link).to.equal(1)
                 expect(broken[0]).to.match(/^FAIL README\.md:\d+: /)
-                expect(broken[0].replace(/^FAIL README\.md:\d+: /, '')).to.equal(`link ${link.split(' ')[0]} does not resolve${link.includes('#') ? why : ''}`)
+                expect(broken[0].replace(/^FAIL README\.md:\d+: /, '')).to.equal(`link ${link.trim().split(' ')[0]} does not resolve${link.includes('#') ? why : ''}`)
             }
             const headings = '\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n## Gate\n## Gate-1\n## Gate\n### Closed ###\n~~~~ a\n~~~\n~~~~~ \n## After a block\n'
             const links = ['a-new-heading-twice', 'a-new-heading-twice-1', 'gate', 'gate-1', 'gate-2', 'closed', 'after-a-block'].map(a => `[x](#${a})`).join(' ')
             expect(await run(`${headings}${links}\n`)).to.have.lengthOf(1).and.to.match(/^ok /)
-            for (const unread of ['[Runbook](\n  PACKET.md#missing)', '[Runbook][gate]\n\n[gate]: PACKET.md#missing']) { // link forms the audit does not read
+            for (const unread of ['[Runbook](\n  PACKET.md#missing)', '[Runbook][gate]\n\n[gate]: PACKET.md#missing', '[Runbook][the gate]\n\n[the\ngate]: PACKET.md#missing']) { // link forms the audit does not read
                 const out = await run(`\n${unread}\n`)
                 expect(out.map(l => l.replace(/:\d+:/, ':')), unread).to.deep.equal(['FAIL README.md: use a single-line inline link'])
             }
@@ -368,7 +368,7 @@ describe('owner-actions packet per chain state (offline)', function () {
                 const out = await run(`\n[x](#${anchor})\n\n## ${heading}\n`)
                 expect(out.map(l => l.replace(/:\d+:/, ':')), heading).to.deep.equal([`FAIL README.md: link #${anchor} does not resolve${why}`])
             }
-            for (const start of ['\uFEFF', '---\nx: 1\n---\n', 'x\u2028']) {
+            for (const start of ['\uFEFF', '---\nx: 1\n---\n', 'x\u2028', 'x\u2029']) {
                 const out = await printed(() => withDocs((f, text) => (f === 'README.md' ? start + text : text), async () => auditLinks()))
                 expect(out.map(l => l.replace(/:\d+:/, ':')), JSON.stringify(start)).to.include(`FAIL README.md: link #final-phase-signing-runbook does not resolve${why}`)
             }
