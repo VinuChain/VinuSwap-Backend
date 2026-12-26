@@ -6,7 +6,7 @@ import path from 'path'
 import { expect } from 'chai'
 import hre, { ethers } from 'hardhat'
 import { BigNumber, constants } from 'ethers'
-import { time } from '@nomicfoundation/hardhat-network-helpers'
+import { setCode, setStorageAt, time } from '@nomicfoundation/hardhat-network-helpers'
 import { encodePath } from './periphery/shared/path'
 import { encodePriceSqrt, MaxUint128 } from './core/shared/utilities'
 import { extractJSONFromURI } from './periphery/shared/extractJSONFromURI'
@@ -320,18 +320,29 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
     })
 
     describe('descriptor', function () {
+        let usdtCopies = 0
+
         it("labels the native currency 'VC' when deployed with the script parameters", async function () {
             expect(await s.descriptor.nativeCurrencyLabel()).to.equal('VC')
         })
 
         // Live WVC/USDT pool 0x2f50...7112: USDT (6 dec) is token0, WVC is token1, 1 USDT ~ 3186 WVC.
+        // A CREATE address follows the deployer's nonce, and deployStack() runs before every test without a snapshot,
+        // so WETH9's address depends on every test that ran before this one. A freshly deployed token sorts before it
+        // only by chance, and in some test orders 32 tries never found one (#131). Instead, deploy the token once and
+        // copy its code and storage to a fixed low address, which sorts before any CREATE address in practice (one
+        // below 0x...2000 has odds of about 2^-147). Each call takes the next address, as the chain is not reset.
         async function liveLikeUsdtWvcPool() {
-            let usdt
-            for (let i = 0; i < 32 && !usdt; i++) {
-                const candidate = await (await ethers.getContractFactory('MockERC20Decimals')).deploy('USDT@VinuChain', 'USDT', 6)
-                if (candidate.address.toLowerCase() < s.weth9.address.toLowerCase()) usdt = candidate
+            const deployed = await (await ethers.getContractFactory('MockERC20Decimals')).deploy('USDT@VinuChain', 'USDT', 6)
+            const address = ethers.utils.getAddress(ethers.utils.hexZeroPad(ethers.utils.hexlify(0x1000 + usdtCopies++), 20))
+            await setCode(address, await ethers.provider.getCode(deployed.address))
+            // OpenZeppelin 3.4 ERC20 storage: 0 balances, 1 allowances, 2 totalSupply, 3 name, 4 symbol, 5 decimals.
+            for (let slot = 0; slot < 6; slot++) {
+                await setStorageAt(address, slot, await ethers.provider.getStorageAt(deployed.address, slot))
             }
-            expect(usdt, 'a 6-decimal token sorting before WETH9').to.not.be.undefined
+            const usdt = deployed.attach(address)
+            expect([await usdt.name(), await usdt.symbol(), await usdt.decimals()]).to.deep.equal(['USDT@VinuChain', 'USDT', 6])
+            expect(BigNumber.from(usdt.address).lt(BigNumber.from(s.weth9.address)), 'the 6-decimal token sorts before WETH9').to.be.true
             await usdt.mint(BigNumber.from(10).pow(6).mul(1_000_000))
             await s.weth9.deposit({ value: ethers.utils.parseEther('100') })
             const pool = await s.createPool(usdt, s.weth9, s.noDiscount.address, 3000, 60, encodePriceSqrt(MONE.mul(3186), BigNumber.from(10).pow(6)))
@@ -344,8 +355,9 @@ describe('VinuSwap deltas vs Uniswap V3', function () {
             const tokenId = await s.mint(s.deployer, usdt, s.weth9, BigNumber.from(10).pow(6).mul(100), MONE.mul(10), 3000, -887220, 887220)
 
             const metadata = extractJSONFromURI(await s.nft.tokenURI(tokenId))
-            expect(metadata.name).to.include('USDT')
-            expect(metadata.name).to.include('VC')
+            // The descriptor names quote/base, and WETH9's priority (TokenRatioSortOrder.DENOMINATOR) makes it the base
+            // whichever token is token0, so the order is fixed: a swap of the two symbols fails here.
+            expect(metadata.name).to.include('USDT/VC')
         })
 
         // Documents the live defect: NFPM.tokenURI(1)/(3) on mainnet revert for USDT/WVC positions with
