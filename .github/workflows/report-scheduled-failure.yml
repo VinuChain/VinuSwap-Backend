@@ -1,0 +1,63 @@
+name: Report a failed scheduled run
+
+# Called by Test and by Live-chain fork tests, only from a scheduled run in which a job failed or was cancelled (#135).
+# GitHub notifies one user about a failed scheduled run, so this opens an issue titled "Scheduled run failed:
+# <workflow>", or comments on the open one with that title that github-actions opened (an issue anyone else opened
+# with the same title is ignored: anyone can open issues in a public repo, and edit or close their own). The text holds
+# only the failed jobs' names (from the caller's job-names map, so "test" reads "Compile & test"), the commit and the
+# run link: no log text, and any "@" is replaced so nobody is mentioned. A reusable workflow runs from the
+# caller's commit without a checkout: this job checks out no code and runs no repo scripts, only gh and jq on the
+# runner. It is the only job with issues: write.
+on:
+  workflow_call:
+    inputs:
+      needs:
+        description: The caller's toJSON(needs), for the job ids and results.
+        required: true
+        type: string
+      job-names:
+        description: JSON object from job id to the name shown on GitHub; an id without one is shown as it is.
+        required: false
+        type: string
+        default: '{}'
+
+permissions: {}
+
+jobs:
+  report:
+    name: Open or update the issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue, or comment on the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEEDS: ${{ inputs.needs }}
+          JOB_NAMES: ${{ inputs.job-names }}
+          WORKFLOW: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          failed=$(jq -r --argjson names "$JOB_NAMES" 'to_entries
+            | map(select(.value.result == "failure" or .value.result == "cancelled"))
+            | map("\($names[.key] // .key) (\(.value.result))") | join(", ")' <<< "$NEEDS")
+          title="Scheduled run failed: $WORKFLOW"
+          body=$(printf 'The scheduled run of the %s workflow did not pass.\n\n- Failed jobs: %s\n- Commit: %s\n- Run: %s\n' \
+            "$WORKFLOW" "${failed:-none reported}" "$SHA" "$RUN_URL")
+          title=${title//@/(at)}
+          body=${body//@/(at)}
+          # Exact title match among open issues that github-actions opened (the list, not the search index, which can
+          # lag behind). gh reports the app's login as app/github-actions.
+          number=$(gh issue list --state open --limit 500 --json number,title,author \
+            | jq -r --arg t "$title" 'map(select(.title == $t and .author.login == "app/github-actions"))
+              | sort_by(.number) | .[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+            echo "Commented on the open issue #$number"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

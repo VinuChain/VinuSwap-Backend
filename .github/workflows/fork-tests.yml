@@ -52,3 +52,16 @@ jobs:
 
       - name: Check that no report file changed
         run: git diff --exit-code -- docs
+
+  report-failure:
+    # Scheduled runs only: GitHub notifies one user about a failed scheduled run, so this opens or updates an issue
+    # (#135). Only the called job gets issues: write; it checks out no code. Skipped on pull requests and manual runs.
+    name: Report a failed scheduled run
+    needs: [fork]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      needs: ${{ toJSON(needs) }}
+      job-names: '{"fork": "Fork tests"}'
