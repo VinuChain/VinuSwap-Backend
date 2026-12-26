@@ -304,14 +304,15 @@ describe('owner-actions packet per chain state (offline)', function () {
             const clean = await run('')
             expect(clean.length).to.equal(1)
             expect(clean[0]).to.match(/^ok   \d+ Markdown links checked, none broken$/)
+            const why = ' (or its heading is not plain Markdown: see headingAnchors)'
             for (const link of ['no-such-file.md', '#no-such-heading', 'PACKET.md#no-such-heading', 'PACKET.md##missing', 'README.md#final-phase-signing-runbook#missing']) {
                 const broken = await run(`\n[x](${link})\n`)
                 expect(broken.length, link).to.equal(1)
                 expect(broken[0]).to.match(/^FAIL README\.md:\d+: /)
-                expect(broken[0].replace(/^FAIL README\.md:\d+: /, '')).to.equal(`link ${link} does not resolve`)
+                expect(broken[0].replace(/^FAIL README\.md:\d+: /, '')).to.equal(`link ${link} does not resolve${link.includes('#') ? why : ''}`)
             }
-            const headings = '\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n## Gate\n## Gate-1\n## Gate\n### Closed ###\n~~~\n~~~\n## After a block\n## See [the packet](PACKET.md)\n'
-            const links = ['a-new-heading-twice', 'a-new-heading-twice-1', 'gate', 'gate-1', 'gate-2', 'closed', 'after-a-block', 'see-the-packet'].map(a => `[x](#${a})`).join(' ')
+            const headings = '\n## A `new` heading, (twice)\n## A `new` heading, (twice)\n## Gate\n## Gate-1\n## Gate\n### Closed ###\n~~~~ a\n~~~\n~~~~~ \n## After a block\n'
+            const links = ['a-new-heading-twice', 'a-new-heading-twice-1', 'gate', 'gate-1', 'gate-2', 'closed', 'after-a-block'].map(a => `[x](#${a})`).join(' ')
             expect(await run(`${headings}${links}\n`)).to.have.lengthOf(1).and.to.match(/^ok /)
             // Not headings on GitHub, or not certain to be: each must refuse the link.
             const c = '# only a comment'
@@ -320,6 +321,8 @@ describe('owner-actions packet per chain state (offline)', function () {
                 'a code block': `${F}bash\n${c}\n${F}`,
                 'one never closed': `${F}bash\n${c}`,
                 'one with ~~~': `~~~\n${c}\n~~~`,
+                'a longer ~~~ never closed': `~~~~\n~~~\n${c}`,
+                'an indented ~~~': ` ~~~\n${c}\n ~~~`,
                 'one holding a shorter fence': `${F}\`\n${F}\n${c}\n${F}\``,
                 'one holding a fence with a language': `${F}\n${F}bash\n${c}\n${F}`,
                 'one after an indented closing fence': `${F}\nx\n  ${F}\n${F}\n${c}\n${F}`,
@@ -335,7 +338,16 @@ describe('owner-actions packet per chain state (offline)', function () {
             }
             for (const [what, block] of Object.entries(hidden)) {
                 const out = await run(`\n[x](#only-a-comment)\n\n${block}\n`) // also the README's own heading links, where the block makes it unreadable
-                expect(out.map(l => l.replace(/:\d+:/, ':')), what).to.include('FAIL README.md: link #only-a-comment does not resolve')
+                expect(out.map(l => l.replace(/:\d+:/, ':')), what).to.include(`FAIL README.md: link #only-a-comment does not resolve${why}`)
+            }
+            // Headings GitHub gives another anchor than their source suggests.
+            for (const [anchor, heading] of [['logo-title', '![logo](PACKET.md) Title'], ['see-the-packet', 'See [the packet](PACKET.md)'], ['1-approved', ':+1: Approved'], ['a-amp-b', 'A &amp; B'], ['_note_', '_Note_'], ['a-br-b', 'A <br> B']]) {
+                const out = await run(`\n[x](#${anchor})\n\n## ${heading}\n`)
+                expect(out.map(l => l.replace(/:\d+:/, ':')), heading).to.deep.equal([`FAIL README.md: link #${anchor} does not resolve${why}`])
+            }
+            for (const start of ['\uFEFF', '---\nx: 1\n---\n']) {
+                const out = await printed(() => withDocs((f, text) => (f === 'README.md' ? start + text : text), async () => auditLinks()))
+                expect(out.map(l => l.replace(/:\d+:/, ':')), JSON.stringify(start)).to.include(`FAIL README.md: link #final-phase-signing-runbook does not resolve${why}`)
             }
         })
     })

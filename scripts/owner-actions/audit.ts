@@ -540,17 +540,18 @@ async function auditSafeFiles(head: number) {
 
 /**
  * The anchors GitHub gives a Markdown text's headings: lower case, punctuation dropped, spaces as "-", repeats numbered.
- * When unsure it leaves an anchor out, so a link to it is refused. It reads only plain documents: closed code blocks that
- * start at the line start, no HTML. Anything else gives no anchors, and a heading with HTML, an entity or _emphasis_ gives none.
+ * When unsure it leaves an anchor out, so a link to it is refused. It reads only plain documents: no front matter, no line
+ * that starts with HTML, and only closed code blocks that start at the line start. Any other document gives no anchors, and
+ * a heading with brackets, HTML, an entity, an :emoji: or _emphasis_ gives none.
  */
 function headingAnchors(md: string) {
     const anchors = new Set<string>()
-    const text = md.replace(/^((`|~)\2{2,})(?!.*`).*\n(?:[^]*?\n)?? {0,3}\1\2*[ \t]*$/gm, '') // without its code blocks
-    if (/^(?:[ \t>*+-]|\d+[.)])*(?:```|~~~|<)/m.test(text)) return anchors // another code block or HTML: it may hide a heading
+    if (/^---|[\uFEFF\u2028\u2029]/.test(md)) return anchors // front matter, or a character that moves the line starts
+    const text = md.replace(/^((`|~)\2{2,})(?!\2|.*`).*\n(?:[^]*?\n)?? {0,3}\1\2*[ \t]*$/gm, '') // without its code blocks
+    if (/^[ \t]*(?:```|~~~|<)/m.test(text)) return anchors // another code block or HTML: it may hide a heading
     for (const [, heading] of text.matchAll(/^#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/gm)) {
-        const plain = heading.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-        if (/[<[\]]|&#?\w+;|:\w+:|(?<!\w)_|_(?!\w)/.test(plain)) continue
-        const base = plain.toLowerCase().replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-')
+        if (/[<[\]]|&#?\w+;|:[\w+-]+:|(?<!\w)_|_(?!\w)/.test(heading)) continue
+        const base = heading.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\- ]/gu, '').replace(/ /g, '-')
         let anchor = base
         for (let i = 1; anchors.has(anchor); i++) anchor = `${base}-${i}`
         anchors.add(anchor)
@@ -569,7 +570,7 @@ export function auditLinks() {
                 const file = path.join(DOCS, target || f)
                 const exists = target === 'audit.json' || (fs.existsSync(file) && // audit.json is this run's output
                     (!anchor || !file.endsWith('.md') || headingAnchors(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).has(anchor)))
-                if (!exists) fail(`${f}:${n + 1}: link ${m[1]} does not resolve`)
+                if (!exists) fail(`${f}:${n + 1}: link ${m[1]} does not resolve${anchor ? ' (or its heading is not plain Markdown: see headingAnchors)' : ''}`)
                 links.push({ ref: `${f}:${n + 1}`, target: m[1], exists })
             }
         })
