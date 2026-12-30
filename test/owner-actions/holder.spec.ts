@@ -7,6 +7,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { expect } from 'chai'
 import { ethers } from 'ethers'
+import { REGISTER_INSTANCE } from 'ts-node'
 import { FakeChain, FakeState, install } from './fake-chain'
 import { canaryRecord, clearEnv, freshRequire, OA, OA_ENV, pilotChain, startInput } from './shared'
 
@@ -164,6 +165,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
 
     describe('scripts run against the synthetic chain', () => {
         let tmp: string
+        let precompiled: string
         const tmpOA = () => path.join(tmp, 'scripts', 'owner-actions')
         const tmpDocs = () => path.join(tmp, 'docs', 'owner-actions')
         // only the scripts are copied: every docs file the runs read is synthetic and written here
@@ -171,6 +173,17 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             tmp = fs.mkdtempSync(path.join(REPO, 'cache', 'oa-holder-'))
             fs.cpSync(OA, tmpOA(), { recursive: true })
             fs.mkdirSync(tmpDocs(), { recursive: true })
+            // Each child would otherwise load TypeScript and transpile the same files again. They are compiled once here, by
+            // the ts-node running this spec, and the children load that output under the original .ts paths.
+            const sources = [path.join(__dirname, 'fake-chain.ts'), ...fs.readdirSync(tmpOA()).filter(f => f.endsWith('.ts')).map(f => path.join(tmpOA(), f))]
+            const js = Object.fromEntries(sources.map(f => fs.realpathSync(f)).map(f => [f, process[REGISTER_INSTANCE]!.compile(fs.readFileSync(f, 'utf8'), f)]))
+            precompiled = path.join(tmp, 'precompiled.js')
+            fs.writeFileSync(precompiled, `const js = ${JSON.stringify(js)}
+require.extensions['.ts'] = (module, file) => {
+    if (!Object.hasOwn(js, file)) throw new Error('not precompiled: ' + file)
+    module._compile(js[file], file)
+}
+`)
         })
         after(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
@@ -189,7 +202,7 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             const stateFile = path.join(tmp, 'chain.json')
             fs.writeFileSync(stateFile, JSON.stringify(state))
             const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !OA_ENV.includes(k)))
-            const r = spawnSync(process.execPath, ['-r', require.resolve('ts-node/register/transpile-only'), '-r', path.join(__dirname, 'fake-chain.ts'), path.join(tmpOA(), script), ...args],
+            const r = spawnSync(process.execPath, ['-r', precompiled, '-r', path.join(__dirname, 'fake-chain.ts'), path.join(tmpOA(), script), ...args],
                 { cwd: REPO, encoding: 'utf8', env: { ...clean, ...env, OA_FAKE_CHAIN: stateFile } })
             const out = r.stdout + r.stderr
             return { code: r.status, out, fails: out.split('\n').filter(l => l.startsWith('FAIL')) }
