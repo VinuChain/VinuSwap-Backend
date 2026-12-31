@@ -31,7 +31,8 @@ if (files.length === 0 || refused.length > 0) {
 const hardhatDir = path.dirname(require.resolve("hardhat/package.json"));
 const Mocha = require(require.resolve("mocha", { paths: [hardhatDir] }));
 
-// If a listed spec starts using Hardhat, stop: it would run here without compiling first and could test stale artifacts.
+// If a listed spec imports Hardhat, stop: it would run here without compiling first and could test stale artifacts. This
+// doesn't cover processes a spec starts.
 const load = Module._load;
 Module._load = function (request, ...rest) {
   if (/^(hardhat|@nomicfoundation\/hardhat-|@nomiclabs\/hardhat-)/.test(request)) {
