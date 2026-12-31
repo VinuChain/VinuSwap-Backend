@@ -9,9 +9,7 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "incremental": true,
-    "tsBuildInfoFile": "cache/tsconfig.tsbuildinfo"
+    "forceConsistentCasingInFileNames": true
   },
   "include": ["test/**/*", "scripts/**/*"],
   "files": ["./hardhat.config.ts"]

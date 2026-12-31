@@ -147,13 +147,22 @@ npx hardhat compile
 node scripts/run_hardhat_with_ts_node_files.js test test/path/to/test.spec.ts --trace
 ```
 
-### 4. Run Full Test Suite
+### 4. Typecheck
+
+```bash
+npm run typecheck:quick   # while editing: reuses the last run's results
+npx tsc --noEmit -p .     # before you push: the full check CI runs
+```
+
+The quick check can miss an error, for example after you remove the only import of a file that extends another module's types. It can also keep reporting one you have fixed. Trust the full check.
+
+### 5. Run Full Test Suite
 
 ```bash
 npm run test
 ```
 
-### 5. Deploy to Local Network
+### 6. Deploy to Local Network
 
 ```bash
 npx hardhat node
@@ -166,6 +175,7 @@ npx hardhat run scripts/deploy.ts --network localhost
 |---------|-------------|
 | `npx hardhat compile` | Compile contracts |
 | `npm run test` | Run all tests |
+| `npm run typecheck:quick` | Quick typecheck while editing. Run the full one before you push |
 | `npx hardhat node` | Start local node |
 | `npx hardhat clean` | Clear artifacts |
 | `npx hardhat size-contracts` | Check contract sizes |
