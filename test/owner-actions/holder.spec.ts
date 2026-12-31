@@ -1,7 +1,7 @@
 // Offline tests of the owner-actions evidence holder (BE#56): which VINU holder the packet's evidence and
 // checks use, in synthetic chain states served by test/owner-actions/fake-chain.ts. No network. pickHolder and
 // evidenceHolderRecord run in this process; check.ts, pilot.ts and packet.ts run unchanged from a copy under cache/
-// with synthetic docs, so nothing in docs/owner-actions is read or written.
+// with synthetic docs. The parent reads approved fixtures from docs/owner-actions and leaves them unchanged.
 import { spawnSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -173,6 +173,8 @@ describe('owner-actions evidence holder (offline, synthetic chain)', function ()
             tmp = fs.mkdtempSync(path.join(REPO, 'cache', 'oa-holder-'))
             fs.cpSync(OA, tmpOA(), { recursive: true })
             fs.mkdirSync(tmpDocs(), { recursive: true })
+            // The erased type and empty lines separate TypeScript locations from the generated JS.
+            fs.writeFileSync(path.join(tmpOA(), 'line-probe.ts'), 'type Marker = string\n\n\nthrow new Error("holder line probe")\n')
             // Each child would otherwise load TypeScript and transpile the same files again. They are compiled once here, by
             // the ts-node running this spec, and the children load that output under the original .ts paths.
             const sources = [path.join(__dirname, 'fake-chain.ts'), ...fs.readdirSync(tmpOA()).filter(f => f.endsWith('.ts')).map(f => path.join(tmpOA(), f))]
@@ -202,7 +204,7 @@ require.extensions['.ts'] = (module, file) => {
             const stateFile = path.join(tmp, 'chain.json')
             fs.writeFileSync(stateFile, JSON.stringify(state))
             const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !OA_ENV.includes(k)))
-            const r = spawnSync(process.execPath, ['-r', precompiled, '-r', path.join(__dirname, 'fake-chain.ts'), path.join(tmpOA(), script), ...args],
+            const r = spawnSync(process.execPath, ['--enable-source-maps', '-r', precompiled, '-r', path.join(__dirname, 'fake-chain.ts'), path.join(tmpOA(), script), ...args],
                 { cwd: REPO, encoding: 'utf8', env: { ...clean, ...env, OA_FAKE_CHAIN: stateFile } })
             const out = r.stdout + r.stderr
             return { code: r.status, out, fails: out.split('\n').filter(l => l.startsWith('FAIL')) }
@@ -212,6 +214,13 @@ require.extensions['.ts'] = (module, file) => {
             fs.rmSync(path.join(tmpDocs(), 'discount-pilot.json'), { force: true })
             return run('pilot.ts', [], state, traders, env)
         }
+
+        it('reports the original TypeScript line when a precompiled child throws', () => {
+            const r = run('line-probe.ts', [], chain(BALANCES), [])
+            expect(r.code, r.out).to.equal(1)
+            expect(r.out).to.include('holder line probe')
+            expect(r.out).to.include('line-probe.ts:4:')
+        })
 
         it('check.ts pilot on B passes with a qualifying trader as holder, and shows the discount', () => {
             const r = run('check.ts', ['pilot', 'on', 'B'], chain(BALANCES), [LOW, RICH])
