@@ -147,6 +147,14 @@ npx hardhat compile
 node scripts/run_hardhat_with_ts_node_files.js test test/path/to/test.spec.ts --trace
 ```
 
+Five specs don't use Hardhat, so you can run them without its start-up and compile. For example, after changing addresses or deployment records:
+
+```bash
+npm run test:node -- test/deployment-records.spec.ts
+```
+
+The others are `test/limit-orders/rpc-proxy.spec.ts`, `test/limit-orders/strict-rpc.spec.ts`, `test/owner-actions/holder.spec.ts` and `test/owner-actions/states.spec.ts`. Any other spec is refused. `npm test` still runs all of them, and other specs check other files under `docs/`, so run the full suite before you push.
+
 ### 4. Run Full Test Suite
 
 ```bash
@@ -166,6 +174,7 @@ npx hardhat run scripts/deploy.ts --network localhost
 |---------|-------------|
 | `npx hardhat compile` | Compile contracts |
 | `npm run test` | Run all tests |
+| `npm run test:node -- <spec>` | Run one of the five specs that don't use Hardhat, without starting it |
 | `npx hardhat node` | Start local node |
 | `npx hardhat clean` | Clear artifacts |
 | `npx hardhat size-contracts` | Check contract sizes |
