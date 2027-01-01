@@ -161,6 +161,15 @@ The others are `test/limit-orders/rpc-proxy.spec.ts`, `test/limit-orders/strict-
 npm run test
 ```
 
+The tests don't check types. To do that:
+
+```bash
+npm run typecheck:quick   # while editing: reuses the last run's results
+npx tsc --noEmit -p .     # before you push: the full check CI runs
+```
+
+The quick check can miss an error, for example after you remove the only import of a file that extends another module's types. It can also keep reporting one you have fixed. Trust the full check.
+
 ### 5. Deploy to Local Network
 
 ```bash
@@ -178,6 +187,7 @@ npx hardhat run scripts/deploy.ts --network localhost
 | `npx hardhat node` | Start local node |
 | `npx hardhat clean` | Clear artifacts |
 | `npx hardhat size-contracts` | Check contract sizes |
+| `npm run typecheck:quick` | Quick typecheck while editing. Run the full one before you push |
 
 ## Common Issues
 
